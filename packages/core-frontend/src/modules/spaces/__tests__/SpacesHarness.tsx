@@ -11,7 +11,7 @@ function Address() {
 }
 
 /** The providers a spaces screen stands in: the router, the workspace, the confirm dialog and the loaded spaces. */
-export function SpacesHarness({ children, at = '/workspace' }: { children: ReactNode; at?: string }) {
+export function SpacesHarness({ children, at = '/knowledge' }: { children: ReactNode; at?: string }) {
   return (
     <MemoryRouter initialEntries={[at]}>
       <ConfirmProvider>

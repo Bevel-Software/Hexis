@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { useLocation } from 'react-router-dom';
 import { KNOWLEDGE_BASE_DIR, type FileTreeEntry } from '@bevel-software/platform-shared';
 import { useWorkspace } from '../state/workspace.context';
 import { WorkspaceApiError } from '../services/workspace.api';
-import { branchFromPathname, useFileNav } from '../routing/kb-routes';
+import { useFileNav } from '../routing/kb-routes';
+import { useSpaceLocation } from '../../spaces';
 import { useMergedWorkspaceTree } from './useMergedWorkspaceTree';
 import { pathExistsInTree } from '../utils/fileTree';
 import { useKnowledgeWriteTarget } from './useKnowledgeWriteTarget';
@@ -105,16 +105,15 @@ export function useCreatePage(): CreatePage {
   const { kbDirName, createFile, workspaceBranch } = useWorkspace();
   const { tree } = useMergedWorkspaceTree();
   const { openWorkspacePath } = useFileNav();
-  const { pathname } = useLocation();
   // Where the page would be WRITTEN against where it would OPEN. `createFile`
   // writes to the workspace on screen (`workspaceBranch`), while the page
-  // opens on the branch the URL names; mid-switch those differ, the URL
-  // already naming the destination. A page made in that gap lands on the
-  // branch the person just left, and the viewer then looks for it on the new
-  // one and finds nothing. So there is no folder to create in until the two
-  // agree. No branch in the URL (the Library) means the workspace on screen
+  // opens on the branch the address names; mid-switch those differ, the
+  // address already naming the destination. A page made in that gap lands on
+  // the branch the person just left, and the viewer then looks for it on the
+  // new one and finds nothing. So there is no folder to create in until the
+  // two agree. An address that names no space means the workspace on screen
   // is the destination, as `openWorkspacePath` reads it.
-  const destination = branchFromPathname(pathname) ?? workspaceBranch;
+  const destination = useSpaceLocation()?.branch ?? workspaceBranch;
   const ready = kbDirName !== null && workspaceBranch !== null && destination === workspaceBranch;
   const knowledgeRoot = ready ? `${kbDirName}/${KNOWLEDGE_BASE_DIR}` : null;
 

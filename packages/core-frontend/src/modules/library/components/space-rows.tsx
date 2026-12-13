@@ -34,7 +34,7 @@ export function ListHeading({ children, count, className }: { children: ReactNod
 export function SpaceCard({ space, skills, tools }: { space: ReachableSpace; skills: number; tools: number }) {
   return (
     <Link
-      to={pathForSpace(space.id)}
+      to={pathForSpace(space)}
       className="mb-2 flex items-center gap-3 rounded-lg border border-line bg-surface px-[18px] py-3.5 shadow-card transition-colors hover:border-line-strong hover:bg-surface-hover"
     >
       <span className="min-w-0 flex-1">

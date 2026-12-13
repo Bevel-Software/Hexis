@@ -1,25 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import { Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { useWorkspace } from '../state/workspace.context';
 import { WorkspaceApiError } from '../services/workspace.api';
 import { useGit } from '../../git';
 import { readPersistedTabs } from '../utils/tab-persistence';
 import { syncFileTraceFlag, traceFiles } from '../utils/file-trace';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
-import {
-  NODE_ID_LINK_RE,
-  kbFileUrl,
-  kbNodeUrl,
-  fetchNodeWorkspacePath,
-  fetchNodeId,
-  useFileNav,
-} from '../routing/kb-routes';
-import { Banner, Button, Surface, useLatestRef } from '../../../shared/components';
+import { KNOWLEDGE_HOME, useFileNav } from '../routing/kb-routes';
+import { Banner, Button, Surface } from '../../../shared/components';
 import { FileViewer } from './FileViewer';
-import { appHostingPath, useRootClaims } from '../../../core/registry';
 import { ErrorScreen } from './ErrorScreen';
 import { DeletedFileNotice } from './DeletedFileNotice';
-import { branchLabel } from '../../spaces';
+import { addressInSpace, branchLabel, useSpaceLocation } from '../../spaces';
 
 type SyncError =
   | { kind: 'dirty'; current: string; target: string; dirtyFilenames: string[] }
@@ -31,39 +22,23 @@ type SyncError =
   | null;
 
 /**
- * `canonicalize` (default on): replace a path URL with the node's id URL once
- * the file is open. OFF when this route is rendered inside the Library frame
- * (`WorkspaceItemRoute`): an id URL (`/workspace/<branch>/<id>`) is not a
- * library location, so the replacement would hand an id-bearing file — a
- * `.tool` behind "Edit the tool file", a note with a frontmatter id — back to
- * the Knowledge surface, which is exactly the switch that frame exists to
- * avoid. The path URL stays; the file is the same.
- *
- * A file under a root an app claims (`AppDef.roots`) is the same case, and
- * needs no flag: its path URL is what opens it in that app, so it is never
- * replaced, and an id URL that resolves to it is replaced by its path URL.
+ * The file an address names, in the viewer: `/knowledge/<Space>/<path>`, or
+ * the same under Skills & Tools (`WorkspaceItemRoute` draws it there for a
+ * file that is no skill's or tool's page). The address is read by
+ * `useSpaceLocation` and by nothing else here: it gives the branch to stand
+ * on (the space's default branch, or the draft the address names) and the
+ * workspace path of the file. With no path it is the space with no file open.
  */
-export function FileRoute({ canonicalize = true }: { canonicalize?: boolean } = {}) {
-  const params = useParams<{ branch: string; '*': string }>();
+export function FileRoute() {
   const navigate = useNavigate();
   const location = useLocation();
-  // NOT decoded again: the router percent-decodes path params before handing
-  // them over. A second pass turns a branch legitimately named `my%20branch`
-  // into `my branch`, which bootstraps the workspace under a branch that does
-  // not exist and never matches `currentBranch` — and a name ending in a bare
-  // `%` throws a URIError out of render. (`BranchSwitcher` slices the same
-  // branch out of `location.pathname` by hand, which IS still encoded, so its
-  // decode is correct and stays.)
-  const branchFromUrl = params.branch ?? '';
-  // The trailing URL segment is either a node id (`/workspace/<branch>/<id>` —
-  // the canonical node URL) or a file path (`/workspace/<branch>/<path>`). The id
-  // grammar (lowercase, no slash/dot) is disjoint from a real workspace path, so
-  // we can tell them apart up front. An id segment is resolved to its file path
-  // below before driving the path-keyed tab system; a path segment that turns out
-  // to be a node is canonicalized to its id URL (the redirect effect).
-  const segment = params['*'] ?? '';
-  const segmentIsId = NODE_ID_LINK_RE.test(segment);
-  const claims = useRootClaims();
+  const here = useSpaceLocation();
+  // Empty when the address names no space this person can open: every effect
+  // below waits on it, and the route leaves for the home page at the end.
+  const branchFromUrl = here?.branch ?? '';
+  // The file the tab system loads: the workspace path the address names, or
+  // none at the root of a space.
+  const pathFromUrl = here && here.inside !== '' ? here.workspaceRelativePath : '';
 
   const workspace = useWorkspace();
   const git = useGit();
@@ -72,15 +47,6 @@ export function FileRoute({ canonicalize = true }: { canonicalize?: boolean } = 
   // True while a manual Retry is re-fetching, so the button can disable itself
   // and avoid stacking concurrent reads on a double-click.
   const [retrying, setRetrying] = useState(false);
-  // Resolution of an id segment → its file path. `seg`+`branch` tag which segment
-  // *and branch* the result is for so a stale async result — or a path resolved on
-  // the previous branch after a branch switch keeps the same id segment — is
-  // ignored; `path: null` means the id resolved to no readable node (a dangling
-  // id, or a bare token that's actually a plain file — we then fall back to
-  // loading the segment as a literal path).
-  const [idResolved, setIdResolved] = useState<
-    { seg: string; branch: string; path: string | null } | null
-  >(null);
 
   const currentBranch = git.status?.branch ?? null;
   // In-memory edits the user typed into the renderer but hasn't saved yet,
@@ -106,85 +72,6 @@ export function FileRoute({ canonicalize = true }: { canonicalize?: boolean } = 
     dirtyTabFilenames,
   } = workspace;
 
-  // The file path the tab system actually loads. For a path segment it's the
-  // segment verbatim. For an id segment it's the resolved file path — empty
-  // while the async resolve is in flight (so we don't briefly load the id token
-  // as a path), falling back to the literal segment if the id resolved to no
-  // node (the bare-token-is-really-a-file case).
-  const pathFromUrl = segmentIsId
-    ? idResolved && idResolved.seg === segment && idResolved.branch === branchFromUrl
-      ? idResolved.path ?? segment
-      : ''
-    : segment;
-
-  // ── Resolve an id segment → its file path ────────────────────────────────
-  useEffect(() => {
-    if (!segmentIsId) {
-      setIdResolved(null);
-      return;
-    }
-    if (!branchFromUrl) return;
-    let cancelled = false;
-    (async () => {
-      const path = await fetchNodeWorkspacePath(branchFromUrl, segment);
-      if (!cancelled) setIdResolved({ seg: segment, branch: branchFromUrl, path });
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [segmentIsId, segment, branchFromUrl]);
-
-  // ── An id URL for a hosted file → its path URL ───────────────────────────
-  // The path URL is the one that opens the file in the app hosting its root;
-  // the id URL would keep it here. Same entry, same state and query, as the
-  // canonical swap below.
-  const hostedPath =
-    segmentIsId && idResolved?.seg === segment && idResolved.branch === branchFromUrl && idResolved.path
-      ? appHostingPath(claims, idResolved.path, workspace.kbDirName) && idResolved.path
-      : undefined;
-  useEffect(() => {
-    if (!hostedPath) return;
-    navigate(kbFileUrl(branchFromUrl, hostedPath) + location.search + location.hash, {
-      replace: true,
-      state: location.state,
-    });
-  }, [hostedPath, branchFromUrl, navigate, location.search, location.hash, location.state]);
-
-  // ── Canonicalize a path URL → the node's id URL ──────────────────────────
-  // Once the file is the active tab, look up its node id and replace the path
-  // URL with `/workspace/<branch>/<id>`. Non-node files (no id) stay path-based.
-  // Guarded by `segmentIsId` so an already-canonical id URL no-ops and this can't
-  // ping-pong; gated on `openFilePath === segment` so the subsequent id→path
-  // load reuses the already-open tab instead of racing a second fetch.
-  //
-  // The swap is the SAME history entry under its canonical name, so it keeps
-  // the entry's router state — a `startEditing` request (or `rawFile`) not yet
-  // acted on must survive it. Read through a ref, at the moment of the swap,
-  // so a request the viewer has consumed in the meantime is not put back.
-  // The query rides along for the same reason: it is the entry's view
-  // (`?fullscreen=1`), and a link that asked for it must still have it once
-  // the path has become an id.
-  const routerStateRef = useLatestRef<unknown>(location.state);
-  const searchRef = useLatestRef(location.search);
-  useEffect(() => {
-    if (!canonicalize || segmentIsId || !segment || !branchFromUrl) return;
-    if (appHostingPath(claims, segment, workspace.kbDirName)) return;
-    if (openFilePath !== segment) return;
-    let cancelled = false;
-    (async () => {
-      const nodeId = await fetchNodeId(branchFromUrl, segment);
-      if (!cancelled && nodeId) {
-        navigate(kbNodeUrl(branchFromUrl, nodeId) + searchRef.current + location.hash, {
-          replace: true,
-          state: routerStateRef.current,
-        });
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [canonicalize, segmentIsId, segment, branchFromUrl, openFilePath, location.hash, navigate, routerStateRef, searchRef, claims, workspace.kbDirName]);
-
   // ── Branch sync + hydrate + URL → state (forward direction) ──────────────
 
   // Everything the decisions below read, so one console line says which gate
@@ -195,7 +82,6 @@ export function FileRoute({ canonicalize = true }: { canonicalize?: boolean } = 
       url: location.pathname,
       branchFromUrl,
       pathFromUrl,
-      segment,
       gitStatusBranch: currentBranch,
       gitAvailability: git.availability,
       gitLastError: git.lastError,
@@ -549,17 +435,6 @@ export function FileRoute({ canonicalize = true }: { canonicalize?: boolean } = 
     workspaceBranch === branchFromUrl;
 
   /**
-   * An id segment whose path we haven't resolved yet: `pathFromUrl` is empty,
-   * so there is no path to compare and `viewerShowsTarget` is false by
-   * construction. Canonicalizing an open file (path URL → its id URL) passes
-   * through exactly this state with the file already on screen and nothing at
-   * all in flight — treating it as "not the target" would flash a loading
-   * screen over a page the user is reading, on every single file open. So
-   * while an id resolves, only true blankness counts as loading.
-   */
-  const resolvingId = segmentIsId && pathFromUrl === '';
-
-  /**
    * Someone else deleted the file on screen (`OpenTab.deletedBy`): its tab
    * stays, and the page says so in its place until the person closes it.
    * Ahead of the loading state, which a marked tab whose bytes were
@@ -578,9 +453,9 @@ export function FileRoute({ canonicalize = true }: { canonicalize?: boolean } = 
     !unknownBranch &&
     !bootstrapFailure &&
     !statusUnknown &&
-    segment !== '' &&
-    (resolvingId ? viewerIsBlank : !viewerShowsTarget)
-      ? pathFromUrl || segment
+    pathFromUrl !== '' &&
+    !viewerShowsTarget
+      ? pathFromUrl
       : null;
 
   const screen =
@@ -606,6 +481,15 @@ export function FileRoute({ canonicalize = true }: { canonicalize?: boolean } = 
   // URL change → effect fires with stale activeTab in closure → navigates
   // back to the old path → URL→state catches up state → state→URL fires
   // again with the now-stale OTHER value → ping-pong.
+
+  // The address names no space this person can open: a mistyped name, or a
+  // space that is gone. There is nothing to show for it, so home it is.
+  if (!here) return <Navigate to={KNOWLEDGE_HOME} replace />;
+  // Where the branch screens send a person: the same place on the space's
+  // default branch. Leaving a draft that is gone drops the draft from the
+  // address and nothing else.
+  const onDefaultBranch = addressInSpace(here.space, here.inside);
+  const spaceBranchName = branchLabel(here.space.defaultBranch);
 
   if (error?.kind === 'dirty') {
     return (
@@ -636,11 +520,11 @@ export function FileRoute({ canonicalize = true }: { canonicalize?: boolean } = 
     return (
       <ErrorScreen title="This branch no longer exists">
         <p className="text-ui text-ink-muted">
-          <span className="font-mono text-ink">{goneBranch}</span> was deleted in the git
+          <span className="font-mono text-ink">{branchLabel(goneBranch)}</span> was deleted in the git
           repository. Anything published from it lives on{' '}
-          <span className="font-mono text-ink">{DEFAULT_BRANCH}</span>.
+          <span className="font-mono text-ink">{spaceBranchName}</span>.
         </p>
-        <Button onClick={() => navigate(kbFileUrl(DEFAULT_BRANCH))}>Go to {DEFAULT_BRANCH}</Button>
+        <Button onClick={() => navigate(onDefaultBranch)}>Go to {spaceBranchName}</Button>
       </ErrorScreen>
     );
   }
@@ -650,12 +534,12 @@ export function FileRoute({ canonicalize = true }: { canonicalize?: boolean } = 
       <ErrorScreen title="Branch not found">
         <p className="text-ui text-ink-muted">
           There is no branch named{' '}
-          <span className="font-mono text-ink">{unknownBranch}</span>.
+          <span className="font-mono text-ink">{branchLabel(unknownBranch)}</span>.
         </p>
         <p className="text-meta text-ink-faint">
           It may never have been published, or this link may have the name wrong.
         </p>
-        <Button onClick={() => navigate(kbFileUrl(DEFAULT_BRANCH))}>Go to {DEFAULT_BRANCH}</Button>
+        <Button onClick={() => navigate(onDefaultBranch)}>Go to {spaceBranchName}</Button>
       </ErrorScreen>
     );
   }

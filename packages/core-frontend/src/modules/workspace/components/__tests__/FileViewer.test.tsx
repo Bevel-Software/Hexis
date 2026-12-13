@@ -158,6 +158,7 @@ import { OPEN_COMPARISON_EVENT } from '../../../../core/events';
 import { AppRegistryContext, makeRegistry, type FileRendererDef } from '../../../../core/registry';
 import { Dialog } from '../../../../shared/components';
 import type { FileRendererProps } from '../renderers';
+import { configureSpaces, firstSpaces } from '../../../../__tests__/space-addresses';
 
 let injectPendingFromTest: ((value?: string) => void) | null = null;
 
@@ -207,6 +208,15 @@ function makeGit(
  * navigation — the URL is the observable contract, and this makes it
  * assertable without a route tree.
  */
+/** Where the files of the KnowledgeBase space lie in the workspace. */
+const IN_KNOWLEDGE_SPACE = 'knowledge-base/KnowledgeBase';
+/** The first spaces read on a branch, one list a branch so a render does not say them anew. */
+const spacesByBranch = new Map<string, ReturnType<typeof firstSpaces>>();
+function spacesReadOn(branch: string) {
+  if (!spacesByBranch.has(branch)) spacesByBranch.set(branch, firstSpaces(branch));
+  return spacesByBranch.get(branch)!;
+}
+
 function LocationEcho() {
   const location = useLocation();
   const navigationType = useNavigationType();
@@ -269,8 +279,9 @@ function ViewerHarness({
   captureTyped?: boolean;
   /**
    * Router state on the entry the viewer opens under. Given (or with
-   * `routePath`), the URL names the file the way `openWorkspacePath` builds
-   * it — `/workspace/<branch>/<path>` — instead of the bare branch.
+   * `routePath`), the address names the file the way `openWorkspacePath`
+   * builds it (`/knowledge/KnowledgeBase/<path in the space>`) instead of
+   * the space with no file open.
    */
   routeState?: unknown;
   /** The file the URL names, when it is not the open one. */
@@ -387,10 +398,18 @@ function ViewerHarness({
     login: async () => {},
     logout: () => {},
   };
-  // Rendered UNDER the real route shape, so `:branch` resolves the way it does
-  // in the app — the empty state's suggestions compare it against git status
-  // before offering to navigate.
+  // Rendered UNDER the real route shape, at an address of the KnowledgeBase
+  // space, so the branch the address names resolves the way it does in the
+  // app: the empty state's suggestions compare it against git status before
+  // offering to navigate. The space is read on `urlBranch` here, so the
+  // address says no draft and its query is only what a test puts there.
   const urlBranch = routeBranch ?? branch ?? 'alice/draft';
+  configureSpaces(spacesReadOn(urlBranch));
+  const spaceRoot = '/knowledge/KnowledgeBase';
+  const inSpace = (path: string) =>
+    path.startsWith(`${IN_KNOWLEDGE_SPACE}/`)
+      ? `${spaceRoot}/${path.slice(IN_KNOWLEDGE_SPACE.length + 1).split('/').map(encodeURIComponent).join('/')}`
+      : spaceRoot;
   const tree = (
       <AuthContext.Provider value={auth}>
         <WorkspaceContext.Provider value={workspace}>
@@ -431,23 +450,20 @@ function ViewerHarness({
       initialEntries={[
         routeSearch !== undefined
           ? {
-              pathname: `/workspace/${encodeURIComponent(urlBranch)}`,
+              pathname: spaceRoot,
               search: routeSearch,
               state: routeState ?? null,
             }
           : routeState !== undefined || routePath !== undefined
           ? {
-              pathname: `/workspace/${encodeURIComponent(urlBranch)}/${(routePath ?? filePath ?? '')
-                .split('/')
-                .map(encodeURIComponent)
-                .join('/')}`,
+              pathname: inSpace(routePath ?? filePath ?? ''),
               state: routeState ?? null,
             }
-          : `/workspace/${encodeURIComponent(urlBranch)}`,
+          : spaceRoot,
       ]}
     >
       <Routes>
-        <Route path="/workspace/:branch/*" element={tree} />
+        <Route path="/knowledge/:space/*" element={tree} />
       </Routes>
     </MemoryRouter>
   );
@@ -1678,9 +1694,7 @@ describe('FileViewer: nothing open', () => {
     const addTab = vi.fn(async () => true);
     render(<ViewerHarness filePath={null} fileTree={TREE} addTab={addTab} />);
     await userEvent.click(await screen.findByRole('button', { name: /Handbook/ }));
-    expect(screen.getByTestId('location')).toHaveTextContent(
-      /\/workspace\/.*\/knowledge-base\/KnowledgeBase\/Handbook\.md$/,
-    );
+    expect(screen.getByTestId('location').textContent).toBe('/knowledge/KnowledgeBase/Handbook.md');
     // Through the route, not around it.
     expect(addTab).not.toHaveBeenCalled();
   });
@@ -1709,10 +1723,9 @@ describe('FileViewer: nothing open', () => {
   });
 
   /**
-   * A branch name may legitimately contain a percent sign. The router hands
-   * path params over already decoded, so decoding again would read this branch
-   * as `my branch`, match nothing, and disable the offers permanently for a
-   * deployment on it.
+   * A branch name may legitimately contain a percent sign. It is compared as
+   * it is: read as `my branch` it would match nothing, and the offers would
+   * be disabled for good for a deployment on it.
    */
   it('offers pages on a branch whose name contains a percent sign', async () => {
     render(<ViewerHarness filePath={null} fileTree={TREE} branch="my%20branch" />);
@@ -1898,7 +1911,7 @@ describe('FileViewer: opening straight into the editor', () => {
     expect(textarea).toHaveFocus();
     expect(textarea.selectionStart).toBe(textarea.value.length);
     expect(screen.getByTestId('location-state')).toHaveTextContent('{"rawFile":true}');
-    expect(screen.getByTestId('location')).toHaveTextContent('/workspace/alice%2Fdraft/knowledge-base/KnowledgeBase/Untitled.md');
+    expect(screen.getByTestId('location').textContent).toBe('/knowledge/KnowledgeBase/Untitled.md');
     expect(acquireLockMock).toHaveBeenCalledTimes(1);
 
     // Done is Done: with the request gone, nothing puts the editor back.
@@ -1909,15 +1922,14 @@ describe('FileViewer: opening straight into the editor', () => {
     expect(acquireLockMock).toHaveBeenCalledTimes(1);
   });
 
-  it('still opens the editor once the path URL has been swapped for the node-id URL', async () => {
-    // `FileRoute` canonicalises a node's path URL to its id URL, sometimes
-    // before the bytes land: the URL then names the id, and the request
-    // carries the path it was made for.
+  it('opens the editor for the file the request names, whatever the address says', async () => {
+    // The request carries the path it was made for (`openWorkspacePath` puts
+    // it there), and that is what it is judged by.
     render(
       <ViewerHarness
         initialContent={'# Untitled\n\n'}
         filePath={NEW_PAGE}
-        routePath="untitled_page"
+        routePath="knowledge-base/KnowledgeBase/Elsewhere.md"
         routeState={{ startEditing: true, startEditingPath: NEW_PAGE }}
       />,
     );

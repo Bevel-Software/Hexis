@@ -4,11 +4,12 @@ import { ChevronRight } from 'lucide-react';
 import { DEFAULT_BRANCH, PLUGINS_DIR, PLUGIN_MANIFEST_FILE, type FileTreeEntry } from '@bevel-software/platform-shared';
 import { cn } from '../../../lib/utils';
 import { Button } from '../../../shared/components';
-import { listFiles, readFile, useWorkspace, checkoutRoot, kbFileUrl } from '../../workspace';
+import { listFiles, readFile, useWorkspace, checkoutRoot } from '../../workspace';
+import { urlForWorkspaceFile } from '../routes/library-paths';
 
 /**
  * The plugin page's two smallest sections, both pure REUSE of the Knowledge
- * file viewer: links are `kbFileUrl` + `rawFile` navigations into the same
+ * file viewer: links are the file's address + `rawFile` navigations into the same
  * raw editor the tool page's "Edit the tool file" uses — rendered inside
  * this app by `WorkspaceItemRoute`; no new viewer, no new backend. The one
  * exception is a `.tool` file in a namespace listing, which drops the
@@ -55,7 +56,7 @@ export function ManifestButton({
       variant="quiet"
       size="sm"
       onClick={() =>
-        navigate(kbFileUrl(DEFAULT_BRANCH, `${kbDirName}/${PLUGINS_DIR}/${folder}/plugin.json`), {
+        navigate(urlForWorkspaceFile(`${kbDirName}/${PLUGINS_DIR}/${folder}/plugin.json`), {
           state: { rawFile: true },
         })
       }
@@ -170,7 +171,7 @@ export function ManifestSection({
               variant="quiet"
               size="sm"
               className="mt-2"
-              onClick={() => navigate(kbFileUrl(DEFAULT_BRANCH, path), { state: { rawFile: true } })}
+              onClick={() => navigate(urlForWorkspaceFile(path), { state: { rawFile: true } })}
             >
               Edit plugin settings
             </Button>
@@ -273,7 +274,7 @@ export function ClientExtensionsSection({
                     // page, and the same URL without the state renders it
                     // here in the library, exactly like its card above.
                     navigate(
-                      kbFileUrl(DEFAULT_BRANCH, `${kbDirName}/${PLUGINS_DIR}/${folder}/${f}`),
+                      urlForWorkspaceFile(`${kbDirName}/${PLUGINS_DIR}/${folder}/${f}`),
                       f.toLowerCase().endsWith('.tool') ? undefined : { state: { rawFile: true } },
                     )
                   }

@@ -288,15 +288,15 @@ describe('creator welcome actions', () => {
         userName: 'Juan Viera',
       }),
     );
-    // The skill's canonical address is its workspace FILE url, not the legacy
-    // `skills/:name` route — that one survives only as a redirect. The dialog
+    // The skill's canonical address is its file's, in its space, not the
+    // by-name `skills/:name` route, which is only a redirect. The dialog
     // owns this navigation, so the welcome page inherits whatever the rest of
     // the Library does, which is the point of routing through it. Waited for,
     // not asserted immediately: navigation is the last link of the create
     // chain and racing its microtasks is what made this test flake in CI.
     await waitFor(() =>
       expect(screen.getByLabelText('pathname')).toHaveTextContent(
-        '/workspace/target-company-state/knowledge-base/Plugins/personal-u1/weekly-report/SKILL.md',
+        '/skills-and-tools/Plugins/personal-u1/weekly-report/SKILL.md',
       ),
     );
     expect(data.reload).toHaveBeenCalledOnce();
@@ -333,7 +333,7 @@ describe('creator welcome actions', () => {
     release();
     await waitFor(() =>
       expect(screen.getByLabelText('pathname')).toHaveTextContent(
-        '/workspace/target-company-state/knowledge-base/Plugins/personal-u1/weekly-report/SKILL.md',
+        '/skills-and-tools/Plugins/personal-u1/weekly-report/SKILL.md',
       ),
     );
   });

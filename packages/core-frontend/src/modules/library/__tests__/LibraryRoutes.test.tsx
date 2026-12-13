@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { configureSpaces } from '../../../__tests__/space-addresses';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { useState, type ReactNode } from 'react';
 import {
@@ -43,6 +44,14 @@ const teamsMock = vi.hoisted(() => ({ listTeams: vi.fn() }));
 vi.mock('../services/teams.api', () => ({ listTeams: teamsMock.listTeams }));
 // The sidebar's change-request dock pulls in git wiring these routes do not exercise.
 vi.mock('../../git/components/PullRequestsForMe', () => ({ PullRequestsForMe: () => null }));
+
+// A skill's own address is under this surface, so a redirect to it draws the
+// skill page here. The page is a marker: its behaviour lives in its own tests.
+vi.mock('../components/skill-page/SkillPage', () => ({
+  SkillPage: ({ name, activeFile }: { name?: string; activeFile?: string }) => (
+    <div aria-label="skill-page">{`${name}::${activeFile}`}</div>
+  ),
+}));
 
 const toolPageMock = vi.hoisted(() => ({ useToolPage: vi.fn() }));
 vi.mock('../hooks/useToolPage', () => ({ useToolPage: toolPageMock.useToolPage }));
@@ -240,12 +249,6 @@ describe('LibraryRoutes', () => {
     expectTitleKeepsItsInk(screen.getByTestId(PAGE_HEADER_TESTID));
   });
 
-  it('sends the old /everything address to the root, where the same page lives', async () => {
-    renderAt('/skills-and-tools/everything');
-    await waitFor(() => expect(pathname()).toBe('/skills-and-tools'));
-    expect(await screen.findByRole('heading', { name: 'Everything', level: 1 })).toBeInTheDocument();
-  });
-
   it('/skills-and-tools/owned selects Owned by me', async () => {
     pluginsMock.listPlugins.mockResolvedValue([
       ...PLUGINS,
@@ -405,7 +408,7 @@ describe('LibraryRoutes', () => {
     expect(within(own).getByText('Private')).toBeInTheDocument();
   });
 
-  it('sends the old /plugins index path home, where Everything lives now', async () => {
+  it('sends /plugins alone home: a plugin has a page, the word has none', async () => {
     renderAt('/skills-and-tools/plugins');
     await waitFor(() => expect(pathname()).toBe('/skills-and-tools'));
     expect(await screen.findByRole('heading', { name: 'Everything', level: 1 })).toBeInTheDocument();
@@ -464,40 +467,23 @@ describe('LibraryRoutes', () => {
     expect(screen.getByTestId('library-card-skill-pricing')).toBeInTheDocument();
   });
 
-  it('redirects a legacy /groups/:plugin deep link to the plugin page', async () => {
-    // The pre-rename URL shape. Links to it exist in the wild; without the
-    // alias the `*` fallback would send them home instead of to the plugin.
-    renderAt('/skills-and-tools/groups/GTM');
-    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/plugins/GTM'));
-    expect(await screen.findByRole('heading', { name: 'GTM', level: 1 })).toBeInTheDocument();
-  });
-
-  it('redirects a legacy /groups link with a URL-hostile name, encoding intact', async () => {
-    dataMock.useLibraryData.mockReturnValue({
-      ...CATALOG,
-      skills: [{ name: 'pricing', description: '', path: 'Plugins/Sales & Ops/pricing' }],
-      tools: [],
-    });
-    renderAt(`/skills-and-tools/groups/${encodeURIComponent('Sales & Ops')}`);
-    await waitFor(() =>
-      expect(pathname()).toBe(`/skills-and-tools/plugins/${encodeURIComponent('Sales & Ops')}`),
-    );
-  });
-
-  it('sends the legacy /groups index home, like /plugins', async () => {
-    renderAt('/skills-and-tools/groups');
+  // No address from an older scheme is read: each is an unknown address, and goes home.
+  it.each([
+    '/skills-and-tools/everything',
+    '/skills-and-tools/groups',
+    '/skills-and-tools/groups/GTM',
+    '/skills-and-tools/spaces/sp-plugins',
+    `/skills-and-tools/${DEFAULT_BRANCH}/knowledge-base/Plugins/GTM/outreach/SKILL.md`,
+  ])('sends the retired address %s home', async (address) => {
+    renderAt(address);
     await waitFor(() => expect(pathname()).toBe('/skills-and-tools'));
   });
 
-  it('/skills-and-tools/tools/:slug redirects to the canonical workspace URL, hash intact', async () => {
-    // The legacy address is the OAuth callback's landing target, so the
-    // redirect must carry the `#…` outcome fragment to the canonical page.
+  it("/skills-and-tools/tools/:slug redirects to the tool's own address, hash intact", async () => {
+    // The by-slug address is the OAuth callback's landing target, so the
+    // redirect must carry the `#…` outcome fragment to the tool's page.
     renderAt('/skills-and-tools/tools/heyreach#authorized');
-    await waitFor(() =>
-      expect(pathname()).toBe(
-        `/workspace/${DEFAULT_BRANCH}/knowledge-base/Plugins/GTM/heyreach.tool#authorized`,
-      ),
-    );
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/Plugins/GTM/heyreach.tool#authorized'));
   });
 
   it('redirects an mcp-declared tool to its mcp.json URL with `?server=`, hash intact', async () => {
@@ -513,26 +499,22 @@ describe('LibraryRoutes', () => {
     });
     renderAt('/skills-and-tools/tools/granola#authorized=granola_KEY');
     await waitFor(() =>
-      expect(pathname()).toBe(
-        `/workspace/${DEFAULT_BRANCH}/knowledge-base/Plugins/Everyone/mcp.json?server=granola#authorized=granola_KEY`,
-      ),
+      expect(pathname()).toBe('/skills-and-tools/Plugins/Everyone/mcp.json?server=granola#authorized=granola_KEY'),
     );
   });
 
-  it("/skills-and-tools/skills/:name redirects to the skill's canonical workspace URL", async () => {
+  it("/skills-and-tools/skills/:name redirects to the skill's own address", async () => {
     renderAt('/skills-and-tools/skills/outreach');
-    await waitFor(() =>
-      expect(pathname()).toBe(`/workspace/${DEFAULT_BRANCH}/knowledge-base/Plugins/GTM/outreach/SKILL.md`),
-    );
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/Plugins/GTM/outreach/SKILL.md'));
+    // And that address draws the skill's page, on the file it names.
+    expect(await screen.findByLabelText('skill-page')).toHaveTextContent('outreach::SKILL.md');
   });
 
-  it('an integration card navigates to the canonical workspace URL, not a dialog', async () => {
+  it("an integration card navigates to the tool's own address, not a dialog", async () => {
     renderAt('/skills-and-tools');
     fireEvent.click(await screen.findByRole('button', { name: /^heyreach/ }));
 
-    await waitFor(() =>
-      expect(pathname()).toBe(`/workspace/${DEFAULT_BRANCH}/knowledge-base/Plugins/GTM/heyreach.tool`),
-    );
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/Plugins/GTM/heyreach.tool'));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
@@ -550,9 +532,7 @@ describe('LibraryRoutes', () => {
     renderAt('/skills-and-tools');
     fireEvent.click(await screen.findByRole('button', { name: /^granola/ }));
     await waitFor(() =>
-      expect(pathname()).toBe(
-        `/workspace/${DEFAULT_BRANCH}/knowledge-base/Plugins/Everyone/mcp.json?server=granola`,
-      ),
+      expect(pathname()).toBe('/skills-and-tools/Plugins/Everyone/mcp.json?server=granola'),
     );
   });
 
@@ -854,6 +834,8 @@ describe('LibraryRoutes: spaces', () => {
 
   function renderWithSpaces(path: string, spaces: ReachableSpace[], mayManage = false) {
     const state: SpacesState = { spaces, mayManage, loading: false, refresh: async () => {}, put: () => {} };
+    // As the spaces provider does with each list: these are the spaces an address can name.
+    configureSpaces(spaces);
     return render(
       <MemoryRouter initialEntries={[path]}>
         <SpacesContext.Provider value={state}>
@@ -959,7 +941,8 @@ describe('LibraryRoutes: spaces', () => {
     expect(skills).toHaveTextContent('Skills every employee gets.');
     expect(skills).toHaveTextContent('Owner');
     expect(skills).toHaveTextContent('1 skills · 0 tools');
-    expect(skills).toHaveAttribute('href', '/skills-and-tools/spaces/sp-skills');
+    // A space's page is its root: the address names it by its name.
+    expect(skills).toHaveAttribute('href', '/skills-and-tools/Skills');
     // A mirror says how it syncs in place of the owner pill.
     expect(plugins).toHaveTextContent('Git · both ways');
     expect(plugins).not.toHaveTextContent('Owner');
@@ -998,7 +981,8 @@ describe('LibraryRoutes: spaces', () => {
     await screen.findByRole('heading', { name: 'Everything', level: 1 });
     fireEvent.click(within(nav()).getByRole('button', { name: 'Plugins' }));
 
-    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/spaces/sp-plugins'));
+    // The space called "Plugins", told from the page of a plugin by its spelling.
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/Plugins'));
     expect(await screen.findByRole('heading', { name: 'Plugins', level: 1 })).toBeInTheDocument();
     // Skills and tools below the space's folder, at any depth, and its plugins.
     expect(await within(main()).findByTestId('library-row-skill-outreach')).toBeInTheDocument();
@@ -1010,18 +994,31 @@ describe('LibraryRoutes: spaces', () => {
     expect(within(nav()).getByRole('button', { name: /^Everything/ })).toHaveAttribute('aria-current', 'false');
   });
 
-  it('says so when the address names no space the person may open', async () => {
-    renderWithSpaces('/skills-and-tools/spaces/gone', [SKILLS]);
-    expect(await screen.findByText('There is no such space, or you may not open it.')).toBeInTheDocument();
+  it('goes home when the address names no space the person may open, in this app', async () => {
+    renderWithSpaces('/skills-and-tools/Gone', [SKILLS, OF_KNOWLEDGE]);
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools'));
+    cleanup();
+    // A space of Knowledge has no page here.
+    renderWithSpaces('/skills-and-tools/KnowledgeBase', [SKILLS, OF_KNOWLEDGE]);
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools'));
+  });
+
+  it('finds a space whatever the case its name is written in, and keeps the page of a plugin for its exact spelling', async () => {
+    renderWithSpaces('/skills-and-tools/PLUGINS', [SKILLS, PLUGINS_SPACE]);
+    expect(await screen.findByRole('heading', { name: 'Plugins', level: 1 })).toBeInTheDocument();
+    expect(await within(main()).findByTestId('library-row-skill-outreach')).toBeInTheDocument();
+    cleanup();
+    renderWithSpaces('/skills-and-tools/plugins/GTM', [SKILLS, PLUGINS_SPACE]);
+    expect(await screen.findByRole('heading', { name: 'GTM', level: 1 })).toBeInTheDocument();
   });
 
   it('offers "New space" and the settings to a person who may manage spaces', async () => {
-    renderWithSpaces('/skills-and-tools/spaces/sp-skills', [SKILLS, PLUGINS_SPACE], true);
+    renderWithSpaces('/skills-and-tools/Skills', [SKILLS, PLUGINS_SPACE], true);
     await screen.findByRole('heading', { name: 'Skills', level: 1 });
     expect(within(nav()).getAllByRole('button', { name: 'New space' }).length).toBeGreaterThan(0);
 
     fireEvent.click(within(main()).getByRole('button', { name: 'Space settings' }));
-    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/spaces/sp-skills?space-settings=sp-skills'));
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/Skills?space-settings=sp-skills'));
     // The settings take the page's place.
     expect(await within(main()).findByLabelText('Name')).toHaveValue('Skills');
     // A space the deployment was set up with cannot be removed, and stays in its app.

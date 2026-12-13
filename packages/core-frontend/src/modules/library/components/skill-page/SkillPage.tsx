@@ -81,9 +81,9 @@ export function SkillPage({
 }: {
   /**
    * Both provided when the page is mounted at its CANONICAL address — the
-   * skill file's own /workspace URL (see `WorkspaceItemGate`): `name` names
+   * skill file's own address in its space (see `WorkspaceItemRoute`): `name` names
    * the skill, `activeFile` the tab, and switching tabs NAVIGATES (each file
-   * has its own URL). Absent on the legacy `/skills-and-tools/skills/:name`
+   * has its own URL). Absent on a by-name `/skills-and-tools/skills/:name`
    * mount, where the name comes from the route and tabs are local state.
    */
   name?: string;
@@ -519,8 +519,8 @@ export function SkillPage({
    * of the file in the pane, on the default branch it was read from — so a
    * link to this node's own heading (`[Steps](newsletter#steps)`) scrolls
    * the pane like a section link, instead of opening this skill again in a
-   * new tab. This page's address is not the node's id URL, so the hook could
-   * not tell from the address. Any other id names a node on the default
+   * new tab. An address is a path and says no id, so the hook could not
+   * tell from the address. Any other id names a node on the default
    * branch too, where this file was read from, whatever is checked out.
    */
   const ownNodeId = useFileNodeId(fileWorkspacePath, DEFAULT_BRANCH);
@@ -568,10 +568,10 @@ export function SkillPage({
    * heading.
    */
   const headingLink = useCallback(
-    (slug: string) =>
-      kbDirName && skillPath
-        ? `${window.location.origin}${kbFileUrl(DEFAULT_BRANCH, `${kbDirName}/${skillPath}/${active}`)}#${slug}`
-        : `${window.location.origin}${window.location.pathname}#${slug}`,
+    (slug: string) => {
+      const address = kbDirName && skillPath ? kbFileUrl(DEFAULT_BRANCH, `${kbDirName}/${skillPath}/${active}`) : null;
+      return `${window.location.origin}${address ?? window.location.pathname}#${slug}`;
+    },
     [kbDirName, skillPath, active],
   );
 

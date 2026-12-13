@@ -109,7 +109,7 @@ const landingRoutes = (
   <Routes>
     <Route path="/" element={<RootLanding />} />
     <Route path={WELCOME_PATH} element={<div>welcome page</div>} />
-    <Route path="/workspace" element={<div>knowledge</div>} />
+    <Route path="/knowledge" element={<div>knowledge</div>} />
   </Routes>
 );
 
@@ -155,12 +155,12 @@ afterEach(() => {
 describe('RootLanding', () => {
   it('sends a brand-new account straight to Knowledge, not the welcome page', () => {
     mount(landingRoutes);
-    expect(screen.getByTestId('pathname')).toHaveTextContent('/workspace');
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/knowledge');
   });
 
   it('sends everyone the server marked done straight to Knowledge', () => {
     mount(landingRoutes, doneUser());
-    expect(screen.getByTestId('pathname')).toHaveTextContent('/workspace');
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/knowledge');
   });
 
   it('lands signed out (or providerless) on Knowledge too', () => {
@@ -170,7 +170,7 @@ describe('RootLanding', () => {
         <LocationProbe />
       </MemoryRouter>,
     );
-    expect(screen.getByTestId('pathname')).toHaveTextContent('/workspace');
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/knowledge');
   });
 
   /**
@@ -180,7 +180,7 @@ describe('RootLanding', () => {
    * point off-site.
    */
   it('sends an existing account straight to the stashed deep link, once', () => {
-    const DEEP = '/workspace/main/knowledge-base/KnowledgeBase/Start here.md';
+    const DEEP = '/knowledge/KnowledgeBase/Start here.md';
     sessionStorage.setItem(POST_LOGIN_REDIRECT_KEY, DEEP);
     mount(landingRoutes, doneUser());
     expect(screen.getByTestId('pathname')).toHaveTextContent(DEEP);
@@ -189,7 +189,7 @@ describe('RootLanding', () => {
   });
 
   it('sends a brand-new account to the stashed deep link as well', () => {
-    const DEEP = '/workspace/main/knowledge-base/KnowledgeBase/Start here.md';
+    const DEEP = '/knowledge/KnowledgeBase/Start here.md';
     sessionStorage.setItem(POST_LOGIN_REDIRECT_KEY, DEEP);
     mount(landingRoutes);
     expect(screen.getByTestId('pathname')).toHaveTextContent(DEEP);
@@ -198,7 +198,7 @@ describe('RootLanding', () => {
   it('discards a stash that is not an in-app path — never an off-site redirect', () => {
     sessionStorage.setItem(POST_LOGIN_REDIRECT_KEY, '//evil.example/phish');
     mount(landingRoutes, doneUser());
-    expect(screen.getByTestId('pathname')).toHaveTextContent('/workspace');
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/knowledge');
   });
 
   /**
@@ -207,7 +207,7 @@ describe('RootLanding', () => {
    * carried link must survive that path just the same.
    */
   it('lands an /auth/* callback on the stashed deep link', () => {
-    const DEEP = '/workspace/main/knowledge-base/KnowledgeBase/Start here.md';
+    const DEEP = '/knowledge/KnowledgeBase/Start here.md';
     sessionStorage.setItem(POST_LOGIN_REDIRECT_KEY, DEEP);
     mount(
       <Routes>
@@ -602,7 +602,7 @@ describe('WelcomePage', () => {
           <Routes>
             <Route path={WELCOME_PATH} element={<WelcomePage />} />
             <Route path="/skills-and-tools/yours" element={<div>your plugin</div>} />
-            <Route path="/workspace" element={<div>knowledge</div>} />
+            <Route path="/knowledge" element={<div>knowledge</div>} />
           </Routes>
         </AppRegistryContext.Provider>,
         newUser(),
@@ -610,9 +610,9 @@ describe('WelcomePage', () => {
       );
 
     it('sends both exits to the configured destination', async () => {
-      mountWithExit({ path: '/workspace', label: 'Go to your knowledge base' });
+      mountWithExit({ path: '/knowledge', label: 'Go to your knowledge base' });
       await userEvent.click(screen.getByRole('button', { name: 'Done' }));
-      expect(screen.getByTestId('pathname')).toHaveTextContent('/workspace');
+      expect(screen.getByTestId('pathname')).toHaveTextContent('/knowledge');
     });
 
     /**
@@ -621,7 +621,7 @@ describe('WelcomePage', () => {
      * is the likeliest way to produce it.
      */
     it('labels the skip link with the configured destination', () => {
-      mountWithExit({ path: '/workspace', label: 'Go to your knowledge base' });
+      mountWithExit({ path: '/knowledge', label: 'Go to your knowledge base' });
       expect(
         screen.getByRole('button', { name: /Go to your knowledge base/ }),
       ).toBeInTheDocument();

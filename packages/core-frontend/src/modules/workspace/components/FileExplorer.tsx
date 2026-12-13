@@ -72,11 +72,13 @@ import { splitPersonalFolder } from '../utils/personal-folder';
 import { ensurePersonalKnowledgeFolder } from '../services/workspace.api';
 import { AuthContext } from '../../auth';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { CR_FILE_PARAM, CR_PARAM, kbFileUrl, useFileNav } from '../routing/kb-routes';
+import { CR_FILE_PARAM, CR_PARAM, useFileNav } from '../routing/kb-routes';
 import {
+  addressInSpace,
   inSameRepository,
   isFirstRepositoryBranch,
   isInFirstRepository,
+  isReachable,
   pathBelowKbDir,
   spaceHolding,
   spaceRootPath,
@@ -2822,10 +2824,10 @@ export function FileExplorer({
         setPickedSpace({ id: space.id, at: placeKey });
         return;
       }
-      // Kept elsewhere: its branch is the way in. The pick is kept for the place the address will name.
+      // Kept elsewhere: its own address is the way in. The pick is kept for the place the address will name.
       const there = spaceHolding(listedSpaces, space.defaultBranch, '');
       setPickedSpace({ id: space.id, at: `${space.defaultBranch}|${there?.id ?? ''}` });
-      navigate(kbFileUrl(space.defaultBranch));
+      navigate(addressInSpace(space));
     },
     [workspaceBranch, placeKey, listedSpaces, navigate],
   );
@@ -3087,9 +3089,9 @@ export function FileExplorer({
         <NewSpaceDialog
           app="knowledge"
           onClose={() => setMakingSpace(false)}
-          // A new space is kept in a repository of its own: its branch is the way in.
+          // A new space is kept in a repository of its own: its own address is the way in.
           onCreated={(space) => {
-            if (space.defaultBranch) navigate(kbFileUrl(space.defaultBranch));
+            if (isReachable(space)) navigate(addressInSpace(space));
           }}
         />
       )}

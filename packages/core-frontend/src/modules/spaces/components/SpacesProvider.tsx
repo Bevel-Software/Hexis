@@ -3,6 +3,7 @@ import { configureOtherRepositoryDefaults } from '@bevel-software/platform-share
 import { listSpaces, type SpaceSummary } from '../services/spaces.api';
 import { SpacesContext, type SpacesState } from '../state/spaces-context';
 import { configureCatalogueSpaces } from '../utils/catalogue-place';
+import { configureSpaceAddresses } from '../utils/space-address';
 import { isReachable, type ReachableSpace } from '../utils/space-location';
 
 interface Loaded {
@@ -73,6 +74,8 @@ export function SpacesProvider({ children }: { children: ReactNode }) {
     configureOtherRepositoryDefaults(loaded.spaces.map((space) => space.defaultBranch ?? ''));
     // And where a catalogue path is kept, for every link to a skill or a tool.
     configureCatalogueSpaces(loaded.spaces);
+    // And which spaces an address can name, for every address built or read below.
+    configureSpaceAddresses({ spaces: loaded.spaces });
   }, [loaded.spaces]);
 
   const value = useMemo<SpacesState>(

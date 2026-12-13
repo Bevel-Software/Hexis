@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { DEFAULT_BRANCH, PLUGINS_DIR, SKILLS_DIR, pathUnderRoot, type FileTreeEntry } from '@bevel-software/platform-shared';
-import { libraryUploadTarget, useWorkspace, checkoutRoot, kbFileUrl, KB_ROUTE_PREFIX, safeDecode, useMergedWorkspaceTree } from '../../workspace';
+import { libraryUploadTarget, useWorkspace, checkoutRoot, useMergedWorkspaceTree } from '../../workspace';
+import { useSpaceLocation } from '../../spaces';
 import { Puzzle } from 'lucide-react';
 import {
   EmptyTreeNotice,
@@ -11,7 +12,7 @@ import {
   type TreeMenuItem,
   type TreeNav,
 } from '../../workspace/components/FileExplorer';
-import { LIBRARY_ROOT } from '../routes/library-paths';
+import { LIBRARY_ROOT, urlForWorkspaceFile } from '../routes/library-paths';
 import { useLibraryReload } from '../state/library-context';
 import { kindOfEntry } from '../utils/row-kind';
 import { KindIcon } from './space-rows';
@@ -70,7 +71,6 @@ export function RootFolderTree({
 }) {
   const { kbDirName } = useWorkspace();
   const { tree, suggestionOnlyPaths } = useMergedWorkspaceTree();
-  const location = useLocation();
   const navigate = useNavigate();
   const reloadLibrary = useLibraryReload();
 
@@ -98,7 +98,12 @@ export function RootFolderTree({
     };
   }, [tree, kbDirName, dir]);
 
-  const onScreen = activeWorkspacePath(location.pathname, kbDirName);
+  // The file the address names, as this tree's rows are named: a file of a
+  // space, on the default branch the tree draws. Any other address (the
+  // index, a lens, a plugin page, a draft) names no row, so none is current.
+  const here = useSpaceLocation();
+  const onScreen =
+    here && here.inside !== '' && here.branch === DEFAULT_BRANCH ? here.workspaceRelativePath : null;
   // The item on screen now. A delete lands seconds after it was asked, so it
   // reads this, not the render's value; null once this tree is gone.
   const onScreenRef = useRef<string | null>(null);
@@ -112,7 +117,7 @@ export function RootFolderTree({
   const nav = useMemo<TreeNav>(
     () => ({
       activePath: onScreen,
-      open: (path) => navigate(kbFileUrl(DEFAULT_BRANCH, path)),
+      open: (path) => navigate(urlForWorkspaceFile(path)),
       // The delete took the item on screen: Skills & Tools, replacing its
       // entry, with a catalog that no longer lists it.
       leave: (deleted) => {
@@ -236,19 +241,4 @@ function repoRelative(workspacePath: string, kbDirName: string | null): string |
   if (kbDirName === null) return null;
   const prefix = `${kbDirName}/`;
   return workspacePath.startsWith(prefix) ? workspacePath.slice(prefix.length) : null;
-}
-
-/**
- * The workspace-relative path a Library URL names, or null. Library item
- * pages live at `/workspace/<default>/<kbDir>/...` — the inverse of
- * `kbFileUrl`, segment by segment. Any other URL (the index, a lens, a
- * plugin page) names no file, so no row is current.
- */
-function activeWorkspacePath(pathname: string, kbDirName: string | null): string | null {
-  const prefix = `${KB_ROUTE_PREFIX}/`;
-  if (!pathname.startsWith(prefix)) return null;
-  const [branch, ...rest] = pathname.slice(prefix.length).split('/').map(safeDecode);
-  if (branch !== DEFAULT_BRANCH || rest.length < 2) return null;
-  if (kbDirName !== null && rest[0] !== kbDirName) return null;
-  return rest.join('/');
 }

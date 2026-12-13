@@ -39,6 +39,10 @@
 
 import { sha256Base64, sha384Base64 } from '@bevel-software/platform-shared';
 import { isPageLinkExternalHref, normalizeHref } from '../../../../shared/markdown/hrefs';
+import { SPACE_APP_ROOT } from '../../../spaces';
+
+/** Where a file's own address in the app starts: the root of each app that holds spaces. */
+const APP_ADDRESS_ROOTS = Object.values(SPACE_APP_ROOT);
 
 const DROP_ELEMENTS = new Set([
   'link',
@@ -104,7 +108,8 @@ function schemeOf(url: string): string | null {
  *
  *   - another document of the knowledge base — a `.md`, `.html` or `.htm`
  *     path, with an optional `#heading` (`../Reports/Q3.html#totals`);
- *   - an absolute `/workspace/<branch>/<path>` citation URL;
+ *   - a file's own address in the app, as a citation writes it
+ *     (`/knowledge/<Space>/<path>`, or the same under `/skills-and-tools`);
  *   - an external `http:`, `https:` or `mailto:` address, per
  *     {@link isPageLinkExternalHref}.
  *
@@ -134,7 +139,7 @@ function isKeptLink(rawUrl: string): boolean {
   if (url.startsWith('#')) return true; // a section of this same page
   if (url.startsWith('//')) return false; // protocol-relative
   if (schemeOf(url)) return isPageLinkExternalHref(url);
-  if (url.startsWith('/workspace/')) return true;
+  if (APP_ADDRESS_ROOTS.some((root) => url.startsWith(`${root}/`))) return true;
   return /\.(?:md|html|htm)(?:#|$)/i.test(url);
 }
 

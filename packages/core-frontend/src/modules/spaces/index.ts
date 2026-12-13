@@ -37,6 +37,24 @@ export {
   repositoryOfBranch,
   siblingBranch,
 } from './utils/branch-label';
+export { useSpaceLocation } from './hooks/useSpaceLocation';
+export {
+  DRAFT_PARAM,
+  NODE_PARAM,
+  SPACE_APP_ROOT,
+  addressInSpace,
+  addressOfOldLink,
+  configureSpaceAddresses,
+  currentSpaceAddresses,
+  nodeAddressOf,
+  parseSpaceAddress,
+  parseSpaceHref,
+  spaceAddressOf,
+  spaceOfRepository,
+  withAddressParam,
+  type SpaceAddresses,
+  type SpaceLocation,
+} from './utils/space-address';
 export { cataloguePlaceOf, cataloguePrefixOf, spaceOfCataloguePath, type CataloguePlace } from './utils/catalogue-place';
 export {
   defaultBranchOfRepository,

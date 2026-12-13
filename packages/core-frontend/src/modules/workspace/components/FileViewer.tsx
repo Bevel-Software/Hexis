@@ -15,8 +15,9 @@ import { Banner, Button, IconButton, Surface, useFocusHandoff } from '../../../s
 import { displayFileName, fileNameTooltip, isAccessRulesFile } from '../utils/display-file-name';
 import { useGit } from '../../git';
 import { LayoutContext } from '../../layout';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useCanonicalFileUrl, useFileNav } from '../routing/kb-routes';
+import { useSpaceLocation } from '../../spaces';
 import { PullNeededBanner } from '../../git/components/PullNeededBanner';
 import { GitSyncFailedBanner } from '../../git/components/GitSyncFailedBanner';
 import { ManageAccessDialog } from '../../access/components/ManageAccessDialog';
@@ -599,10 +600,7 @@ export function FileViewer() {
    * (`canWrite` null is "not asked yet", and acting on it would be a guess).
    *
    * "The file it was made for" is `startEditingPath` when the request names
-   * one, and the URL's path otherwise. The URL alone is not enough: a path
-   * URL is canonicalised to the node's id URL (`FileRoute`), sometimes before
-   * the file's bytes land, and from then on the URL names the id, not the
-   * path that is open.
+   * one, and the file the address names otherwise.
    *
    * Then it is CONSUMED — replaced out of the history entry, other state
    * kept — whether or not editing was allowed, so a refresh or a Back to this
@@ -611,7 +609,8 @@ export function FileViewer() {
    */
   const location = useLocation();
   const navigate = useNavigate();
-  const routePath = useParams<{ '*': string }>()['*'] ?? '';
+  const here = useSpaceLocation();
+  const routePath = here && here.inside !== '' ? here.workspaceRelativePath : '';
   const editRequest = location.state as { startEditing?: boolean; startEditingPath?: string } | null;
   const startEditingRequested = editRequest?.startEditing === true;
   const startEditingPath = editRequest?.startEditingPath ?? routePath;
@@ -1055,8 +1054,7 @@ export function FileViewer() {
     setPendingDeferred(false);
   }, [waitingOnAgentUpdate, isManualDirty]);
 
-  // Canonical link for the open file: the node's id URL when it's a node, else
-  // its path URL (resolved in the background, falls back to the path meanwhile).
+  // Canonical link for the open file: its address in its space.
   const canonicalFileUrl = useCanonicalFileUrl(openFilePath);
   // Each copy resolves to whether it actually landed. `navigator.clipboard`
   // rejects outright on a non-secure origin, and the header says so on the
@@ -1159,14 +1157,10 @@ export function FileViewer() {
   const { openWorkspacePath } = useFileNav();
   // "Ready" is the same predicate `FileRoute` uses to decide the workspace is
   // actually backing this route: the branch is known AND it is the branch the
-  // URL names. Mid-switch the status still reports the branch being left, and
-  // navigating on that would send the reader back to the branch they just
+  // address names. Mid-switch the status still reports the branch being left,
+  // and navigating on that would send the reader back to the branch they just
   // left — a worse outcome than a button that waits a moment.
-  // The param arrives ALREADY decoded — the router percent-decodes path params
-  // — so it is compared as-is. Decoding again would turn a branch named
-  // `my%20branch` into `my branch`, which matches nothing and would leave the
-  // offers disabled for good on that deployment.
-  const routeBranch = useParams<{ branch: string }>().branch;
+  const routeBranch = here?.branch;
   const navReady = !!git.status?.branch && (!routeBranch || git.status.branch === routeBranch);
 
   // ALL open requests, not just the ones scoped to you — a colleague's request

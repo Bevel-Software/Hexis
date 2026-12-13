@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Box, Check, GitBranch, RefreshCw, Users } from 'lucide-react';
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import { Badge, Banner, Button, TextField, useConfirm } from '../../../shared/components';
@@ -14,7 +15,9 @@ import {
   type UpdateSpaceRequest,
 } from '../services/spaces.api';
 import { useSpaces } from '../state/spaces-context';
-import { spaceRootPath, type ReachableSpace } from '../utils/space-location';
+import { useSpaceLocation } from '../hooks/useSpaceLocation';
+import { addressInSpace } from '../utils/space-address';
+import { isReachable, spaceRootPath, type ReachableSpace } from '../utils/space-location';
 import { MirrorSyncFields, Optional, SPACE_INPUT, SPACE_SELECT, SpaceFieldRow } from './MirrorSyncFields';
 import { DEFAULT_MIRROR_SYNC, tokenWasRefused, type MirrorSync } from '../utils/mirror-sync';
 import { SpaceMark } from './SpaceList';
@@ -89,6 +92,9 @@ function SettingsForm({
   const { put, refresh } = useSpaces();
   const { kbDirName } = useWorkspace();
   const confirm = useConfirm();
+  const here = useSpaceLocation();
+  const location = useLocation();
+  const navigate = useNavigate();
   const mirror = space.mirror;
   const [name, setName] = useState(space.name);
   const [description, setDescription] = useState(space.description);
@@ -166,6 +172,12 @@ function SettingsForm({
     try {
       let next = await updateSpace(space.id, changes);
       put(next);
+      // The address behind these settings names the space by its name and its
+      // app. When either changed, the address follows, so closing the settings
+      // returns to the same page and not to a space that is no longer there.
+      if (here?.space.id === next.id && isReachable(next) && (next.name !== space.name || next.app !== space.app)) {
+        navigate(`${addressInSpace(next, here.inside)}${location.search}${location.hash}`, { replace: true });
+      }
       startFrom(next);
       setSaved(true);
       // A new token for a mirror that could not sync: try it now, so the page says whether it worked.

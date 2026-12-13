@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkFrontmatter from 'remark-frontmatter';
-import { MD_ID_LINK_RE, resolveMdLink, scanMarkdownLinks } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH, MD_ID_LINK_RE, resolveMdLink, scanMarkdownLinks } from '@bevel-software/platform-shared';
 import { NODE_ID_LINK_RE, resolveKbHref, safeDecode } from '../kb-routes';
 
 /**
@@ -15,10 +15,11 @@ import { NODE_ID_LINK_RE, resolveKbHref, safeDecode } from '../kb-routes';
  *   - WHERE each one points: `resolveMdLink` and `resolveKbHref` give the same
  *     path, branch and anchor, and the same id-link verdict.
  *
- * One deliberate difference is pinned at the end: link syntax inside inline
- * code. Neither the renderer nor the rewriter treats it as a link — but the
- * graph parser and `validate_graph` do, so after a move such a code example
- * reads as dangling there.
+ * Two differences are pinned at the end. Link syntax inside inline code:
+ * neither the renderer nor the rewriter treats it as a link, but the graph
+ * parser and `validate_graph` do, so after a move such a code example reads
+ * as dangling there. And a link written as a file's own address, which the
+ * two no longer read alike (see that test).
  */
 
 const KB = 'knowledge-base';
@@ -27,7 +28,7 @@ const BASE = `${KB}/Projects/A/One.md`;
 /** The shared fixture set: pages whose every link destination both sides must agree on. */
 const PAGES: string[] = [
   '[rel](../B/Two.md) [dot](./Three.md#goal) [up](../../Index.md "Index")',
-  `[root](/${KB}/Projects/B/Two.md) [app](/workspace/main/${KB}/Projects/My%20Doc.md#x)`,
+  `[root](/${KB}/Projects/B/Two.md) [root-enc](/${KB}/Projects/My%20Doc.md#x)`,
   '[angle](<../B/My Doc.md>) [enc](../B/My%20Doc.md) ![img](../assets/shot.png "Shot")',
   '[id](project-hexis) [id-anchor](project-hexis#scope) [same](#overview) [web](https://example.com/a.md)',
   '[ref][r1] and [collapsed][]\n\n[r1]: ../B/Ref.md "Ref"\n[collapsed]: <../B/Col lapsed.md>',
@@ -97,12 +98,39 @@ describe('md-links agrees with the app on a shared fixture set', () => {
         continue;
       }
       expect(ours, href).toEqual({
-        form: href.startsWith('/workspace/') ? 'workspace' : href.startsWith('/') ? 'root' : 'relative',
+        form: href.startsWith('/') ? 'root' : 'relative',
         path: theirs.path,
         branch: theirs.branch,
         hash: theirs.hash,
       });
     }
+  });
+
+  /**
+   * The second deliberate difference, and a gap: a link written as a file's
+   * own ADDRESS. The app's addresses name a space
+   * (`/knowledge/<Space>/<path>`), and the app reads those. The rewriter
+   * still knows only the address from before spaces
+   * (`/workspace/<branch>/<path>`), which the app no longer reads as one. So
+   * a link written as today's address is not rewritten when its file moves,
+   * until the rewriter learns the spaces.
+   */
+  it("a file's own address: the app reads the one that names its space, the rewriter only the one from before spaces", () => {
+    const opts = { basePath: BASE, kbDirName: KB };
+    const today = '/knowledge/KnowledgeBase/Projects/My%20Doc.md#x';
+    expect(resolveKbHref(today, opts)).toEqual({
+      kind: 'workspace',
+      branch: DEFAULT_BRANCH,
+      path: `${KB}/KnowledgeBase/Projects/My Doc.md`,
+      hash: '#x',
+    });
+    // To the rewriter it is a path from the workspace's root, which names no file there.
+    expect(resolveMdLink(today, opts)).toMatchObject({ form: 'root', path: 'knowledge/KnowledgeBase/Projects/My Doc.md' });
+
+    const before = `/workspace/main/${KB}/Projects/My%20Doc.md#x`;
+    expect(resolveMdLink(before, opts)).toMatchObject({ form: 'workspace', branch: 'main', path: `${KB}/Projects/My Doc.md` });
+    // The app takes it for a mangled path and repairs it: the file, on the branch the reader is on.
+    expect(resolveKbHref(before, opts)).toEqual({ kind: 'workspace', branch: null, path: `${KB}/Projects/My Doc.md`, hash: '#x' });
   });
 
   it('link syntax inside inline code: a link to neither the app nor the rewriter', () => {

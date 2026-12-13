@@ -46,7 +46,7 @@ export function ToolPage({
 }: {
   /**
    * Provided when the page is mounted at its canonical address — the `.tool`
-   * file's own /workspace URL (see `WorkspaceItemGate`). Absent on the legacy
+   * file's own address in its space (see `WorkspaceItemRoute`). Absent on the by-slug
    * `/skills-and-tools/tools/:slug` mount, which now only hosts the redirect
    * and the OAuth return.
    */

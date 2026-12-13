@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { DEFAULT_BRANCH, PLUGINS_DIR, SKILLS_DIR, type FileTreeEntry } from '@bevel-software/platform-shared';
-import { useWorkspace, safeDecode, asksForFilePage } from '../../workspace';
+import { useWorkspace, asksForFilePage } from '../../workspace';
+import { isInFirstRepository, useSpaceLocation } from '../../spaces';
 import { useLibrary } from '../state/library-data';
 import type { PluginSummary } from '../services/plugins.api';
 import { pluginHoldingPath } from '../utils/plugin-summary';
@@ -11,11 +12,21 @@ import { ToolPage } from '../components/tool-page/ToolPage';
 import { LIBRARY_ROOT, pathForPlugin } from './library-paths';
 
 /**
- * The library page behind a canonical workspace URL —
- * `/workspace/<default>/<kbDir>/Plugins/<plugin>/<...>` or
- * `/workspace/<default>/<kbDir>/Skills/<...>` — rendered INSIDE the same
+ * The page behind the address of a file in a space of Skills & Tools,
+ * `/skills-and-tools/<Space>/<path in the space>`, rendered INSIDE the same
  * `LibraryLayout` route tree as every other library page, so the sidebar is
  * the one the reader already had and nothing remounts on the way in.
+ *
+ * The skill and tool pages read and write the repository the deployment was
+ * set up with, on its default branch, under its `Plugins/` and `Skills/`
+ * folders. So a file gets such a page only there. A file of a space kept in
+ * another repository, a file in a draft (`?draft=`) and a file under any
+ * other folder open as the file they are, in this frame, on the branch the
+ * address names.
+ *
+ * Under those two folders the path is read from the REPOSITORY's root (the
+ * space's folder and the path inside it), so the rules below hold whichever
+ * folder a space was given.
  *
  * Resolution is STRUCTURAL, not a catalog lookup: under `Plugins/<plugin>/`, a
  * `*.tool` file is a tool page, the plugin's `mcp.json` is a tool page too
@@ -52,11 +63,13 @@ import { LIBRARY_ROOT, pathForPlugin } from './library-paths';
  * fallback, which is also the default the backend derives.
  */
 export function WorkspaceItemRoute() {
-  const params = useParams<{ branch: string; '*': string }>();
+  const here = useSpaceLocation();
   const [searchParams] = useSearchParams();
   const location = useLocation();
-  const splat = params['*'] ?? '';
-  const branch = safeDecode(params.branch ?? '');
+  // The path from the repository's root: what the catalog and the two roots speak.
+  const segments = here ? [here.space.folder, here.inside].filter(Boolean).join('/').split('/') : [];
+  // What this address is, for the state below: a new address is a fresh visit.
+  const splat = here ? `${here.branch}\n${segments.join('/')}` : '';
   const { kbDirName, fileTree } = useWorkspace();
   const data = useLibrary();
   // The workspace tree as a second witness — see `resolveSkillPath`.
@@ -86,22 +99,19 @@ export function WorkspaceItemRoute() {
       : resolved;
   };
 
-  // Shape re-validation: the route pattern (`:branch/*`) is broader than the
-  // shape the shell dispatches here, and a stray URL must not read as a page.
-  const segments = splat.split('/').filter(Boolean).map(safeDecode);
-  const kbRoot = segments[1];
-  if (branch !== DEFAULT_BRANCH || (kbRoot !== PLUGINS_DIR && kbRoot !== SKILLS_DIR) || segments.length < 3) {
-    return <Navigate to={LIBRARY_ROOT} replace />;
-  }
-  if (kbDirName !== null && segments[0] !== kbDirName) {
-    return <Navigate to={LIBRARY_ROOT} replace />;
-  }
+  // The address names no space this person can open: home, like any stale link.
+  if (!here) return <Navigate to={LIBRARY_ROOT} replace />;
+  const kbRoot = segments[0];
+  // Whether the skill and tool pages can speak for this file (see the note above).
+  const hasLibraryPages =
+    isInFirstRepository(here.space) &&
+    here.branch === DEFAULT_BRANCH &&
+    (kbRoot === PLUGINS_DIR || kbRoot === SKILLS_DIR) &&
+    segments.length >= 2;
 
   /**
-   * The Knowledge file route, in this frame. `canonicalize` is OFF: its id
-   * redirect would send an id-bearing file (a `.tool`, a note with an `id`)
-   * to an id URL, which is no library location — and the surface would
-   * switch to Knowledge after all. The path URL is the one the tree gave.
+   * The Knowledge file route, in this frame: the same viewer, this app's nav
+   * and switcher around it.
    *
    * Above it, when the file sits inside a listed plugin, one line says which
    * plugin and links to its page: a manifest or an access.md opens as the
@@ -115,11 +125,18 @@ export function WorkspaceItemRoute() {
           changed would be linked by its old name. The file itself waits for
           nothing. */}
       <PluginFileNote
-        plugin={data.pluginsLoading ? null : pluginHoldingPath(segments.slice(1).join('/'), data.pluginSummaries)}
+        plugin={
+          data.pluginsLoading || !isInFirstRepository(here.space)
+            ? null
+            : pluginHoldingPath(segments.join('/'), data.pluginSummaries)
+        }
       />
-      <FileRoute canonicalize={false} />
+      <FileRoute />
     </>
   );
+
+  // No skill or tool page can speak for it: the file it is.
+  if (!hasLibraryPages) return fileView();
 
   // Asked for the raw file by name: no resolution, the editor it is. The
   // query is the same ask from a NEW tab, which has no router state — the
@@ -146,7 +163,7 @@ export function WorkspaceItemRoute() {
   const rawFileView = fileView;
 
   if (kbRoot === SKILLS_DIR) {
-    const rest = segments.slice(2);
+    const rest = segments.slice(1);
     const resolved = keepConfirmed(resolveSkillPath(data, `${SKILLS_DIR}/${rest.join('/')}`, rest, null, witness));
     switch (resolved.kind) {
       case 'skill':
@@ -161,11 +178,11 @@ export function WorkspaceItemRoute() {
     }
   }
 
-  const [, , plugin, ...tail] = segments;
+  const [, plugin, ...tail] = segments;
   const last = tail[tail.length - 1];
-  if (!plugin || !last) {
-    return <Navigate to={LIBRARY_ROOT} replace />;
-  }
+  // `Plugins/<plugin>` alone is a folder, and its page is the plugin's.
+  if (!plugin) return <Navigate to={LIBRARY_ROOT} replace />;
+  if (!last) return <Navigate to={pathForPlugin(plugin)} replace />;
   const repoRel = `${PLUGINS_DIR}/${plugin}/${tail.join('/')}`;
 
   // A `.tool` is a tool page wherever it sits. The backend finds manuals at

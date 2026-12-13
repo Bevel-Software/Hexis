@@ -6,7 +6,7 @@ import {
   Fragment,
   type ReactNode,
 } from 'react';
-import { BrowserRouter, Navigate, Routes, Route, matchPath, useLocation } from 'react-router-dom';
+import { BrowserRouter, Navigate, Routes, Route, useLocation } from 'react-router-dom';
 import { AuthContext } from '../modules/auth/state/auth.context';
 import { useAuthState } from '../modules/auth/hooks/useAuthState';
 import { LoginScreen } from '../modules/auth/components/LoginScreen';
@@ -24,7 +24,7 @@ import { Toolbar } from '../modules/toolbar/components/Toolbar';
 import { DemoBanner } from '../modules/layout/components/DemoBanner';
 import { ReadOnlyBanner } from '../modules/layout/components/ReadOnlyBanner';
 import { OpenChangeRequestsProvider } from '../modules/workspace/state/open-change-requests';
-import { KB_ROUTE_PREFIX, safeDecode } from '../modules/workspace/routing/kb-routes';
+import { KNOWLEDGE_HOME } from '../modules/workspace/routing/kb-routes';
 import { CONNECT_TOOLS_PATH } from '../modules/library';
 import {
   LayoutContext,
@@ -76,11 +76,11 @@ import {
 import { withCoreModuleContributions } from './core-contributions';
 import { KnowledgeSurface } from './KnowledgeSurface';
 import { SHELL_PATHS } from './shell-paths';
-import { isLibraryLocation } from '../modules/library/routes/library-paths';
+import { LIBRARY_ROOT, isLibraryLocation } from '../modules/library/routes/library-paths';
 import { EmbedView } from '../modules/embed/components/EmbedView';
 import { EmbedLinkPage } from '../modules/embed/components/EmbedLinkPage';
 import { ConfirmProvider } from '../shared/components';
-import { spaceSettingsIdOf } from '../modules/spaces';
+import { addressOfOldLink, isInFirstRepository, spaceSettingsIdOf, useSpaceLocation, useSpaces } from '../modules/spaces';
 import { SpacesProvider } from '../modules/spaces/components/SpacesProvider';
 import { SpaceSettingsRoute } from '../modules/spaces/components/SpaceSettingsRoute';
 
@@ -206,15 +206,15 @@ const CORE_TOP_LEVEL_ROUTES: RouteDef[] = [
  * The core apps behind the toolbar's app switcher. Each app is a full
  * surface below the always-mounted toolbar. "Skills & Tools" mounts
  * `LibraryRoutes`, which owns its own nested route table (gallery, plugins,
- * items) below this path. Knowledge's path IS `KB_ROUTE_PREFIX` ('/workspace') — the KB file
- * links `kbFileUrl()` produces are absolute `/workspace/<branch>/<path>`
- * URLs, so they land inside the Knowledge surface by construction.
+ * spaces and their items) below this path. A file's address starts with the
+ * path of its space's app (`/knowledge/<Space>/…`, `/skills-and-tools/<Space>/…`),
+ * so the address `kbFileUrl()` builds lands in the right app by construction.
  */
 const CORE_APPS: AppDef[] = [
   {
     id: 'knowledge',
     label: 'Knowledge',
-    path: KB_ROUTE_PREFIX,
+    path: KNOWLEDGE_HOME,
     description: 'Browse and edit your knowledge base',
     order: 10,
     element: <CoreSurfaces />,
@@ -222,7 +222,7 @@ const CORE_APPS: AppDef[] = [
   {
     id: 'skills-tools',
     label: 'Skills & Tools',
-    path: '/skills-and-tools',
+    path: LIBRARY_ROOT,
     description: 'What your assistant can do, and what it connects to',
     order: 20,
     element: <CoreSurfaces />,
@@ -232,36 +232,27 @@ const CORE_APPS: AppDef[] = [
 /**
  * BOTH core apps' route element — one component type at one route position,
  * deliberately: React reconciles same-type elements across route matches, so
- * crossing between `/skills-and-tools` and a canonical `/workspace` item URL
- * keeps this component (and the library surface inside it) MOUNTED. A
- * different element per app remounted the whole library on every skill click:
- * the catalog refetched, the page flickered, and the sidebar was a second
- * instance of itself.
+ * a person who crosses between the two apps keeps this component, and the
+ * providers it mounts, in place.
  *
- * Which surface renders is decided by URL SHAPE (`isLibraryLocation`): the KB
- * repo's two roots ARE the two apps — `KnowledgeBase/` paths get the pane
- * workspace, default-branch `Plugins/` paths get the library. The catalog is
- * never consulted for the surface, so a just-created skill routes correctly
- * before any reload. The shape rule is the WHOLE rule: a file under one of
- * the library's roots opens in the library whatever it is — a manifest, an
- * access.md, a stray upload — with the same viewer Knowledge uses rendered
- * inside the library's frame (see `WorkspaceItemRoute`). Router state
- * `rawFile` asks that route for the raw view; it never changes which app is
- * on screen.
- *
- * While the library renders under a `/workspace` URL it CLAIMS the Skills &
- * Tools app (see {@link AppClaimContext}), so the switcher and the toolbar's
- * sidebar toggle follow the surface on screen, not the URL prefix.
+ * Which surface renders is decided by the address's app: everything under
+ * `/skills-and-tools` is the library's, a space's files included, with the
+ * same viewer Knowledge uses rendered inside the library's frame for a file
+ * that is no skill's or tool's page (see `WorkspaceItemRoute`). Everything
+ * under `/knowledge` is the pane workspace's. A space belongs to one app,
+ * and its address says which, so nothing else is consulted.
  *
  * The third case is a root folder a registered app claims (`AppDef.roots`):
- * a file URL under it renders THAT app's element, which mounts the narrowed
- * `KnowledgeSurface`, and claims that app the same way. Same shape rule, read
- * from the path's root and the registry; with no root claimed it never applies.
- * It never meets the library: `Skills/` and `Plugins/` are core's own roots,
- * which `rootClaims` refuses to hand to an app.
+ * the address of a file under it, in a space of the repository the
+ * deployment was set up with, renders THAT app's element, which mounts the
+ * narrowed `KnowledgeSurface`, and claims that app (see
+ * {@link AppClaimContext}) so the switcher follows the surface on screen.
+ * With no root claimed it never applies. It never meets the library:
+ * `Skills/` and `Plugins/` are core's own roots, which `rootClaims` refuses
+ * to hand to an app.
  */
 /** One element for every render: `KnowledgeSurface` rebuilds its panes when its `page` changes. */
-const KNOWLEDGE_SPACE_SETTINGS = <SpaceSettingsRoute home={KB_ROUTE_PREFIX} framed />;
+const KNOWLEDGE_SPACE_SETTINGS = <SpaceSettingsRoute home={KNOWLEDGE_HOME} framed />;
 
 function CoreSurfaces() {
   const location = useLocation();
@@ -270,13 +261,16 @@ function CoreSurfaces() {
   const claims = useRootClaims();
   const { kbDirName } = useWorkspace();
   const library = isLibraryLocation(location.pathname);
-  const claimsSkills = library && location.pathname.startsWith(KB_ROUTE_PREFIX);
+  const here = useSpaceLocation();
   const host = useMemo(() => {
-    const file = matchPath(`${KB_ROUTE_PREFIX}/:branch/*`, location.pathname);
-    const id = file ? appHostingPath(claims, safeDecode(file.params['*'] ?? ''), kbDirName) : undefined;
+    // A claim is on a root of the repository the deployment was set up with.
+    const id =
+      here && isInFirstRepository(here.space)
+        ? appHostingPath(claims, here.workspaceRelativePath, kbDirName)
+        : undefined;
     return id === undefined ? undefined : apps.find((app) => app.id === id);
-  }, [location.pathname, claims, kbDirName, apps]);
-  const claimedApp = host ? host.id : claimsSkills ? 'skills-tools' : null;
+  }, [here, claims, kbDirName, apps]);
+  const claimedApp = host ? host.id : null;
   useEffect(() => {
     if (!claimedApp) return;
     claim(claimedApp);
@@ -344,8 +338,9 @@ export function AppChrome() {
     () => registrySettingsPages(registry).map((row) => ({ path: row.path, element: row.page })),
     [registry],
   );
-  // A claimed app (a library item page at its canonical /workspace URL) wins
-  // over the prefix rule — the switcher highlights the surface on screen.
+  // A claimed app (the app hosting a root folder, drawn under a Knowledge
+  // address) wins over the prefix rule: the switcher highlights the surface
+  // on screen.
   const [claimedApp, setClaimedApp] = useState<string | null>(null);
   const activeId = claimedApp ?? activeAppId(apps, location.pathname);
 
@@ -374,6 +369,7 @@ export function AppChrome() {
           <InviteDialogProvider>
           {/* The deployment's spaces, read once for the toolbar and both apps. */}
           <SpacesProvider>
+          <OnceSpacesAnswered>
           {/* Flex-col wrapper so the (conditional) banner strip takes its own
               height and the toolbar + active surface flex into the rest. */}
           <div className="flex flex-col h-full">
@@ -387,6 +383,7 @@ export function AppChrome() {
               <ShellRoutes apps={apps} settingsPages={settingsPages} />
             </div>
           </div>
+          </OnceSpacesAnswered>
           </SpacesProvider>
           </InviteDialogProvider>
         </PaneControllerContext.Provider>
@@ -394,6 +391,37 @@ export function AppChrome() {
       </AppClaimContext.Provider>
     </ActiveAppIdContext.Provider>
   );
+}
+
+/**
+ * Holds the toolbar and the routes until the list of spaces has answered
+ * once. An address names a space, and every link to a file is built from
+ * that list while drawing: before the first answer a pasted address would
+ * read as "no such space" and leave for the home page, and every link would
+ * be missing. A list that cannot be read answers too, as an empty one: the
+ * app then shows its home and no space.
+ */
+function OnceSpacesAnswered({ children }: { children: ReactNode }) {
+  const { loading } = useSpaces();
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-full bg-white text-ink-muted text-sm">Loading…</div>
+    );
+  }
+  return <>{children}</>;
+}
+
+/**
+ * The one address from before spaces that is still read: a file's old
+ * address, `/workspace/<branch>/<kb folder>/<TopFolder>/<rest>`. It leaves,
+ * as a REPLACE, for the space called `<TopFolder>` (see `addressOfOldLink`),
+ * with its query and fragment. Anything else under that prefix goes home.
+ */
+function OldFileLinkRedirect() {
+  const { pathname, search, hash } = useLocation();
+  // Without the one segment this route answers.
+  const rest = pathname.split('/').filter(Boolean).slice(1).join('/');
+  return <Navigate to={addressOfOldLink(rest, search, hash) ?? KNOWLEDGE_HOME} replace />;
 }
 
 /**
@@ -422,8 +450,8 @@ export function AppChrome() {
  *    `/connect` — MCP consent, the claude.ai hand-off, tool sign-in returns,
  *    agents' "sign in again" links — so the redirect stays for as long as any
  *    server code writes that address.
- *  - Redirects: `/` → `/workspace`, and a final catch-all for anything
- *    unknown (including the retired `/library` path).
+ *  - Redirects: `/` → `/knowledge`, a file's address from before spaces
+ *    (`OldFileLinkRedirect`), and a final catch-all for anything unknown.
  *
  * Extracted from AppChrome so the routing behavior is testable without the
  * full provider stack.
@@ -508,7 +536,8 @@ export function ShellRoutes({ apps, settingsPages = [] }: { apps: AppDef[]; sett
           OUTSIDE the settings layout and the apps, like the `/connect`
           redirect: a landing target, not a destination with a nav row. */}
       <Route path={SHELL_PATHS.changeRequest} element={<ChangeRequestLink />} />
-      <Route path="*" element={<Navigate to={KB_ROUTE_PREFIX} replace />} />
+      <Route path={SHELL_PATHS.oldFileLink} element={<OldFileLinkRedirect />} />
+      <Route path="*" element={<Navigate to={KNOWLEDGE_HOME} replace />} />
     </Routes>
   );
 }
@@ -614,7 +643,7 @@ export function CoreAppShell({ registry }: { registry: AppRegistry }) {
     return { ...withCoreModuleContributions(registry), apps };
   }, [registry]);
   // BrowserRouter wraps both auth and authenticated views so the address bar URL
-  // (e.g. a pasted /workspace/<branch>/<path> link) survives login —
+  // (e.g. a pasted /knowledge/<Space>/<path> link) survives login:
   // FileRoute picks it up automatically once auth resolves.
   //
   // Registry `topLevelRoutes` (the enterprise /embed* and /onboarding

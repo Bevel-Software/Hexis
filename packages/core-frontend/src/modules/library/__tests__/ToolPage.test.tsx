@@ -534,7 +534,7 @@ describe('ToolPage: OAuth round-trip', () => {
     window.history.replaceState(
       null,
       '',
-      '/workspace/main/knowledge-base/Plugins/Everyone/mcp.json?server=heyreach#authorized=sec_1',
+      '/skills-and-tools/Plugins/Everyone/mcp.json?server=heyreach#authorized=sec_1',
     );
     renderPage();
 
@@ -546,9 +546,7 @@ describe('ToolPage: OAuth round-trip', () => {
     ).toContain('Signed in to heyreach.');
     await waitFor(() => expect(window.location.hash).toBe(''));
     expect(window.location.search).toBe('?server=heyreach');
-    expect(window.location.pathname).toBe(
-      '/workspace/main/knowledge-base/Plugins/Everyone/mcp.json',
-    );
+    expect(window.location.pathname).toBe('/skills-and-tools/Plugins/Everyone/mcp.json');
   });
 
   /**

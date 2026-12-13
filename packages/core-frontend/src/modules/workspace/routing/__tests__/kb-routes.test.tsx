@@ -3,16 +3,27 @@ import { renderHook } from '@testing-library/react';
 import { GitContext, type GitContextValue } from '../../../git/state/git.context';
 import { WorkspaceContext } from '../../state/workspace.context';
 import { makeWorkspaceFixture } from '../../__tests__/testFixtures';
-import { useFileNav, useNodeIdNav, resolveKbHref } from '../kb-routes';
+import { configureSpaces, firstSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
+import { kbFileUrl, kbNodeUrl, useCanonicalFileUrl, useFileNav, useNodeIdNav, resolveKbHref } from '../kb-routes';
 
-// Capture what openFile navigates to, and stand in for the URL it reads the
-// branch out of.
+// Capture what openFile navigates to, and stand in for the address it reads
+// the space and the branch out of.
 const navigateMock = vi.hoisted(() => vi.fn());
 const routerMock = vi.hoisted(() => ({ pathname: '/', search: '' }));
 vi.mock('react-router-dom', () => ({
   useNavigate: () => navigateMock,
   useLocation: () => ({ pathname: routerMock.pathname, search: routerMock.search, hash: '', state: null, key: 'k' }),
 }));
+
+/** A space that is the whole of another repository, beside the three every deployment starts with. */
+const HANDBOOK = spaceFixture({
+  id: 'sp-handbook',
+  name: 'Team Handbook',
+  source: 'hexis',
+  repositoryKey: 'team-handbook',
+  defaultBranch: '~team-handbook~main',
+  folder: '',
+});
 
 // `window.open` answering with a tab, as a browser does when it opens one.
 // A link inside a file opens its target there and never navigates this tab.
@@ -23,6 +34,9 @@ beforeEach(() => {
   routerMock.search = '';
   openedTab = { opener: window };
   openMock = vi.spyOn(window, 'open').mockImplementation(() => openedTab as unknown as Window);
+  // The first spaces are read on `main` here, so a file on `main` has an
+  // address with no draft and one on `alice/draft` says its draft.
+  configureSpaces([...firstSpaces('main'), HANDBOOK]);
 });
 afterEach(() => openMock.mockRestore());
 
@@ -51,9 +65,10 @@ function gitOnBranch(branch: string): GitContextValue {
 }
 
 /**
- * `branch` is what git status reports; `pathname` is the URL the app is on.
- * They agree except mid-switch, which is what the switch tests below exercise.
- * Default: a URL outside `/workspace`, so the status is the only branch there is.
+ * `branch` is what git status reports; `pathname` and `search` are the address
+ * the app is on. They agree except mid-switch, which is what the switch tests
+ * below exercise. Default: an address that names no space, so the status is
+ * the only branch there is.
  */
 function renderNav(
   branch: string,
@@ -74,68 +89,107 @@ function renderNav(
   });
 }
 
+const DRAFT = '?draft=alice%2Fdraft';
+
+describe('the address of a file', () => {
+  it('names the space the file is in, and the branch only in a draft', () => {
+    expect(kbFileUrl('main', 'knowledge-base/KnowledgeBase/How to get started.md')).toBe(
+      '/knowledge/KnowledgeBase/How%20to%20get%20started.md',
+    );
+    expect(kbFileUrl('alice/draft', 'knowledge-base/KnowledgeBase/Plan.md')).toBe(`/knowledge/KnowledgeBase/Plan.md${DRAFT}`);
+    expect(kbFileUrl('main', 'knowledge-base/Plugins/sales/mcp.json')).toBe('/skills-and-tools/Plugins/sales/mcp.json');
+    expect(kbFileUrl('~team-handbook~main', 'knowledge-base/access.md')).toBe('/knowledge/Team%20Handbook/access.md');
+    expect(kbFileUrl('~team-handbook~alice/draft', 'knowledge-base/access.md')).toBe(
+      `/knowledge/Team%20Handbook/access.md${DRAFT}`,
+    );
+  });
+
+  it('is none for a file in no space', () => {
+    expect(kbFileUrl('main', 'knowledge-base/roles.yaml')).toBeNull();
+    expect(kbFileUrl('main', 'knowledge-base/Data/Tickets/1.md')).toBeNull();
+  });
+
+  it('opens a node by its id on a space of the same repository', () => {
+    expect(kbNodeUrl('main', 'service-terms')).toBe('/knowledge/KnowledgeBase?node=service-terms');
+    expect(kbNodeUrl('~team-handbook~main', 'welcome')).toBe('/knowledge/Team%20Handbook?node=welcome');
+  });
+});
+
+describe('useCanonicalFileUrl: the link "copy link" gives', () => {
+  function renderCanonical(branch: string, path: string) {
+    return renderHook(() => useCanonicalFileUrl(path), {
+      wrapper: ({ children }) => <GitContext.Provider value={gitOnBranch(branch)}>{children}</GitContext.Provider>,
+    }).result.current;
+  }
+
+  it('is the file\'s address in its space, with no draft on the default branch', () => {
+    expect(renderCanonical('main', 'knowledge-base/KnowledgeBase/Team/Plan.md')).toBe(
+      `${window.location.origin}/knowledge/KnowledgeBase/Team/Plan.md`,
+    );
+    expect(renderCanonical('~team-handbook~main', 'knowledge-base/access.md')).toBe(
+      `${window.location.origin}/knowledge/Team%20Handbook/access.md`,
+    );
+  });
+
+  it('says the draft while in one', () => {
+    expect(renderCanonical('alice/draft', 'knowledge-base/KnowledgeBase/Team/Plan.md')).toBe(
+      `${window.location.origin}/knowledge/KnowledgeBase/Team/Plan.md${DRAFT}`,
+    );
+  });
+
+  it('is none for a file in no space', () => {
+    expect(renderCanonical('main', 'knowledge-base/roles.yaml')).toBeNull();
+  });
+});
+
 describe('useFileNav.openFile', () => {
-  it('preserves a heading anchor on a relative path instead of encoding the #', () => {
-    navigateMock.mockClear();
+  it('preserves a heading anchor on a path instead of encoding the #', () => {
     const { result } = renderNav('alice/draft');
-    result.current.openFile('Knowledge/Node.md#goal');
-    // The `#goal` survives as a real URL fragment; only the path segments are encoded.
-    expect(navigateMock).toHaveBeenCalledWith('/workspace/alice%2Fdraft/Knowledge/Node.md#goal');
+    result.current.openFile('knowledge-base/KnowledgeBase/Node.md#goal');
+    // The `#goal` survives as a real URL fragment, after the draft; only the path segments are encoded.
+    expect(navigateMock).toHaveBeenCalledWith(`/knowledge/KnowledgeBase/Node.md${DRAFT}#goal`);
   });
 
-  it('preserves a heading anchor on an absolute workspace citation URL (with its own branch)', () => {
-    navigateMock.mockClear();
+  it('preserves a heading anchor on a file\'s own address, which keeps its own space and branch', () => {
     const { result } = renderNav('alice/draft');
+    result.current.openFile('/knowledge/KnowledgeBase/GTM/NodeTypes/Bundle.md#status');
+    // The address named the default branch: the draft this tab is in is not put on it.
+    expect(navigateMock).toHaveBeenCalledWith('/knowledge/KnowledgeBase/GTM/NodeTypes/Bundle.md#status');
+  });
+
+  it('builds a file\'s own address again, so its encoding is the one the app writes', () => {
+    const { result } = renderNav('alice/draft');
+    result.current.openFile('/knowledge/team handbook/How to.md?draft=bob%2Ffix');
+    expect(navigateMock).toHaveBeenCalledWith('/knowledge/Team%20Handbook/How%20to.md?draft=bob%2Ffix');
+  });
+
+  // The model sometimes mangles a citation by inserting a junk segment before
+  // the KB dir (a blend of the branch + dir names). Self-heal by dropping
+  // everything before the `<kbDirName>/` segment so the link still resolves.
+  it('strips a hallucinated junk segment before the kbDirName', () => {
+    const { result } = renderNav('main');
     result.current.openFile(
-      '/workspace/target-company-state/knowledge-base/GTM/NodeTypes/Bundle.md#status',
+      'bevel-process-of-truth/knowledge-base/KnowledgeBase/Product/Knowledge/Bundles/functional/bdl-cpb-service-terms.md#id',
     );
     expect(navigateMock).toHaveBeenCalledWith(
-      '/workspace/target-company-state/knowledge-base/GTM/NodeTypes/Bundle.md#status',
-    );
-  });
-
-  it('routes an absolute workspace URL with no anchor unchanged', () => {
-    navigateMock.mockClear();
-    const { result } = renderNav('alice/draft');
-    result.current.openFile('/workspace/target-company-state/knowledge-base/x.md');
-    expect(navigateMock).toHaveBeenCalledWith(
-      '/workspace/target-company-state/knowledge-base/x.md',
-    );
-  });
-
-  // The model sometimes mangles a citation URL by inserting a junk segment
-  // before the KB dir (a blend of the branch + dir names). Self-heal by
-  // dropping everything before the `<kbDirName>/` segment so the link still
-  // resolves instead of 404ing.
-  it('strips a hallucinated junk segment before the kbDirName (absolute URL)', () => {
-    navigateMock.mockClear();
-    const { result } = renderNav('single-source-of-truth');
-    result.current.openFile(
-      '/workspace/single-source-of-truth/bevel-process-of-truth/knowledge-base/KnowledgeBase/Product/Knowledge/Bundles/functional/bdl-cpb-service-terms.md#id',
-    );
-    expect(navigateMock).toHaveBeenCalledWith(
-      '/workspace/single-source-of-truth/knowledge-base/KnowledgeBase/Product/Knowledge/Bundles/functional/bdl-cpb-service-terms.md#id',
+      '/knowledge/KnowledgeBase/Product/Knowledge/Bundles/functional/bdl-cpb-service-terms.md#id',
     );
   });
 
   it('treats # in a filename as part of the path when told it IS a path', () => {
-    navigateMock.mockClear();
     const { result } = renderNav('alice/draft');
     // `openFile` parses link-shaped input, so `#` means "anchor" there.
     // `openWorkspacePath` is for real tree paths, where `#` is a character in
     // a filename and must be encoded, not split off.
-    result.current.openWorkspacePath('knowledge-base/Knowledge/Q#A.md');
-    expect(navigateMock).toHaveBeenCalledWith(
-      '/workspace/alice%2Fdraft/knowledge-base/Knowledge/Q%23A.md',
-    );
+    result.current.openWorkspacePath('knowledge-base/KnowledgeBase/Q#A.md');
+    expect(navigateMock).toHaveBeenCalledWith(`/knowledge/KnowledgeBase/Q%23A.md${DRAFT}`);
   });
 
   it('asks the viewer for the editor through router state, never through the URL', () => {
-    navigateMock.mockClear();
     const { result } = renderNav('alice/draft');
     result.current.openWorkspacePath('knowledge-base/KnowledgeBase/Untitled.md', { edit: true });
     expect(navigateMock).toHaveBeenCalledWith(
-      '/workspace/alice%2Fdraft/knowledge-base/KnowledgeBase/Untitled.md',
+      `/knowledge/KnowledgeBase/Untitled.md${DRAFT}`,
       { state: { startEditing: true, startEditingPath: 'knowledge-base/KnowledgeBase/Untitled.md' } },
     );
   });
@@ -145,31 +199,49 @@ describe('useFileNav.openFile', () => {
   it('opens a page on its FILE PAGE in a new tab, by an address that asks for it', () => {
     const { result } = renderNav('main');
     result.current.openFilePage('knowledge-base/Skills/qa-bridge/view.html');
-    expectNewTab('/workspace/main/knowledge-base/Skills/qa-bridge/view.html?as=file');
+    expectNewTab('/skills-and-tools/Skills/qa-bridge/view.html?as=file');
+  });
+
+  it('asks for the file page beside the draft, in one query', () => {
+    const { result } = renderNav('alice/draft');
+    result.current.openFilePage('knowledge-base/Skills/qa-bridge/view.html');
+    expectNewTab('/skills-and-tools/Skills/qa-bridge/view.html?draft=alice%2Fdraft&as=file');
   });
 
   it('opens a tree path verbatim even when a folder inside it is named like the kbDirName', () => {
-    navigateMock.mockClear();
-    const { result } = renderNav('alice/draft');
-    // A tree whose root is not the KB dir, holding a folder that happens to be
-    // named like it. The junk-segment repair drops everything before that
-    // segment, rewriting this to `knowledge-base/notes.md` — a different file.
+    const { result } = renderNav('main');
+    // A folder inside the space that happens to be named like the KB dir. The
+    // junk-segment repair drops everything before that segment, rewriting this
+    // to `knowledge-base/notes.md`: a different file, and one in no space.
     // A path that came from the tree is already correct and needs no repair.
-    result.current.openWorkspacePath('Knowledge/knowledge-base/notes.md');
-    expect(navigateMock).toHaveBeenCalledWith(
-      '/workspace/alice%2Fdraft/Knowledge/knowledge-base/notes.md',
-    );
+    result.current.openWorkspacePath('knowledge-base/KnowledgeBase/knowledge-base/notes.md');
+    expect(navigateMock).toHaveBeenCalledWith('/knowledge/KnowledgeBase/knowledge-base/notes.md');
   });
 
-  it('leaves a well-formed path untouched and ignores a kbDirName substring match', () => {
-    navigateMock.mockClear();
-    const { result } = renderNav('alice/draft');
-    // `knowledge-base-backup` is NOT the repo dir — segment-exact match must
-    // not treat it as the marker, so the path is passed through unchanged.
-    result.current.openFile('/workspace/alice%2Fdraft/knowledge-base-backup/x.md');
-    expect(navigateMock).toHaveBeenCalledWith(
-      '/workspace/alice%2Fdraft/knowledge-base-backup/x.md',
-    );
+  it('goes nowhere for a file that is in no space: it has no address', () => {
+    const { result } = renderNav('main');
+    result.current.openFile('knowledge-base/roles.yaml');
+    result.current.openWorkspacePath('knowledge-base/Data/Tickets/1.md');
+    // `knowledge-base-backup` is NOT the repo dir: a segment-exact match, so nothing under it is in a space.
+    result.current.openFile('knowledge-base-backup/KnowledgeBase/x.md');
+    expect(navigateMock).not.toHaveBeenCalled();
+    expect(openMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('useFileNav: no file open', () => {
+  it('is the root of the space this tab is in, on its branch', () => {
+    const { result } = renderNav('alice/draft', 'knowledge-base', '/knowledge/KnowledgeBase/Team/Plan.md', DRAFT);
+    result.current.closeFile();
+    expect(navigateMock).toHaveBeenLastCalledWith(`/knowledge/KnowledgeBase${DRAFT}`);
+    result.current.openWorkspacePath('', { replace: true });
+    expect(navigateMock).toHaveBeenLastCalledWith(`/knowledge/KnowledgeBase${DRAFT}`, { replace: true });
+  });
+
+  it('is the Knowledge home when the address names no space', () => {
+    const { result } = renderNav('main', 'knowledge-base', '/knowledge');
+    result.current.closeFile();
+    expect(navigateMock).toHaveBeenCalledWith('/knowledge');
   });
 });
 
@@ -178,7 +250,7 @@ describe('useFileNav.openFile', () => {
  * resolvers both go through it, so a case here is a case for every surface.
  */
 describe('resolveKbHref', () => {
-  const opts = { basePath: 'knowledge-base/Knowledge/Sub/Foo.md', kbDirName: 'knowledge-base' };
+  const opts = { basePath: 'knowledge-base/KnowledgeBase/Sub/Foo.md', kbDirName: 'knowledge-base' };
 
   it('classifies an http(s) URL as external', () => {
     expect(resolveKbHref('https://example.com/a.png', opts)).toEqual({ kind: 'external' });
@@ -189,34 +261,59 @@ describe('resolveKbHref', () => {
     expect(resolveKbHref('//cdn.example.com/a.png', opts)).toEqual({ kind: 'external' });
   });
 
-  it('parses an absolute app URL into its own branch, path and anchor', () => {
-    expect(
-      resolveKbHref('/workspace/target-company-state/knowledge-base/GTM/Bundle.md#status', opts),
-    ).toEqual({
+  it('reads a file\'s own address into its branch, its workspace path and its anchor', () => {
+    expect(resolveKbHref('/knowledge/KnowledgeBase/GTM/Bundle.md#status', opts)).toEqual({
       kind: 'workspace',
-      branch: 'target-company-state',
-      path: 'knowledge-base/GTM/Bundle.md',
+      branch: 'main',
+      path: 'knowledge-base/KnowledgeBase/GTM/Bundle.md',
       hash: '#status',
+    });
+    expect(resolveKbHref('/skills-and-tools/Plugins/sales/mcp.json', opts)).toMatchObject({
+      branch: 'main',
+      path: 'knowledge-base/Plugins/sales/mcp.json',
     });
   });
 
-  it('repairs a junk segment before the kbDirName in an absolute URL, and decodes the branch', () => {
-    expect(
-      resolveKbHref('/workspace/alice%2Fdraft/bevel-process-of-truth/knowledge-base/x.md', opts),
-    ).toEqual({ kind: 'workspace', branch: 'alice/draft', path: 'knowledge-base/x.md', hash: '' });
+  it('reads the draft an address names, and a space kept in another repository', () => {
+    expect(resolveKbHref('/knowledge/KnowledgeBase/x.md?draft=alice%2Fdraft', opts)).toEqual({
+      kind: 'workspace',
+      branch: 'alice/draft',
+      path: 'knowledge-base/KnowledgeBase/x.md',
+      hash: '',
+    });
+    expect(resolveKbHref('/knowledge/Team%20Handbook/access.md?draft=alice%2Fdraft#who', opts)).toEqual({
+      kind: 'workspace',
+      branch: '~team-handbook~alice/draft',
+      path: 'knowledge-base/access.md',
+      hash: '#who',
+    });
+  });
+
+  it('reads the root of a space as its folder', () => {
+    expect(resolveKbHref('/knowledge/KnowledgeBase', opts)).toMatchObject({ branch: 'main', path: 'knowledge-base/KnowledgeBase' });
+    expect(resolveKbHref('/knowledge/Team%20Handbook', opts)).toMatchObject({ branch: '~team-handbook~main', path: 'knowledge-base' });
+  });
+
+  it('repairs a junk segment before the kbDirName in a path a model wrote', () => {
+    expect(resolveKbHref('/bevel-process-of-truth/knowledge-base/x.md', opts)).toEqual({
+      kind: 'workspace',
+      branch: null,
+      path: 'knowledge-base/x.md',
+      hash: '',
+    });
   });
 
   it('resolves a relative destination against the base file, keeping the anchor', () => {
     expect(resolveKbHref('../NodeTypes/Process.md#goal', opts)).toEqual({
       kind: 'workspace',
       branch: null,
-      path: 'knowledge-base/Knowledge/NodeTypes/Process.md',
+      path: 'knowledge-base/KnowledgeBase/NodeTypes/Process.md',
       hash: '#goal',
     });
     expect(resolveKbHref('./assets/shot.png', opts)).toEqual({
       kind: 'workspace',
       branch: null,
-      path: 'knowledge-base/Knowledge/Sub/assets/shot.png',
+      path: 'knowledge-base/KnowledgeBase/Sub/assets/shot.png',
       hash: '',
     });
   });
@@ -230,10 +327,10 @@ describe('resolveKbHref', () => {
 
   it('decodes percent-escapes, and leaves a malformed one as written', () => {
     expect(resolveKbHref('Some%20File.md', opts)).toMatchObject({
-      path: 'knowledge-base/Knowledge/Sub/Some File.md',
+      path: 'knowledge-base/KnowledgeBase/Sub/Some File.md',
     });
     expect(resolveKbHref('100%.md', opts)).toMatchObject({
-      path: 'knowledge-base/Knowledge/Sub/100%.md',
+      path: 'knowledge-base/KnowledgeBase/Sub/100%.md',
     });
   });
 
@@ -248,7 +345,7 @@ describe('resolveKbHref', () => {
     }
     expect(resolveKbHref('./Notes: today.md', opts)).toMatchObject({
       kind: 'workspace',
-      path: 'knowledge-base/Knowledge/Sub/Notes: today.md',
+      path: 'knowledge-base/KnowledgeBase/Sub/Notes: today.md',
     });
   });
 
@@ -264,7 +361,7 @@ describe('resolveKbHref', () => {
     expect(resolveKbHref('#overview', opts)).toEqual({
       kind: 'workspace',
       branch: null,
-      path: 'knowledge-base/Knowledge/Sub/Foo.md',
+      path: 'knowledge-base/KnowledgeBase/Sub/Foo.md',
       hash: '#overview',
     });
   });
@@ -296,11 +393,11 @@ describe('resolveKbHref', () => {
     });
   });
 
-  it('leaves an absolute URL path alone when the repair is off', () => {
-    const href = '/workspace/main/assets/knowledge-base/shot.png';
+  it('leaves a root-relative path alone when the repair is off', () => {
+    const href = '/assets/knowledge-base/shot.png';
     expect(resolveKbHref(href, { ...opts, repairMangledPath: false })).toEqual({
       kind: 'workspace',
-      branch: 'main',
+      branch: null,
       path: 'assets/knowledge-base/shot.png',
       hash: '',
     });
@@ -308,38 +405,49 @@ describe('resolveKbHref', () => {
 });
 
 describe('useFileNav.openLink', () => {
-  it('opens a relative link on the current branch, decoded and resolved against the file it sits in', () => {
-    navigateMock.mockClear();
+  it('opens a relative link inside the space, on the current branch, resolved against the file it sits in', () => {
     const { result } = renderNav('alice/draft');
-    result.current.openLink('Some%20File.md#goal', 'knowledge-base/Knowledge/Foo.md');
-    expectNewTab(
-      '/workspace/alice%2Fdraft/knowledge-base/Knowledge/Some%20File.md#goal',
-    );
+    result.current.openLink('Some%20File.md#goal', 'knowledge-base/KnowledgeBase/Team/Foo.md');
+    expectNewTab(`/knowledge/KnowledgeBase/Team/Some%20File.md${DRAFT}#goal`);
   });
 
-  // The branch rule: a link keeps the branch its URL names.
-  it('keeps the branch of an absolute app URL', () => {
-    navigateMock.mockClear();
+  it('opens a relative link that climbs out of the space in the space that holds what it reaches', () => {
+    const { result } = renderNav('main');
+    result.current.openLink('../../Skills/deploy/SKILL.md', 'knowledge-base/KnowledgeBase/Team/Foo.md');
+    expectNewTab('/skills-and-tools/Skills/deploy/SKILL.md');
+  });
+
+  it('opens nothing for a link that reaches a file in no space, and gives it no target', () => {
+    const { result } = renderNav('main');
+    const base = 'knowledge-base/KnowledgeBase/Foo.md';
+    expect(result.current.linkTarget('../roles.yaml', base)).toBeNull();
+    result.current.openLink('../roles.yaml', base);
+    result.current.openLink('../roles.yaml', base, { newTab: true });
+    expect(openMock).not.toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  // The branch rule: a link keeps the branch its address names.
+  it('keeps the space and the branch of a file\'s own address', () => {
     const { result } = renderNav('alice/draft');
-    result.current.openLink(
-      '/workspace/target-company-state/knowledge-base/x.md',
-      'knowledge-base/Knowledge/Foo.md',
-    );
-    expectNewTab('/workspace/target-company-state/knowledge-base/x.md');
+    result.current.openLink('/knowledge/KnowledgeBase/x.md', 'knowledge-base/KnowledgeBase/Foo.md');
+    expectNewTab('/knowledge/KnowledgeBase/x.md');
+    openMock.mockClear();
+    result.current.openLink('/knowledge/Team%20Handbook/access.md?draft=bob%2Ffix#who', 'knowledge-base/KnowledgeBase/Foo.md');
+    expectNewTab('/knowledge/Team%20Handbook/access.md?draft=bob%2Ffix#who');
   });
 
   // A new tab the reader asked for (a modified or middle click a host had to
   // relay): every in-app destination opens in one at its plain address, a
   // section of this file included, and `onSection` does not scroll this tab.
   it('opens every in-app destination in a new tab when the reader asked for one', () => {
-    navigateMock.mockClear();
     const { result } = renderNav('alice/draft');
     const onSection = vi.fn();
-    result.current.openLink('#goal', 'knowledge-base/Knowledge/Foo.md', { newTab: true, onSection });
-    expectNewTab('/workspace/alice%2Fdraft/knowledge-base/Knowledge/Foo.md#goal');
+    result.current.openLink('#goal', 'knowledge-base/KnowledgeBase/Foo.md', { newTab: true, onSection });
+    expectNewTab(`/knowledge/KnowledgeBase/Foo.md${DRAFT}#goal`);
     openMock.mockClear();
-    result.current.openLink('Other.md', 'knowledge-base/Knowledge/Foo.md', { newTab: true, homeBranch: 'main', onSection });
-    expectNewTab('/workspace/main/knowledge-base/Knowledge/Other.md');
+    result.current.openLink('Other.md', 'knowledge-base/KnowledgeBase/Foo.md', { newTab: true, homeBranch: 'main', onSection });
+    expectNewTab('/knowledge/KnowledgeBase/Other.md');
     expect(onSection).not.toHaveBeenCalled();
     expect(navigateMock).not.toHaveBeenCalled();
   });
@@ -349,10 +457,9 @@ describe('useFileNav.openLink', () => {
   // up, the frontmatter panel does the same. So "leave it to the browser" is
   // not deference here, it is a dead click.
   it('opens an external link in a new tab rather than dropping it', () => {
-    navigateMock.mockClear();
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
     const { result } = renderNav('alice/draft');
-    result.current.openLink('https://example.com/x.md', 'knowledge-base/Knowledge/Foo.md');
+    result.current.openLink('https://example.com/x.md', 'knowledge-base/KnowledgeBase/Foo.md');
     expect(open).toHaveBeenCalledWith('https://example.com/x.md', '_blank', 'noopener,noreferrer');
     expect(navigateMock).not.toHaveBeenCalled();
     open.mockRestore();
@@ -361,7 +468,7 @@ describe('useFileNav.openLink', () => {
   it('opens a mailto: link, which is external and openable', () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
     const { result } = renderNav('alice/draft');
-    result.current.openLink('mailto:a@b.com', 'knowledge-base/Knowledge/Foo.md');
+    result.current.openLink('mailto:a@b.com', 'knowledge-base/KnowledgeBase/Foo.md');
     expect(open).toHaveBeenCalledWith('mailto:a@b.com', '_blank', 'noopener,noreferrer');
     open.mockRestore();
   });
@@ -371,10 +478,9 @@ describe('useFileNav.openLink', () => {
   // directly, so the bridge is reachable with a string no sanitizer saw — the
   // allowlist is what keeps the sandbox a sandbox.
   it('refuses to open a javascript: destination, so the HTML sandbox stays sealed', () => {
-    navigateMock.mockClear();
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
     const { result } = renderNav('alice/draft');
-    result.current.openLink('javascript:alert(1)', 'knowledge-base/Knowledge/Foo.md');
+    result.current.openLink('javascript:alert(1)', 'knowledge-base/KnowledgeBase/Foo.md');
     expect(open).not.toHaveBeenCalled();
     expect(navigateMock).not.toHaveBeenCalled();
     open.mockRestore();
@@ -383,7 +489,7 @@ describe('useFileNav.openLink', () => {
   it('refuses a data: destination too', () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
     const { result } = renderNav('alice/draft');
-    result.current.openLink('data:text/html,<script>x</script>', 'knowledge-base/Knowledge/Foo.md');
+    result.current.openLink('data:text/html,<script>x</script>', 'knowledge-base/KnowledgeBase/Foo.md');
     expect(open).not.toHaveBeenCalled();
     open.mockRestore();
   });
@@ -392,21 +498,15 @@ describe('useFileNav.openLink', () => {
   // sanitizer now keeps those hrefs, the nav bridge cancels the click the
   // sandbox would not let the iframe make, and the address lands here.
   it('opens a page linked by a relative path, resolved against the linking page', () => {
-    navigateMock.mockClear();
     const { result } = renderNav('alice/draft');
-    result.current.openLink('Board.html', 'knowledge-base/Dashboards/a.html');
-    expectNewTab(
-      '/workspace/alice%2Fdraft/knowledge-base/Dashboards/Board.html',
-    );
+    result.current.openLink('Board.html', 'knowledge-base/KnowledgeBase/Dashboards/a.html');
+    expectNewTab(`/knowledge/KnowledgeBase/Dashboards/Board.html${DRAFT}`);
   });
 
   it('opens a page up a folder and keeps its fragment', () => {
-    navigateMock.mockClear();
     const { result } = renderNav('alice/draft');
-    result.current.openLink('../Reports/Q3.html#totals', 'knowledge-base/Dashboards/a.html');
-    expectNewTab(
-      '/workspace/alice%2Fdraft/knowledge-base/Reports/Q3.html#totals',
-    );
+    result.current.openLink('../Reports/Q3.html#totals', 'knowledge-base/KnowledgeBase/Dashboards/a.html');
+    expectNewTab(`/knowledge/KnowledgeBase/Reports/Q3.html${DRAFT}#totals`);
   });
 
   // A link to a page nobody wrote is still a navigation: the route goes to
@@ -414,52 +514,42 @@ describe('useFileNav.openLink', () => {
   // exactly as it does for a mistyped URL. Resolution does not second-guess
   // whether the file is there.
   it('navigates to a page that does not exist, leaving not-found to the route', () => {
-    navigateMock.mockClear();
     const { result } = renderNav('alice/draft');
-    result.current.openLink('Missing.html', 'knowledge-base/Dashboards/a.html');
-    expectNewTab(
-      '/workspace/alice%2Fdraft/knowledge-base/Dashboards/Missing.html',
-    );
+    result.current.openLink('Missing.html', 'knowledge-base/KnowledgeBase/Dashboards/a.html');
+    expectNewTab(`/knowledge/KnowledgeBase/Dashboards/Missing.html${DRAFT}`);
   });
 
   // Generated markup writes an href on its own line, and `sanitizeAgentHtml`
   // keeps it by reading past the padding. The resolver has to read past the
   // same padding or the kept link lands on a filename with spaces in it.
   it('resolves a page link written on its own line, padding and all', () => {
-    navigateMock.mockClear();
     const { result } = renderNav('alice/draft');
-    result.current.openLink('\n      Board.html\n    ', 'knowledge-base/Dashboards/a.html');
-    expectNewTab(
-      '/workspace/alice%2Fdraft/knowledge-base/Dashboards/Board.html',
-    );
+    result.current.openLink('\n      Board.html\n    ', 'knowledge-base/KnowledgeBase/Dashboards/a.html');
+    expectNewTab(`/knowledge/KnowledgeBase/Dashboards/Board.html${DRAFT}`);
   });
 
-  it('resolves a padded citation URL as a citation URL, not a relative path', () => {
-    navigateMock.mockClear();
+  it('resolves a padded address as an address, not a relative path', () => {
     const { result } = renderNav('alice/draft');
     result.current.openLink(
-      '  /workspace/bob%2Fmain/knowledge-base/Reports/Q3.html#totals  ',
-      'knowledge-base/Dashboards/a.html',
+      '  /knowledge/KnowledgeBase/Reports/Q3.html?draft=bob%2Fmain#totals  ',
+      'knowledge-base/KnowledgeBase/Dashboards/a.html',
     );
-    expectNewTab(
-      '/workspace/bob%2Fmain/knowledge-base/Reports/Q3.html#totals',
-    );
+    expectNewTab('/knowledge/KnowledgeBase/Reports/Q3.html?draft=bob%2Fmain#totals');
   });
 
   it('keeps a padded same-document anchor on the file it sits in', () => {
-    const { result } = renderNav('alice/draft', 'knowledge-base', '/workspace/alice%2Fdraft/knowledge-base/Dashboards/a.html');
-    result.current.openLink('  #goal  ', 'knowledge-base/Dashboards/a.html');
-    expect(navigateMock).toHaveBeenCalledWith('/workspace/alice%2Fdraft/knowledge-base/Dashboards/a.html#goal');
+    const { result } = renderNav('alice/draft', 'knowledge-base', '/knowledge/KnowledgeBase/Dashboards/a.html', DRAFT);
+    result.current.openLink('  #goal  ', 'knowledge-base/KnowledgeBase/Dashboards/a.html');
+    expect(navigateMock).toHaveBeenCalledWith(`/knowledge/KnowledgeBase/Dashboards/a.html${DRAFT}#goal`);
     expect(openMock).not.toHaveBeenCalled();
   });
 
   // `window.open` would strip the padding itself, but the address handed over
   // is the one the allowlist approved, so it goes over clean.
   it('opens a padded external link at the address it names', () => {
-    navigateMock.mockClear();
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
     const { result } = renderNav('alice/draft');
-    result.current.openLink('\n  https://example.com/docs\n', 'knowledge-base/Dashboards/a.html');
+    result.current.openLink('\n  https://example.com/docs\n', 'knowledge-base/KnowledgeBase/Dashboards/a.html');
     expect(open).toHaveBeenCalledWith('https://example.com/docs', '_blank', 'noopener,noreferrer');
     expect(navigateMock).not.toHaveBeenCalled();
     open.mockRestore();
@@ -467,99 +557,100 @@ describe('useFileNav.openLink', () => {
 
   // A section link is a scroll, not a navigation to somewhere else.
   it('keeps a same-document anchor on the file it sits in', () => {
-    const { result } = renderNav('alice/draft', 'knowledge-base', '/workspace/alice%2Fdraft/knowledge-base/Knowledge/Foo.md');
-    result.current.openLink('#overview', 'knowledge-base/Knowledge/Foo.md');
-    expect(navigateMock).toHaveBeenCalledWith('/workspace/alice%2Fdraft/knowledge-base/Knowledge/Foo.md#overview');
+    const { result } = renderNav('main', 'knowledge-base', '/knowledge/KnowledgeBase/Team/Foo.md');
+    result.current.openLink('#overview', 'knowledge-base/KnowledgeBase/Team/Foo.md');
+    expect(navigateMock).toHaveBeenCalledWith('/knowledge/KnowledgeBase/Team/Foo.md#overview');
     expect(openMock).not.toHaveBeenCalled();
   });
 
-  // The section link moves this tab by its fragment ONLY: a node shown at its
-  // id URL stays there, and full screen (`?fullscreen=1`) stays on.
+  // The section link moves this tab by its fragment ONLY: the draft and full
+  // screen (`?fullscreen=1`) stay on.
   it('scrolls a section link in place on this tab\'s own address, query kept', () => {
-    const { result } = renderNav('alice/draft', 'knowledge-base', '/workspace/alice%2Fdraft/foo-node', '?fullscreen=1');
-    result.current.openLink('Foo.md#overview', 'knowledge-base/Knowledge/Foo.md');
-    expect(navigateMock).toHaveBeenCalledWith('/workspace/alice%2Fdraft/foo-node?fullscreen=1#overview');
+    const search = `${DRAFT}&fullscreen=1`;
+    const { result } = renderNav('alice/draft', 'knowledge-base', '/knowledge/KnowledgeBase/Team/Foo.md', search);
+    result.current.openLink('Foo.md#overview', 'knowledge-base/KnowledgeBase/Team/Foo.md');
+    expect(navigateMock).toHaveBeenCalledWith(`/knowledge/KnowledgeBase/Team/Foo.md${search}#overview`);
     expect(openMock).not.toHaveBeenCalled();
   });
 
   // The same file on ANOTHER branch is another file.
   it('opens the same path on another branch in a new tab', () => {
-    const { result } = renderNav('alice/draft', 'knowledge-base', '/workspace/alice%2Fdraft/knowledge-base/Knowledge/Foo.md');
-    result.current.openLink('/workspace/main/knowledge-base/Knowledge/Foo.md#overview', 'knowledge-base/Knowledge/Foo.md');
-    expectNewTab('/workspace/main/knowledge-base/Knowledge/Foo.md#overview');
+    const { result } = renderNav('alice/draft', 'knowledge-base', '/knowledge/KnowledgeBase/Team/Foo.md', DRAFT);
+    // The address written in the page names no draft: the default branch.
+    result.current.openLink('/knowledge/KnowledgeBase/Team/Foo.md#overview', 'knowledge-base/KnowledgeBase/Team/Foo.md');
+    expectNewTab('/knowledge/KnowledgeBase/Team/Foo.md#overview');
   });
 
   it('in full screen, opens another file at its plain address and leaves this tab alone', () => {
-    const { result } = renderNav('alice/draft', 'knowledge-base', '/workspace/alice%2Fdraft/knowledge-base/Dashboards/a.html', '?fullscreen=1');
-    result.current.openLink('../Knowledge/Plan.md', 'knowledge-base/Dashboards/a.html');
-    expectNewTab('/workspace/alice%2Fdraft/knowledge-base/Knowledge/Plan.md');
+    const { result } = renderNav('alice/draft', 'knowledge-base', '/knowledge/KnowledgeBase/Dashboards/a.html', `${DRAFT}&fullscreen=1`);
+    result.current.openLink('../Team/Plan.md', 'knowledge-base/KnowledgeBase/Dashboards/a.html');
+    expectNewTab(`/knowledge/KnowledgeBase/Team/Plan.md${DRAFT}`);
   });
 
   // The new tab is the app's own page, opened without `noopener` only so a
   // refusal can be told from a success; the opener is cut the same moment.
   it('severs the new tab\'s opener', () => {
     const { result } = renderNav('alice/draft');
-    result.current.openLink('Board.html', 'knowledge-base/Dashboards/a.html');
+    result.current.openLink('Board.html', 'knowledge-base/KnowledgeBase/Dashboards/a.html');
     expect(openedTab.opener).toBeNull();
   });
 
   it('reports a tab the browser refused to open, rather than swallowing the click', () => {
     openMock.mockImplementation(() => null);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { result } = renderNav('alice/draft');
-    result.current.openLink('Board.html', 'knowledge-base/Dashboards/a.html');
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('/workspace/alice%2Fdraft/knowledge-base/Dashboards/Board.html'));
+    const { result } = renderNav('main');
+    result.current.openLink('Board.html', 'knowledge-base/KnowledgeBase/Dashboards/a.html');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('/knowledge/KnowledgeBase/Dashboards/Board.html'));
     expect(navigateMock).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 
   // What an anchor carries is what the click opens.
   it('answers linkTarget with the address and the tab openLink uses', () => {
-    const { result } = renderNav('alice/draft', 'knowledge-base', '/workspace/alice%2Fdraft/knowledge-base/Knowledge/Foo.md');
-    expect(result.current.linkTarget('Other.md', 'knowledge-base/Knowledge/Foo.md')).toEqual({
-      href: '/workspace/alice%2Fdraft/knowledge-base/Knowledge/Other.md',
+    const { result } = renderNav('alice/draft', 'knowledge-base', '/knowledge/KnowledgeBase/Team/Foo.md', DRAFT);
+    expect(result.current.linkTarget('Other.md', 'knowledge-base/KnowledgeBase/Team/Foo.md')).toEqual({
+      href: `/knowledge/KnowledgeBase/Team/Other.md${DRAFT}`,
       newTab: true,
     });
-    expect(result.current.linkTarget('#a', 'knowledge-base/Knowledge/Foo.md')).toEqual({
-      href: '/workspace/alice%2Fdraft/knowledge-base/Knowledge/Foo.md#a',
+    expect(result.current.linkTarget('#a', 'knowledge-base/KnowledgeBase/Team/Foo.md')).toEqual({
+      href: `/knowledge/KnowledgeBase/Team/Foo.md${DRAFT}#a`,
       newTab: false,
     });
-    expect(result.current.linkTarget('https://example.com', 'knowledge-base/Knowledge/Foo.md')).toBeNull();
+    expect(result.current.linkTarget('https://example.com', 'knowledge-base/KnowledgeBase/Team/Foo.md')).toBeNull();
   });
 
   // The skill page reads its files from the default branch whatever is
   // checked out: told so, a relative link opens there, and a link to the
   // file itself is still a section of this tab.
   it('resolves a relative link on the home branch it is told the file was read from', () => {
-    const { result } = renderNav('alice/draft', 'knowledge-base', '/skills-and-tools/skills/newsletter');
+    const { result } = renderNav('alice/draft', 'knowledge-base', '/skills-and-tools/plugins/sales');
     const base = 'knowledge-base/Skills/newsletter/SKILL.md';
     expect(result.current.linkTarget('ref.md', base, 'main')).toEqual({
-      href: '/workspace/main/knowledge-base/Skills/newsletter/ref.md',
+      href: '/skills-and-tools/Skills/newsletter/ref.md',
       newTab: true,
     });
     expect(result.current.linkTarget('SKILL.md#steps', base, 'main')).toEqual({
-      href: '/skills-and-tools/skills/newsletter#steps',
+      href: '/skills-and-tools/plugins/sales#steps',
       newTab: false,
     });
     result.current.openLink('ref.md', base, { homeBranch: 'main' });
-    expectNewTab('/workspace/main/knowledge-base/Skills/newsletter/ref.md');
+    expectNewTab('/skills-and-tools/Skills/newsletter/ref.md');
   });
 
   // A host whose address does not scroll to a fragment (an HTML page's frame,
   // the skill page) takes a section link itself: handed the fragment, while
   // this tab stays where it is. Another file still opens a new tab.
   it('hands a section link to the host that scrolls it, and moves nothing', () => {
-    navigateMock.mockClear();
-    const { result } = renderNav('main', 'knowledge-base', '/workspace/main/knowledge-base/Dashboards/Roadmap.html');
-    const base = 'knowledge-base/Dashboards/Roadmap.html';
+    const { result } = renderNav('main', 'knowledge-base', '/knowledge/KnowledgeBase/Dashboards/Roadmap.html');
+    const base = 'knowledge-base/KnowledgeBase/Dashboards/Roadmap.html';
     const onSection = vi.fn();
     result.current.openLink('Roadmap.html#q3', base, { onSection });
-    result.current.openLink('/workspace/main/knowledge-base/Dashboards/Roadmap.html#q4', base, { onSection });
+    result.current.openLink('/knowledge/KnowledgeBase/Dashboards/Roadmap.html#q4', base, { onSection });
     expect(onSection.mock.calls).toEqual([['#q3'], ['#q4']]);
     expect(navigateMock).not.toHaveBeenCalled();
     result.current.openLink('Board.html#q3', base, { onSection });
     expect(onSection).toHaveBeenCalledTimes(2);
-    expectNewTab('/workspace/main/knowledge-base/Dashboards/Board.html#q3');
+    expectNewTab('/knowledge/KnowledgeBase/Dashboards/Board.html#q3');
   });
 });
 
@@ -567,58 +658,49 @@ describe('useFileNav.openLink', () => {
  * A tree click during a branch switch. `git.status.branch` reports the branch
  * being LEFT until the destination workspace bootstraps and answers, so a
  * click built from it landed the user back on the branch they were leaving —
- * the switch appearing to undo itself. The URL is the authority for which
+ * the switch appearing to undo itself. The address is the authority for which
  * branch is on screen, so the click follows it.
  */
 describe('useFileNav: which branch a click lands on', () => {
-  it('opens on the branch the URL is switching TO, not the one git status still reports', () => {
-    navigateMock.mockClear();
-    const { result } = renderNav(
-      'alice/draft',
-      'knowledge-base',
-      '/workspace/target-company-state/knowledge-base/Knowledge/Old.md',
-    );
-    result.current.openFile('knowledge-base/Knowledge/New.md');
-    expect(navigateMock).toHaveBeenCalledWith(
-      '/workspace/target-company-state/knowledge-base/Knowledge/New.md',
-    );
+  it('opens on the branch the address is switching TO, not the one git status still reports', () => {
+    // The address names no draft: the space's default branch. The status still says the draft.
+    const { result } = renderNav('alice/draft', 'knowledge-base', '/knowledge/KnowledgeBase/Old.md');
+    result.current.openFile('knowledge-base/KnowledgeBase/New.md');
+    expect(navigateMock).toHaveBeenCalledWith('/knowledge/KnowledgeBase/New.md');
   });
 
-  it('decodes the URL branch exactly once — the pathname is still encoded', () => {
-    navigateMock.mockClear();
+  it('follows the address into a draft the status has not reached yet', () => {
+    const { result } = renderNav('main', 'knowledge-base', '/knowledge/KnowledgeBase/Old.md', DRAFT);
+    result.current.openFile('knowledge-base/KnowledgeBase/New.md');
+    expect(navigateMock).toHaveBeenCalledWith(`/knowledge/KnowledgeBase/New.md${DRAFT}`);
+  });
+
+  it('decodes the draft exactly once', () => {
     // `alice%2Fdraft` would prove nothing: decoding it twice gives the same
-    // `alice/draft` as decoding it once. This segment survives a second decode
-    // visibly — once gives `alice%25`, which re-encodes to the URL below;
-    // twice gives `alice%`, which re-encodes to `/workspace/alice%25/…`.
-    const { result } = renderNav('main', 'knowledge-base', '/workspace/alice%2525/Knowledge/Old.md');
-    result.current.openFile('Knowledge/New.md');
-    expect(navigateMock).toHaveBeenCalledWith('/workspace/alice%2525/Knowledge/New.md');
+    // `alice/draft` as decoding it once. This name survives a second decode
+    // visibly: once gives `alice%25`, which is written back as below; twice
+    // gives `alice%`, which would be written back as `alice%25`.
+    const { result } = renderNav('main', 'knowledge-base', '/knowledge/KnowledgeBase/Old.md', '?draft=alice%2525');
+    result.current.openFile('knowledge-base/KnowledgeBase/New.md');
+    expect(navigateMock).toHaveBeenCalledWith('/knowledge/KnowledgeBase/New.md?draft=alice%2525');
   });
 
-  it('a relative link during the same switch also follows the URL branch', () => {
-    navigateMock.mockClear();
-    const { result } = renderNav(
-      'alice/draft',
-      'knowledge-base',
-      '/workspace/target-company-state/knowledge-base/Knowledge/Old.md',
-    );
-    result.current.openLink('./New.md', 'knowledge-base/Knowledge/Old.md');
-    expectNewTab(
-      '/workspace/target-company-state/knowledge-base/Knowledge/New.md',
-    );
+  it('a relative link during the same switch also follows the address', () => {
+    const { result } = renderNav('alice/draft', 'knowledge-base', '/knowledge/KnowledgeBase/Old.md');
+    result.current.openLink('./New.md', 'knowledge-base/KnowledgeBase/Old.md');
+    expectNewTab('/knowledge/KnowledgeBase/New.md');
   });
 
-  it('falls back to git status off a workspace route, where the URL names no branch', () => {
-    navigateMock.mockClear();
-    const { result } = renderNav('alice/draft', 'knowledge-base', '/library/skills');
-    result.current.openFile('Knowledge/New.md');
-    expect(navigateMock).toHaveBeenCalledWith('/workspace/alice%2Fdraft/Knowledge/New.md');
+  it('falls back to git status off a space, where the address names no branch', () => {
+    const { result } = renderNav('alice/draft', 'knowledge-base', '/skills-and-tools/plugins/sales');
+    result.current.openFile('knowledge-base/KnowledgeBase/New.md');
+    expect(navigateMock).toHaveBeenCalledWith(`/knowledge/KnowledgeBase/New.md${DRAFT}`);
   });
 });
 
 /**
- * An id-link is a link inside a file too. The new tab gets the node's id URL
- * and resolves it there (its route answers not-found for an id the reader
+ * An id-link is a link inside a file too. The new tab gets the node's id
+ * address and resolves it there (it answers not-found for an id the reader
  * cannot see), so the tab opens inside the click rather than after a round
  * trip, at the address a middle-click on the same anchor would open.
  */
@@ -637,30 +719,27 @@ describe('useNodeIdNav', () => {
     });
   }
 
-  it('opens another node in a new tab at its id URL, heading kept', () => {
-    const { result } = renderNodeNav('/workspace/alice%2Fdraft/knowledge-base/Knowledge/Foo.md');
+  it('opens another node in a new tab at its id address on this space, heading kept', () => {
+    const { result } = renderNodeNav('/knowledge/KnowledgeBase/Team/Foo.md', DRAFT);
     result.current.openNodeId('plan-node#goal');
-    expectNewTab('/workspace/alice%2Fdraft/plan-node#goal');
+    expectNewTab('/knowledge/KnowledgeBase?draft=alice%2Fdraft&node=plan-node#goal');
   });
 
-  it('in full screen, opens the plain id URL and leaves this tab alone', () => {
-    const { result } = renderNodeNav('/workspace/alice%2Fdraft/foo-node', '?fullscreen=1');
+  it('stands the id on the space the link was written in, in Skills & Tools too', () => {
+    const { result } = renderNodeNav('/skills-and-tools/Plugins/sales/skills/pitch/SKILL.md');
+    expect(result.current.nodeIdTarget('plan-node')).toEqual({ href: '/skills-and-tools/Plugins?node=plan-node', newTab: true });
+  });
+
+  it('in full screen, opens the plain id address and leaves this tab alone', () => {
+    const { result } = renderNodeNav('/knowledge/KnowledgeBase/Team/Foo.md', '?fullscreen=1');
     result.current.openNodeId('plan-node');
-    expectNewTab('/workspace/alice%2Fdraft/plan-node');
+    expectNewTab('/knowledge/KnowledgeBase?node=plan-node');
   });
 
-  it('scrolls a link to the node on screen in place, address and query kept', () => {
-    const { result } = renderNodeNav('/workspace/alice%2Fdraft/foo-node', '?fullscreen=1');
-    result.current.openNodeId('foo-node#goal');
-    expect(navigateMock).toHaveBeenCalledWith('/workspace/alice%2Fdraft/foo-node?fullscreen=1#goal');
-    expect(openMock).not.toHaveBeenCalled();
-  });
-
-  // The node on screen told by its id: a tab still on the file's path URL —
-  // canonicalizing, or a `FileRoute` that never canonicalizes — keeps a link
-  // to it in place; any other id is still a new tab.
-  it('scrolls a link to the node on screen in place on its path URL when told its id', () => {
-    const path = '/workspace/alice%2Fdraft/knowledge-base/Knowledge/Foo.md';
+  // The node on screen is told by its id: a file's address is its path and
+  // says no id. A link to it stays in place; any other id is a new tab.
+  it('scrolls a link to the node on screen in place, address and query kept, when told its id', () => {
+    const path = '/knowledge/KnowledgeBase/Team/Foo.md';
     const { result } = renderNodeNav(path, '?fullscreen=1');
     expect(result.current.nodeIdTarget('foo-node#goal', 'foo-node')).toEqual({
       href: `${path}?fullscreen=1#goal`,
@@ -671,14 +750,14 @@ describe('useNodeIdNav', () => {
     expect(openMock).not.toHaveBeenCalled();
     navigateMock.mockClear();
     result.current.openNodeId('plan-node', 'foo-node');
-    expectNewTab('/workspace/alice%2Fdraft/plan-node');
+    expectNewTab('/knowledge/KnowledgeBase?node=plan-node');
   });
 
   // A host whose address has no heading scroll (the skill page) is handed
   // the fragment of a link to its own node and scrolls itself; the tab does
   // not move. A link to any other node still opens a new tab.
   it('hands a link to the node on screen to onSection, and moves nothing', () => {
-    const { result } = renderNodeNav('/skills-and-tools/skills/newsletter');
+    const { result } = renderNodeNav('/skills-and-tools/Skills/newsletter/SKILL.md');
     const onSection = vi.fn();
     result.current.openNodeId('newsletter#steps', 'newsletter', { onSection });
     expect(onSection).toHaveBeenCalledWith('#steps');
@@ -686,28 +765,29 @@ describe('useNodeIdNav', () => {
     expect(openMock).not.toHaveBeenCalled();
     result.current.openNodeId('plan-node#goal', 'newsletter', { onSection });
     expect(onSection).toHaveBeenCalledTimes(1);
-    expectNewTab('/workspace/alice%2Fdraft/plan-node#goal');
+    expectNewTab('/skills-and-tools/Skills?node=plan-node#goal');
   });
 
   // A host that read its file from another branch than this tab's (the skill
   // page reads the default branch while a draft is checked out) names it,
-  // and the id resolves there — on the click and on the anchor alike.
+  // and the id resolves there, on the click and on the anchor alike. Off a
+  // space, the id stands on the first space of that branch's repository.
   it('opens an id on the branch its file was read from when told one', () => {
-    const { result } = renderNodeNav('/skills-and-tools/skills/newsletter');
+    const { result } = renderNodeNav('/skills-and-tools/plugins/sales');
     expect(result.current.nodeIdTarget('plan-node#goal', null, 'main')).toEqual({
-      href: '/workspace/main/plan-node#goal',
+      href: '/knowledge/KnowledgeBase?node=plan-node#goal',
       newTab: true,
     });
     result.current.openNodeId('plan-node#goal', null, { homeBranch: 'main' });
-    expectNewTab('/workspace/main/plan-node#goal');
+    expectNewTab('/knowledge/KnowledgeBase?node=plan-node#goal');
   });
 
-  it('answers nodeIdTarget with the same address', () => {
-    const { result } = renderNodeNav('/workspace/alice%2Fdraft/foo-node');
-    expect(result.current.nodeIdTarget('plan-node#goal')).toEqual({
-      href: '/workspace/alice%2Fdraft/plan-node#goal',
-      newTab: true,
-    });
+  it('gives an id no target when its repository has no space to stand on', () => {
+    const { result } = renderNodeNav('/knowledge');
+    expect(result.current.nodeIdTarget('plan-node', null, '~elsewhere~main')).toBeNull();
+    result.current.openNodeId('plan-node', null, { homeBranch: '~elsewhere~main' });
+    expect(openMock).not.toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 });
 
@@ -718,16 +798,16 @@ describe('useNodeIdNav', () => {
  */
 describe('useFileNav: the app\'s own navigation stays in this tab', () => {
   it('opens a tree path in place', () => {
-    const { result } = renderNav('alice/draft', 'knowledge-base', '/workspace/alice%2Fdraft/knowledge-base/Knowledge/Old.md', '?fullscreen=1');
-    result.current.openWorkspacePath('knowledge-base/Knowledge/New.md');
-    expect(navigateMock).toHaveBeenCalledWith('/workspace/alice%2Fdraft/knowledge-base/Knowledge/New.md');
+    const { result } = renderNav('alice/draft', 'knowledge-base', '/knowledge/KnowledgeBase/Old.md', `${DRAFT}&fullscreen=1`);
+    result.current.openWorkspacePath('knowledge-base/KnowledgeBase/New.md');
+    expect(navigateMock).toHaveBeenCalledWith(`/knowledge/KnowledgeBase/New.md${DRAFT}`);
     expect(openMock).not.toHaveBeenCalled();
   });
 
   it('opens a tab\'s file in place', () => {
-    const { result } = renderNav('alice/draft', 'knowledge-base', '/workspace/alice%2Fdraft/knowledge-base/Knowledge/Old.md');
-    result.current.openFile('knowledge-base/Knowledge/New.md');
-    expect(navigateMock).toHaveBeenCalledWith('/workspace/alice%2Fdraft/knowledge-base/Knowledge/New.md');
+    const { result } = renderNav('alice/draft', 'knowledge-base', '/knowledge/KnowledgeBase/Old.md', DRAFT);
+    result.current.openFile('knowledge-base/KnowledgeBase/New.md');
+    expect(navigateMock).toHaveBeenCalledWith(`/knowledge/KnowledgeBase/New.md${DRAFT}`);
     expect(openMock).not.toHaveBeenCalled();
   });
 });

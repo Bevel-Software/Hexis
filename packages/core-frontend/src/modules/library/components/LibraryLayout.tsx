@@ -13,7 +13,6 @@ import {
   libraryFilterForPath,
   pathForLibraryFilter,
   pathForSpace,
-  spaceIdForPath,
 } from '../routes/library-paths';
 import { EVERYONE_TEAM, filterLibraryItems, pluginsOfItem, type LibraryFilter } from '../utils/status';
 import { pathForGroupMembers } from '../../admin/components/group-members-path';
@@ -27,12 +26,11 @@ import { PullRequestsForMe } from '../../git/components/PullRequestsForMe';
 import { IntegrationsSetupReminder } from './IntegrationsSetupReminder';
 import { PluginsSidebar, type SidebarContextTarget } from './PluginsSidebar';
 import { PluginsTree, RootFolderTree, SkillsTree, type RootRow } from './SkillsTree';
-import { KB_ROUTE_PREFIX, safeDecode, useWorkspace } from '../../workspace';
 import {
   isInFirstRepository,
-  pathBelowKbDir,
-  spaceHolding,
+  isReachable,
   spacesOfApp,
+  useSpaceLocation,
   useSpaceSettingsLink,
   useSpaces,
   type ReachableSpace,
@@ -125,18 +123,9 @@ export function LibraryLayout() {
   const { spaces: allSpaces, mayManage: mayManageSpaces } = useSpaces();
   const skillSpaces = useMemo(() => spacesOfApp(allSpaces, 'skills'), [allSpaces]);
   const spaceSettings = useSpaceSettingsLink();
-  const { kbDirName } = useWorkspace();
   const [makingSpace, setMakingSpace] = useState(false);
   // The open space is the one the address names: its own page, or the page of an item that lies in it.
-  const openSpaceId = useMemo(() => {
-    const onPage = spaceIdForPath(location.pathname);
-    if (onPage !== null) return onPage;
-    const prefix = `${KB_ROUTE_PREFIX}/`;
-    if (!location.pathname.startsWith(prefix)) return null;
-    const [branch, ...rest] = location.pathname.slice(prefix.length).split('/').map(safeDecode);
-    const below = pathBelowKbDir(rest.join('/'), kbDirName);
-    return branch && below !== null ? (spaceHolding(skillSpaces, branch, below)?.id ?? null) : null;
-  }, [location.pathname, kbDirName, skillSpaces]);
+  const openSpaceId = useSpaceLocation()?.space.id ?? null;
   const pluginsTree = (row?: RootRow) => (
     <PluginsTree
       row={row}
@@ -228,7 +217,7 @@ export function LibraryLayout() {
                 openId={openSpaceId}
                 settingsId={spaceSettings.openId}
                 mayManage={mayManageSpaces}
-                onEnter={(space) => navigate(pathForSpace(space.id))}
+                onEnter={(space) => navigate(pathForSpace(space))}
                 onSettings={(space) => spaceSettings.open(space.id)}
                 onNew={() => setMakingSpace(true)}
                 renderOpen={spaceTree}
@@ -274,7 +263,10 @@ export function LibraryLayout() {
         <NewSpaceDialog
           app="skills"
           onClose={() => setMakingSpace(false)}
-          onCreated={(space) => navigate(pathForSpace(space.id))}
+          // A space with no repository yet cannot be opened: the list shows it once it can.
+          onCreated={(space) => {
+            if (isReachable(space)) navigate(pathForSpace(space));
+          }}
         />
       )}
       {/* The shared measure (`plans/05-knowledge-ui.md` D6). The pane stays the

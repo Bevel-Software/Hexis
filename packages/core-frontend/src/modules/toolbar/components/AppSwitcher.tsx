@@ -39,8 +39,8 @@ export function AppSwitcher() {
     [registry],
   );
   // The shell's answer first: it folds in surfaces that CLAIM an app beyond
-  // the path-prefix rule (a skill page at its canonical /workspace URL claims
-  // Skills & Tools — see AppClaimContext). The local computation is the
+  // the path-prefix rule (the app hosting a root folder, drawn under a
+  // Knowledge address: see AppClaimContext). The local computation is the
   // fallback for standalone renders, where the context is undefined and the
   // prefix rule is all there is. Undefined on the standalone settings pages,
   // where no app is active.

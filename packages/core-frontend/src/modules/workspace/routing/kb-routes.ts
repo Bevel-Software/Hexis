@@ -10,8 +10,20 @@ import {
   isOpenableExternalHref,
   normalizeHref,
 } from '../../../shared/markdown/hrefs';
+import {
+  NODE_PARAM,
+  SPACE_APP_ROOT,
+  addressInSpace,
+  nodeAddressOf,
+  parseSpaceHref,
+  spaceAddressOf,
+  useSpaceLocation,
+  withAddressParam,
+  type ReachableSpace,
+} from '../../spaces';
 
-export const KB_ROUTE_PREFIX = '/workspace';
+/** The Knowledge app's home: the address with no space and no file. */
+export const KNOWLEDGE_HOME = SPACE_APP_ROOT.knowledge;
 
 /**
  * The open change request, in the URL. A proposed row opens the shared
@@ -54,14 +66,17 @@ export function stripJunkBeforeKbDir(path: string, kbDirName: string | null): st
   return idx > 0 ? segs.slice(idx).join('/') : path;
 }
 
-export function kbFileUrl(branch: string, relativePath: string = ''): string {
-  const branchPart = encodeURIComponent(branch);
-  if (!relativePath) return `${KB_ROUTE_PREFIX}/${branchPart}`;
-  const pathPart = relativePath
-    .split('/')
-    .map(encodeURIComponent)
-    .join('/');
-  return `${KB_ROUTE_PREFIX}/${branchPart}/${pathPart}`;
+/**
+ * The address of a file, from what the rest of the app holds: the branch it
+ * is read on and its workspace path (`<kb folder>/<path in the repository>`).
+ * The address names the file's space (`/knowledge/<Space>/<path in it>`),
+ * and the branch only when it is a draft (`?draft=`). Null for a file that
+ * is in no space: it has no address, and the caller offers no link to it.
+ * With no path it is the branch with no file open, which only a space that
+ * is the whole of its repository can name.
+ */
+export function kbFileUrl(branch: string, relativePath: string = ''): string | null {
+  return spaceAddressOf(branch, relativePath);
 }
 
 /**
@@ -73,10 +88,13 @@ export function kbFileUrl(branch: string, relativePath: string = ''): string {
  */
 const FILE_PAGE_PARAM = 'as';
 const FILE_PAGE_VALUE = 'file';
+/** The ask as a query, for a surface that cannot build a file's address (the embed). */
+export const FILE_PAGE_QUERY = `${FILE_PAGE_PARAM}=${FILE_PAGE_VALUE}`;
 
 /** `kbFileUrl`, asking for the file page itself (see `FILE_PAGE_PARAM`). */
-export function kbFilePageUrl(branch: string, relativePath: string): string {
-  return `${kbFileUrl(branch, relativePath)}?${FILE_PAGE_PARAM}=${FILE_PAGE_VALUE}`;
+export function kbFilePageUrl(branch: string, relativePath: string): string | null {
+  const url = kbFileUrl(branch, relativePath);
+  return url === null ? null : withAddressParam(url, FILE_PAGE_PARAM, FILE_PAGE_VALUE);
 }
 
 /** Whether a location's query is `kbFilePageUrl`'s ask for the file page. */
@@ -85,12 +103,20 @@ export function asksForFilePage(searchParams: URLSearchParams): boolean {
 }
 
 /**
- * The canonical URL for a node: `/workspace/<branch>/<id>`. A bare id segment is
- * disjoint from a `.md` path (no slash/dot — see `NODE_ID_LINK_RE`), so the route
- * tells the two forms apart. `FileRoute` resolves the id to the underlying file.
+ * The address that opens a node by its id: `<a space's root>?node=<id>`. A
+ * link written as an id cannot know the node's path, and a file's address
+ * is its path, so the id rides as a query on a space of the same repository
+ * (`near` when it is one: the space the link was written in). `NodeLinkGate`
+ * resolves the id and replaces the address with the file's own. Null when
+ * the branch's repository has no space to stand on.
  */
-export function kbNodeUrl(branch: string, id: string): string {
-  return `${KB_ROUTE_PREFIX}/${encodeURIComponent(branch)}/${encodeURIComponent(id)}`;
+export function kbNodeUrl(branch: string, id: string, near: ReachableSpace | null = null): string | null {
+  return nodeAddressOf(branch, id, near);
+}
+
+/** The node id an address asks to be taken to (see {@link kbNodeUrl}), or null. */
+export function nodeIdAsked(search: string): string | null {
+  return new URLSearchParams(search).get(NODE_PARAM) || null;
 }
 
 /**
@@ -112,7 +138,7 @@ export async function fetchNodeWorkspacePath(branch: string, id: string): Promis
 
 /**
  * Short-lived memo for {@link fetchNodeId}. Its callers are per-render hooks
- * (`useCanonicalFileUrl` in FileViewer + MarkdownRenderer) that remount on
+ * (`useFileNodeId` in the renderers) that remount on
  * every content refresh — uncached, browsing fired the SAME `resolve-path`
  * request over and over (visible as 404 spam for non-node files, which are a
  * perfectly normal "no id" answer). The in-flight promise is shared so
@@ -126,7 +152,7 @@ const nodeIdCache = new Map<string, { at: number; value: Promise<string | null> 
 /**
  * Reverse of {@link fetchNodeWorkspacePath}: a file's frontmatter id, or null when
  * the file isn't an id-bearing node (or the caller may not read it). Used to
- * canonicalize a path URL to the node's id URL.
+ * tell a link to the node on screen from a link to another.
  */
 export function fetchNodeId(branch: string, workspacePath: string): Promise<string | null> {
   const key = `${branch}\n${workspacePath}`;
@@ -155,9 +181,8 @@ export function fetchNodeId(branch: string, workspacePath: string): Promise<stri
  * resolved yet, or a renderer surface, which has no git status to ask with.
  * `onBranch` names another branch the file was read from: the skill page
  * renders its files from the default branch whatever is checked out.
- * The one answer to "which node is this file", shared by the copy-link URL
- * below and the id-link rule in {@link useNodeIdNav}, so neither re-reads the
- * frontmatter its own way.
+ * The one answer to "which node is this file", for the id-link rule in
+ * {@link useNodeIdNav}, so no caller re-reads the frontmatter its own way.
  */
 export function useFileNodeId(workspacePath: string | null, onBranch?: string): string | null {
   const surface = useRendererSurface();
@@ -185,12 +210,10 @@ export function useFileNodeId(workspacePath: string | null, onBranch?: string): 
 }
 
 /**
- * The canonical absolute URL for a file, for the "copy link" affordances: a node's
- * id URL (`<origin>/workspace/<branch>/<id>`) when the file is an id-bearing node,
- * else its path URL. Resolves the id in the background and falls back to the path
- * URL until it resolves (and permanently for non-node files). Null when there's no
- * branch or path yet. Callers append any `#heading` themselves. This makes copied
- * links id-based on their own, independent of the `FileRoute` path→id redirect.
+ * The canonical absolute URL for a file, for the "copy link" affordances:
+ * its address in its space, which says the branch only in a draft. Null
+ * when there is no branch or path yet, and for a file in no space. Callers
+ * append any `#heading` themselves.
  */
 export function useCanonicalFileUrl(workspacePath: string | null): string | null {
   // A surface outside the app knows the address of the file it is showing —
@@ -199,12 +222,11 @@ export function useCanonicalFileUrl(workspacePath: string | null): string | null
   const surface = useRendererSurface();
   const git = useContext(GitContext);
   const branch = surface ? null : (git?.status?.branch ?? null);
-  const nodeId = useFileNodeId(workspacePath);
 
   if (surface) return workspacePath ? surface.canonicalUrlFor(workspacePath) : null;
   if (!branch || !workspacePath) return null;
-  const relative = nodeId ? kbNodeUrl(branch, nodeId) : kbFileUrl(branch, workspacePath);
-  return `${window.location.origin}${relative}`;
+  const relative = kbFileUrl(branch, workspacePath);
+  return relative === null ? null : `${window.location.origin}${relative}`;
 }
 
 export function safeDecode(s: string): string {
@@ -253,8 +275,10 @@ export type KbHref =
  *   ──────────────────────────────────────  ─────────  ────────  ────────────────────  ──────
  *   https://x.y/z, mailto:a@b, tel:…        external
  *   //cdn.x.y/z  (protocol-relative)        external
- *   /workspace/<b>/<p>#h  (absolute app)    workspace  <b>       <p>, junk stripped    #h
- *   /workspace/<b>                          workspace  <b>       ''
+ *   /knowledge/<Space>/<p>#h  (a file's     workspace  the       <kb folder>/<space's  #h
+ *     address in the app, `?draft=` too)               space's   folder>/<p>
+ *   /knowledge/<Space>                      workspace  the       the space's folder
+ *                                                      space's
  *   ../NodeTypes/Process.md#goal            workspace  null      resolved vs basePath  #goal
  *   /KB/x.png  (root-relative)              workspace  null      KB/x.png
  *   #overview  (same document)              workspace  null      basePath              #overview
@@ -264,6 +288,11 @@ export type KbHref =
  * destination; the file on disk has real spaces); a malformed escape is left
  * as-is, the tolerance `safeDecode` has always given the URL form. `branch` is
  * null for a relative link: the caller supplies the branch it is standing on.
+ *
+ * Every row answers a WORKSPACE path, whatever the link looked like: the
+ * caller turns it into an address with `kbFileUrl`, which names the space
+ * the path lies in. So a relative link inside a space stays inside it, and
+ * one that climbs out lands in whichever space holds the path it reaches.
  *
  * `repairMangledPath` runs {@link stripJunkBeforeKbDir} on the result. It is on
  * for a LINK, which may have been written by a model that mangled the path,
@@ -294,8 +323,8 @@ export function resolveKbHref(
   // generated markup arrives padded, and `sanitizeAgentHtml` keeps it on that
   // reading — so every row of the table above has to see the same string, or a
   // padded `'  Board.html  '` resolves to a filename with spaces nobody wrote,
-  // a padded `'  /workspace/…'` misses the prefix and resolves as a relative
-  // path, and a padded `'  #goal'` loses its same-document row.
+  // a padded `'  /knowledge/…'` is not read as an address and resolves as a
+  // relative path, and a padded `'  #goal'` loses its same-document row.
   const href = normalizeHref(rawHref);
   if (!href) return null;
   if (isExternalHref(href)) return { kind: 'external' };
@@ -309,16 +338,11 @@ export function resolveKbHref(
   // `basePath` and hands the caller the PARENT DIRECTORY — a reader who
   // clicked a section link lands on a folder listing.
   if (!location) return { kind: 'workspace', branch: null, path: basePath, hash };
-  if (location.startsWith(`${KB_ROUTE_PREFIX}/`)) {
-    const rest = location.slice(KB_ROUTE_PREFIX.length + 1);
-    const slashIdx = rest.indexOf('/');
-    if (slashIdx < 0) return { kind: 'workspace', branch: safeDecode(rest), path: '', hash };
-    return {
-      kind: 'workspace',
-      branch: safeDecode(rest.slice(0, slashIdx)),
-      path: repair(safeDecode(rest.slice(slashIdx + 1))),
-      hash,
-    };
+  // A file's own address in the app: it names its space, and its branch when
+  // that is a draft. Nothing to repair: the path comes from the space.
+  const addressed = parseSpaceHref(location);
+  if (addressed) {
+    return { kind: 'workspace', branch: addressed.location.branch, path: addressed.location.workspaceRelativePath, hash };
   }
   return {
     kind: 'workspace',
@@ -402,19 +426,6 @@ export interface OpenLinkOptions {
   newTab?: boolean;
 }
 
-/**
- * The branch segment of a `/workspace/<branch>/…` pathname, decoded, or null
- * when this location is not a workspace URL. The pathname from the router is
- * still percent-encoded (unlike `useParams`, which decodes for you), so this
- * decodes exactly once. A malformed escape (a name ending in a bare `%`)
- * throws out of `decodeURIComponent`; the raw segment is the honest fallback.
- */
-export function branchFromPathname(pathname: string): string | null {
-  if (!pathname.startsWith(`${KB_ROUTE_PREFIX}/`)) return null;
-  const segment = pathname.slice(KB_ROUTE_PREFIX.length + 1).split('/')[0];
-  return segment ? safeDecode(segment) : null;
-}
-
 export function useFileNav() {
   // Outside the app every opener is the surface's: the embed opens a page in
   // a NEW TAB through its host and never navigates itself. Read before the
@@ -429,29 +440,31 @@ export function useFileNav() {
     throw new Error('useFileNav must be used within GitContext/WorkspaceContext or a RendererSurface');
   }
   const kbDirName = surface?.kbDirName ?? workspace?.kbDirName ?? '';
-  // The URL's branch first, the git status second. During a branch switch the
-  // status still reports the branch being LEFT — it only catches up once the
-  // destination workspace has bootstrapped and answered — so building a click
-  // target from it sent the user back to the branch they were leaving, which
-  // read as the switch undoing itself. The URL is the app's authority for
-  // which branch is on screen (`FileRoute` bootstraps to match it), so a click
-  // lands on the branch being switched TO. Off a workspace route there is no
-  // branch in the URL and the status is the only answer there is.
-  const branch = branchFromPathname(location.pathname) ?? git?.status?.branch ?? null;
+  // The address's branch first, the git status second. During a branch switch
+  // the status still reports the branch being LEFT. It only catches up once
+  // the destination workspace has bootstrapped and answered, so building a
+  // click target from it sent the user back to the branch they were leaving,
+  // which read as the switch undoing itself. The address is the app's
+  // authority for which branch is on screen (`FileRoute` bootstraps to match
+  // it), so a click lands on the branch being switched TO. Off a space's
+  // address there is no branch to read and the status is the only answer.
+  const here = useSpaceLocation();
+  const branch = here?.branch ?? git?.status?.branch ?? null;
+  // Where "no file open" is: the root of the space this tab is in, on its
+  // branch, or the Knowledge home when the address names no space.
+  const noFileUrl = here ? addressInSpace(here.space, '', here.branch) : KNOWLEDGE_HOME;
 
   const openFile = useCallback(
     (pathOrUrl: string) => {
-      // Absolute workspace URLs (`/workspace/<branch>/<path>`) carry their own
-      // branch, which is never overridden with the current one. `resolveKbHref`
-      // parses out the branch and path segments and the route is rebuilt via
-      // kbFileUrl so encoding is canonical regardless of how the caller
-      // produced the URL (literal spaces, mixed encoding, etc.). FileRoute
-      // handles the actual git checkout if the URL's branch differs from the
-      // current one.
-      if (pathOrUrl.startsWith(`${KB_ROUTE_PREFIX}/`)) {
-        const target = resolveKbHref(pathOrUrl, { basePath: '', kbDirName });
-        if (target?.kind !== 'workspace' || target.branch === null) return;
-        navigate(kbFileUrl(target.branch, target.path) + target.hash);
+      // A file's own address (`/knowledge/<Space>/<path>`) carries its space
+      // and its branch, which are never overridden with the current ones. It
+      // is read and built again so the encoding is canonical however the
+      // caller produced it (literal spaces, mixed encoding, etc.). FileRoute
+      // moves the workspace when the address's branch is not the current one.
+      const addressed = parseSpaceHref(pathOrUrl);
+      if (addressed) {
+        const { space, inside, branch: onBranch } = addressed.location;
+        navigate(addressInSpace(space, inside, onBranch) + addressed.hash);
         return;
       }
       // A workspace path the caller has already resolved. Split off a trailing
@@ -463,7 +476,9 @@ export function useFileNav() {
       const hash = hashIdx >= 0 ? pathOrUrl.slice(hashIdx) : '';
       const path = hashIdx >= 0 ? pathOrUrl.slice(0, hashIdx) : pathOrUrl;
       if (!branch) return;
-      navigate(kbFileUrl(branch, stripJunkBeforeKbDir(path, kbDirName)) + hash);
+      // A file in no space has no address: there is nowhere to go.
+      const url = kbFileUrl(branch, stripJunkBeforeKbDir(path, kbDirName));
+      if (url !== null) navigate(url + hash);
     },
     [branch, kbDirName, navigate],
   );
@@ -491,7 +506,9 @@ export function useFileNav() {
       if (onBranch === home && target.path === basePath) {
         return sectionOfThisTab(location, target.hash);
       }
-      return { href: kbFileUrl(onBranch, target.path) + target.hash, newTab: true };
+      // A destination in no space has no address, so the link has no target.
+      const url = kbFileUrl(onBranch, target.path);
+      return url === null ? null : { href: url + target.hash, newTab: true };
     },
     [branch, kbDirName, location],
   );
@@ -558,7 +575,8 @@ export function useFileNav() {
       }
       if (options.newTab && resolved) {
         const onBranch = resolved.branch ?? options.homeBranch ?? branch;
-        if (onBranch) openInNewTab(kbFileUrl(onBranch, resolved.path) + resolved.hash);
+        const url = onBranch ? kbFileUrl(onBranch, resolved.path) : null;
+        if (url !== null) openInNewTab(url + resolved.hash);
         return;
       }
       const target = linkTarget(href, basePath, options.homeBranch);
@@ -590,8 +608,10 @@ export function useFileNav() {
    * It travels as router state (`startEditing`, the key the skill page
    * already answers to), not in the URL, so a shared or bookmarked link never
    * drops anyone into the editor; `FileViewer` honours it once and clears it.
-   * The path rides along (`startEditingPath`) because the URL does not keep
-   * naming it: `FileRoute` swaps a node's path URL for its id URL.
+   * The path rides along (`startEditingPath`) so the viewer can tell the
+   * request is for the file it shows.
+   *
+   * An empty path is "no file open": the root of the space this tab is in.
    *
    * `replace` swaps the current history entry instead of adding one — for
    * asking to edit the page already on screen, where a second entry for the
@@ -600,14 +620,16 @@ export function useFileNav() {
   const openWorkspacePath = useCallback(
     (path: string, options?: { edit?: boolean; replace?: boolean }) => {
       if (!branch) return;
-      const url = kbFileUrl(branch, path);
+      const url = path === '' ? noFileUrl : kbFileUrl(branch, path);
+      // A file in no space has no address: there is nowhere to go.
+      if (url === null) return;
       const replace = options?.replace === true;
       const state = { startEditing: true, startEditingPath: path };
       if (options?.edit) navigate(url, replace ? { state, replace } : { state });
       else if (replace) navigate(url, { replace });
       else navigate(url);
     },
-    [branch, navigate],
+    [branch, navigate, noFileUrl],
   );
 
   // The file page for a path a skill's page would otherwise claim (see
@@ -619,16 +641,15 @@ export function useFileNav() {
   const openFilePage = useCallback(
     (path: string, homeBranch?: string) => {
       const onBranch = homeBranch ?? branch;
-      if (!onBranch) return;
-      openInNewTab(kbFilePageUrl(onBranch, path));
+      const url = onBranch ? kbFilePageUrl(onBranch, path) : null;
+      if (url !== null) openInNewTab(url);
     },
     [branch],
   );
 
   const closeFile = useCallback(() => {
-    if (!branch) return;
-    navigate(kbFileUrl(branch));
-  }, [branch, navigate]);
+    navigate(noFileUrl);
+  }, [noFileUrl, navigate]);
 
   // One return for the app, one for a surface. The surface's verbs are
   // substituted WHOLESALE rather than branched inside each opener: "open it
@@ -657,23 +678,20 @@ export function useFileNav() {
 /**
  * Follow a node referenced by its frontmatter id (`<id>` or `<id#heading>`), a
  * link inside rendered content — so it follows {@link useFileNav}'s rule for
- * those: a node other than the one on screen opens in a NEW TAB at its
- * canonical id URL (`kbNodeUrl`, plus any heading as a real fragment so the
- * deep-link scroll fires there), and this tab stays as it was. The id is
- * resolved by that tab's `FileRoute`, through the same `resolve-id` route this
- * hook used to call first (it 404s fail-closed for ids the reader may not
- * read, and the tab shows not-found). Resolving here first would put a round
- * trip between the click and `window.open`, and a browser lets a click open a
- * tab only for so long — and the address would be one a middle-click on the
- * same anchor never reaches.
+ * those: a node other than the one on screen opens in a NEW TAB at its id
+ * address (`kbNodeUrl`, plus any heading as a real fragment so the deep-link
+ * scroll fires there), and this tab stays as it was. The id is resolved in
+ * that tab by `NodeLinkGate`, through the `resolve-id` route (it 404s
+ * fail-closed for ids the reader may not read, and the tab says not found),
+ * and the tab then moves to the file's own address. Resolving here first
+ * would put a round trip between the click and `window.open`, and a browser
+ * lets a click open a tab only for so long. The address would also be one a
+ * middle-click on the same anchor never reaches.
  *
  * A link to the node on screen is a section link and moves this tab by its
- * fragment only. Which node is on screen is decided by its ID, not by this
- * tab's address: `ownId` is the id of the file the link sits in, as the
- * renderer read it from that file, so a tab still on the file's PATH URL —
- * the id not canonicalized yet, or a `FileRoute` that never canonicalizes
- * (the library's) — knows the node too. Without one, the node whose id URL
- * this tab is at (where `FileRoute` puts a node) is the one on screen.
+ * fragment only. Which node is on screen is decided by its ID: `ownId` is
+ * the id of the file the link sits in, as the renderer read it from that
+ * file. A file's address is its path, so the address cannot say it.
  * Shared by the file renderer and the chat citation renderer so both follow
  * id-links identically.
  *
@@ -692,10 +710,12 @@ export function useNodeIdNav() {
   const navigate = useNavigate();
   const git = useContext(GitContext);
   const location = useLocation();
-  // The URL's branch first, the git status second — the same order as
+  // The address's branch first, the git status second, the same order as
   // `useFileNav`: during a branch switch the status still names the branch
   // being left, and an id resolved against it would open the wrong tree.
-  const branch = branchFromPathname(location.pathname) ?? git?.status?.branch ?? null;
+  const here = useSpaceLocation();
+  const branch = here?.branch ?? git?.status?.branch ?? null;
+  const hereSpace = here?.space ?? null;
 
   const nodeIdTarget = useCallback(
     (idOrLink: string, ownId?: string | null, homeBranch?: string): KbLinkTarget | null => {
@@ -704,13 +724,12 @@ export function useNodeIdNav() {
       const hashIdx = idOrLink.indexOf('#');
       const id = hashIdx >= 0 ? idOrLink.slice(0, hashIdx) : idOrLink;
       const hash = hashIdx >= 0 ? idOrLink.slice(hashIdx) : '';
-      const url = kbNodeUrl(onBranch, id);
-      if (id === ownId || url === location.pathname) {
-        return sectionOfThisTab(location, hash);
-      }
-      return { href: url + hash, newTab: true };
+      if (id === ownId) return sectionOfThisTab(location, hash);
+      // No space of that repository to stand on: the id has no address.
+      const url = kbNodeUrl(onBranch, id, hereSpace);
+      return url === null ? null : { href: url + hash, newTab: true };
     },
-    [branch, location],
+    [branch, hereSpace, location],
   );
 
   const openNodeId = useCallback(

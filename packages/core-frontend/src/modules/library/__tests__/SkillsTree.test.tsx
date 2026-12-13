@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within, act } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
-import { DEFAULT_BRANCH, type FileTreeEntry } from '@bevel-software/platform-shared';
+import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import { WorkspaceContext, type WorkspaceContextValue } from '../../workspace';
 import { makeWorkspaceFixture } from '../../../__tests__/workspace-fixture';
 import { PluginsTree, SkillsTree } from '../components/SkillsTree';
@@ -90,7 +90,7 @@ describe('SkillsTree', () => {
   });
 
   it('reveals and marks the file the URL names — the Library never sets an open tab', () => {
-    renderTree(`/workspace/${DEFAULT_BRANCH}/${KB}/Skills/Sales/discovery-call/checklist.md`, {
+    renderTree('/skills-and-tools/Skills/Sales/discovery-call/checklist.md', {
       openFilePath: null,
     });
     expect(row('checklist.md')).toHaveAttribute('aria-current', 'true');
@@ -104,9 +104,12 @@ describe('SkillsTree', () => {
     fireEvent.click(row('Sales'));
     fireEvent.click(row('discovery-call'));
     fireEvent.click(row('SKILL.md'));
-    expect(screen.getByLabelText('pathname')).toHaveTextContent(
-      `/workspace/${DEFAULT_BRANCH}/${KB}/Skills/Sales/discovery-call/SKILL.md`,
-    );
+    expect(screen.getByLabelText('pathname')).toHaveTextContent('/skills-and-tools/Skills/Sales/discovery-call/SKILL.md');
+  });
+
+  it('marks no row for the same file in a draft: the tree draws the default branch', () => {
+    renderTree('/skills-and-tools/Skills/Sales/discovery-call/checklist.md?draft=ali%2Ffix', { openFilePath: null });
+    expect(screen.queryByRole('button', { name: 'checklist.md' })).not.toBeInTheDocument();
   });
 
   it('draws the Skills folder even when the knowledge base has none yet, and creates it on first use', () => {
@@ -272,9 +275,7 @@ describe('PluginsTree', () => {
     renderPlugins('/skills-and-tools');
     fireEvent.click(row('GTM'));
     fireEvent.click(row('Plugin settings'));
-    expect(screen.getByLabelText('pathname')).toHaveTextContent(
-      `/workspace/${DEFAULT_BRANCH}/${KB}/Plugins/GTM/plugin.json`,
-    );
+    expect(screen.getByLabelText('pathname')).toHaveTextContent('/skills-and-tools/Plugins/GTM/plugin.json');
   });
 
   it("names a plugin's plugin.json Plugin settings, with the real name on hover", () => {
@@ -353,8 +354,8 @@ describe('PluginsTree', () => {
  * skill. Before, the page stayed on the item that was gone.
  */
 describe('SkillsTree: deleting the item on screen', () => {
-  const ON_SCREEN = `/workspace/${DEFAULT_BRANCH}/${KB}/Skills/Sales/discovery-call/SKILL.md`;
-  const OTHER = `/workspace/${DEFAULT_BRANCH}/${KB}/Skills/Engineering/deploy/SKILL.md`;
+  const ON_SCREEN = '/skills-and-tools/Skills/Sales/discovery-call/SKILL.md';
+  const OTHER = '/skills-and-tools/Skills/Engineering/deploy/SKILL.md';
 
   /** Opens `ON_SCREEN`, as a link would, while the delete runs. */
   function GoToSkill() {

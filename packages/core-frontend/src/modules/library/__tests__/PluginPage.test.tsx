@@ -436,7 +436,7 @@ describe('PluginPage', () => {
     renderPlugin('go-to-market');
     fireEvent.click(await screen.findByRole('button', { name: 'Edit plugin settings' }));
     await waitFor(() =>
-      expect(href()).toBe(`/workspace/${DEFAULT_BRANCH}/knowledge-base/Plugins/GTM/plugin.json`),
+      expect(href()).toBe('/skills-and-tools/Plugins/GTM/plugin.json'),
     );
   });
 
@@ -462,7 +462,7 @@ describe('PluginPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^granola/ }));
     await waitFor(() =>
       expect(href()).toBe(
-        `/workspace/${DEFAULT_BRANCH}/knowledge-base/Plugins/GTM/mcp.json?server=granola`,
+        '/skills-and-tools/Plugins/GTM/mcp.json?server=granola',
       ),
     );
   });
@@ -471,7 +471,7 @@ describe('PluginPage', () => {
     renderPlugin('GTM');
     fireEvent.click(await screen.findByRole('button', { name: /^heyreach/ }));
     await waitFor(() =>
-      expect(href()).toBe(`/workspace/${DEFAULT_BRANCH}/knowledge-base/Plugins/GTM/heyreach.tool`),
+      expect(href()).toBe('/skills-and-tools/Plugins/GTM/heyreach.tool'),
     );
   });
 

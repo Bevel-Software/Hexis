@@ -19,13 +19,13 @@ const { state, createFile, openWorkspacePath, recheck } = vi.hoisted(() => ({
   recheck: vi.fn<() => Promise<string | null>>(),
 }));
 
-vi.mock('react-router-dom', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('react-router-dom')>()),
-  useLocation: () => ({ pathname: '/anything' }),
+// The branch the address names: the place in a space it reads as, or none.
+vi.mock('../../../spaces', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../spaces')>()),
+  useSpaceLocation: () => (state.urlBranch === null ? null : { branch: state.urlBranch }),
 }));
 vi.mock('../../routing/kb-routes', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../routing/kb-routes')>()),
-  branchFromPathname: () => state.urlBranch,
   useFileNav: () => ({ openWorkspacePath }),
 }));
 vi.mock('../../state/workspace.context', async (importOriginal) => ({

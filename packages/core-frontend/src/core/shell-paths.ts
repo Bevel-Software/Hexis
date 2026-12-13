@@ -23,6 +23,8 @@ export const SHELL_PATHS = {
   authReturn: '/auth/*',
   /** The address every change-request link carries. */
   changeRequest: '/change-requests/:number',
+  /** A file's address from before spaces: a redirect to the file's address in its space. */
+  oldFileLink: '/workspace/*',
   /** The embed a chat host frames, outside the app. */
   embed: '/embed',
   /** The account-link page the embed sends an unlinked viewer to. */

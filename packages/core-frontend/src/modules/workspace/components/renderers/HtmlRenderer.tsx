@@ -168,8 +168,8 @@ export function HtmlRenderer({
   // `window.bevel.openNode(href)` or clicking an `<a>` whose href points at a
   // node — both post a `bevel.navigate` message (the iframe sandbox can't
   // navigate the host window itself). `openLink` resolves the href the same
-  // way the markdown renderer does (absolute `/workspace/…` URLs keep their
-  // branch; relative paths resolve against this file) and follows it by the
+  // way the markdown renderer does (a file's own address, `/knowledge/…`,
+  // keeps its space and branch; relative paths resolve against this file) and follows it by the
   // rule for links inside a file: another file opens in a new tab, and this
   // page — its state, its scroll, its full-screen view — stays as it was.
   // A link to a section of this same page (`Roadmap.html#q3` from inside

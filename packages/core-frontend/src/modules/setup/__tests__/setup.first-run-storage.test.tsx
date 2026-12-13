@@ -138,7 +138,7 @@ describe('SetupGate: the first-run storage question', () => {
     api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: SETTINGS });
     await proceed();
     expect(api.saveSettings).toHaveBeenCalledWith({ gitMode: 'managed' });
-    await waitFor(() => expect(assign).toHaveBeenCalledWith('/workspace'));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('/knowledge'));
   });
 
   it('hands over to the full form when the save leaves something still to answer', async () => {
@@ -216,7 +216,7 @@ describe('SetupGate: the first-run storage question', () => {
     api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: SETTINGS });
     await userEvent.click(save);
     expect(api.saveSettings).toHaveBeenCalledWith({ gitMode: 'github-app', githubRepository: 'acme/kb' });
-    await waitFor(() => expect(assign).toHaveBeenCalledWith('/workspace'));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('/knowledge'));
   });
 
   it('shows a refusal about the repository beside it', async () => {
@@ -310,7 +310,7 @@ describe('SetupGate: the first-run storage question', () => {
           }),
         ),
       );
-      await waitFor(() => expect(assign).toHaveBeenCalledWith('/workspace'));
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('/knowledge'));
     });
 
     it('does not save what the host turned down, and says why', async () => {

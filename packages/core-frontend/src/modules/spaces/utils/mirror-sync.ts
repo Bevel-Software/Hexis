@@ -33,13 +33,11 @@ export function lastSegment(path: string): string {
 }
 
 /**
- * Whether the last sync failed because the repository refused the token.
- * The server says why a sync failed in a sentence, with no word for the
- * reason, so this reads the sentence. Any other failure is shown as the
- * server wrote it.
+ * Whether the last sync failed because the repository refused the token:
+ * the one failure a new token fixes. The server records why a sync failed
+ * as a word beside its sentence. Any other failure is shown as the server
+ * wrote it.
  */
-export function tokenWasRefused(mirror: Pick<SpaceMirror, 'lastSyncError'>): boolean {
-  const said = mirror.lastSyncError;
-  if (!said) return false;
-  return /\btoken\b|credential|authenticat|unauthori[sz]ed|permission denied|\b40[13]\b/i.test(said);
+export function tokenWasRefused(mirror: Pick<SpaceMirror, 'lastSyncError' | 'lastSyncErrorKind'>): boolean {
+  return Boolean(mirror.lastSyncError) && mirror.lastSyncErrorKind === 'credentials';
 }

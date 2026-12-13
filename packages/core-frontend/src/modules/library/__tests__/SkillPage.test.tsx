@@ -385,7 +385,7 @@ function renderPage(
   routerState?: Record<string, unknown>,
   /** Catalog-state overrides — e.g. `{ loading: true }` for the early case. */
   library?: Partial<LibraryContextValue>,
-  /** Props the canonical /workspace mount passes; the legacy route passes none. */
+  /** Props the mount at the skill file's own address passes; the by-name mount passes none. */
   pageProps?: { provisional?: boolean },
   /** Git state — overridden to test what the page does when there is no log. */
   gitValue: GitContextValue = git,
@@ -467,7 +467,7 @@ function harness(
                   path="/skills-and-tools/skills/:name"
                   element={<SkillPage {...(pageProps ?? {})} />}
                 />
-                <Route path="/workspace/*" element={<NavigatedTo />} />
+                <Route path="/skills-and-tools/Skills/*" element={<NavigatedTo />} />
                 <Route path="/skills-and-tools/connect" element={<NavigatedTo />} />
                 <Route path="/skills-and-tools" element={<NavigatedTo />} />
               </Routes>
@@ -628,7 +628,7 @@ describe('SkillPage', () => {
       // again, since a new tab carries no router state.
       expect(open).toHaveBeenCalledTimes(1);
       expect(open).toHaveBeenCalledWith(
-        `/workspace/${encodeURIComponent(DEFAULT_BRANCH)}/knowledge-base/Skills/newsletter/SKILL.md?as=file`,
+        '/skills-and-tools/Skills/newsletter/SKILL.md?as=file',
         '_blank',
       );
       // And this tab stayed on the skill page.
@@ -1753,7 +1753,11 @@ describe('SkillPage: deciding on a change', () => {
  * is under test is what the PAGE hands the view.
  */
 describe('SkillPage: links and images in the file', () => {
-  const SOME_FILE_URL = `/workspace/${encodeURIComponent(DEFAULT_BRANCH)}/knowledge-base/Skills/newsletter/Some%20File.md`;
+  const SOME_FILE_URL = '/skills-and-tools/Skills/newsletter/Some%20File.md';
+  // An id is opened on a space of the repository the file was read from. The
+  // page is mounted here at its by-name address, which names no space, so
+  // that is the first space of the repository.
+  const PLAN_NODE_URL = '/knowledge/KnowledgeBase?node=plan-node#goal';
 
   it('opens a link to another file in a new tab, as the file it names, on the default branch', async () => {
     // Decoded: the page used to resolve the href undecoded, so a link written
@@ -1841,7 +1845,7 @@ describe('SkillPage: links and images in the file', () => {
       expect(screen.queryByTestId('navigated-to')).toBeNull();
       // Another node is still a new tab.
       fireEvent.click(screen.getByRole('button', { name: 'other-id-probe' }));
-      expect(open).toHaveBeenCalledWith(`/workspace/${encodeURIComponent(DEFAULT_BRANCH)}/plan-node#goal`, '_blank');
+      expect(open).toHaveBeenCalledWith(PLAN_NODE_URL, '_blank');
       expect(screen.getByRole('heading', { name: 'newsletter' })).toBeInTheDocument();
     } finally {
       open.mockRestore();
@@ -1862,9 +1866,9 @@ describe('SkillPage: links and images in the file', () => {
       await settled();
       fireEvent.click(screen.getByRole('button', { name: 'other-id-probe' }));
       expect(open).toHaveBeenCalledTimes(1);
-      expect(open).toHaveBeenCalledWith(`/workspace/${encodeURIComponent(DEFAULT_BRANCH)}/plan-node#goal`, '_blank');
+      expect(open).toHaveBeenCalledWith(PLAN_NODE_URL, '_blank');
       expect(JSON.parse(screen.getByTestId('other-id-target-probe').textContent ?? 'null')).toEqual({
-        href: `/workspace/${encodeURIComponent(DEFAULT_BRANCH)}/plan-node#goal`,
+        href: PLAN_NODE_URL,
         newTab: true,
       });
       expect(screen.queryByTestId('navigated-to')).toBeNull();

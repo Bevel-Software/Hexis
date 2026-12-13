@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ChevronDown, GitBranch, Plus, Lock, Check, GitPullRequest, Trash2, Loader2 } from 'lucide-react';
@@ -14,10 +14,21 @@ import { isBranchDeleteConfirmSkipped, skipBranchDeleteConfirm } from '../state/
 import { useConfirm } from '../../../shared/components';
 import { parseGitError, type GitErrorInfo } from '../services/error-messages';
 import { useAuth } from '../../auth';
-import { useWorkspace, kbFileUrl, KB_ROUTE_PREFIX } from '../../workspace';
+import { useWorkspace, kbFileUrl } from '../../workspace';
 import { useCrCreationPort } from '../../../core/registry';
 import { fetchFileAccess } from '../../access';
-import { branchLabel as nameOf, defaultBranchOfRepository, siblingBranch, useSpaces } from '../../spaces';
+import {
+  DRAFT_PARAM,
+  addressInSpace,
+  branchLabel as nameOf,
+  defaultBranchOfRepository,
+  inSameRepository,
+  siblingBranch,
+  spaceOfRepository,
+  useSpaceLocation,
+  useSpaces,
+  withAddressParam,
+} from '../../spaces';
 
 /**
  * Convert a free-text "what are you changing?" answer into a branch name slug.
@@ -113,22 +124,36 @@ export function BranchSwitcher() {
   const [panelPos, setPanelPos] = useState<ReturnType<
     typeof computePanelPosition
   > | null>(null);
-  // Derived from URL: branch the route is pointing at. Used to label the
-  // picker "Switching to X…" while the per-branch workspace bootstrap is
-  // resolving in the background. Under the per-branch workspace model the
-  // "switch" is purely the workspace re-bootstrap — there's no git op to
-  // track an in-flight flag on, so we infer mid-switch from the URL-vs-status
-  // mismatch directly. When the bootstrap completes, useGitState refreshes
-  // status against the new workspaceId, status.branch flips to urlBranch,
-  // and this falls back to null.
-  const urlBranch = useMemo(() => {
-    const prefix = `${KB_ROUTE_PREFIX}/`;
-    if (!location.pathname.startsWith(prefix)) return null;
-    const rest = location.pathname.slice(prefix.length);
-    const slash = rest.indexOf('/');
-    const branchPart = slash === -1 ? rest : rest.slice(0, slash);
-    return branchPart ? decodeURIComponent(branchPart) : null;
-  }, [location.pathname]);
+  // Derived from the address: the branch it names (its space's default
+  // branch, or the draft in `?draft=`). Used to label the picker "Switching
+  // to X…" while the per-branch workspace bootstrap is resolving in the
+  // background. Under the per-branch workspace model the "switch" is purely
+  // the workspace re-bootstrap. There's no git op to track an in-flight flag
+  // on, so we infer mid-switch from the address-vs-status mismatch directly.
+  // When the bootstrap completes, useGitState refreshes status against the
+  // new workspaceId, status.branch flips to urlBranch, and this falls back
+  // to null.
+  const here = useSpaceLocation();
+  const urlBranch = here?.branch ?? null;
+
+  /**
+   * The address of where the person is, on another branch of the same
+   * repository. In a space it is the same space and the same path, and only
+   * the draft changes: named in `?draft=` on a draft, absent on the space's
+   * default branch. On a page that names no space it is the open file's own
+   * address on that branch, or else the first space of the repository. Null
+   * when the repository has no space: there is no address to go to.
+   */
+  function addressOn(name: string): string | null {
+    if (here && inSameRepository(here.space.defaultBranch, name)) {
+      const draft = name === here.space.defaultBranch ? null : nameOf(name);
+      return withAddressParam(`${location.pathname}${location.search}${location.hash}`, DRAFT_PARAM, draft);
+    }
+    const file = openFilePath ? kbFileUrl(name, openFilePath) : null;
+    if (file !== null) return file;
+    const space = spaceOfRepository(name);
+    return space ? addressInSpace(space, '', name) : null;
+  }
   const switchingTo =
     urlBranch && git.status?.branch && urlBranch !== git.status.branch
       ? urlBranch
@@ -255,9 +280,9 @@ export function BranchSwitcher() {
   }
 
   /**
-   * Move to another branch. Under the per-branch workspace model the URL IS
-   * the switch — changing it triggers the bootstrap — so there is no git
-   * operation to perform here.
+   * Move to another branch. Under the per-branch workspace model the address
+   * IS the switch: changing its draft triggers the bootstrap. So there is no
+   * git operation to perform here.
    */
   function doSwitch(name: string) {
     // No-op when the user clicks the branch they're already on — otherwise a dirty
@@ -275,8 +300,9 @@ export function BranchSwitcher() {
 
     // No dirty-tree pre-flight — lock release auto-commits any pending
     // edits and pushes them. FileRoute owns the actual switch; we just
-    // declare intent by changing the URL.
-    navigate(kbFileUrl(name, openFilePath ?? ''));
+    // declare intent by changing the address.
+    const to = addressOn(name);
+    if (to !== null) navigate(to);
   }
 
   /**
@@ -304,7 +330,8 @@ export function BranchSwitcher() {
       setNewBranchName('');
       setCreating(false);
       setOpen(false);
-      navigate(kbFileUrl(name, openFilePath ?? ''));
+      const to = addressOn(name);
+      if (to !== null) navigate(to);
     } catch (err) {
       setError(parseGitError(err));
     }

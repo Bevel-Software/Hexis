@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import {
@@ -205,7 +204,7 @@ describe('AddToPluginDialog: starting an empty SKILL.md', () => {
     // rather than silently landing on a read-only page.
     await waitFor(() =>
       // The canonical address: the new SKILL.md's own workspace URL.
-      expect(href()).toBe(`/workspace/${DEFAULT_BRANCH}/knowledge-base/Plugins/GTM/weekly-report/SKILL.md`),
+      expect(href()).toBe('/skills-and-tools/Plugins/GTM/weekly-report/SKILL.md'),
     );
     expect(screen.getByLabelText('router-state')).toHaveTextContent(
       JSON.stringify({ startEditing: true }),

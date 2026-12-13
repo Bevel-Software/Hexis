@@ -206,10 +206,19 @@ describe('MarkdownRenderer', () => {
 
   // --- Link rendering in preview (readOnly) mode ---
 
+  // The files of these tests lie in the KnowledgeBase space, which the suite's
+  // setup reads on the default branch. The workspace is on `alice/draft`, so
+  // every address here says that draft.
+  const DRAFT = 'draft=alice%2Fdraft';
+  const IN_SPACE = 'knowledge-base/KnowledgeBase/';
+  /** The address of a file of the KnowledgeBase space in that draft, with more query when given. */
+  const addressOf = (filePath: string, query = '') =>
+    `/knowledge/KnowledgeBase/${filePath.slice(IN_SPACE.length).split('/').map(encodeURIComponent).join('/')}?${DRAFT}${query ? `&${query}` : ''}`;
+
   // `at` is the address this tab is on — a file page, or the same page in
   // full screen. The probe shows the router's location, which a link inside
   // the file must leave as it was.
-  function renderPreview(content: string, filePath: string, at = `/workspace/alice%2Fdraft/${filePath}`) {
+  function renderPreview(content: string, filePath: string, at = filePath.startsWith(IN_SPACE) ? addressOf(filePath) : '/knowledge') {
     return render(
       <MemoryRouter initialEntries={[at]}>
         <WorkspaceContext.Provider value={makeWorkspace()}>
@@ -245,19 +254,40 @@ describe('MarkdownRenderer', () => {
   it('opens a nodeType frontmatter link in a new tab', async () => {
     renderPreview(
       '---\nnodeType: "[Process](../NodeTypes/Process.md)"\n---\n\n# Body',
-      'Knowledge/Sub/Foo.md',
+      `${IN_SPACE}Sub/Foo.md`,
     );
-    await expectOpensInNewTab('Process', '/workspace/alice%2Fdraft/Knowledge/NodeTypes/Process.md');
+    await expectOpensInNewTab('Process', `/knowledge/KnowledgeBase/NodeTypes/Process.md?${DRAFT}`);
   });
 
   it('opens a bare body link whose path contains spaces in a new tab', async () => {
-    renderPreview('[Open](Some File.md)', 'Knowledge/Foo.md');
-    await expectOpensInNewTab('Open', '/workspace/alice%2Fdraft/Knowledge/Some%20File.md');
+    renderPreview('[Open](Some File.md)', `${IN_SPACE}Foo.md`);
+    await expectOpensInNewTab('Open', `/knowledge/KnowledgeBase/Some%20File.md?${DRAFT}`);
   });
 
   it('opens an angle-bracketed body link with spaces in a new tab', async () => {
-    renderPreview('[Open](<Some File.md>)', 'Knowledge/Foo.md');
-    await expectOpensInNewTab('Open', '/workspace/alice%2Fdraft/Knowledge/Some%20File.md');
+    renderPreview('[Open](<Some File.md>)', `${IN_SPACE}Foo.md`);
+    await expectOpensInNewTab('Open', `/knowledge/KnowledgeBase/Some%20File.md?${DRAFT}`);
+  });
+
+  // A link that climbs out of the page's space opens in the space that holds
+  // what it reaches: the address names that space, in the other app here.
+  it('opens a link into another space at that space\'s address', async () => {
+    renderPreview('[Deploy](../Skills/deploy/SKILL.md)', `${IN_SPACE}Foo.md`);
+    await expectOpensInNewTab('Deploy', `/skills-and-tools/Skills/deploy/SKILL.md?${DRAFT}`);
+  });
+
+  // A file in no space has no address: the link has nowhere to lead, so it
+  // opens no tab and moves nothing.
+  it('opens nothing for a link to a file that lies in no space', async () => {
+    navigateMock.mockClear();
+    renderPreview('[Ticket](../Data/Tickets/1.md)', `${IN_SPACE}Foo.md`);
+    const open = stubWindowOpen();
+    const link = screen.getByRole('link', { name: 'Ticket' });
+    expect(link).not.toHaveAttribute('target');
+    await userEvent.setup().click(link);
+    expect(open).not.toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalled();
+    open.mockRestore();
   });
 
   // The link a paste wraps a Copy path in: root-anchored, so it opens the same
@@ -267,55 +297,53 @@ describe('MarkdownRenderer', () => {
       '[subfile](</knowledge-base/KnowledgeBase/File Type examples/subfile.md>)',
       'knowledge-base/KnowledgeBase/Other/Deep/parent.md',
     );
-    await expectOpensInNewTab(
-      'subfile',
-      '/workspace/alice%2Fdraft/knowledge-base/KnowledgeBase/File%20Type%20examples/subfile.md',
-    );
+    await expectOpensInNewTab('subfile', `/knowledge/KnowledgeBase/File%20Type%20examples/subfile.md?${DRAFT}`);
   });
 
-  it('keeps the branch of an absolute citation URL instead of resolving it against the file', async () => {
-    renderPreview('[Cited](/workspace/target-company-state/knowledge-base/GTM/Bundle.md#status)', 'Knowledge/Foo.md');
-    await expectOpensInNewTab('Cited', '/workspace/target-company-state/knowledge-base/GTM/Bundle.md#status');
+  it("keeps the space and the branch of a file's own address instead of resolving it against the file", async () => {
+    // The address written in the page says no draft: the space's default branch, not the draft this tab is in.
+    renderPreview('[Cited](/knowledge/KnowledgeBase/GTM/Bundle.md#status)', `${IN_SPACE}Foo.md`);
+    await expectOpensInNewTab('Cited', '/knowledge/KnowledgeBase/GTM/Bundle.md#status');
   });
 
   // Once the hook resolves targets, a workspace link that is not a `.md` is
   // the app's too: left to the browser it was a relative URL that replaced
   // the page being read.
   it('opens a link to an HTML page of the workspace in a new tab', async () => {
-    renderPreview('[Board](../Dashboards/Board.html)', 'Knowledge/Foo.md');
-    await expectOpensInNewTab('Board', '/workspace/alice%2Fdraft/Dashboards/Board.html');
+    renderPreview('[Board](../Dashboards/Board.html)', `${IN_SPACE}Team/Foo.md`);
+    await expectOpensInNewTab('Board', `/knowledge/KnowledgeBase/Dashboards/Board.html?${DRAFT}`);
   });
 
   // A scheme is what makes a link external, not a name that starts `http`:
   // judged by prefix, this page of the workspace was left to the browser as a
   // relative URL that replaced the page being read.
   it('opens a relative link to a file whose name starts with http in a new tab', async () => {
-    renderPreview('[Notes](http-notes.md)', 'Knowledge/Foo.md');
-    await expectOpensInNewTab('Notes', '/workspace/alice%2Fdraft/Knowledge/http-notes.md');
+    renderPreview('[Notes](http-notes.md)', `${IN_SPACE}Foo.md`);
+    await expectOpensInNewTab('Notes', `/knowledge/KnowledgeBase/http-notes.md?${DRAFT}`);
   });
 
-  it('opens an id-link in a new tab at the node URL, heading kept', async () => {
-    renderPreview('[Plan](plan-node#goal)', 'Knowledge/Foo.md');
-    await expectOpensInNewTab('Plan', '/workspace/alice%2Fdraft/plan-node#goal');
+  it('opens an id-link in a new tab at the id address on this space, heading kept', async () => {
+    renderPreview('[Plan](plan-node#goal)', `${IN_SPACE}Foo.md`);
+    await expectOpensInNewTab('Plan', `/knowledge/KnowledgeBase?${DRAFT}&node=plan-node#goal`);
   });
 
   // Full screen is this tab's view, asked for by its query. The new tab gets
-  // the target's plain address, and this one keeps `?fullscreen=1`.
+  // the target's plain address, and this one keeps `fullscreen=1`.
   it('in full screen, opens the plain address in a new tab and stays full screen', async () => {
-    renderPreview('[Open](Other.md)', 'Knowledge/Foo.md', '/workspace/alice%2Fdraft/Knowledge/Foo.md?fullscreen=1');
-    expect(screen.getByTestId('location')).toHaveTextContent('?fullscreen=1');
-    await expectOpensInNewTab('Open', '/workspace/alice%2Fdraft/Knowledge/Other.md');
-    expect(screen.getByTestId('location')).toHaveTextContent('?fullscreen=1');
+    renderPreview('[Open](Other.md)', `${IN_SPACE}Foo.md`, addressOf(`${IN_SPACE}Foo.md`, 'fullscreen=1'));
+    expect(screen.getByTestId('location')).toHaveTextContent('fullscreen=1');
+    await expectOpensInNewTab('Open', `/knowledge/KnowledgeBase/Other.md?${DRAFT}`);
+    expect(screen.getByTestId('location')).toHaveTextContent('fullscreen=1');
   });
 
-  it('in full screen, opens an id-link in a new tab at the plain node URL', async () => {
-    renderPreview('[Plan](plan-node)', 'Knowledge/Foo.md', '/workspace/alice%2Fdraft/foo-node?fullscreen=1');
-    await expectOpensInNewTab('Plan', '/workspace/alice%2Fdraft/plan-node');
+  it('in full screen, opens an id-link in a new tab at the plain id address', async () => {
+    renderPreview('[Plan](plan-node)', `${IN_SPACE}Foo.md`, addressOf(`${IN_SPACE}Foo.md`, 'fullscreen=1'));
+    await expectOpensInNewTab('Plan', `/knowledge/KnowledgeBase?${DRAFT}&node=plan-node`);
   });
 
   // A section link is the browser's: a plain fragment anchor, no new tab.
   it('leaves a same-file anchor to scroll in place', async () => {
-    renderPreview('[Goal](#goal)', 'Knowledge/Foo.md');
+    renderPreview('[Goal](#goal)', `${IN_SPACE}Foo.md`);
     const open = stubWindowOpen();
     const link = screen.getByRole('link', { name: 'Goal' });
     expect(link).toHaveAttribute('href', '#goal');
@@ -329,13 +357,14 @@ describe('MarkdownRenderer', () => {
   // fragment only, on its own address and query — full screen stays.
   it('scrolls a link to a section of this file in place, keeping the address and query', async () => {
     navigateMock.mockClear();
-    renderPreview('[Goal](Foo.md#goal)', 'Knowledge/Foo.md', '/workspace/alice%2Fdraft/foo-node?fullscreen=1');
+    const here = addressOf(`${IN_SPACE}Foo.md`, 'fullscreen=1');
+    renderPreview('[Goal](Foo.md#goal)', `${IN_SPACE}Foo.md`, here);
     const open = stubWindowOpen();
     const link = screen.getByRole('link', { name: 'Goal' });
-    expect(link).toHaveAttribute('href', '/workspace/alice%2Fdraft/foo-node?fullscreen=1#goal');
+    expect(link).toHaveAttribute('href', `${here}#goal`);
     expect(link).not.toHaveAttribute('target');
     await userEvent.setup().click(link);
-    expect(navigateMock).toHaveBeenCalledWith('/workspace/alice%2Fdraft/foo-node?fullscreen=1#goal');
+    expect(navigateMock).toHaveBeenCalledWith(`${here}#goal`);
     expect(open).not.toHaveBeenCalled();
     open.mockRestore();
   });
@@ -349,9 +378,10 @@ describe('MarkdownRenderer', () => {
       scrolled.push(this.id);
     };
     try {
-      renderPreview('# Intro\n\n## Goal\n\nText', 'Knowledge/Foo.md', '/workspace/alice%2Fdraft/foo-node?fullscreen=1#goal');
+      const here = `${addressOf(`${IN_SPACE}Foo.md`, 'fullscreen=1')}#goal`;
+      renderPreview('# Intro\n\n## Goal\n\nText', `${IN_SPACE}Foo.md`, here);
       await waitFor(() => expect(scrolled).toEqual(['goal']));
-      expect(screen.getByTestId('location').textContent).toBe('/workspace/alice%2Fdraft/foo-node?fullscreen=1#goal');
+      expect(screen.getByTestId('location').textContent).toBe(here);
     } finally {
       Element.prototype.scrollIntoView = original;
     }
@@ -360,7 +390,7 @@ describe('MarkdownRenderer', () => {
   // Ctrl/⌘/Shift-click on a new-tab link is the browser's to answer, as for
   // any `target="_blank"` anchor: the app neither cancels it nor opens a tab.
   it('leaves a modifier-click on a link to the browser', () => {
-    renderPreview('[Open](Other.md)', 'Knowledge/Foo.md');
+    renderPreview('[Open](Other.md)', `${IN_SPACE}Foo.md`);
     const open = stubWindowOpen();
     const link = screen.getByRole('link', { name: 'Open' });
     // Read once the app's handlers have all had the click, then cancelled so
@@ -385,7 +415,7 @@ describe('MarkdownRenderer', () => {
   // reader asked, and this tab does not move.
   it('leaves a modified or middle click on a section link to the browser', () => {
     navigateMock.mockClear();
-    renderPreview('[Goal](Foo.md#goal)', 'Knowledge/Foo.md', '/workspace/alice%2Fdraft/foo-node?fullscreen=1');
+    renderPreview('[Goal](Foo.md#goal)', `${IN_SPACE}Foo.md`, addressOf(`${IN_SPACE}Foo.md`, 'fullscreen=1'));
     const open = stubWindowOpen();
     const link = screen.getByRole('link', { name: 'Goal' });
     const leftToBrowser: boolean[] = [];
@@ -404,20 +434,19 @@ describe('MarkdownRenderer', () => {
     open.mockRestore();
   });
 
-  // The node on screen is known by its id, not read off the address: a tab
-  // still on the file's PATH URL (not canonicalized yet, or a library frame
-  // that never canonicalizes) keeps an id-link to this node in place.
-  it('scrolls an id-link to the node on screen in place while the tab is on its path URL', async () => {
+  // The node on screen is known by its id, not read off the address, which
+  // is the file's path and says no id: an id-link to this node stays in place.
+  it('scrolls an id-link to the node on screen in place: the address is its path and says no id', async () => {
     navigateMock.mockClear();
-    const filePath = 'Knowledge/OnPath.md';
+    const filePath = `${IN_SPACE}OnPath.md`;
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
       String(input).includes('/resolve-path?')
         ? new Response(JSON.stringify({ id: 'on-path-node' }), { status: 200 })
         : new Response('', { status: 404 }),
     );
     try {
-      renderPreview('[Goal](on-path-node#goal) [Plan](plan-node)', filePath, `/workspace/alice%2Fdraft/${filePath}?fullscreen=1`);
-      const here = `/workspace/alice%2Fdraft/${filePath}?fullscreen=1#goal`;
+      renderPreview('[Goal](on-path-node#goal) [Plan](plan-node)', filePath, addressOf(filePath, 'fullscreen=1'));
+      const here = `${addressOf(filePath, 'fullscreen=1')}#goal`;
       await waitFor(() => expect(screen.getByRole('link', { name: 'Goal' })).toHaveAttribute('href', here));
       expect(screen.getByRole('link', { name: 'Goal' })).not.toHaveAttribute('target');
       const open = stubWindowOpen();
@@ -426,7 +455,7 @@ describe('MarkdownRenderer', () => {
       expect(open).not.toHaveBeenCalled();
       open.mockRestore();
       // Another node is still another tab.
-      await expectOpensInNewTab('Plan', '/workspace/alice%2Fdraft/plan-node');
+      await expectOpensInNewTab('Plan', `/knowledge/KnowledgeBase?${DRAFT}&node=plan-node`);
     } finally {
       fetchSpy.mockRestore();
     }
@@ -442,11 +471,11 @@ describe('MarkdownRenderer', () => {
     );
   });
 
-  it('serves an absolute workspace image URL by its path, from the current workspace (the branch rule)', () => {
-    renderPreview('![Shot](/workspace/other-branch/knowledge-base/assets/shot.png)', 'Knowledge/Foo.md');
+  it("serves an image written as a file's own address by its path, from the current workspace (the branch rule)", () => {
+    renderPreview('![Shot](/knowledge/KnowledgeBase/assets/shot.png?draft=other-branch)', 'Knowledge/Foo.md');
     expect(screen.getByRole('img', { name: 'Shot' })).toHaveAttribute(
       'src',
-      '/api/workspace/ws-1/file/raw?path=knowledge-base%2Fassets%2Fshot.png',
+      '/api/workspace/ws-1/file/raw?path=knowledge-base%2FKnowledgeBase%2Fassets%2Fshot.png',
     );
   });
 

@@ -2,21 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useLocation, useNavigate } from 'react-router-dom';
 import type { ReactNode } from 'react';
-
-// The node-id lookup behind the canonical-URL redirect, so a test can say a
-// file HAS an id without a backend.
-const routesMock = vi.hoisted(() => ({
-  fetchNodeId: vi.fn(),
-  fetchNodeWorkspacePath: vi.fn(),
-}));
-vi.mock('../../routing/kb-routes', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../routing/kb-routes')>();
-  return {
-    ...actual,
-    fetchNodeId: routesMock.fetchNodeId,
-    fetchNodeWorkspacePath: routesMock.fetchNodeWorkspacePath,
-  };
-});
 import type { WorkingTreeStatus } from '@bevel-software/platform-shared';
 import { FileRoute } from '../FileRoute';
 import { WorkspaceApiError } from '../../services/workspace.api';
@@ -29,7 +14,27 @@ import {
 } from '../../state/workspace.context';
 import { makeWorkspaceFixture } from '../../__tests__/testFixtures';
 import { AuthContext, type AuthContextValue } from '../../../auth';
-import { AppRegistryContext, makeRegistry, type AppDef } from '../../../../core/registry';
+import { configureSpaces, firstSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
+
+/** A space that is the whole of another repository. */
+const HANDBOOK = spaceFixture({
+  id: 'sp-handbook',
+  name: 'Team Handbook',
+  source: 'hexis',
+  repositoryKey: 'team-handbook',
+  defaultBranch: '~team-handbook~main',
+  folder: '',
+});
+
+/**
+ * The address of a file of the KnowledgeBase space on `branch`. The space is
+ * read on `main` here, so any other branch is a draft and rides in the query.
+ * `file` is the path inside the space; none is the space with no file open.
+ */
+function at(branch: string, file = '', query = ''): string {
+  const search = [branch === 'main' ? '' : `draft=${encodeURIComponent(branch)}`, query].filter(Boolean).join('&');
+  return `/knowledge/KnowledgeBase${file ? `/${file}` : ''}${search ? `?${search}` : ''}`;
+}
 
 function makeStatus(branch = 'alice/draft'): WorkingTreeStatus {
   return { branch, hasUpstream: true, unmergedFromUpstream: false };
@@ -110,6 +115,9 @@ function LocationProbe() {
   );
 }
 
+/** The address on screen: the path and the query. */
+const address = () => `${screen.getByLabelText('pathname').textContent}${screen.getByLabelText('search').textContent}`;
+
 /** The browser's Back. */
 function BackProbe() {
   const navigate = useNavigate();
@@ -120,7 +128,7 @@ function BackProbe() {
 function TreeClickProbe() {
   const navigate = useNavigate();
   return (
-    <button type="button" aria-label="tree-click-bar" onClick={() => navigate('/workspace/main/Knowledge/Bar.md')} />
+    <button type="button" aria-label="tree-click-bar" onClick={() => navigate(at('main', 'Bar.md'))} />
   );
 }
 
@@ -132,12 +140,12 @@ function SameBranchClickProbe() {
       <button
         type="button"
         aria-label="click-foo"
-        onClick={() => navigate('/workspace/alice%2Fdraft/Knowledge/Foo.md')}
+        onClick={() => navigate(at('alice/draft', 'Foo.md'))}
       />
       <button
         type="button"
         aria-label="click-baz"
-        onClick={() => navigate('/workspace/alice%2Fdraft/Knowledge/Baz.md')}
+        onClick={() => navigate(at('alice/draft', 'Baz.md'))}
       />
     </>
   );
@@ -148,11 +156,6 @@ function renderAt(
   opts: {
     git?: GitContextValue;
     workspace?: WorkspaceContextValue;
-    canonicalize?: boolean;
-    /** Router state on the first entry, as a navigation would have left it. */
-    state?: unknown;
-    /** Apps in the registry — the ones whose `roots` claim top-level folders. */
-    apps?: AppDef[];
     /** The page the history holds before `url`, for Back to return to. */
     from?: string;
   } = {},
@@ -184,10 +187,8 @@ function renderAt(
     logout: () => {},
   };
 
-  const registry = makeRegistry({ apps: opts.apps ?? [] });
   function Tree({ children }: { children: ReactNode }) {
     return (
-      <AppRegistryContext.Provider value={registry}>
       <AuthContext.Provider value={auth}>
         <WorkspaceContext.Provider value={workspace}>
           <GitContext.Provider value={git}>
@@ -195,20 +196,15 @@ function renderAt(
           </GitContext.Provider>
         </WorkspaceContext.Provider>
       </AuthContext.Provider>
-      </AppRegistryContext.Provider>
     );
   }
 
   const tree = () => (
-    <MemoryRouter
-      initialEntries={[
-        ...(opts.from === undefined ? [] : [opts.from]),
-        opts.state === undefined ? url : { pathname: url, state: opts.state },
-      ]}
-    >
+    <MemoryRouter initialEntries={[...(opts.from === undefined ? [] : [opts.from]), url]}>
       <Tree>
         <Routes>
-          <Route path="/workspace/:branch/*" element={<FileRoute canonicalize={opts.canonicalize} />} />
+          <Route path="/knowledge/:space/*" element={<FileRoute />} />
+          <Route path="/knowledge" element={<div>Knowledge home</div>} />
         </Routes>
         <LocationProbe />
         <BackProbe />
@@ -237,141 +233,135 @@ function renderAt(
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 30)); });
 
 beforeEach(() => {
-  routesMock.fetchNodeId.mockReset().mockResolvedValue(null);
-  routesMock.fetchNodeWorkspacePath.mockReset().mockResolvedValue(null);
-});
-
-describe('FileRoute: the canonical id URL', () => {
-  const PATH = 'Plugins/GTM/web-search.tool';
-  function openOn(): { workspace: WorkspaceContextValue; git: GitContextValue } {
-    const tab = makeTab({ path: PATH });
-    const workspace = makeWorkspace({
-      openTabs: [tab],
-      activeTab: tab,
-      hydrateTabs: vi.fn<WorkspaceContextValue['hydrateTabs']>(async () => makeHydrateResult({ surviving: [PATH] })),
-    });
-    return { workspace, git: makeGit({ status: makeStatus('main') }) };
-  }
-
-  it('replaces the path URL with the node-id URL once the file is the open tab', async () => {
-    routesMock.fetchNodeId.mockResolvedValue('web_search');
-    renderAt(`/workspace/main/${PATH}`, openOn());
-    await waitFor(() =>
-      expect(screen.getByLabelText('pathname')).toHaveTextContent('/workspace/main/web_search'),
-    );
-  });
-
-  it('keeps the entry’s router state across the swap, so a request not yet acted on survives it', async () => {
-    routesMock.fetchNodeId.mockResolvedValue('web_search');
-    renderAt(`/workspace/main/${PATH}`, { ...openOn(), state: { rawFile: true } });
-    await waitFor(() =>
-      expect(screen.getByLabelText('pathname')).toHaveTextContent('/workspace/main/web_search'),
-    );
-    expect(screen.getByLabelText('location-state')).toHaveTextContent('{"rawFile":true}');
-  });
-
-  it('keeps the query across the swap, so a link that asked for full screen still has it on the id URL', async () => {
-    routesMock.fetchNodeId.mockResolvedValue('web_search');
-    // The id names the open file both ways, as the backend answers it: without
-    // this the id URL never resolves back, and the page leaves the viewer for
-    // "Opening web_search…" at a moment that depends on the machine's speed.
-    routesMock.fetchNodeWorkspacePath.mockResolvedValue(PATH);
-    renderAt(`/workspace/main/${PATH}?fullscreen=1`, openOn());
-    await waitFor(() =>
-      expect(screen.getByLabelText('pathname')).toHaveTextContent('/workspace/main/web_search'),
-    );
-    expect(screen.getByLabelText('search')).toHaveTextContent('?fullscreen=1');
-    await waitFor(() => expect(screen.getByTestId('exit-full-screen')).toBeInTheDocument());
-  });
-
-  it('keeps the path URL when canonicalising is off — the Library frame renders it there, and an id URL is no library location', async () => {
-    routesMock.fetchNodeId.mockResolvedValue('web_search');
-    renderAt(`/workspace/main/${PATH}`, { ...openOn(), canonicalize: false });
-    // Give the (absent) redirect every chance to fire before asserting it did not.
-    await new Promise((r) => setTimeout(r, 50));
-    expect(screen.getByLabelText('pathname')).toHaveTextContent(`/workspace/main/${PATH}`);
-    expect(routesMock.fetchNodeId).not.toHaveBeenCalled();
-  });
+  // The first spaces are read on `main` in this suite: `alice/draft` is a draft of the same repository.
+  configureSpaces([...firstSpaces('main'), HANDBOOK]);
 });
 
 /**
- * A file under a root an app claims opens in that app by its PATH URL, so the
- * route never trades it for the id URL, and an id URL that resolves to one is
- * traded for the path URL instead.
+ * The address names a space and a path inside it. The route reads from them
+ * the branch to stand on and the workspace path to open.
  */
-describe('FileRoute: a file under a claimed root', () => {
-  const PATH = 'knowledge-base/Data/Tickets/T-1.md';
-  const apps: AppDef[] = [{ id: 'agents', label: 'Agents', path: '/agents', element: <div />, roots: ['Data'] }];
-  function openOn(): { workspace: WorkspaceContextValue; git: GitContextValue } {
-    const tab = makeTab({ path: PATH });
-    const workspace = makeWorkspace({
-      openTabs: [tab],
-      activeTab: tab,
-      hydrateTabs: vi.fn<WorkspaceContextValue['hydrateTabs']>(async () => makeHydrateResult({ surviving: [PATH] })),
-    });
-    return { workspace, git: makeGit({ status: makeStatus('main') }) };
-  }
-
-  it('keeps the path URL of an id-bearing file', async () => {
-    routesMock.fetchNodeId.mockResolvedValue('t-1');
-    renderAt(`/workspace/main/${PATH}`, { ...openOn(), apps });
-    await settle();
-    expect(screen.getByLabelText('pathname')).toHaveTextContent(`/workspace/main/${PATH}`);
-    expect(routesMock.fetchNodeId).not.toHaveBeenCalled();
-  });
-
-  it('replaces an id URL that resolves to it with its path URL, keeping the query', async () => {
-    routesMock.fetchNodeWorkspacePath.mockResolvedValue(PATH);
-    renderAt('/workspace/main/t-1?fullscreen=1', { ...openOn(), apps });
-    await waitFor(() =>
-      expect(screen.getByLabelText('pathname')).toHaveTextContent(`/workspace/main/${PATH}`),
+describe('FileRoute: what an address opens', () => {
+  it('opens the file of the space, by its workspace path, on the space\'s default branch', async () => {
+    const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(
+      async () => makeHydrateResult({ surviving: ['knowledge-base/KnowledgeBase/Team/Plan.md'] }),
     );
-    expect(screen.getByLabelText('search')).toHaveTextContent('?fullscreen=1');
+    const setPersistenceBranch = vi.fn();
+    renderAt('/knowledge/KnowledgeBase/Team/Plan.md', {
+      git: makeGit({ status: makeStatus('main') }),
+      workspace: makeWorkspace({ hydrateTabs, setPersistenceBranch }),
+    });
+
+    await waitFor(() => expect(hydrateTabs).toHaveBeenCalled());
+    expect(hydrateTabs.mock.calls[0]![1]).toBe('knowledge-base/KnowledgeBase/Team/Plan.md');
+    expect(setPersistenceBranch).toHaveBeenCalledWith('main');
   });
 
-  it('canonicalises as before when no app claims the root', async () => {
-    routesMock.fetchNodeId.mockResolvedValue('t-1');
-    renderAt(`/workspace/main/${PATH}`, openOn());
-    await waitFor(() => expect(screen.getByLabelText('pathname')).toHaveTextContent('/workspace/main/t-1'));
+  it('opens a file of a space kept in another repository on that repository\'s branch', async () => {
+    const setPersistenceBranch = vi.fn();
+    const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(async () => makeHydrateResult());
+    // The workspace is still on the first repository: the address is what moves it.
+    const { rerenderWorkspace, rerenderGit } = renderAt('/knowledge/Team%20Handbook/access.md', {
+      git: makeGit({ status: makeStatus('main') }),
+      workspace: makeWorkspace({ setPersistenceBranch, hydrateTabs }),
+    });
+
+    await waitFor(() => expect(setPersistenceBranch).toHaveBeenCalledWith('~team-handbook~main'));
+    expect(hydrateTabs).not.toHaveBeenCalled();
+
+    rerenderGit(makeGit({ status: makeStatus('~team-handbook~main') }));
+    rerenderWorkspace(makeWorkspace({ setPersistenceBranch, hydrateTabs, workspaceBranch: '~team-handbook~main' }));
+    await waitFor(() => expect(hydrateTabs).toHaveBeenCalled());
+    // The space is its whole repository: the path is the file's, below the folder that holds the repository.
+    expect(hydrateTabs.mock.calls[0]![1]).toBe('knowledge-base/access.md');
+  });
+
+  it('stands on the draft the address names, in the space\'s own repository', async () => {
+    const setPersistenceBranch = vi.fn();
+    renderAt('/knowledge/Team%20Handbook/access.md?draft=alice%2Fdraft', {
+      git: makeGit({ status: makeStatus('main') }),
+      workspace: makeWorkspace({ setPersistenceBranch }),
+    });
+    await waitFor(() => expect(setPersistenceBranch).toHaveBeenCalledWith('~team-handbook~alice/draft'));
+  });
+
+  it('finds the space whatever the case its name is written in', async () => {
+    const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(async () => makeHydrateResult());
+    renderAt('/knowledge/knowledgebase/Foo.md', {
+      git: makeGit({ status: makeStatus('main') }),
+      workspace: makeWorkspace({ hydrateTabs }),
+    });
+    await waitFor(() => expect(hydrateTabs).toHaveBeenCalled());
+    expect(hydrateTabs.mock.calls[0]![1]).toBe('knowledge-base/KnowledgeBase/Foo.md');
+  });
+
+  it('leaves for the home page when the address names no space this person can open', async () => {
+    const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(async () => makeHydrateResult());
+    const setPersistenceBranch = vi.fn();
+    renderAt('/knowledge/Gone/Foo.md?draft=alice%2Fdraft', {
+      git: makeGit({ status: makeStatus('main') }),
+      workspace: makeWorkspace({ hydrateTabs, setPersistenceBranch }),
+    });
+
+    expect(await screen.findByText('Knowledge home')).toBeInTheDocument();
+    expect(screen.getByLabelText('pathname').textContent).toBe('/knowledge');
+    expect(screen.getByLabelText('search').textContent).toBe('');
+    expect(hydrateTabs).not.toHaveBeenCalled();
+    expect(setPersistenceBranch).not.toHaveBeenCalled();
+  });
+
+  it('keeps the address of a file as it is once the file is open', async () => {
+    const path = 'knowledge-base/KnowledgeBase/Team/Plan.md';
+    const tab = makeTab({ path });
+    const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(async () => makeHydrateResult({ surviving: [path] }));
+    renderAt('/knowledge/KnowledgeBase/Team/Plan.md?fullscreen=1', {
+      git: makeGit({ status: makeStatus('main') }),
+      workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, hydrateTabs }),
+    });
+
+    await waitFor(() => expect(hydrateTabs).toHaveBeenCalled());
+    await settle();
+    expect(screen.getByLabelText('pathname').textContent).toBe('/knowledge/KnowledgeBase/Team/Plan.md');
+    expect(screen.getByLabelText('search').textContent).toBe('?fullscreen=1');
   });
 });
 
 describe('FileRoute', () => {
   it('hydrates tabs with the URL path when branch matches', async () => {
     const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(
-      async () => makeHydrateResult({ surviving: ['Knowledge/Foo.md'] }),
+      async () => makeHydrateResult({ surviving: ['knowledge-base/KnowledgeBase/Foo.md'] }),
     );
     const setPersistenceBranch = vi.fn();
     const workspace = makeWorkspace({ hydrateTabs, setPersistenceBranch });
     const git = makeGit({ status: makeStatus('alice/draft') });
 
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md', { git, workspace });
+    renderAt(at('alice/draft', 'Foo.md'), { git, workspace });
 
     await waitFor(() => {
       expect(hydrateTabs).toHaveBeenCalled();
       const [paths, activePath] = hydrateTabs.mock.calls[0];
-      expect(paths).toContain('Knowledge/Foo.md');
-      expect(activePath).toBe('Knowledge/Foo.md');
+      expect(paths).toContain('knowledge-base/KnowledgeBase/Foo.md');
+      expect(activePath).toBe('knowledge-base/KnowledgeBase/Foo.md');
     });
     expect(setPersistenceBranch).toHaveBeenCalledWith('alice/draft');
   });
 
   /**
-   * A branch name may legitimately contain a percent sign. The router already
-   * percent-decodes path params, so decoding again read `my%20branch` as
-   * `my branch` and bootstrapped the workspace under a branch nobody has.
+   * A branch name may legitimately contain a percent sign. The query is
+   * decoded once on the way in: decoding again would read `my%20branch` as
+   * `my branch` and bootstrap the workspace under a branch nobody has.
    */
-  it('takes the branch as the router decoded it, percent sign and all', async () => {
+  it('takes the draft as the address says it, decoded once, percent sign and all', async () => {
     const setPersistenceBranch = vi.fn();
     const workspace = makeWorkspace({
       hydrateTabs: vi.fn<WorkspaceContextValue['hydrateTabs']>(async () =>
-        makeHydrateResult({ surviving: ['Knowledge/Foo.md'] }),
+        makeHydrateResult({ surviving: ['knowledge-base/KnowledgeBase/Foo.md'] }),
       ),
       setPersistenceBranch,
     });
     const git = makeGit({ status: makeStatus('my%20branch') });
 
-    renderAt('/workspace/my%2520branch/Knowledge/Foo.md', { git, workspace });
+    renderAt('/knowledge/KnowledgeBase/Foo.md?draft=my%2520branch', { git, workspace });
 
     await waitFor(() => expect(setPersistenceBranch).toHaveBeenCalledWith('my%20branch'));
   });
@@ -384,12 +374,12 @@ describe('FileRoute', () => {
     // source workspace's clone.
     const setPersistenceBranch = vi.fn();
     const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(
-      async () => makeHydrateResult({ surviving: ['Knowledge/Foo.md'] }),
+      async () => makeHydrateResult({ surviving: ['knowledge-base/KnowledgeBase/Foo.md'] }),
     );
     const workspace = makeWorkspace({ hydrateTabs, setPersistenceBranch });
     const git = makeGit({ status: makeStatus('alice/draft') });
 
-    renderAt('/workspace/target-company-state/Knowledge/Foo.md', { git, workspace });
+    renderAt(at('target-company-state', 'Foo.md'), { git, workspace });
 
     await waitFor(() => {
       expect(setPersistenceBranch).toHaveBeenCalledWith('target-company-state');
@@ -406,8 +396,8 @@ describe('FileRoute', () => {
     // "Save your changes" gate is the whole point.
     const setPersistenceBranch = vi.fn();
     const git = makeGit({ status: makeStatus('alice/draft') });
-    const dirtyTab = makeTab({ path: 'Knowledge/InProgress.md', isDirty: true });
-    const cleanTab = makeTab({ path: 'Knowledge/Other.md' });
+    const dirtyTab = makeTab({ path: 'knowledge-base/KnowledgeBase/InProgress.md', isDirty: true });
+    const cleanTab = makeTab({ path: 'knowledge-base/KnowledgeBase/Other.md' });
     const workspace = makeWorkspace({
       openTabs: [cleanTab, dirtyTab],
       activeTab: cleanTab,
@@ -416,7 +406,7 @@ describe('FileRoute', () => {
       setPersistenceBranch,
     });
 
-    renderAt('/workspace/target-company-state/Knowledge/Foo.md', { git, workspace });
+    renderAt(at('target-company-state', 'Foo.md'), { git, workspace });
 
     expect(
       screen.getByText(/Save your changes before opening this link/i),
@@ -427,11 +417,11 @@ describe('FileRoute', () => {
   });
 
   it('renders file-not-found when the URL deeplinks a path that 404s during hydrate', async () => {
-    const hydrateTabs = vi.fn(async () => makeHydrateResult({ dropped: ['Knowledge/Missing.md'] }));
+    const hydrateTabs = vi.fn(async () => makeHydrateResult({ dropped: ['knowledge-base/KnowledgeBase/Missing.md'] }));
     const workspace = makeWorkspace({ hydrateTabs });
     const git = makeGit({ status: makeStatus('alice/draft') });
 
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Missing.md', { git, workspace });
+    renderAt(at('alice/draft', 'Missing.md'), { git, workspace });
 
     await waitFor(() => {
       expect(screen.getByText(/File not found/i)).toBeInTheDocument();
@@ -441,11 +431,11 @@ describe('FileRoute', () => {
   it('renders the access-denied view when the URL deeplinks a path that 403s during hydrate', async () => {
     // The denied tab itself auto-closes (hydrateTabs drops it); the route
     // explains why nothing opened.
-    const hydrateTabs = vi.fn(async () => makeHydrateResult({ denied: ['Knowledge/Restricted.md'] }));
+    const hydrateTabs = vi.fn(async () => makeHydrateResult({ denied: ['knowledge-base/KnowledgeBase/Restricted.md'] }));
     const workspace = makeWorkspace({ hydrateTabs });
     const git = makeGit({ status: makeStatus('alice/draft') });
 
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Restricted.md', { git, workspace });
+    renderAt(at('alice/draft', 'Restricted.md'), { git, workspace });
 
     await waitFor(() => {
       expect(screen.getByText(/You don't have access to this file/i)).toBeInTheDocument();
@@ -460,7 +450,7 @@ describe('FileRoute', () => {
     const workspace = makeWorkspace({ hydrateTabs });
     const git = makeGit({ status: makeStatus('alice/draft') });
 
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md', { git, workspace });
+    renderAt(at('alice/draft', 'Foo.md'), { git, workspace });
 
     await waitFor(() => {
       expect(screen.getByText(/This branch no longer exists/i)).toBeInTheDocument();
@@ -475,7 +465,7 @@ describe('FileRoute', () => {
     const workspace = makeWorkspace({ bootstrapError: { branch: 'alice/draft', status: 410, message: 'Gone' } });
     const git = makeGit({ status: makeStatus('main') });
 
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md', { git, workspace });
+    renderAt(at('alice/draft', 'Foo.md'), { git, workspace });
 
     await waitFor(() => {
       expect(screen.getByText(/This branch no longer exists/i)).toBeInTheDocument();
@@ -495,7 +485,7 @@ describe('FileRoute', () => {
     });
     const git = makeGit({ status: makeStatus('main') });
 
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md', { git, workspace });
+    renderAt(at('alice/draft', 'Foo.md'), { git, workspace });
 
     await waitFor(() => {
       expect(screen.getByText(/Branch not found/i)).toBeInTheDocument();
@@ -511,7 +501,7 @@ describe('FileRoute', () => {
     const workspace = makeWorkspace({ bootstrapError: { branch: 'someone/else', status: 410, message: 'Gone' } });
     const git = makeGit({ status: makeStatus('alice/draft') });
 
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md', { git, workspace });
+    renderAt(at('alice/draft', 'Foo.md'), { git, workspace });
 
     await waitFor(() => {
       expect(screen.queryByText(/This branch no longer exists/i)).not.toBeInTheDocument();
@@ -524,7 +514,7 @@ describe('FileRoute', () => {
     const workspace = makeWorkspace({ hydrateTabs });
     const git = makeGit({ status: makeStatus('alice/draft') });
 
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md', { git, workspace });
+    renderAt(at('alice/draft', 'Foo.md'), { git, workspace });
 
     await waitFor(() => {
       expect(screen.getByText(/Couldn't load this file/i)).toBeInTheDocument();
@@ -542,7 +532,7 @@ describe('FileRoute', () => {
     const workspace = makeWorkspace({ hydrateTabs, addTab });
     const git = makeGit({ status: makeStatus('alice/draft') });
 
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md', { git, workspace });
+    renderAt(at('alice/draft', 'Foo.md'), { git, workspace });
 
     const retry = await screen.findByRole('button', { name: /retry/i });
     expect(addTab).not.toHaveBeenCalled();
@@ -550,7 +540,7 @@ describe('FileRoute', () => {
     fireEvent.click(retry);
 
     await waitFor(() => {
-      expect(addTab).toHaveBeenCalledWith('Knowledge/Foo.md');
+      expect(addTab).toHaveBeenCalledWith('knowledge-base/KnowledgeBase/Foo.md');
       // Error cleared → the "Couldn't load this file" panel is gone.
       expect(screen.queryByText(/Couldn't load this file/i)).not.toBeInTheDocument();
     });
@@ -566,13 +556,13 @@ describe('FileRoute', () => {
     const workspace = makeWorkspace({ hydrateTabs, addTab });
     const git = makeGit({ status: makeStatus('alice/draft') });
 
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md', { git, workspace });
+    renderAt(at('alice/draft', 'Foo.md'), { git, workspace });
 
     const retry = await screen.findByRole('button', { name: /retry/i });
     fireEvent.click(retry);
 
     await waitFor(() => {
-      expect(addTab).toHaveBeenCalledWith('Knowledge/Foo.md');
+      expect(addTab).toHaveBeenCalledWith('knowledge-base/KnowledgeBase/Foo.md');
       // A 403 gets its own view, distinct from the generic load failure —
       // and the retry button remains for a just-granted-access recovery.
       expect(screen.getByText(/You don't have access to this file/i)).toBeInTheDocument();
@@ -592,7 +582,7 @@ describe('FileRoute', () => {
     const workspace = makeWorkspace({ hydrateTabs });
     const git = makeGit({ status: makeStatus('alice/draft') });
 
-    renderAt('/workspace/alice%2Fdraft', { git, workspace });
+    renderAt(at('alice/draft'), { git, workspace });
 
     await waitFor(() => {
       expect(hydrateTabs).toHaveBeenCalled();
@@ -613,10 +603,10 @@ describe('FileRoute: nothing waits silently', () => {
   it('shows a bootstrap failure of ANY status, names the branch and the failure, and recovers on Retry', async () => {
     const retryBootstrap = vi.fn();
     const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(
-      async () => makeHydrateResult({ surviving: ['Knowledge/Foo.md'] }),
+      async () => makeHydrateResult({ surviving: ['knowledge-base/KnowledgeBase/Foo.md'] }),
     );
     const git = makeGit({ status: makeStatus('alice/draft') });
-    const { rerenderWorkspace } = renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md', {
+    const { rerenderWorkspace } = renderAt(at('alice/draft', 'Foo.md'), {
       git,
       workspace: makeWorkspace({
         bootstrapError: { branch: 'alice/draft', status: 500, message: 'HTTP 500' },
@@ -633,7 +623,7 @@ describe('FileRoute: nothing waits silently', () => {
     expect(retryBootstrap).toHaveBeenCalledTimes(1);
 
     // The retried bootstrap succeeds: the failure screen gives way to the file.
-    const tab = makeTab({ path: 'Knowledge/Foo.md' });
+    const tab = makeTab({ path: 'knowledge-base/KnowledgeBase/Foo.md' });
     rerenderWorkspace(makeWorkspace({ openTabs: [tab], activeTab: tab, hydrateTabs }));
     await waitFor(() => expect(screen.queryByText(/Couldn't open/)).not.toBeInTheDocument());
   });
@@ -643,7 +633,7 @@ describe('FileRoute: nothing waits silently', () => {
     // branch's name while the URL names another. There is still no workspace,
     // so nothing can open until a bootstrap succeeds — say so.
     const git = makeGit({ status: null, availability: 'loading' });
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md', {
+    renderAt(at('alice/draft', 'Foo.md'), {
       git,
       workspace: makeWorkspace({
         workspaceId: null,
@@ -670,7 +660,7 @@ describe('FileRoute: nothing waits silently', () => {
       refreshStatus,
     });
 
-    const { rerenderGit, rerenderWorkspace } = renderAt('/workspace/main/Knowledge/Foo.md', {
+    const { rerenderGit, rerenderWorkspace } = renderAt(at('main', 'Foo.md'), {
       git,
       workspace: makeWorkspace({ hydrateTabs, workspaceBranch: 'alice/draft' }),
     });
@@ -702,7 +692,7 @@ describe('FileRoute: nothing waits silently', () => {
     // route knows which workspace it has and can read from it. A stale poll is
     // no reason to take the file off the screen.
     const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(
-      async () => makeHydrateResult({ surviving: ['Knowledge/Foo.md'] }),
+      async () => makeHydrateResult({ surviving: ['knowledge-base/KnowledgeBase/Foo.md'] }),
     );
     const git = makeGit({
       status: makeStatus('alice/draft'),
@@ -710,7 +700,7 @@ describe('FileRoute: nothing waits silently', () => {
       lastError: 'branch-status: 503',
     });
 
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md', { git, workspace: makeWorkspace({ hydrateTabs }) });
+    renderAt(at('alice/draft', 'Foo.md'), { git, workspace: makeWorkspace({ hydrateTabs }) });
 
     await waitFor(() => expect(hydrateTabs).toHaveBeenCalled());
     expect(
@@ -726,17 +716,17 @@ describe('FileRoute: nothing waits silently', () => {
     );
     const git = makeGit({ status: makeStatus('alice/draft') });
 
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md', { git, workspace: makeWorkspace({ hydrateTabs }) });
+    renderAt(at('alice/draft', 'Foo.md'), { git, workspace: makeWorkspace({ hydrateTabs }) });
 
     expect(await screen.findByText(/Opening Foo\.md/)).toBeInTheDocument();
-    expect(screen.getByText('Knowledge/Foo.md')).toBeInTheDocument();
+    expect(screen.getByText('knowledge-base/KnowledgeBase/Foo.md')).toBeInTheDocument();
     expect(screen.queryByText(/Open a page to start reading/i)).not.toBeInTheDocument();
   });
 
   it('names the file while the workspace itself is still bootstrapping', async () => {
     const git = makeGit({ status: null, availability: 'loading' });
 
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md', {
+    renderAt(at('alice/draft', 'Foo.md'), {
       git,
       workspace: makeWorkspace({ workspaceId: null }),
     });
@@ -752,12 +742,12 @@ describe('FileRoute: nothing waits silently', () => {
     // with nothing to say a new one was coming.
     const addTab = vi.fn<WorkspaceContextValue['addTab']>(() => new Promise(() => {}));
     const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(
-      async () => makeHydrateResult({ surviving: ['Knowledge/Foo.md'] }),
+      async () => makeHydrateResult({ surviving: ['knowledge-base/KnowledgeBase/Foo.md'] }),
     );
-    const foo = makeTab({ path: 'Knowledge/Foo.md' });
+    const foo = makeTab({ path: 'knowledge-base/KnowledgeBase/Foo.md' });
     const git = makeGit({ status: makeStatus('alice/draft') });
 
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md', {
+    renderAt(at('alice/draft', 'Foo.md'), {
       git,
       workspace: makeWorkspace({ openTabs: [foo], activeTab: foo, hydrateTabs, addTab }),
     });
@@ -767,50 +757,7 @@ describe('FileRoute: nothing waits silently', () => {
     // A click on another file on the same branch: its read never lands.
     fireEvent.click(screen.getByLabelText('click-baz'));
     expect(await screen.findByText(/Opening Baz\.md/)).toBeInTheDocument();
-    expect(screen.getByText('Knowledge/Baz.md')).toBeInTheDocument();
-  });
-
-  it('does not flash a loading screen over the open file while its id URL resolves', async () => {
-    // Canonicalising a path URL to the node's id URL passes through "the URL
-    // names an id we have not resolved yet" with the file already on screen
-    // and nothing in flight. Reading that as "not the target" would flash the
-    // loading screen on every single file open.
-    const PATH = 'Plugins/GTM/web-search.tool';
-    routesMock.fetchNodeId.mockResolvedValue('web_search');
-    let releaseResolve: ((path: string | null) => void) | undefined;
-    routesMock.fetchNodeWorkspacePath.mockImplementation(
-      () => new Promise((resolve) => { releaseResolve = resolve; }),
-    );
-    const tab = makeTab({ path: PATH });
-    const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(
-      async () => makeHydrateResult({ surviving: [PATH] }),
-    );
-    const addTab = vi.fn<WorkspaceContextValue['addTab']>(async () => true);
-
-    renderAt(`/workspace/main/${PATH}`, {
-      git: makeGit({ status: makeStatus('main') }),
-      workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, hydrateTabs, addTab }),
-    });
-
-    await waitFor(() =>
-      expect(screen.getByLabelText('pathname')).toHaveTextContent('/workspace/main/web_search'),
-    );
-    await settle();
-    // The id is still resolving — and the file it names is the one already up.
-    expect(routesMock.fetchNodeWorkspacePath).toHaveBeenCalled();
-    expect(screen.queryByText(/Opening/)).not.toBeInTheDocument();
-
-    // And when it resolves — to the very file that is open — the page still
-    // doesn't blink: the route reads the resolved path and the viewer keeps
-    // the file. Released inside `act` because the resolution sets state and
-    // starts the read; outside it, React only warns and nothing here would
-    // have covered the frame the test is named for.
-    await act(async () => { releaseResolve?.(PATH); });
-    await settle();
-    expect(addTab).toHaveBeenCalledWith(PATH);
-    expect(screen.queryByText(/Opening/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Open a page to start reading/i)).not.toBeInTheDocument();
-    expect(screen.getByText(`content:${PATH}`)).toBeInTheDocument();
+    expect(screen.getByText('knowledge-base/KnowledgeBase/Baz.md')).toBeInTheDocument();
   });
 
   it('never reads from a workspace on another branch even when a RETAINED status says it matches', async () => {
@@ -823,7 +770,7 @@ describe('FileRoute: nothing waits silently', () => {
     const addTab = vi.fn<WorkspaceContextValue['addTab']>(async () => true);
     const setPersistenceBranch = vi.fn();
 
-    renderAt('/workspace/main/Knowledge/Foo.md', {
+    renderAt(at('main', 'Foo.md'), {
       git: makeGit({ status: makeStatus('main') }),
       workspace: makeWorkspace({
         hydrateTabs,
@@ -846,7 +793,7 @@ describe('FileRoute: nothing waits silently', () => {
     const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(async () => makeHydrateResult());
     const git = makeGit({ status: makeStatus('alice/draft') });
 
-    renderAt('/workspace/alice%2Fdraft', { git, workspace: makeWorkspace({ hydrateTabs }) });
+    renderAt(at('alice/draft'), { git, workspace: makeWorkspace({ hydrateTabs }) });
 
     expect(await screen.findByText(/Open a page to start reading/i)).toBeInTheDocument();
     expect(screen.queryByText(/Opening/)).not.toBeInTheDocument();
@@ -857,14 +804,14 @@ describe('FileRoute: nothing waits silently', () => {
     // fall straight through and read the URL's path out of whatever workspace
     // the first bootstrap returned — a 404 for a file that exists, dropped.
     const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(
-      async () => makeHydrateResult({ surviving: ['Knowledge/Foo.md'] }),
+      async () => makeHydrateResult({ surviving: ['knowledge-base/KnowledgeBase/Foo.md'] }),
     );
     const addTab = vi.fn<WorkspaceContextValue['addTab']>(async () => true);
     // The workspace knows its own branch the moment it exists (it is decoded
     // off the workspace id); it is the STATUS that hasn't answered yet, and
     // the status is what says the clone on disk is really on that branch.
     const workspace = makeWorkspace({ hydrateTabs, addTab, workspaceBranch: 'alice/draft' });
-    const { rerenderGit } = renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md', {
+    const { rerenderGit } = renderAt(at('alice/draft', 'Foo.md'), {
       git: makeGit({ status: null, availability: 'loading' }),
       workspace,
     });
@@ -886,7 +833,7 @@ describe('FileRoute: nothing waits silently', () => {
     const addTab = vi.fn<WorkspaceContextValue['addTab']>(async () => true);
     const setPersistenceBranch = vi.fn();
 
-    renderAt('/workspace/main/Knowledge/Foo.md', {
+    renderAt(at('main', 'Foo.md'), {
       git: makeGit({ status: makeStatus('alice/draft') }),
       workspace: makeWorkspace({ hydrateTabs, addTab, setPersistenceBranch }),
     });
@@ -904,7 +851,7 @@ describe('FileRoute: nothing waits silently', () => {
     // this open as the latest — without it an older in-flight read still
     // counted as latest and activated its own file when it landed, leaving the
     // URL naming one file and the screen showing another.
-    const tab = makeTab({ path: 'Knowledge/Foo.md' });
+    const tab = makeTab({ path: 'knowledge-base/KnowledgeBase/Foo.md' });
     const addTab = vi.fn<WorkspaceContextValue['addTab']>(async () => true);
     const workspace = makeWorkspace({
       openTabs: [tab],
@@ -912,33 +859,32 @@ describe('FileRoute: nothing waits silently', () => {
       addTab,
       // Pretend hydration already ran for this (workspace, branch).
       hydrateTabs: vi.fn<WorkspaceContextValue['hydrateTabs']>(
-        async () => makeHydrateResult({ surviving: ['Knowledge/Foo.md'] }),
+        async () => makeHydrateResult({ surviving: ['knowledge-base/KnowledgeBase/Foo.md'] }),
       ),
     });
 
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md', {
+    renderAt(at('alice/draft', 'Foo.md'), {
       git: makeGit({ status: makeStatus('alice/draft') }),
       workspace,
-      canonicalize: false,
     });
 
     await waitFor(() => expect(workspace.hydrateTabs).toHaveBeenCalled());
 
     // Click another file, then click straight back onto the one already open.
     fireEvent.click(screen.getByLabelText('click-baz'));
-    await waitFor(() => expect(addTab).toHaveBeenCalledWith('Knowledge/Baz.md'));
+    await waitFor(() => expect(addTab).toHaveBeenCalledWith('knowledge-base/KnowledgeBase/Baz.md'));
     fireEvent.click(screen.getByLabelText('click-foo'));
 
-    await waitFor(() => expect(addTab).toHaveBeenCalledWith('Knowledge/Foo.md'));
+    await waitFor(() => expect(addTab).toHaveBeenCalledWith('knowledge-base/KnowledgeBase/Foo.md'));
     // The LAST thing the route asked for is the file the URL names.
-    expect(addTab.mock.calls.at(-1)?.[0]).toBe('Knowledge/Foo.md');
+    expect(addTab.mock.calls.at(-1)?.[0]).toBe('knowledge-base/KnowledgeBase/Foo.md');
   });
 
   it('shows a 404 from a hydration whose branch matches the URL, rather than dropping it', async () => {
     const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(
-      async () => makeHydrateResult({ dropped: ['Knowledge/Gone.md'] }),
+      async () => makeHydrateResult({ dropped: ['knowledge-base/KnowledgeBase/Gone.md'] }),
     );
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Gone.md', {
+    renderAt(at('alice/draft', 'Gone.md'), {
       git: makeGit({ status: makeStatus('alice/draft') }),
       workspace: makeWorkspace({ hydrateTabs }),
     });
@@ -977,21 +923,21 @@ describe('FileRoute: ?trace=files diagnostics', () => {
       hydrateTabs,
       setPersistenceBranch,
       bootstrapError: { branch: 'main', status: 500, message: 'Internal Server Error' },
-      openTabs: [makeTab({ path: 'Knowledge/Old.md' })],
+      openTabs: [makeTab({ path: 'knowledge-base/KnowledgeBase/Old.md' })],
     });
     const git = makeGit({ status: makeStatus('alice/draft') });
 
-    renderAt('/workspace/main/Knowledge/Foo.md?trace=files', { git, workspace });
+    renderAt(at('main', 'Foo.md', 'trace=files'), { git, workspace });
 
     await waitFor(() => expect(setPersistenceBranch).toHaveBeenCalledWith('main'));
     const wait = traceCalls(info).find((c) => c.event === 'wait:branch-mismatch');
     expect(wait?.fields).toMatchObject({
-      url: '/workspace/main/Knowledge/Foo.md',
+      url: '/knowledge/KnowledgeBase/Foo.md',
       branchFromUrl: 'main',
-      pathFromUrl: 'Knowledge/Foo.md',
+      pathFromUrl: 'knowledge-base/KnowledgeBase/Foo.md',
       gitStatusBranch: 'alice/draft',
       bootstrapError: { branch: 'main', status: 500, message: 'Internal Server Error' },
-      openTabs: ['Knowledge/Old.md'],
+      openTabs: ['knowledge-base/KnowledgeBase/Old.md'],
     });
     // Still no read against a workspace on the wrong branch — but the page now
     // says so rather than sitting on the empty state (see the bootstrap-failure
@@ -1002,12 +948,12 @@ describe('FileRoute: ?trace=files diagnostics', () => {
   it('numbers each hydration so a start and its settle can be paired in the console', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(
-      async () => makeHydrateResult({ surviving: ['Knowledge/Foo.md'] }),
+      async () => makeHydrateResult({ surviving: ['knowledge-base/KnowledgeBase/Foo.md'] }),
     );
     const workspace = makeWorkspace({ hydrateTabs });
     const git = makeGit({ status: makeStatus('alice/draft') });
 
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md?trace=files', { git, workspace });
+    renderAt(at('alice/draft', 'Foo.md', 'trace=files'), { git, workspace });
 
     await waitFor(() => {
       expect(traceCalls(info).some((c) => c.event === 'hydrate:settled')).toBe(true);
@@ -1015,13 +961,13 @@ describe('FileRoute: ?trace=files diagnostics', () => {
     const calls = traceCalls(info);
     const start = calls.find((c) => c.event === 'hydrate:start');
     const settled = calls.find((c) => c.event === 'hydrate:settled');
-    expect(start?.fields).toMatchObject({ paths: ['Knowledge/Foo.md'], activePath: 'Knowledge/Foo.md' });
+    expect(start?.fields).toMatchObject({ paths: ['knowledge-base/KnowledgeBase/Foo.md'], activePath: 'knowledge-base/KnowledgeBase/Foo.md' });
     expect(settled?.fields).toMatchObject({
-      surviving: ['Knowledge/Foo.md'],
+      surviving: ['knowledge-base/KnowledgeBase/Foo.md'],
       cancelled: false,
       // What the hydration left open, not this render's pre-hydration tabs.
-      openTabs: ['Knowledge/Foo.md'],
-      openFilePath: 'Knowledge/Foo.md',
+      openTabs: ['knowledge-base/KnowledgeBase/Foo.md'],
+      openFilePath: 'knowledge-base/KnowledgeBase/Foo.md',
     });
     expect(settled?.fields.hydrateSeq).toBe(start?.fields.hydrateSeq);
   });
@@ -1034,7 +980,7 @@ describe('FileRoute: ?trace=files diagnostics', () => {
     const workspace = makeWorkspace({ hydrateTabs });
     const git = makeGit({ status: makeStatus('alice/draft') });
 
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md?trace=files', { git, workspace });
+    renderAt(at('alice/draft', 'Foo.md', 'trace=files'), { git, workspace });
 
     await waitFor(() => expect(screen.getByText(/Couldn't load this file/i)).toBeInTheDocument());
     expect(traceCalls(info).find((c) => c.event === 'hydrate:failed')?.fields).toMatchObject({
@@ -1046,7 +992,7 @@ describe('FileRoute: ?trace=files diagnostics', () => {
   it('logs a bootstrap failure that arrives while the page waits for its workspace', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     const git = makeGit({ status: null });
-    const { rerenderWorkspace } = renderAt('/workspace/main/Knowledge/Foo.md?trace=files', {
+    const { rerenderWorkspace } = renderAt(at('main', 'Foo.md', 'trace=files'), {
       git,
       workspace: makeWorkspace({ workspaceId: null }),
     });
@@ -1066,8 +1012,8 @@ describe('FileRoute: ?trace=files diagnostics', () => {
     await waitFor(() => {
       const waits = traceCalls(info).filter((c) => c.event === 'wait:no-workspace');
       expect(waits.at(-1)?.fields).toMatchObject({
-        url: '/workspace/main/Knowledge/Bar.md',
-        pathFromUrl: 'Knowledge/Bar.md',
+        url: '/knowledge/KnowledgeBase/Bar.md',
+        pathFromUrl: 'knowledge-base/KnowledgeBase/Bar.md',
       });
     });
   });
@@ -1075,7 +1021,7 @@ describe('FileRoute: ?trace=files diagnostics', () => {
   it('logs the wait for a git status that has not answered yet', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(async () => makeHydrateResult());
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md?trace=files', {
+    renderAt(at('alice/draft', 'Foo.md', 'trace=files'), {
       git: makeGit({ status: null, availability: 'loading' }),
       workspace: makeWorkspace({ hydrateTabs }),
     });
@@ -1085,7 +1031,7 @@ describe('FileRoute: ?trace=files diagnostics', () => {
     );
     expect(traceCalls(info).find((c) => c.event === 'wait:git-status')?.fields).toMatchObject({
       branchFromUrl: 'alice/draft',
-      pathFromUrl: 'Knowledge/Foo.md',
+      pathFromUrl: 'knowledge-base/KnowledgeBase/Foo.md',
       gitStatusBranch: null,
     });
     expect(hydrateTabs).not.toHaveBeenCalled();
@@ -1093,7 +1039,7 @@ describe('FileRoute: ?trace=files diagnostics', () => {
 
   it('names the screen that won, so the console says what the reader is looking at', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md?trace=files', {
+    renderAt(at('alice/draft', 'Foo.md', 'trace=files'), {
       git: makeGit({ status: makeStatus('alice/draft') }),
       workspace: makeWorkspace({
         bootstrapError: { branch: 'alice/draft', status: 500, message: 'HTTP 500' },
@@ -1109,7 +1055,7 @@ describe('FileRoute: ?trace=files diagnostics', () => {
 
   it('logs the loading screen, naming the file it is waiting on', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md?trace=files', {
+    renderAt(at('alice/draft', 'Foo.md', 'trace=files'), {
       git: makeGit({ status: makeStatus('alice/draft') }),
       workspace: makeWorkspace({
         hydrateTabs: vi.fn<WorkspaceContextValue['hydrateTabs']>(() => new Promise(() => {})),
@@ -1118,31 +1064,30 @@ describe('FileRoute: ?trace=files diagnostics', () => {
 
     await waitFor(() => {
       const last = traceCalls(info).filter((c) => c.event === 'screen').at(-1);
-      expect(last?.fields).toMatchObject({ screen: 'loading', loadingFile: 'Knowledge/Foo.md' });
+      expect(last?.fields).toMatchObject({ screen: 'loading', loadingFile: 'knowledge-base/KnowledgeBase/Foo.md' });
     });
   });
 
   it('logs the re-assertion of a file that is already open', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
-    const tab = makeTab({ path: 'Knowledge/Foo.md' });
+    const tab = makeTab({ path: 'knowledge-base/KnowledgeBase/Foo.md' });
     const addTab = vi.fn<WorkspaceContextValue['addTab']>(async () => true);
     const workspace = makeWorkspace({
       openTabs: [tab],
       activeTab: tab,
       addTab,
       hydrateTabs: vi.fn<WorkspaceContextValue['hydrateTabs']>(
-        async () => makeHydrateResult({ surviving: ['Knowledge/Foo.md'] }),
+        async () => makeHydrateResult({ surviving: ['knowledge-base/KnowledgeBase/Foo.md'] }),
       ),
     });
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md?trace=files', {
+    renderAt(at('alice/draft', 'Foo.md', 'trace=files'), {
       git: makeGit({ status: makeStatus('alice/draft') }),
       workspace,
-      canonicalize: false,
     });
 
     await waitFor(() => expect(workspace.hydrateTabs).toHaveBeenCalled());
     fireEvent.click(screen.getByLabelText('click-baz'));
-    await waitFor(() => expect(addTab).toHaveBeenCalledWith('Knowledge/Baz.md'));
+    await waitFor(() => expect(addTab).toHaveBeenCalledWith('knowledge-base/KnowledgeBase/Baz.md'));
     fireEvent.click(screen.getByLabelText('click-foo'));
 
     await waitFor(() =>
@@ -1153,12 +1098,12 @@ describe('FileRoute: ?trace=files diagnostics', () => {
   it('logs nothing without the flag', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(
-      async () => makeHydrateResult({ surviving: ['Knowledge/Foo.md'] }),
+      async () => makeHydrateResult({ surviving: ['knowledge-base/KnowledgeBase/Foo.md'] }),
     );
     const workspace = makeWorkspace({ hydrateTabs });
     const git = makeGit({ status: makeStatus('alice/draft') });
 
-    renderAt('/workspace/alice%2Fdraft/Knowledge/Foo.md', { git, workspace });
+    renderAt(at('alice/draft', 'Foo.md'), { git, workspace });
 
     await waitFor(() => expect(hydrateTabs).toHaveBeenCalled());
     expect(traceCalls(info)).toHaveLength(0);
@@ -1171,8 +1116,8 @@ describe('FileRoute: ?trace=files diagnostics', () => {
  * the file as it was before the delete, or "Opening…" for a file that is gone.
  */
 describe('FileRoute: a file deleted elsewhere', () => {
-  const FOO = 'Knowledge/Foo.md';
-  const URL = `/workspace/alice%2Fdraft/${FOO}`;
+  const FOO = 'knowledge-base/KnowledgeBase/Foo.md';
+  const URL = at('alice/draft', 'Foo.md');
   const hydrateTabs = () =>
     vi.fn<WorkspaceContextValue['hydrateTabs']>(async () => makeHydrateResult({ surviving: [FOO] }));
   const deletedTab = (overrides: Partial<OpenTab> = {}, name: string | null = 'Dana'): OpenTab => ({
@@ -1254,9 +1199,9 @@ describe('FileRoute: a file deleted elsewhere', () => {
     const tab = deletedTab({ content: 'my new paragraph', savedContent: 'old', isDirty: true });
     const closeTab = vi.fn<WorkspaceContextValue['closeTab']>(async () => ({
       closed: true,
-      newActivePath: 'Knowledge/Bar.md',
+      newActivePath: 'knowledge-base/KnowledgeBase/Bar.md',
     }));
-    const BEFORE = '/workspace/alice%2Fdraft/Knowledge/Before.md';
+    const BEFORE = at('alice/draft', 'Before.md');
     renderAt(URL, {
       from: BEFORE,
       workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, closeTab, hydrateTabs: hydrateTabs() }),
@@ -1266,17 +1211,15 @@ describe('FileRoute: a file deleted elsewhere', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
     });
     expect(closeTab).toHaveBeenCalledWith(tab, { skipConfirm: true });
-    await waitFor(() =>
-      expect(screen.getByLabelText('pathname')).toHaveTextContent('/workspace/alice%2Fdraft/Knowledge/Bar.md'),
-    );
+    await waitFor(() => expect(address()).toBe(at('alice/draft', 'Bar.md')));
     // Back skips the deleted file: its entry was replaced, not left behind.
     act(() => {
       fireEvent.click(screen.getByLabelText('back'));
     });
-    expect(screen.getByLabelText('pathname').textContent).toBe(BEFORE);
+    expect(address()).toBe(BEFORE);
   });
 
-  it('Close of the last tab lands on Knowledge home on the same branch', async () => {
+  it('Close of the last tab lands on the space with no file open, on the same branch', async () => {
     const tab = deletedTab();
     const closeTab = vi.fn<WorkspaceContextValue['closeTab']>(async () => ({ closed: true, newActivePath: null }));
     renderAt(URL, {
@@ -1286,6 +1229,6 @@ describe('FileRoute: a file deleted elsewhere', () => {
     await act(async () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
     });
-    await waitFor(() => expect(screen.getByLabelText('pathname').textContent).toBe('/workspace/alice%2Fdraft'));
+    await waitFor(() => expect(address()).toBe(at('alice/draft')));
   });
 });

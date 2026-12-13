@@ -28,8 +28,13 @@ describe('libraryFilterForPath ↔ pathForLibraryFilter', () => {
     expect(pathForLibraryFilter({ kind: 'all' })).toBe(LIBRARY_ROOT);
   });
 
-  it('keeps the old everything address as a second spelling of the root', () => {
-    expect(libraryFilterForPath(`${LIBRARY_ROOT}/everything`)).toEqual({ kind: 'all' });
+  // A space is named in the address by its name, so the app's own pages are
+  // told from a space by their exact spelling.
+  it('reads a filter only from a page spelled exactly: another case is a space', () => {
+    expect(libraryFilterForPath(`${LIBRARY_ROOT}/plugins/sales`)).toEqual({ kind: 'group', plugin: 'sales' });
+    expect(libraryFilterForPath(`${LIBRARY_ROOT}/Plugins/sales`)).toBeNull();
+    expect(libraryFilterForPath(`${LIBRARY_ROOT}/owned`)).toEqual({ kind: 'owned' });
+    expect(libraryFilterForPath(`${LIBRARY_ROOT}/Owned`)).toBeNull();
   });
 
   it('reads a team name back from its encoded segment, and a bad escape as itself', () => {
@@ -40,7 +45,7 @@ describe('libraryFilterForPath ↔ pathForLibraryFilter', () => {
   it('names no filter for a page that is not a slice of the catalog', () => {
     expect(libraryFilterForPath(`${LIBRARY_ROOT}/welcome`)).toBeNull();
     expect(libraryFilterForPath(`${LIBRARY_ROOT}/teams`)).toBeNull();
-    expect(libraryFilterForPath('/workspace/main/kb/Skills/x/SKILL.md')).toBeNull();
+    expect(libraryFilterForPath(`${LIBRARY_ROOT}/Skills/x/SKILL.md`)).toBeNull();
   });
 });
 

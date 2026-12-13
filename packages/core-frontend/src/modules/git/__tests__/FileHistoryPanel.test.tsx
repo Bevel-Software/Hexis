@@ -68,7 +68,7 @@ const workspace = {
 
 function renderWith(git: GitContextValue, filePath = 'knowledge-base/Knowledge/Foo.md') {
   return render(
-    <MemoryRouter initialEntries={[`/workspace/ws-1/${filePath}`]}>
+    <MemoryRouter initialEntries={['/knowledge']}>
       <WorkspaceContext.Provider value={workspace}>
         <GitContext.Provider value={git}>
           <FileHistoryPanel filePath={filePath} />

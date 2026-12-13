@@ -1,14 +1,12 @@
 import {
   DEFAULT_BRANCH,
-  PLUGINS_DIR,
-  SKILLS_DIR,
   currentKbLayout,
   pluginOfPath,
   isPersonalPluginFolder,
 } from '@bevel-software/platform-shared';
 import { matchPath } from 'react-router-dom';
 import { kbFileUrl } from '../../workspace';
-import { cataloguePlaceOf } from '../../spaces';
+import { SPACE_APP_ROOT, addressInSpace, cataloguePlaceOf, withAddressParam, type ReachableSpace } from '../../spaces';
 import type { LibraryFilter } from '../utils/status';
 import { PERSONAL_PLUGIN_NAME } from '../utils/personal-plugin';
 
@@ -21,8 +19,12 @@ import { PERSONAL_PLUGIN_NAME } from '../utils/personal-plugin';
  * trip auditable — a path that maps to a filter must map back to itself.
  */
 
-/** The Library's mount point inside the shell (`CORE_APPS` `skills-tools`). */
-export const LIBRARY_ROOT = '/skills-and-tools';
+/**
+ * The Library's mount point inside the shell (`CORE_APPS` `skills-tools`).
+ * The address of a space of Skills & Tools starts with it, so the two are
+ * one value.
+ */
+export const LIBRARY_ROOT = SPACE_APP_ROOT.skills;
 
 /**
  * "Connect your tools" — a Skills & Tools page, inside `LibraryLayout` like the
@@ -40,8 +42,7 @@ export const CONNECT_TOOLS_PATH = `${LIBRARY_ROOT}/${CONNECT_TOOLS_SEGMENT}`;
  * pages — where the gallery rows are all inactive.
  *
  * The root IS Everything: the Library opens on the whole catalog, plugins
- * included, and `everything` survives as a second spelling of the same
- * page so older links still land.
+ * included.
  *
  * `matchPath` hands params back RAW (react-router decodes neither here nor in
  * `useParams`), so a plugin named `Sales & Ops` arrives as `Sales%20%26%20Ops`
@@ -49,13 +50,15 @@ export const CONNECT_TOOLS_PATH = `${LIBRARY_ROOT}/${CONNECT_TOOLS_SEGMENT}`;
  * the same decode on `useParams().plugin`; a team's name is read the same way.
  */
 export function libraryFilterForPath(pathname: string): LibraryFilter | null {
+  // Spelled exactly: `/skills-and-tools/Plugins/sales` is a folder of the
+  // space called "Plugins", not the page of a plugin (see `space-address.ts`).
+  const exact = { end: true, caseSensitive: true };
   if (matchPath({ path: LIBRARY_ROOT, end: true }, pathname)) return { kind: 'all' };
-  if (matchPath({ path: `${LIBRARY_ROOT}/everything`, end: true }, pathname)) return { kind: 'all' };
-  if (matchPath({ path: `${LIBRARY_ROOT}/owned`, end: true }, pathname)) return { kind: 'owned' };
-  if (matchPath({ path: `${LIBRARY_ROOT}/yours`, end: true }, pathname)) return { kind: 'ungrouped' };
-  const team = matchPath({ path: `${LIBRARY_ROOT}/teams/:group`, end: true }, pathname);
+  if (matchPath({ path: `${LIBRARY_ROOT}/owned`, ...exact }, pathname)) return { kind: 'owned' };
+  if (matchPath({ path: `${LIBRARY_ROOT}/yours`, ...exact }, pathname)) return { kind: 'ungrouped' };
+  const team = matchPath({ path: `${LIBRARY_ROOT}/teams/:group`, ...exact }, pathname);
   if (team?.params.group) return { kind: 'team', group: decodeSegment(team.params.group) };
-  const plugin = matchPath({ path: `${LIBRARY_ROOT}/plugins/:plugin`, end: true }, pathname);
+  const plugin = matchPath({ path: `${LIBRARY_ROOT}/plugins/:plugin`, ...exact }, pathname);
   if (plugin?.params.plugin) return { kind: 'group', plugin: decodeSegment(plugin.params.plugin) };
   return null;
 }
@@ -86,22 +89,15 @@ export function pathForTeam(group: string): string {
   return `${LIBRARY_ROOT}/teams/${encodeURIComponent(group)}`;
 }
 
-/** The page of one space of Skills & Tools: what is in that space. */
-export function pathForSpace(spaceId: string): string {
-  return `${LIBRARY_ROOT}/spaces/${encodeURIComponent(spaceId)}`;
-}
-
-/** The space whose page a path names, or null. */
-export function spaceIdForPath(pathname: string): string | null {
-  const match = matchPath({ path: `${LIBRARY_ROOT}/spaces/:space`, end: true }, pathname);
-  return match?.params.space ? decodeSegment(match.params.space) : null;
-}
-
 /**
- * The Library's HOME — Everything, plugins and all. The all-plugins index used
- * to live here and is folded into it; `plugins` is kept as a redirect so the
- * links that used to name the index still land.
+ * The page of one space of Skills & Tools, which says what is in it: the
+ * space's root, `/skills-and-tools/<Space name>`.
  */
+export function pathForSpace(space: ReachableSpace): string {
+  return addressInSpace(space);
+}
+
+/** The Library's HOME: Everything, plugins and all. */
 export function pathForPluginsIndex(): string {
   return LIBRARY_ROOT;
 }
@@ -118,19 +114,27 @@ export function decodePluginSegment(raw: string): string {
 }
 
 /**
- * The CANONICAL URL of a library item: its workspace file URL on the default
- * branch — `/workspace/main/<kbDir>/<repo path>`. One URL system for humans
- * and agents: the address a card navigates to is the address an agent can
- * derive from the repo path it already works with, and the Knowledge tree's
- * link to the same file lands on the same page. `WorkspaceItemGate` is what
- * makes these URLs render the library surface instead of the raw file view.
+ * The CANONICAL URL of a library item: the address of its file, in its
+ * space, on the default branch (`/skills-and-tools/<Space>/<path in the
+ * space>`). One address for a file wherever it is linked from: a card, the
+ * sidebar's tree and a link in a page all land on the same page.
+ * `WorkspaceItemRoute` is what draws the skill's or the tool's page there
+ * instead of the raw file.
  *
  * For a skill, pass the FILE inside the folder (`<skillPath>/SKILL.md`, a
  * reference doc, a script) — each file of a multi-file skill has its own URL,
  * and the page opens on that tab. A bare skill-folder URL opens SKILL.md.
+ *
+ * An item that lies in no space has no address, and so no page: its card
+ * leads to the Library's home.
  */
 export function urlForItemFile(kbDirName: string, repoRelativePath: string): string {
-  return kbFileUrl(DEFAULT_BRANCH, `${kbDirName}/${repoRelativePath}`);
+  return urlForWorkspaceFile(`${kbDirName}/${repoRelativePath}`);
+}
+
+/** {@link urlForItemFile} for a caller that holds the file's workspace path (`<kb folder>/<path in the repository>`). */
+export function urlForWorkspaceFile(workspacePath: string): string {
+  return kbFileUrl(DEFAULT_BRANCH, workspacePath) ?? LIBRARY_ROOT;
 }
 
 /** The canonical URL of one file of a skill (default: its SKILL.md). */
@@ -149,7 +153,7 @@ export function urlForSkillFile(kbDirName: string, skillPath: string, file = 'SK
  * to coexist on one URL.
  */
 export function urlForMcpServer(kbDirName: string, mcpJsonPath: string, slug: string): string {
-  return `${urlForItemFile(kbDirName, mcpJsonPath)}?server=${encodeURIComponent(slug)}`;
+  return withAddressParam(urlForItemFile(kbDirName, mcpJsonPath), 'server', slug);
 }
 
 /**
@@ -168,7 +172,7 @@ export function urlForLibraryItem(
   const elsewhere = cataloguePlaceOf(item.path);
   if (elsewhere) {
     const file = item.kind === 'skill' ? `${elsewhere.path}/SKILL.md` : elsewhere.path;
-    return kbFileUrl(elsewhere.branch, `${kbDirName}/${file}`);
+    return kbFileUrl(elsewhere.branch, `${kbDirName}/${file}`) ?? LIBRARY_ROOT;
   }
   return item.kind === 'integration' && item.path.endsWith('/mcp.json')
     ? urlForMcpServer(kbDirName, item.path, item.id)
@@ -176,35 +180,23 @@ export function urlForLibraryItem(
 }
 
 /**
- * Whether a location belongs to the LIBRARY surface — decided by URL SHAPE
- * alone, never by catalog contents: `/skills-and-tools/...`, or a
- * default-branch workspace URL under `Plugins/`
- * (`/workspace/<default>/<kbDir>/Plugins/<plugin>/...`). KnowledgeBase paths go
- * to the Knowledge surface, Plugins paths to Skills & Tools — the two roots ARE
- * the two apps. A shape rule means a just-created skill routes correctly
- * before any catalog has heard of it.
- *
- * Non-default branches stay with Knowledge deliberately: the library pages
- * speak the default branch, and a draft's file is reviewed raw.
+ * Whether a location belongs to the LIBRARY surface: everything under
+ * `/skills-and-tools`, the files of that app's spaces included. A space
+ * belongs to one app and its address starts with that app's, so the address
+ * alone says which surface draws it.
  */
 export function isLibraryLocation(pathname: string): boolean {
-  if (pathname === LIBRARY_ROOT || pathname.startsWith(`${LIBRARY_ROOT}/`)) return true;
-  const segments = pathname.split('/').filter(Boolean).map(decodeSegment);
-  return (
-    segments[0] === 'workspace' &&
-    segments[1] === DEFAULT_BRANCH &&
-    ((segments[3] === PLUGINS_DIR && segments.length >= 6) || // workspace/<branch>/<kbDir>/Plugins/<plugin>/<item>
-      (segments[3] === SKILLS_DIR && segments.length >= 5)) // workspace/<branch>/<kbDir>/Skills/<skill or scope>/…
-  );
+  return pathname === LIBRARY_ROOT || pathname.startsWith(`${LIBRARY_ROOT}/`);
 }
 
 /**
- * The LEGACY route for one tool — now a redirect to the canonical workspace
- * URL (`urlForItemFile`), preserving any `#…` the OAuth callback appended.
- * Still built in three places, deliberately: the Secrets and Connect pages
- * link it by slug (they don't carry the repo path), and the tool page hands
- * it to the OAuth start as its `returnTo`, so a sign-in started from a tool
- * page lands back on that tool. The server accepts any safe same-origin path
+ * The route for one tool BY SLUG: a redirect to the tool's own address
+ * (`urlForLibraryItem`), preserving any `#…` the OAuth callback appended.
+ * For whoever holds a slug and not the file's path: the Secrets, Connect
+ * and Audit pages link it, the server's agent tools hand it out, and the
+ * tool page hands it to the OAuth start as its `returnTo`, so a sign-in
+ * started from a tool page lands back on that tool. The server accepts any
+ * safe same-origin path
  * there (`isSafeReturnPath`: one leading `/`, no `#`, no backslash or line
  * break, at most 512 characters) — this shape is the one these pages choose,
  * not the one the server requires.
@@ -217,9 +209,9 @@ export function pathForTool(slug: string): string {
 }
 
 /**
- * The LEGACY route for one skill — now a redirect to the canonical workspace
- * URL. Kept so old links and name-only callers still land; new code should
- * build `urlForSkillFile` from the catalog's path instead.
+ * The route for one skill BY NAME: a redirect to the skill's own address.
+ * For whoever holds a name and not the skill's path (the Audit log). With
+ * the catalog's path in hand, build `urlForSkillFile` instead.
  */
 export function pathForSkill(name: string): string {
   return `${LIBRARY_ROOT}/skills/${encodeURIComponent(name)}`;

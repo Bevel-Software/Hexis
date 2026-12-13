@@ -205,18 +205,21 @@ export function BranchFilePreview({
   const layout = getRendererLayout(repoRelativePath);
   const fileName = repoRelativePath.slice(repoRelativePath.lastIndexOf('/') + 1);
 
+  // The current version's address. A file in no space has none, and then no link is offered.
+  const currentVersionUrl =
+    currentVersionBranch && workspace
+      ? kbFileUrl(currentVersionBranch, `${workspace.kbDirName}/${currentVersionPath ?? repoRelativePath}`)
+      : null;
+
   const header = (
     <div className="flex flex-wrap items-center gap-3 pb-2">
       <span className="text-meta font-medium text-ink-muted">{label}</span>
-      {currentVersionBranch && workspace && (
+      {currentVersionUrl !== null && (
         // A new tab, not a navigation: leaving the dialog mid-review would
         // lose the review context, and the two versions are meant to be read
         // side by side.
         <a
-          href={kbFileUrl(
-            currentVersionBranch,
-            `${workspace.kbDirName}/${currentVersionPath ?? repoRelativePath}`,
-          )}
+          href={currentVersionUrl}
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex items-center gap-1 text-meta text-ink-faint transition-colors hover:text-ink"

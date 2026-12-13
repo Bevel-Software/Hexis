@@ -73,6 +73,8 @@ export interface SpaceMirror {
   /** The commit the last sync ended on. Missing from a server that does not say it yet. */
   lastSyncCommit?: string | null;
   lastSyncError: string | null;
+  /** Why the last sync failed, as the server recorded it. `credentials`: the repository refused the token. */
+  lastSyncErrorKind?: 'credentials' | 'conflict' | 'branch-gone' | 'unreachable' | 'other' | null;
 }
 
 export interface SpaceSummary {

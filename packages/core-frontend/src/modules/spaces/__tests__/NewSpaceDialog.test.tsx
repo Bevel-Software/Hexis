@@ -167,7 +167,7 @@ describe('NewSpaceDialog', () => {
       // The direction starts on "Edited in Hexis", and says what that means.
       expect(screen.getByLabelText('Sync direction')).toHaveValue('hexis');
       expect(dialog()).toHaveTextContent(
-        'Every edit made here is pushed to the repository. Commits made in the repository itself are not brought in.',
+        'Every edit made here is pushed to the repository.',
       );
       // Change requests are set later, in the space's settings.
       expect(screen.queryByLabelText('Change requests')).toBeNull();

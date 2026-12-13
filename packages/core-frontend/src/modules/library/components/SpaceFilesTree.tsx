@@ -1,10 +1,9 @@
 import { useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import { cn } from '../../../lib/utils';
-import { kbFileUrl, safeDecode } from '../../workspace';
-import type { ReachableSpace } from '../../spaces';
+import { addressInSpace, useSpaceLocation, type ReachableSpace } from '../../spaces';
 import type { SpaceRowParts } from '../../spaces/components/SpaceList';
 import { useSpaceFiles } from '../hooks/useSpaceFiles';
 import { kindOfEntry } from '../utils/row-kind';
@@ -69,7 +68,7 @@ export function SpaceFilesTree({ space, parts }: { space: ReachableSpace; parts:
         ) : children.length === 0 ? (
           <Note>Empty</Note>
         ) : (
-          children.map((child) => <Node key={child.relativePath} entry={child} depth={1} branch={space.defaultBranch} />)
+          children.map((child) => <Node key={child.relativePath} entry={child} depth={1} space={space} root={files.root} />)
         ))}
     </div>
   );
@@ -84,13 +83,21 @@ function Note({ children }: { children: string }) {
   );
 }
 
-function Node({ entry, depth, branch }: { entry: FileTreeEntry; depth: number; branch: string }) {
-  const location = useLocation();
+/**
+ * One row of the tree. `root` is the workspace path of the space's folder:
+ * an entry's path below it is its path inside the space, which is what its
+ * address is made of.
+ */
+function Node({ entry, depth, space, root }: { entry: FileTreeEntry; depth: number; space: ReachableSpace; root: string }) {
+  const here = useSpaceLocation();
   const [open, setOpen] = useState<boolean | null>(null);
   const kind = kindOfEntry(entry);
+  const inside = entry.relativePath.slice(root.length + 1);
+  // The path inside this space the address names, when it names this space.
+  const shownInside = here?.space.id === space.id ? here.inside : null;
 
   if (entry.type === 'directory') {
-    const within = safeDecode(location.pathname).startsWith(`${safeDecode(kbFileUrl(branch, entry.relativePath))}/`);
+    const within = shownInside !== null && shownInside.startsWith(`${inside}/`);
     // Until the person folds it one way or the other, the folder that holds the page on screen is open.
     const shown = open ?? within;
     return (
@@ -109,17 +116,16 @@ function Node({ entry, depth, branch }: { entry: FileTreeEntry; depth: number; b
         </button>
         {shown &&
           (entry.children ?? []).map((child) => (
-            <Node key={child.relativePath} entry={child} depth={depth + 1} branch={branch} />
+            <Node key={child.relativePath} entry={child} depth={depth + 1} space={space} root={root} />
           ))}
       </div>
     );
   }
 
-  const to = kbFileUrl(branch, entry.relativePath);
-  const current = safeDecode(location.pathname) === safeDecode(to);
+  const current = shownInside === inside;
   return (
     <Link
-      to={to}
+      to={addressInSpace(space, inside)}
       aria-current={current ? 'page' : undefined}
       title={kind === 'tool' ? 'Tool' : undefined}
       className={cn(ROW, TONE(current))}

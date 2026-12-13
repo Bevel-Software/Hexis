@@ -1,10 +1,9 @@
 import { Link, useNavigate } from 'react-router-dom';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { Banner, Button, buttonClasses } from '../../../../shared/components';
 import { announceToolCredentialsChanged } from '../../../../core/events';
-import { useWorkspace, kbFileUrl } from '../../../workspace';
+import { useWorkspace } from '../../../workspace';
 import { useSavedKeyProbe, type ToolSecrets } from '../../../secrets-vault';
-import { pathForTool } from '../../routes/library-paths';
+import { pathForTool, urlForItemFile } from '../../routes/library-paths';
 import { toolStatus, toolVariableStatuses } from '../../utils/status';
 import { ToolVarRow } from './ToolVarRow';
 
@@ -242,7 +241,7 @@ export function ToolConnectionSection({
                   // URL is the tool page's own canonical address, and the
                   // button wants the file behind it — still in this app.
                   onClick={() =>
-                    navigate(kbFileUrl(DEFAULT_BRANCH, `${kbDirName}/${tool.path}`), {
+                    navigate(urlForItemFile(kbDirName, tool.path), {
                       state: { rawFile: true },
                     })
                   }

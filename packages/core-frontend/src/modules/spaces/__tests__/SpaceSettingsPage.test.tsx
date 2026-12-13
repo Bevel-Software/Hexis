@@ -21,12 +21,12 @@ import type { SpaceSummary } from '..';
 import { FIRST_KNOWLEDGE, KEPT_BY_HEXIS, MIRROR, json, spacesServer } from './space-fixtures';
 import { SpacesHarness } from './SpacesHarness';
 
-function renderSettings(server: ReturnType<typeof spacesServer>, spaceId: string) {
+function renderSettings(server: ReturnType<typeof spacesServer>, spaceId: string, at?: string) {
   mockAuthFetch.mockImplementation(server.fetch);
   const onClose = vi.fn();
   const onRemoved = vi.fn();
   render(
-    <SpacesHarness>
+    <SpacesHarness at={at}>
       <SpaceSettingsPage spaceId={spaceId} onClose={onClose} onRemoved={onRemoved} />
     </SpacesHarness>,
   );
@@ -78,7 +78,7 @@ describe('SpaceSettingsPage', () => {
       renderSettings(spacesServer({ list: [MIRROR], mayManage: true }), MIRROR.id);
       await screen.findByLabelText('Sync direction');
       expect(document.body).toHaveTextContent(
-        'Every edit made here is pushed to the repository. Commits made in the repository itself are not brought in.',
+        'Every edit made here is pushed to the repository.',
       );
       await userEvent.selectOptions(direction(), 'both');
       expect(document.body).toHaveTextContent(
@@ -167,6 +167,50 @@ describe('SpaceSettingsPage', () => {
       expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     });
 
+    /**
+     * A file's address names its space by its name and its app. The settings
+     * open over the page a person was on, so when either changes the address
+     * behind them changes with it: closing them returns to the same page.
+     */
+    describe('the address behind the settings', () => {
+      const echoing = () =>
+        spacesServer({
+          list: [KEPT_BY_HEXIS],
+          mayManage: true,
+          answer: (request) => json({ space: { ...KEPT_BY_HEXIS, ...(request.body as object) } }),
+        });
+      const address = () => screen.getByLabelText('address').textContent;
+
+      it("follows the space's new name, on the same path, with the settings still open", async () => {
+        renderSettings(echoing(), KEPT_BY_HEXIS.id, '/knowledge/Sales%20Playbook/Pitch/Deck.md?space-settings=sp-sales');
+        const name = await screen.findByLabelText('Name');
+        await userEvent.clear(name);
+        await userEvent.type(name, 'Selling');
+        await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => expect(address()).toBe('/knowledge/Selling/Pitch/Deck.md?space-settings=sp-sales'));
+        expect(await screen.findByRole('heading', { level: 1, name: 'Selling' })).toBeInTheDocument();
+      });
+
+      it('follows the space into the other app', async () => {
+        renderSettings(echoing(), KEPT_BY_HEXIS.id, '/knowledge/Sales%20Playbook?space-settings=sp-sales');
+        await userEvent.selectOptions(await screen.findByLabelText('App'), 'skills');
+        await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => expect(address()).toBe('/skills-and-tools/Sales%20Playbook?space-settings=sp-sales'));
+      });
+
+      it('stays as it is when it names another place, or when neither the name nor the app changed', async () => {
+        renderSettings(echoing(), KEPT_BY_HEXIS.id, '/knowledge?space-settings=sp-sales');
+        const name = await screen.findByLabelText('Name');
+        await userEvent.clear(name);
+        await userEvent.type(name, 'Selling');
+        await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+        expect(await screen.findByRole('heading', { level: 1, name: 'Selling' })).toBeInTheDocument();
+        expect(address()).toBe('/knowledge?space-settings=sp-sales');
+      });
+    });
+
     it('replaces the token only when one was typed', async () => {
       const server = spacesServer({ list: [MIRROR], mayManage: true, answer: () => json({ space: MIRROR }) });
       renderSettings(server, MIRROR.id);
@@ -203,7 +247,7 @@ describe('SpaceSettingsPage', () => {
       ['a space kept by Hexis', KEPT_BY_HEXIS, 'Managed'],
       ['a mirror edited in Hexis', MIRROR, 'Git backup'],
       ['a mirror synced both ways', mirrorWith({ syncDirection: 'both' }), 'Git · both ways'],
-      ['a mirror whose last sync failed', mirrorWith({ lastSyncError: 'The branch "main" is no longer in the repository.' }), 'Sync failed'],
+      ['a mirror whose last sync failed', mirrorWith({ lastSyncError: 'The branch "main" is no longer in the repository.', lastSyncErrorKind: 'branch-gone' }), 'Sync failed'],
     ])('says where %s is kept in a pill beside Share', async (_case, space, pill) => {
       renderSettings(spacesServer({ list: [space], mayManage: true }), space.id);
       expect(await screen.findByTestId('space-source-pill')).toHaveTextContent(pill);
@@ -397,7 +441,7 @@ describe('SpaceSettingsPage', () => {
     });
 
     it('says why the last sync failed, in the words of the server, and offers to try again', async () => {
-      const failed = mirrorWith({ lastSyncError: 'The branch "main" is no longer in the repository.' });
+      const failed = mirrorWith({ lastSyncError: 'The branch "main" is no longer in the repository.', lastSyncErrorKind: 'branch-gone' });
       renderSettings(spacesServer({ list: [failed], mayManage: true }), MIRROR.id);
       const line = await screen.findByTestId('space-sync-line');
       expect(line).toHaveTextContent('The branch "main" is no longer in the repository.');
@@ -408,7 +452,7 @@ describe('SpaceSettingsPage', () => {
     });
 
     it('says a refused token once, on the token field, with no sync line', async () => {
-      const failed = mirrorWith({ lastSyncError: 'The repository refused the access token.' });
+      const failed = mirrorWith({ lastSyncError: 'The repository refused the access token.', lastSyncErrorKind: 'credentials' });
       renderSettings(spacesServer({ list: [failed], mayManage: true }), MIRROR.id);
       const token = await screen.findByLabelText('Access token');
       expect(token).toHaveAttribute('aria-invalid', 'true');
@@ -419,7 +463,7 @@ describe('SpaceSettingsPage', () => {
     });
 
     it('tries a new token at once, so the page says whether it worked', async () => {
-      const failed = mirrorWith({ lastSyncError: 'The repository refused the access token.' });
+      const failed = mirrorWith({ lastSyncError: 'The repository refused the access token.', lastSyncErrorKind: 'credentials' });
       const server = spacesServer({
         list: [failed],
         mayManage: true,
@@ -443,7 +487,7 @@ describe('SpaceSettingsPage', () => {
     });
 
     it('syncs now and shows what the server answered', async () => {
-      const failed = mirrorWith({ lastSyncError: 'The branch "main" is no longer in the repository.' });
+      const failed = mirrorWith({ lastSyncError: 'The branch "main" is no longer in the repository.', lastSyncErrorKind: 'branch-gone' });
       const server = spacesServer({ list: [failed], mayManage: true, answer: () => json({ space: MIRROR }) });
       renderSettings(server, MIRROR.id);
       const line = await screen.findByTestId('space-sync-line');

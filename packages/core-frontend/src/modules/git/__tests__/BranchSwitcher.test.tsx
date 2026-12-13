@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import type {
-  BranchInfo,
-  WorkingTreeStatus,
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import {
+  DEFAULT_BRANCH,
+  type BranchInfo,
+  type WorkingTreeStatus,
 } from '@bevel-software/platform-shared';
+import { configureSpaces, firstSpaces, spaceFixture } from '../../../__tests__/space-addresses';
 
 // BranchSwitcher fetches `roles.yaml` access on mount to determine whether the
 // current user is an admin (the backend treats "can write roles.yaml" as the
@@ -558,5 +560,164 @@ describe('BranchSwitcher: deleting a shared branch asks in the app', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toMatch(/delete/i);
     expect(screen.getByText('alice/draft-one')).toBeInTheDocument();
+  });
+});
+
+/**
+ * A file's address names its space, and the branch only while a person is in
+ * a draft: `?draft=<name>`. Entering and leaving a draft keeps the person on
+ * the same space and path, and changes that one parameter.
+ */
+describe('BranchSwitcher: the draft in the address', () => {
+  /** A space that is the whole of another repository, beside the three the suite's setup says. */
+  const HANDBOOK = spaceFixture({
+    id: 'sp-handbook',
+    name: 'Team Handbook',
+    source: 'hexis',
+    repositoryKey: 'team-handbook',
+    defaultBranch: '~team-handbook~main',
+    folder: '',
+  });
+  const branchOf = (name: string, isProtected = false): BranchInfo => ({ name, isProtected, hasRemote: true });
+
+  function Address() {
+    const { pathname, search, hash } = useLocation();
+    return <output aria-label="address">{`${pathname}${search}${hash}`}</output>;
+  }
+  const address = () => screen.getByLabelText('address').textContent;
+
+  /** The switcher at an address, with the workspace on `on` and these branches to pick from. */
+  function renderAt(
+    at: string,
+    on: string,
+    branches: BranchInfo[],
+    opts: { createBranch?: GitContextValue['createBranch']; openFilePath?: string | null } = {},
+  ) {
+    const git = makeGit({
+      status: makeStatus({ branch: on }),
+      branches,
+      ...(opts.createBranch ? { createBranch: opts.createBranch } : {}),
+    });
+    const ws = { workspaceId: 'ws-1', openFilePath: opts.openFilePath ?? null } as unknown as WorkspaceContextValue;
+    const view = render(
+      <MemoryRouter initialEntries={[at]}>
+        <ConfirmProvider>
+          <AuthContext.Provider value={auth}>
+            <WorkspaceContext.Provider value={ws}>
+              <GitContext.Provider value={git}>
+                <BranchSwitcher />
+                <Address />
+              </GitContext.Provider>
+            </WorkspaceContext.Provider>
+          </AuthContext.Provider>
+        </ConfirmProvider>
+      </MemoryRouter>,
+    );
+    // The trigger is the switcher's first button; its title depends on the branch.
+    fireEvent.click(view.container.querySelector('button')!);
+  }
+  /** Pick a branch in the open list, by the name a person reads. */
+  const pick = (label: string) => fireEvent.click(screen.getByTitle(label).closest('button')!);
+  /** Start a draft from the open list, as a person types what they are changing. */
+  function startDraft(what: string) {
+    fireEvent.click(screen.getByText('Start a shared draft…'));
+    const input = screen.getByPlaceholderText('e.g. Add owner to Checkout process');
+    fireEvent.change(input, { target: { value: what } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+  }
+
+  beforeEach(() => {
+    configureSpaces([...firstSpaces(), HANDBOOK]);
+    // Not an admin: the switcher asks on mount, and an earlier group may have left the mock answering nothing.
+    vi.mocked(fetchFileAccess).mockResolvedValue({
+      canRead: true,
+      canWrite: false,
+      canDownload: false,
+      canOwner: false,
+      eligible: { roles: [], users: [] },
+      readers: { restricted: false, roles: [], users: [] },
+      owners: { roles: [], users: [] },
+      downloaders: { roles: [], users: [] },
+      sources: {},
+    });
+  });
+
+  it('adds the draft when a person enters one, on the same space and path, keeping the rest of the address', () => {
+    renderAt('/knowledge/KnowledgeBase/Team/Plan.md?fullscreen=1#goals', DEFAULT_BRANCH, [
+      branchOf(DEFAULT_BRANCH, true),
+      branchOf('alice/fix'),
+    ]);
+    pick('alice/fix');
+    expect(address()).toBe('/knowledge/KnowledgeBase/Team/Plan.md?fullscreen=1&draft=alice%2Ffix#goals');
+  });
+
+  it('drops the draft when a person goes back to the default branch, and nothing else', () => {
+    renderAt('/knowledge/KnowledgeBase/Team/Plan.md?draft=alice%2Ffix&fullscreen=1#goals', 'alice/fix', [
+      branchOf(DEFAULT_BRANCH, true),
+      branchOf('alice/fix'),
+    ]);
+    fireEvent.click(screen.getAllByRole('button').find((b) => b.querySelector('svg.lucide-lock'))!);
+    expect(address()).toBe('/knowledge/KnowledgeBase/Team/Plan.md?fullscreen=1#goals');
+  });
+
+  it('changes the draft when a person moves from one draft to another', () => {
+    renderAt('/skills-and-tools/Plugins/sales/mcp.json?server=crm&draft=alice%2Ffix', 'alice/fix', [
+      branchOf(DEFAULT_BRANCH, true),
+      branchOf('alice/fix'),
+      branchOf('bob/pricing'),
+    ]);
+    pick('bob/pricing');
+    expect(address()).toBe('/skills-and-tools/Plugins/sales/mcp.json?server=crm&draft=bob%2Fpricing');
+  });
+
+  it('puts a new draft in the address once it is made, on the page the person was on', async () => {
+    const createBranch = vi.fn(async () => {});
+    renderAt('/knowledge/KnowledgeBase/Team/Plan.md', DEFAULT_BRANCH, [branchOf(DEFAULT_BRANCH, true)], { createBranch });
+    startDraft('Fix the typo');
+    await waitFor(() => expect(createBranch).toHaveBeenCalledWith('alice/fix-the-typo'));
+    await waitFor(() => expect(address()).toBe('/knowledge/KnowledgeBase/Team/Plan.md?draft=alice%2Ffix-the-typo'));
+  });
+
+  it('says a draft of another repository by the name a person knows, never by the reference', async () => {
+    const createBranch = vi.fn(async () => {});
+    renderAt(
+      '/knowledge/Team%20Handbook/access.md',
+      '~team-handbook~main',
+      [branchOf('~team-handbook~main', true), branchOf('~team-handbook~alice/fix')],
+      { createBranch },
+    );
+    pick('alice/fix');
+    expect(address()).toBe('/knowledge/Team%20Handbook/access.md?draft=alice%2Ffix');
+  });
+
+  it('makes a new draft of another repository in that repository, and names it the same way', async () => {
+    const createBranch = vi.fn(async () => {});
+    renderAt('/knowledge/Team%20Handbook/access.md', '~team-handbook~main', [branchOf('~team-handbook~main', true)], {
+      createBranch,
+    });
+    startDraft('Fix the typo');
+    await waitFor(() => expect(createBranch).toHaveBeenCalledWith('~team-handbook~alice/fix-the-typo'));
+    await waitFor(() => expect(address()).toBe('/knowledge/Team%20Handbook/access.md?draft=alice%2Ffix-the-typo'));
+  });
+
+  it('on a page that names no space, goes to the open file on that branch', () => {
+    renderAt('/skills-and-tools/plugins/sales', DEFAULT_BRANCH, [branchOf(DEFAULT_BRANCH, true), branchOf('alice/fix')], {
+      openFilePath: 'knowledge-base/KnowledgeBase/Team/Plan.md',
+    });
+    pick('alice/fix');
+    expect(address()).toBe('/knowledge/KnowledgeBase/Team/Plan.md?draft=alice%2Ffix');
+  });
+
+  it('with no file open either, goes to the first space of the repository, in the draft', () => {
+    renderAt('/knowledge', DEFAULT_BRANCH, [branchOf(DEFAULT_BRANCH, true), branchOf('alice/fix')]);
+    pick('alice/fix');
+    expect(address()).toBe('/knowledge/KnowledgeBase?draft=alice%2Ffix');
+  });
+
+  it('stays where it is when the repository has no space: there is no address to go to', () => {
+    configureSpaces([]);
+    renderAt('/knowledge', DEFAULT_BRANCH, [branchOf(DEFAULT_BRANCH, true), branchOf('alice/fix')]);
+    pick('alice/fix');
+    expect(address()).toBe('/knowledge');
   });
 });

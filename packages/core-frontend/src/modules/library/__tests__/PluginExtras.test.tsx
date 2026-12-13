@@ -113,10 +113,9 @@ describe('ManifestSection', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Plugin settings' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Edit plugin settings' }));
-    expect(navigateMock).toHaveBeenLastCalledWith(
-      expect.stringContaining('Plugins/GTM/plugin.json'),
-      { state: { rawFile: true } },
-    );
+    expect(navigateMock).toHaveBeenLastCalledWith('/skills-and-tools/Plugins/GTM/plugin.json', {
+      state: { rawFile: true },
+    });
   });
 
   it('shows the file as written when it is not JSON, and says so when it cannot be read', async () => {
@@ -192,7 +191,7 @@ describe('ClientExtensionsSection', () => {
     expect(await screen.findByText('com.example.client/')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'hooks/on-open.js' }));
     expect(navigateMock).toHaveBeenCalledWith(
-      expect.stringContaining('/knowledge-base/Plugins/teams/deep/com.example.client/hooks/on-open.js'),
+      '/skills-and-tools/Plugins/teams/deep/com.example.client/hooks/on-open.js',
       expect.anything(),
     );
   });

@@ -13,6 +13,7 @@ import {
   type WorkspaceContextValue,
 } from '../../state/workspace.context';
 import { makeWorkspaceFixture } from '../../__tests__/testFixtures';
+import { configureSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
 import { GitContext, type GitContextValue } from '../../../git';
 import { AuthContext, type AuthContextValue } from '../../../auth';
 import { OpenChangeRequestsContext } from '../../state/open-change-requests.context';
@@ -146,6 +147,13 @@ function inCheckout(tree: FileTreeEntry): FileTreeEntry {
 
 /** A fixture's short path (`docs/a.md`) as the workspace holds it. */
 const kbPath = (p: string): string => `${KB_DIR}/${p}`;
+
+/**
+ * A space that is the whole of the first repository, for the fixtures whose
+ * checkout has no named roots. The suite's setup says the three first spaces,
+ * which hold only what lies under `KnowledgeBase/`, `Skills/` and `Plugins/`.
+ */
+const WHOLE_REPOSITORY = spaceFixture({ id: 'sp-all', name: 'Everything', folder: '' });
 
 function makeAuth(user: AuthUser | null = null): AuthContextValue {
   return {
@@ -992,6 +1000,8 @@ describe('FileExplorer: a file click navigates this tab', () => {
   });
 
   it('opens the clicked file in place, with no new tab', async () => {
+    // The tree is a checkout with no named roots, so the space is the whole repository.
+    configureSpaces([WHOLE_REPOSITORY]);
     const open = vi.spyOn(window, 'open').mockImplementation(() => null);
     renderExplorer({
       fileTree: {
@@ -1000,12 +1010,30 @@ describe('FileExplorer: a file click navigates this tab', () => {
         type: 'directory',
         children: [{ name: 'Plan.md', relativePath: 'Plan.md', type: 'file' }],
       },
-      initialEntries: [`/workspace/alice%2Fdraft/${kbPath('Other.md')}?fullscreen=1`],
+      initialEntries: ['/knowledge/Everything/Other.md?draft=alice%2Fdraft&fullscreen=1'],
     });
     await userEvent.setup().click(screen.getByText('Plan.md'));
-    expect(screen.getByTestId('location-pathname').textContent).toBe(`/workspace/alice%2Fdraft/${kbPath('Plan.md')}`);
+    // The file's own address, in the draft this tab is in; the view the tab was in is not carried.
+    expect(screen.getByTestId('location-pathname').textContent).toBe('/knowledge/Everything/Plan.md');
+    expect(screen.getByTestId('location-search').textContent).toBe('?draft=alice%2Fdraft');
     expect(open).not.toHaveBeenCalled();
     open.mockRestore();
+  });
+
+  it('goes nowhere for a file that lies in no space: it has no address', async () => {
+    // The suite's spaces are the three named roots; this checkout has none of them.
+    renderExplorer({
+      fileTree: {
+        name: '.',
+        relativePath: '.',
+        type: 'directory',
+        children: [{ name: 'Plan.md', relativePath: 'Plan.md', type: 'file' }],
+      },
+      initialEntries: ['/knowledge'],
+    });
+    await userEvent.setup().click(screen.getByText('Plan.md'));
+    expect(screen.getByTestId('location-pathname').textContent).toBe('/knowledge');
+    expect(screen.getByTestId('location-navigation-type').textContent).toBe('POP');
   });
 });
 
@@ -2307,7 +2335,10 @@ describe('FileExplorer: delete and move ask first', () => {
     describe('the file on screen', () => {
       const NDA = `${KB}/KnowledgeBase/Legal/Old/nda.md`;
       const KEEP = `${KB}/KnowledgeBase/Legal/access.md`;
-      const ON_SCREEN = '/workspace/alice%2Fdraft/knowledge-base/KnowledgeBase/Legal/contract.pdf';
+      // In the KnowledgeBase space, in the draft the workspace is on.
+      const ON_SCREEN_PATH = '/knowledge/KnowledgeBase/Legal/contract.pdf';
+      const IN_DRAFT = '?draft=alice%2Fdraft';
+      const ON_SCREEN = `${ON_SCREEN_PATH}${IN_DRAFT}`;
 
       async function deleteRow(
         row: string,
@@ -2324,19 +2355,22 @@ describe('FileExplorer: delete and move ask first', () => {
         });
       }
       const pathname = () => screen.getByTestId('location-pathname').textContent;
+      const search = () => screen.getByTestId('location-search').textContent;
       const navigationType = () => screen.getByTestId('location-navigation-type').textContent;
 
-      it('lands on the tab that is left, replacing the entry', async () => {
+      it('lands on the tab that is left, in the same draft, replacing the entry', async () => {
         await deleteRow('contract.pdf', vi.fn().mockResolvedValue({ activePath: KEEP, closedActive: true }));
         await waitFor(() =>
-          expect(pathname()).toBe('/workspace/alice%2Fdraft/knowledge-base/KnowledgeBase/Legal/access.md'),
+          expect(pathname()).toBe('/knowledge/KnowledgeBase/Legal/access.md'),
         );
+        expect(search()).toBe(IN_DRAFT);
         expect(navigationType()).toBe('REPLACE');
       });
 
-      it('lands on Knowledge home on the same branch when no tab is left', async () => {
+      it('lands on the space with no file open, in the same draft, when no tab is left', async () => {
         await deleteRow('contract.pdf', vi.fn().mockResolvedValue({ activePath: null, closedActive: true }));
-        await waitFor(() => expect(pathname()).toBe('/workspace/alice%2Fdraft'));
+        await waitFor(() => expect(pathname()).toBe('/knowledge/KnowledgeBase'));
+        expect(search()).toBe(IN_DRAFT);
         expect(navigationType()).toBe('REPLACE');
       });
 
@@ -2345,7 +2379,7 @@ describe('FileExplorer: delete and move ask first', () => {
         await deleteRow('Old', deleteEntry, NDA);
         expect(deleteEntry).toHaveBeenCalledWith(`${KB}/KnowledgeBase/Legal/Old`);
         await waitFor(() =>
-          expect(pathname()).toBe('/workspace/alice%2Fdraft/knowledge-base/KnowledgeBase/Legal/access.md'),
+          expect(pathname()).toBe('/knowledge/KnowledgeBase/Legal/access.md'),
         );
       });
 
@@ -2353,7 +2387,7 @@ describe('FileExplorer: delete and move ask first', () => {
         const deleteEntry = vi.fn().mockResolvedValue({ activePath: CONTRACT, closedActive: false });
         await deleteRow('Sales', deleteEntry);
         expect(deleteEntry).toHaveBeenCalledWith(`${KB}/KnowledgeBase/Sales`);
-        expect(pathname()).toBe(ON_SCREEN);
+        expect(pathname()).toBe(ON_SCREEN_PATH);
         expect(navigationType()).toBe('POP');
       });
 
@@ -2362,7 +2396,7 @@ describe('FileExplorer: delete and move ask first', () => {
         // landed the person had switched to the one it took.
         await deleteRow('contract.pdf', vi.fn().mockResolvedValue({ activePath: KEEP, closedActive: true }), NDA);
         await waitFor(() =>
-          expect(pathname()).toBe('/workspace/alice%2Fdraft/knowledge-base/KnowledgeBase/Legal/access.md'),
+          expect(pathname()).toBe('/knowledge/KnowledgeBase/Legal/access.md'),
         );
         expect(navigationType()).toBe('REPLACE');
       });
@@ -2371,13 +2405,13 @@ describe('FileExplorer: delete and move ask first', () => {
         const deleteEntry = vi.fn().mockResolvedValue({ activePath: KEEP, closedActive: true });
         await deleteRow('contract.pdf', deleteEntry, CONTRACT, false);
         expect(deleteEntry).toHaveBeenCalledWith(CONTRACT);
-        expect(pathname()).toBe(ON_SCREEN);
+        expect(pathname()).toBe(ON_SCREEN_PATH);
         expect(navigationType()).toBe('POP');
       });
 
       it('leaves the address as it is when the delete is called off over unsaved edits', async () => {
         await deleteRow('contract.pdf', vi.fn().mockResolvedValue(false));
-        expect(pathname()).toBe(ON_SCREEN);
+        expect(pathname()).toBe(ON_SCREEN_PATH);
         expect(navigationType()).toBe('POP');
       });
 
@@ -2387,7 +2421,7 @@ describe('FileExplorer: delete and move ask first', () => {
         try {
           await deleteRow('contract.pdf', vi.fn().mockRejectedValue(new Error('refused')));
           expect(alert).toHaveBeenCalledWith(expect.stringContaining('refused'));
-          expect(pathname()).toBe(ON_SCREEN);
+          expect(pathname()).toBe(ON_SCREEN_PATH);
           expect(navigationType()).toBe('POP');
         } finally {
           alert.mockRestore();
@@ -3732,7 +3766,7 @@ describe('FileExplorer: a proposed row opens its request at that file', () => {
     renderExplorer({
       fileTree: TREE_WITH_DOCS,
       minePaths: new Map([['docs/new-idea.md', 12]]),
-      initialEntries: [`/workspace/main?cr=12&file=${encodeURIComponent(kbPath('docs/new-idea.md'))}`],
+      initialEntries: [`/knowledge?cr=12&file=${encodeURIComponent(kbPath('docs/new-idea.md'))}`],
     });
     // No click: the query alone opened it.
     expect(
@@ -3744,7 +3778,7 @@ describe('FileExplorer: a proposed row opens its request at that file', () => {
     renderExplorer({
       fileTree: TREE_WITH_DOCS,
       minePaths: new Map([['docs/new-idea.md', 12]]),
-      initialEntries: [`/workspace/main?cr=12&file=${encodeURIComponent(kbPath('docs/new-idea.md'))}`],
+      initialEntries: [`/knowledge?cr=12&file=${encodeURIComponent(kbPath('docs/new-idea.md'))}`],
     });
     const dialog = await screen.findByRole('dialog', { name: /Change request: Suggested change/ });
     fireEvent.click(within(dialog).getByRole('button', { name: /close/i }));
@@ -3755,7 +3789,7 @@ describe('FileExplorer: a proposed row opens its request at that file', () => {
     renderExplorer({
       fileTree: TREE_WITH_DOCS,
       minePaths: new Map([['docs/new-idea.md', 12]]),
-      initialEntries: [`/workspace/main?cr=999&file=${encodeURIComponent(kbPath('docs/new-idea.md'))}`],
+      initialEntries: [`/knowledge?cr=999&file=${encodeURIComponent(kbPath('docs/new-idea.md'))}`],
     });
     await waitFor(() => expect(screen.getByTestId('location-search')).toBeInTheDocument());
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -4208,6 +4242,8 @@ describe("FileExplorer folder menu: a deployment's own entries", () => {
   });
 
   it('opens a path an action asks it to open', async () => {
+    // The fixture's folders lie at the checkout's root: the space is the whole repository.
+    configureSpaces([WHOLE_REPOSITORY]);
     renderExplorer({
       fileTree: TREE,
       folderMenuItems: [
@@ -4223,7 +4259,7 @@ describe("FileExplorer folder menu: a deployment's own entries", () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'New thing' }));
     });
 
-    expect(screen.getByTestId('location-pathname').textContent).toContain('index.md');
+    expect(screen.getByTestId('location-pathname').textContent).toBe('/knowledge/Everything/reports/Thing/index.md');
   });
 
   /**

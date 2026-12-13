@@ -212,7 +212,7 @@ function columnUi({
   onboardingDone = false,
   files = STARTER_TREE,
   openFilePath = null as string | null,
-  route = '/workspace',
+  route = '/knowledge',
   createFile = async () => {},
   withPalette = false,
   workspaceBranch = DEFAULT_BRANCH,
@@ -453,7 +453,7 @@ describe('GetStartedColumn: what a member sees', () => {
   // that gap would land on the old branch and open on the new one, nowhere.
   it('"New page" creates nothing while the workspace on screen is not the branch the URL names', async () => {
     const createFile = vi.fn(async () => {});
-    await mount({ createFile, route: '/workspace/alice%2Fdraft' });
+    await mount({ createFile, route: '/knowledge/KnowledgeBase?draft=alice%2Fdraft' });
     await userEvent.click(within(row('Write your first page')!).getByRole('button', { name: 'New page' }));
     expect(await within(row('Write your first page')!).findByRole('alert')).toHaveTextContent(
       'Couldn’t create the page: the workspace is still loading.',

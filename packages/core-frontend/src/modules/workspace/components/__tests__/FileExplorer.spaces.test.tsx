@@ -150,7 +150,7 @@ async function renderSidebar(opts: { branch?: string; tree?: FileTreeEntry; open
     refreshFileTree: async () => fileTree,
   });
   render(
-    <MemoryRouter initialEntries={[`/workspace/${encodeURIComponent(branch)}`]}>
+    <MemoryRouter initialEntries={['/knowledge']}>
       <AppRegistryContext.Provider value={makeRegistry({ folderMenuItems: [], apps: [] })}>
         <AuthContext.Provider value={{ user: null, token: null, isLoading: false, login: async () => {}, logout: () => {} }}>
           <AdminContext.Provider value={{ isAdmin: false } as AdminContextValue}>
@@ -285,14 +285,14 @@ describe('FileExplorer: the spaces of Knowledge', () => {
     serveSpaces(() => json({ spaces: [FIRST, DOCS], mayManage: true }));
     await renderSidebar();
     await userEvent.click(screen.getByRole('button', { name: 'Settings of Product Docs' }));
-    expect(address()).toBe('/workspace/main?space-settings=sp-docs');
+    expect(address()).toBe('/knowledge?space-settings=sp-docs');
   });
 
-  it('enters a space kept in another repository through its own branch', async () => {
+  it('enters a space kept in another repository at its own address, which says no branch', async () => {
     serveSpaces(() => json({ spaces: [FIRST, SALES], mayManage: false }));
     await renderSidebar();
     await userEvent.click(screen.getByRole('button', { name: /Sales Playbook/ }));
-    expect(address()).toBe(`/workspace/${encodeURIComponent('~sales-playbook~main')}`);
+    expect(address()).toBe('/knowledge/Sales%20Playbook');
   });
 
   it('opens another space of the same checkout in place', async () => {
@@ -314,7 +314,7 @@ describe('FileExplorer: the spaces of Knowledge', () => {
     ]);
     expect(screen.getByText('roadmap.html')).toBeInTheDocument();
     expect(screen.queryByText('handbook.md')).toBeNull();
-    expect(address()).toBe('/workspace/main');
+    expect(address()).toBe('/knowledge');
   });
 
   it('reads the open space from the address: the branch names the repository, the path the folder', async () => {

@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Settings } from 'lucide-react';
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import '../library.css';
 import { Banner, Button, TextField } from '../../../shared/components';
 import { cn } from '../../../lib/utils';
 import { HEADER_BAND, PAGE_HEADER_TESTID, TITLE_INK_ROOM } from '../../../shared/theme/header';
-import { kbFileUrl, useWorkspace } from '../../workspace';
+import { useWorkspace } from '../../workspace';
 import {
+  addressInSpace,
   cataloguePrefixOf,
   folderHolds,
   isInFirstRepository,
@@ -18,7 +19,7 @@ import {
 import { SpaceMark } from '../../spaces/components/SpaceList';
 import { SpaceSourcePill } from '../../spaces/components/space-parts';
 import { useLibrary, type LibraryItem } from '../state/library-data';
-import { decodePluginSegment, urlForLibraryItem } from '../routes/library-paths';
+import { urlForLibraryItem } from '../routes/library-paths';
 import { filterLibraryItems } from '../utils/status';
 import { pluginEntriesFor } from '../utils/plugin-entries';
 import { personalPluginName } from '../utils/personal-plugin';
@@ -37,21 +38,10 @@ import { ItemRow, KindIcon, ListHeading } from './space-rows';
  * slice, and its files below: the library's pages for making a skill or a
  * tool work in the first repository, so there a person adds a file.
  */
-export function SpacePage() {
-  const { space: raw = '' } = useParams<{ space: string }>();
-  const id = decodePluginSegment(raw);
-  const { spaces, mayManage, loading } = useSpaces();
+export function SpacePage({ space }: { space: ReachableSpace }) {
+  const { mayManage } = useSpaces();
   const settings = useSpaceSettingsLink();
   const [query, setQuery] = useState('');
-  const space = spaces.find((s) => s.app === 'skills' && s.id === id) ?? null;
-
-  if (!space) {
-    return (
-      <div className="py-16 text-center text-ui text-ink-faint">
-        {loading ? 'Loading the space…' : 'There is no such space, or you may not open it.'}
-      </div>
-    );
-  }
 
   return (
     <>
@@ -180,7 +170,7 @@ function SpaceFiles({ space, query }: { space: ReachableSpace; query: string }) 
         shown.map((file) => (
           <Link
             key={file.relativePath}
-            to={kbFileUrl(space.defaultBranch, file.relativePath)}
+            to={addressInSpace(space, below(file))}
             className="mb-1 flex items-center gap-3 rounded-lg border border-line bg-surface px-3.5 py-2 text-ui text-ink transition-colors hover:border-line-strong hover:bg-surface-hover"
           >
             <KindIcon kind={kindOfEntry(file)} />
