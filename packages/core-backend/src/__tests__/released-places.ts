@@ -1,5 +1,6 @@
 import { DEFAULT_KB_LAYOUT, type KbLayout } from '@bevel-software/platform-shared';
-import { PRIMARY_REPOSITORY_KEY } from '../shared/workspace-id.js';
+import { join } from 'node:path';
+import { PRIMARY_REPOSITORY_KEY, workspaceIdForBranch } from '../shared/workspace-id.js';
 import {
   ReleasedPlaces,
   resolveSpacePath,
@@ -38,6 +39,37 @@ export function fixedSpaceDirectory(defaults: DefaultBranches, spaces: readonly 
     spacePathOf: (key, path) => spacePathOf(spaces, key, path),
     spaceHolding: (key, path) => spaceHolding(spaces, key, path),
   };
+}
+
+/**
+ * A workspace stand-in that has working copies only, given the two reads a
+ * catalogue opens a branch with, when it does not have them already: a
+ * branch opens as its workspace, and is read from its working copy.
+ */
+export function withWorkingCopyReads<W extends object>(workspace: W, kbDirName: string): W {
+  const ws = workspace as W & {
+    getOrCreateForBranch?: (branch: string) => Promise<{ id: string }>;
+    getWorkspacePath?: (id: string) => Promise<string>;
+    openForReading?: unknown;
+    readPlaceOf?: unknown;
+  };
+  if (ws.openForReading && ws.readPlaceOf) return workspace;
+  return Object.assign(Object.create(ws) as W, {
+    openForReading: ws.openForReading ?? (async (branch: string) => (ws.getOrCreateForBranch ? ws.getOrCreateForBranch(branch) : { id: workspaceIdForBranch(branch) })),
+    readPlaceOf:
+      ws.readPlaceOf ??
+      (async (id: string) => ({ repoDir: join(ws.getWorkspacePath ? await ws.getWorkspacePath(id) : id, kbDirName), store: null })),
+  });
+}
+
+/** A catalogue told where its spaces are, as the composition root tells it. */
+export function withSpaces<T extends { setSpaces(places: ReleasedPlaces): void }>(
+  catalogue: T,
+  kb: Parameters<typeof releasedPlacesOf>[0],
+  spaces?: readonly SpaceView[],
+): T {
+  catalogue.setSpaces(releasedPlacesOf(kb, spaces));
+  return catalogue;
 }
 
 /** The real places over these spaces; the first repository's by default. */

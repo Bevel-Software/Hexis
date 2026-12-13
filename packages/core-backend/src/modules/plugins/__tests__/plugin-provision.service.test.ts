@@ -10,6 +10,7 @@ import type { AuthUser } from '@bevel-software/platform-shared';
 import type { WorkspaceService } from '../../workspace/index.js';
 import { PluginProvisionError, PluginProvisionService } from '../plugin-provision.service.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { releasedPlacesOf } from '../../../__tests__/released-places.js';
 import { FixtureAccessControlService } from '../../../__tests__/real-access.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 
@@ -28,7 +29,7 @@ const STRANGER = 'sam@example.com';
 async function makeHarness() {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-provision-'));
   // The deployment: an Admin, and a knowledge base whose top only the Admin writes.
-  await fs.mkdir(path.join(dir, KB), { recursive: true });
+  await fs.mkdir(path.join(dir, KB, 'Plugins'), { recursive: true });
   await fs.writeFile(path.join(dir, KB, 'roles.yaml'), `roles:\n  Admin:\n    - ${ADMIN}\n`);
   await fs.writeFile(path.join(dir, KB, 'access.md'), '---\n---\nread:\n  - everyone\nwrite:\n  - Admin\n');
   const writeFile = vi.fn(
@@ -50,6 +51,8 @@ async function makeHarness() {
   const workspaceService = {
     getOrCreateForBranch: vi.fn(async () => ({ id: WS })),
     getWorkspacePath: vi.fn(async () => dir),
+    openForReading: vi.fn(async () => ({ id: WS })),
+    readPlaceOf: vi.fn(async () => ({ repoDir: path.join(dir, KB), store: null })),
     writeFile,
   } as unknown as WorkspaceService;
   const commits = { runPendingCommit: vi.fn(async () => undefined) };
@@ -57,17 +60,29 @@ async function makeHarness() {
   const kb = testKbContext({ kbDirName: KB });
   const onDisk = (rel: string) => existsSync(path.join(dir, KB, rel));
   const access = new FixtureAccessControlService(workspaceService, KB);
-  const svc = new PluginProvisionService(
+  const provision = new PluginProvisionService(
     workspaceService,
     commits,
     access,
     access.fixture.live,
     () => access.fixture.theSpaces(),
+    releasedPlacesOf(kb),
     kb,
     events,
     new KbPluginSource(realDisk(), kb),
     realDisk(),
   );
+  /**
+   * The service with every folder named inside the `Plugins` space, as the
+   * suite was written: `where` and the deleted folder are below that space.
+   * What the service answers is asserted as it is (catalogue paths).
+   */
+  const inPlugins = (rel: string): string => (rel === '' ? 'Plugins' : `Plugins/${rel}`);
+  const svc = {
+    createPlugin: (user: AuthUser, name: string, where = '') => provision.createPlugin(user, name, inPlugins(where)),
+    deletePlugin: (user: AuthUser, folder: string) => provision.deletePlugin(user, inPlugins(folder)),
+    ensurePersonalPlugin: (user: AuthUser) => provision.ensurePersonalPlugin(user),
+  };
   /** What a person may do at a path, as the real rules answer. */
   const may = async (email: string, rel: string) => ({
     read: await access.canRead(WS, email, rel),
@@ -108,7 +123,7 @@ describe('PluginProvisionService.createPlugin', () => {
     // The folder is where it lives; the name is what it IS (the identity the
     // page navigates to and the grants spell).
     expect(result).toEqual({
-      folder: 'GTM',
+      folder: 'Plugins/GTM',
       path: 'Plugins/GTM',
       skillsDir: 'Plugins/GTM/skills',
       name: 'gtm',
@@ -147,7 +162,7 @@ describe('PluginProvisionService.createPlugin', () => {
     await fs.mkdir(path.join(h.dir, KB, 'Plugins/Teams/EU'), { recursive: true });
     const result = await h.svc.createPlugin(USER, 'Sales', 'Teams/EU');
     expect(result).toEqual({
-      folder: 'Teams/EU/Sales',
+      folder: 'Plugins/Teams/EU/Sales',
       path: 'Plugins/Teams/EU/Sales',
       skillsDir: 'Plugins/Teams/EU/Sales/skills',
       name: 'sales',
@@ -192,7 +207,13 @@ describe('PluginProvisionService.createPlugin', () => {
     await fs.mkdir(path.join(h.dir, KB, 'Plugins/Teams'), { recursive: true });
     await expect(h.svc.createPlugin(USER, 'X', 'Teams ')).rejects.toMatchObject({ status: 422 });
     // The root, spelled as absence or as the empty string, is still the root.
-    expect((await h.svc.createPlugin(USER, 'Root', '')).folder).toBe('Root');
+    expect((await h.svc.createPlugin(USER, 'Root', '')).folder).toBe('Plugins/Root');
+  });
+
+  // Fault: a space whose folder holds nothing yet (git keeps no empty folder) refuses a plugin at its top: "There is no folder".
+  it.fails('makes a plugin at the top of a space whose folder is not on disk yet', async () => {
+    await fs.rm(path.join(h.dir, KB, 'Plugins'), { recursive: true, force: true });
+    await expect(h.svc.createPlugin(USER, 'GTM')).resolves.toMatchObject({ folder: 'Plugins/GTM', created: true });
   });
 
   it('writes a conformant plugin.json: the identifier in slug form, the typed name as the display name', async () => {
@@ -226,7 +247,7 @@ describe('PluginProvisionService.createPlugin', () => {
     expect(await fs.readdir(path.join(h.dir, KB, 'Plugins'))).toEqual(['Sales Team']);
     // A genuinely distinct slug still goes through.
     await expect(h.svc.createPlugin(USER, 'Sales Ops')).resolves.toMatchObject({
-      folder: 'Sales Ops',
+      folder: 'Plugins/Sales Ops',
       name: 'sales-ops',
       created: true,
     });
@@ -254,7 +275,7 @@ describe('PluginProvisionService.createPlugin', () => {
     await fs.mkdir(path.join(h.dir, KB, 'Plugins'), { recursive: true });
     await fs.writeFile(path.join(h.dir, KB, 'Plugins', 'slack.tool'), 'id: slack\n', 'utf-8');
     await expect(h.svc.createPlugin(USER, 'Slack Tool')).resolves.toMatchObject({
-      folder: 'Slack Tool',
+      folder: 'Plugins/Slack Tool',
       name: 'slack-tool',
       created: true,
     });
@@ -266,7 +287,7 @@ describe('PluginProvisionService.createPlugin', () => {
       await expect(h.svc.createPlugin(USER, bad)).rejects.toMatchObject({ status: 422 });
     }
     // Nothing landed on disk for any of them.
-    await expect(fs.readdir(path.join(h.dir, KB, 'Plugins'))).rejects.toThrow();
+    expect(await fs.readdir(path.join(h.dir, KB, 'Plugins'))).toEqual([]);
   });
 
   it('serialises concurrent creations of one name in different casings — exactly one lands', async () => {
@@ -294,7 +315,7 @@ describe('PluginProvisionService.createPlugin', () => {
     // The rules it had given the folder are taken back with it.
     expect(await h.rulesAt('Plugins/GTM')).toEqual([]);
     expect(await h.may(USER.email, 'Plugins/GTM')).toMatchObject({ write: false, owner: false });
-    await expect(h.svc.createPlugin(USER, 'GTM')).resolves.toMatchObject({ folder: 'GTM', name: 'gtm', created: true });
+    await expect(h.svc.createPlugin(USER, 'GTM')).resolves.toMatchObject({ folder: 'Plugins/GTM', name: 'gtm', created: true });
     expect(await h.may(USER.email, 'Plugins/GTM')).toEqual({ read: true, write: true, owner: true });
   });
 });
@@ -348,7 +369,7 @@ describe('PluginProvisionService.deletePlugin', () => {
     expect(await h.rulesAt('Plugins/GTM/skills')).toEqual([]);
 
     const next = { id: 'u2-ffff', email: 'bo@example.com', name: 'Bo' } as AuthUser;
-    await expect(h.svc.createPlugin(next, 'GTM')).resolves.toMatchObject({ folder: 'GTM', created: true });
+    await expect(h.svc.createPlugin(next, 'GTM')).resolves.toMatchObject({ folder: 'Plugins/GTM', created: true });
     expect(await h.may(next.email, 'Plugins/GTM/skills')).toEqual({ read: true, write: true, owner: true });
     // The plugin that was deleted gave these two what they held. This one gives them nothing.
     expect(await h.may(USER.email, 'Plugins/GTM/skills')).toMatchObject({ write: false, owner: false });
@@ -593,7 +614,7 @@ describe('PluginProvisionService.ensurePersonalPlugin', () => {
 
     const first = await h.svc.ensurePersonalPlugin(USER);
     expect(first).toEqual({
-      folder,
+      folder: `Plugins/${folder}`,
       path: `Plugins/${folder}`,
       skillsDir: `Plugins/${folder}/skills`,
       // The identifier a personal plugin has always had: the path moved, the identity did not.
@@ -619,7 +640,7 @@ describe('PluginProvisionService.ensurePersonalPlugin', () => {
     expect((await h.access.ownFolderRules(WS, `Plugins/${folder}`)).isPrivate).toBe(true);
 
     const second = await h.svc.ensurePersonalPlugin(USER);
-    expect(second).toMatchObject({ folder, path: `Plugins/${folder}`, created: false });
+    expect(second).toMatchObject({ folder: `Plugins/${folder}`, path: `Plugins/${folder}`, created: false });
     // Idempotent for real: one provision (its plugin.json), one commit.
     expect(h.writeFile).toHaveBeenCalledTimes(1);
     expect(h.commits.runPendingCommit).toHaveBeenCalledTimes(1);
@@ -639,8 +660,8 @@ describe('PluginProvisionService.ensurePersonalPlugin', () => {
       h.svc.ensurePersonalPlugin(USER),
     ]);
     expect([a.created, b.created].sort()).toEqual([false, true]);
-    expect(a.folder).toBe(folder);
-    expect(b.folder).toBe(folder);
+    expect(a.folder).toBe(`Plugins/${folder}`);
+    expect(b.folder).toBe(`Plugins/${folder}`);
     expect(h.commits.runPendingCommit).toHaveBeenCalledTimes(1);
   });
 });

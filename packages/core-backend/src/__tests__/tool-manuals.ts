@@ -4,7 +4,7 @@ import type { WorkspaceService } from '../modules/workspace/index.js';
 import type { KbContext } from '../shared/kb-context.js';
 import type { SpaceView } from '../modules/spaces/index.js';
 import { realDisk, realPluginSource } from './real-disk.js';
-import { releasedPlacesOf } from './released-places.js';
+import { releasedPlacesOf, withWorkingCopyReads } from './released-places.js';
 
 export type { McpAuthDiscoveryPort };
 
@@ -24,13 +24,15 @@ export function realToolManualService(
     kb: KbContext;
     /** The disk the suite writes its files to; the service reads the same one. */
     disk?: ReturnType<typeof realDisk>;
+    /** The plugin source; by default one over the same disk. */
+    source?: ReturnType<typeof realPluginSource>;
     /** The spaces the catalogue reads; by default the first repository's, one per top folder. */
     spaces?: readonly SpaceView[];
   },
   discovery?: McpAuthDiscoveryPort,
 ): ToolManualService {
   const disk = deps.disk ?? realDisk();
-  const svc = new ToolManualService(deps.workspaceService, deps.accessControl, deps.kb, disk, realPluginSource(disk, deps.kb));
+  const svc = new ToolManualService(withWorkingCopyReads(deps.workspaceService, deps.kb.kbDirName), deps.accessControl, deps.kb, disk, deps.source ?? realPluginSource(disk, deps.kb));
   svc.setSpaces(releasedPlacesOf(deps.kb, deps.spaces));
   if (discovery) svc.setMcpAuthDiscovery(discovery);
   return svc;
