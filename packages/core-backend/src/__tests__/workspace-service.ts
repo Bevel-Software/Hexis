@@ -6,6 +6,7 @@ import type { KbContext } from '../shared/kb-context.js';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { KbRepository, repositoryDirFor } from '../modules/workspace/kb-repository.js';
 import type { IKbRepository } from '../modules/workspace/kb-repository.contract.js';
+import { onlyRepository, type IKbRepositories } from '../modules/workspace/kb-repositories.js';
 import { WorkspaceService } from '../modules/workspace/workspace.service.js';
 import { KbStartupRunner, type KbStartupRunnerOptions } from '../modules/workspace/startup/kb-startup-runner.js';
 import { recordTestRepositoryRoot } from './test-repositories.js';
@@ -47,8 +48,9 @@ export function newWorkspaceService(
   gitRunner: IGitRunner = new NodeGitRunner(),
   setAsideRoot?: string,
   aroundSetAside?: (workspaceId: string, move: () => Promise<void>) => Promise<void>,
-  repository?: IKbRepository,
+  repository?: IKbRepository | IKbRepositories,
 ): WorkspaceService {
+  const given = repository ?? testKbRepository(workspacesRoot, kb.kbDirName, kbRepoUrl, gitRunner);
   return new WorkspaceService(
     workspacesRoot,
     kbRepoUrl,
@@ -69,7 +71,8 @@ export function newWorkspaceService(
     gitRunner,
     setAsideRoot,
     aroundSetAside,
-    repository ?? testKbRepository(workspacesRoot, kb.kbDirName, kbRepoUrl, gitRunner),
+    // One repository, as every suite has but the ones about several.
+    'ofBranch' in given ? given : onlyRepository(given),
   );
 }
 

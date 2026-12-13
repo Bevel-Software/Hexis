@@ -21,6 +21,10 @@ import { coreMigrationsDir } from '../assets.js';
 import { WorkspaceService } from '../modules/workspace/workspace.service.js';
 import { KbRepository, repositoryDirFor } from '../modules/workspace/kb-repository.js';
 import type { IKbRepository } from '../modules/workspace/kb-repository.contract.js';
+import { KbRepositories } from '../modules/workspace/kb-repositories.js';
+import { perRepository } from '../modules/workspace/per-repository.js';
+import { DbRepositoryStore, RepositoryRegistry } from '../modules/repositories/index.js';
+import { repositoryDirOf, repositoryKeyOfDir } from '../shared/repository-dirs.js';
 import { AccountLinkService } from '../modules/embed/account-link.service.js';
 import type { EmbedService } from '../modules/embed/embed.service.js';
 import { composeEmbedService } from './compose-embed.js';
@@ -874,7 +878,27 @@ async function buildCoreServices(
   // ceiling, one error shape, and — the reason it exists — one deadline, so a
   // git that never returns cannot hold a workspace (and with it the commit
   // queue) open indefinitely. See `shared/git.contract.ts`.
-  const gitRunner = new NodeGitRunner(config.gitTimeoutMs, gitCredentialsInEffect);
+  //
+  // The repositories the deployment has BESIDE its first (see
+  // `modules/repositories`): read once here, before anything asks, and again
+  // whenever a server-worker says the table changed. Each one's address and
+  // credential come from its row; the first repository's stay the settings'.
+  // A token is kept sealed in the row, and opened with the deployment's key.
+  const repositoryTokens = config.secretsEncKey ? new TokenCrypto(config.secretsEncKey) : null;
+  const repositoryRegistry = new RepositoryRegistry({
+    store: new DbRepositoryStore(db),
+    kb,
+    managedUrl: (key) => path.join(config.backupsRoot, 'managed-repositories', key, 'knowledge-base.git'),
+    unseal: (sealed) => (repositoryTokens ? repositoryTokens.decrypt(sealed) : null),
+    signal: state.signal,
+  });
+  await repositoryRegistry.load();
+  // The runner reads from the folder a command runs in which repository it
+  // is for, and gives it that repository's credential (`repository-dirs.ts`).
+  const gitRunner = new NodeGitRunner(config.gitTimeoutMs, gitCredentialsInEffect, {
+    keyOfDir: repositoryKeyOfDir,
+    credentialsOf: (key) => repositoryRegistry.credentialsOf(key),
+  });
   // A deployment that keeps its own repository has it before anything asks
   // for it: one that chose the mode through the environment never passes
   // through the save that would have created it, and the startup phase's
@@ -948,6 +972,33 @@ async function buildCoreServices(
     shared: state.shared,
     signal: state.signal,
   });
+  /**
+   * Every repository of the deployment: the first one above, and one object
+   * per repository the registry lists beside it, made when a branch of it is
+   * first asked for. Each lives in a folder of its own beside the first
+   * (`repositoryDirOf`), fetches from its own address, and has its own
+   * administrator and its own fetch. Whatever acts for a branch asks this
+   * for that branch's repository.
+   */
+  const kbRepositories = new KbRepositories(kbRepository, {
+    otherKeys: () => repositoryRegistry.otherKeys(),
+    make: (key) => {
+      const repository = new KbRepository({
+        key,
+        dir: repositoryDirOf(kbRepository.dir, key),
+        kbRepoUrl: () => repositoryRegistry.urlOf(key),
+        gitRunner,
+        locks: state.locks,
+        shared: state.shared,
+        signal: state.signal,
+      });
+      // As for the first repository, further down: what no branch names yet
+      // is kept through its collections. Reaches FORWARD to both services;
+      // a collection runs long after this function has returned them.
+      repository.keepThroughCollection(async () => [...(await draftSaves.contentIds()), ...(await draftReview.contentIds())]);
+      return repository;
+    },
+  });
   const replacedWorkingCopiesRoot = path.join(config.backupsRoot, 'replaced-working-copies');
   /**
    * What must leave with a working copy that is set aside, whoever sets it
@@ -1013,7 +1064,7 @@ async function buildCoreServices(
             );
           });
       }),
-    kbRepository,
+    kbRepositories,
     // What it keeps beyond a request, shared with the other server-workers.
     { locks: state.locks, signal: state.signal },
   );
@@ -1025,8 +1076,20 @@ async function buildCoreServices(
   const draftSaves = new DraftSavesService(db);
   const draftStore = new GitDraftStore(gitRunner, kbRepository.dir);
   const storeObjects = new GitStoreObjects(gitRunner, kbRepository.dir, { trees: 20_000, blobBytes: 64 * 1024 * 1024 });
-  workspaceService.readCheckoutlessFromStore(disk, storeObjects, draftSaves);
+  // Each is over ONE repository's folder. The two above are the first
+  // repository's; a branch of another repository is read and written through
+  // that repository's own, made when first asked for.
+  const draftStoreOf = perRepository(kbRepositories, (repository) =>
+    repository === kbRepository ? draftStore : new GitDraftStore(gitRunner, repository.dir),
+  );
+  const storeObjectsOf = perRepository(kbRepositories, (repository) =>
+    repository === kbRepository
+      ? storeObjects
+      : new GitStoreObjects(gitRunner, repository.dir, { trees: 20_000, blobBytes: 64 * 1024 * 1024 }),
+  );
+  workspaceService.readCheckoutlessFromStore(disk, storeObjectsOf, draftSaves);
   // The review of a draft with no checkout: a row per file an agent changed, holding what it was before.
+  // (Kept in the FIRST repository's objects: the ledger does not say which draft a content is of.)
   const draftReview = new DraftReviewLedger(db, { put: (bytes) => draftStore.putContent(bytes), get: (id) => storeObjects.blob(id) });
   // The KB startup phase: every seeding, scaffolding and migration concern,
   // run through one runner at the deployment's quiet moments (boot + setup
@@ -1087,6 +1150,10 @@ async function buildCoreServices(
     // The one repository every branch workspace is a worktree of — the same
     // instance the workspace service holds (see `kbRepository` above).
     repository: kbRepository,
+    // The repositories beside it are made, and their default branches given
+    // a working copy, after the phase (see `prepareOtherRepositories`).
+    repositories: kbRepositories,
+    defaultBranchOfRepository: (key) => kb.defaultBranchOfRepository(key),
     startupFs,
     // What the drafts a run serves from the repository read it through: one per run.
     storeObjects: (repositoryDir) => new GitStoreObjects(gitRunner, repositoryDir),
@@ -1144,6 +1211,13 @@ async function buildCoreServices(
     // at the next question. Reaches FORWARD to `accessControl`, like
     // `onCloneCreated` above.
     onCheckoutsTouched: () => accessControl.invalidateAll(),
+  });
+  // A repository added while the server runs is made, and its default branch
+  // given a working copy, when this worker reads the table again. Not waited
+  // for: the request that added it answers first, and a failure is logged by
+  // the runner and tried again at the next read.
+  repositoryRegistry.onLoaded(() => {
+    void kbStartupRunner.prepareOtherRepositories({ onlyNew: true });
   });
   // A mode ANOTHER server-worker put in effect is switched to here. The save
   // that did it runs the startup phase next, and this worker is shut from
@@ -2106,7 +2180,8 @@ async function buildCoreServices(
       return place
         ? new StoreLockingFilesystem(place.workspaceDir, lock, {
             repoDir: place.repoDir,
-            store: draftStore,
+            // The content store of the draft's own repository.
+            store: draftStoreOf(branchForWorkspaceId(workspaceId)),
             saves: draftSaves,
             read: place.read,
             pluginsDir: kb.layout.pluginsDir,
@@ -2337,12 +2412,12 @@ async function buildCoreServices(
     savedPaths: async (workspaceId) => (await draftSaves.savesOf(workspaceId)).map((s) => s.path),
   });
   // With its saves in the store, a draft with no checkout is read over the default branch as it stands now.
-  const floatingReads = new FloatingReads(gitRunner, kbRepository.dir);
-  workspaceService.readDraftsOverDefaultBranch(floatingReads);
+  // The default branch of the draft's own repository, and commits made in that repository.
+  workspaceService.readDraftsOverDefaultBranch(perRepository(kbRepositories, (repository) => new FloatingReads(gitRunner, repository.dir)));
   // And searched there: the default branch's folder, with the files the draft reads differently kept beside the repository, outside the workspaces root.
   workspaceService.searchDraftsIn(new DraftSearchFolders(path.join(config.backupsRoot, '.draft-search')));
   // A person's writes to a draft with no checkout (the app's routes) are saves too, as the agent's are.
-  workspaceService.writeDraftsToStoreWith({ store: draftStore, saves: draftSaves, pluginsDir: kb.layout.pluginsDir, review: draftReview });
+  workspaceService.writeDraftsToStoreWith({ store: draftStoreOf, saves: draftSaves, pluginsDir: kb.layout.pluginsDir, review: draftReview });
   workspaceService.bundleSavesBeforeCheckoutWith(async (workspaceId, branch) => {
     // A checkout reads no save: every one becomes a commit now (`settle`).
     await draftBundler.bundle(workspaceId, branch, { settle: true });

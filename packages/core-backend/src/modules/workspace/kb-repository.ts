@@ -948,6 +948,11 @@ export class KbRepository implements IKbRepository {
     }
   }
 
+  /** See the contract: the configured address, as it is now. */
+  configuredUrl(): string {
+    return this.kbRepoUrl();
+  }
+
   /**
    * Re-link a repository and its worktrees that were moved together (set
    * aside), so `git log` in a moved worktree reads the moved repository.

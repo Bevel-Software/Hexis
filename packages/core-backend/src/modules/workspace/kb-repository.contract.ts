@@ -149,6 +149,12 @@ export interface IKbRepository {
   importLocalRefs(cloneDir: string, branch: string, workspaceId: string): Promise<string[]>;
   /** The address the repository fetches from, or null when it cannot be read. */
   originUrl(): Promise<string | null>;
+  /**
+   * The address the deployment says this repository is at, read at every use;
+   * `''` when it has none. What {@link originUrl} is compared with to tell a
+   * repository of another address.
+   */
+  configuredUrl(): string;
   /** Re-link a repository and its worktrees that were moved together; answers the worktrees that could not be. */
   relinkMovedCopy(movedRepository: string, movedWorktrees: readonly string[]): Promise<string[]>;
   /** Point the repository at `url`, forgetting the old address's fetch freshness. */

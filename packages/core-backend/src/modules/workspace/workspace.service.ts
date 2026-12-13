@@ -42,10 +42,20 @@ import {
   UnreadableArchiveError,
   VersionControlValidationError,
 } from '../../shared/domain-errors.js';
-import { workspaceIdForBranch, branchForWorkspaceId, canonicalWorkspaceId } from '../../shared/workspace-id.js';
+import {
+  PRIMARY_REPOSITORY_KEY,
+  workspaceIdForBranch,
+  branchForWorkspaceId,
+  canonicalWorkspaceId,
+  gitBranchOf,
+  repositoryKeyOfBranch,
+  repositoryKeyOfWorkspaceId,
+} from '../../shared/workspace-id.js';
+import { repositoryKeyOfDir } from '../../shared/repository-dirs.js';
 import { StoreTree, type StoreObjects } from './startup/store-tree.js';
 import { StoreWorkspaceView } from './store-workspace-view.js';
 import type { FloatingReads } from './floating-reads.js';
+import type { DraftStore } from './draft-store.js';
 import type { DraftSearchFolders, DraftSearchPlace } from './draft-search.js';
 import { StoreReadFilesystem } from './store-read-filesystem.js';
 import { DraftWriter, EXECUTABLE_MODE, FILE_MODE, draftAuthorOf, type DraftAuthor, type DraftChange, type DraftWriteDeps } from './draft-writer.js';
@@ -70,6 +80,8 @@ import {
   type TmpFileStat,
 } from './workspace-tmp.js';
 import type { FetchOptions, IKbRepository } from './kb-repository.contract.js';
+import type { IKbRepositories } from './kb-repositories.js';
+import { resolverOf, type PerBranch } from './per-repository.js';
 import {
   cloneCredentialConfigArgs,
   credentialHelperValue,
@@ -475,6 +487,13 @@ export interface DraftSaveRows {
   ): Promise<ReadonlyArray<{ path: string; blobId: string | null; mode: string | null; saveId: string; touchesAccess: boolean }>>;
 }
 
+/**
+ * {@link DraftWriteDeps} as the workspace service is handed them, for the
+ * drafts of every repository: the content store is per repository, the rest
+ * is the deployment's.
+ */
+export type DraftWriteDepsPerBranch = Omit<DraftWriteDeps, 'store'> & { readonly store: PerBranch<DraftStore> };
+
 /** The state contracts the workspace service is handed (see `contracts/state`). */
 export interface WorkspaceState {
   /** The deployment's lock: checkout setup, per-file writes and folder structure changes. */
@@ -550,8 +569,12 @@ export class WorkspaceService implements IWorkspaceService {
      * buy an inconsistency rather than a feature.
      */
     kbRepoUrl: string | (() => string),
-    /** The checkout folder's name, and which branch a caller lands on when naming none. */
-    private readonly kb: Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'layout'>,
+    /**
+     * The checkout folder's name, which branch a caller lands on when naming
+     * none (the first repository's default), and each repository's own
+     * default branch.
+     */
+    private readonly kb: Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'layout'> & Partial<Pick<KbContext, 'defaultBranchOf'>>,
     private readonly disk: ITreeWalker,
     /**
      * How git is run — see `shared/git.contract.ts`. The composition root
@@ -585,12 +608,13 @@ export class WorkspaceService implements IWorkspaceService {
       move,
     ) => move(),
     /**
-     * The one repository every branch workspace is a worktree of — THE SAME
-     * INSTANCE THE KB STARTUP PHASE AND THE GIT LAYER USE, so that one fetch
-     * serves them all and its reservation is one. Built by the composition
-     * root, never here.
+     * The deployment's repositories. Every branch workspace is a worktree of
+     * the one its branch reference names (`shared/workspace-id.ts`) — THE
+     * SAME INSTANCES THE KB STARTUP PHASE AND THE GIT LAYER USE, so that one
+     * fetch per repository serves them all and its reservation is one. Built
+     * by the composition root, never here.
      */
-    readonly repository: IKbRepository,
+    private readonly repositories: IKbRepositories,
     /**
      * What this service keeps beyond one request, as the deployment's state
      * contracts (`contracts/state`). The composition root passes the ones
@@ -615,8 +639,36 @@ export class WorkspaceService implements IWorkspaceService {
     );
   }
 
-  /** The repository's objects for workspaces read without a checkout; null until `readCheckoutlessFromStore`. */
-  private storeObjects: StoreObjects | null = null;
+  /**
+   * The deployment's first repository: the one it had before it could hold
+   * several. For what is asked of the deployment and not of a branch (when
+   * the remote was last reached); whatever acts for a branch asks
+   * `repositories.ofBranch`.
+   */
+  get repository(): IKbRepository {
+    return this.repositories.primary;
+  }
+
+  /**
+   * The configured address of `repository`. The first repository's is the one
+   * this service was given, as it always was; any other's is its own.
+   */
+  private configuredUrlOf(repository: IKbRepository): string {
+    return repository.key === PRIMARY_REPOSITORY_KEY ? this.kbRepoUrl() : repository.configuredUrl();
+  }
+
+  /**
+   * The default branch of the repository `branch` is in, as a branch
+   * reference. A context that knows one repository (a harness) answers its
+   * one default branch for it, and none for any other.
+   */
+  private defaultBranchOf(branch: string): string {
+    if (this.kb.defaultBranchOf) return this.kb.defaultBranchOf(branch);
+    return repositoryKeyOfBranch(branch) === PRIMARY_REPOSITORY_KEY ? this.kb.defaultBranch : '';
+  }
+
+  /** The repository's objects for workspaces read without a checkout, by branch; null until `readCheckoutlessFromStore`. */
+  private storeObjects: ((branchRef: string) => StoreObjects) | null = null;
   /** The tree each checkout-less branch was last read at, kept while its tip does not move. */
   // eslint-disable-next-line bevel/no-worker-local-state -- a cache checked against the branch's tip on every read: a worker whose entry is behind makes a new one
   private readonly storeTrees = new Map<string, StoreTree>();
@@ -625,12 +677,12 @@ export class WorkspaceService implements IWorkspaceService {
   /** A draft's saves not in a commit yet, read over its commit (`readCheckoutlessFromStore`). */
   private draftSaveRows: DraftSaveRows | null = null;
   /** What a person's writes to a draft with no checkout go through (`writeDraftsToStoreWith`). */
-  private draftWriteDeps: DraftWriteDeps | null = null;
+  private draftWriteDeps: DraftWriteDepsPerBranch | null = null;
   /** Make a draft's saves held in the database its commits now (`bundleSavesBeforeCheckoutWith`). */
   private bundleBeforeCheckout: ((workspaceId: string, branch: string) => Promise<void>) | null = null;
 
   /** Where a draft with no checkout is read while the default branch moves on (`readDraftsOverDefaultBranch`). */
-  private floating: Pick<FloatingReads, 'at' | 'changes'> | null = null;
+  private floating: ((branchRef: string) => Pick<FloatingReads, 'at' | 'changes'>) | null = null;
   /** Where the files a draft reads differently from the default branch are kept to be searched (`searchDraftsIn`). */
   private searchFolders: DraftSearchFolders | null = null;
 
@@ -656,17 +708,19 @@ export class WorkspaceService implements IWorkspaceService {
     const floating = this.floating;
     if (!folders || !floating || !this.storeObjects) return null;
     const branch = branchForWorkspaceId(workspaceId);
-    if (branch === this.kb.defaultBranch) return null;
+    // The default branch of the draft's own repository: the one it is read over.
+    const defaultBranch = this.defaultBranchOf(branch);
+    if (branch === defaultBranch) return null;
     const at = await this.storeViewOf(workspaceId);
     const commit = at?.view.commit;
     if (!at || !commit) return null;
-    const main = await this.defaultBranchHead();
+    const main = await this.defaultBranchHead(branch);
     if (main === null) return null;
     const [files, differing, saves, mainDir] = await Promise.all([
       at.view.regularFiles(),
-      floating.changes(main, commit),
+      floating(branch).changes(main, commit),
       this.draftSaveRows ? this.draftSaveRows.savesOf(workspaceId) : [],
-      this.getWorkspacePath(workspaceIdForBranch(this.kb.defaultBranch)).then((dir) => fs.realpath(dir)),
+      this.getWorkspacePath(workspaceIdForBranch(defaultBranch)).then((dir) => fs.realpath(dir)),
     ]);
     // What the draft reads differently from the default branch's commit: its
     // own changes, in a commit or saved since. Only those still files are kept.
@@ -686,25 +740,37 @@ export class WorkspaceService implements IWorkspaceService {
    * draft's branch does not move for it. On together with the saves of such
    * a draft going to the store: before that, its first save made a checkout
    * at its own commit, and the draft would have gone back to old content.
+   *
+   * `floating` makes the commits a draft is read at in the draft's own
+   * repository: asked with the draft's branch reference.
    */
-  readDraftsOverDefaultBranch(floating: Pick<FloatingReads, 'at' | 'changes'>): void {
-    this.floating = floating;
+  readDraftsOverDefaultBranch(floating: PerBranch<Pick<FloatingReads, 'at' | 'changes'>>): void {
+    this.floating = resolverOf(floating);
   }
 
   /**
    * The default branch's commit as its checkout stands (its local head in
    * the repository every checkout is a worktree of), else its published tip;
    * null when the repository knows neither.
+   *
+   * Of the repository `ofBranch` is in: a draft is read over the default
+   * branch of its own repository. Named none, the first repository's.
    */
-  async defaultBranchHead(): Promise<string | null> {
-    const local = `refs/heads/${this.kb.defaultBranch}`;
-    const published = `refs/remotes/origin/${this.kb.defaultBranch}`;
+  async defaultBranchHead(ofBranch?: string): Promise<string | null> {
+    const defaultBranch = ofBranch === undefined ? this.kb.defaultBranch : this.defaultBranchOf(ofBranch);
+    // A repository whose default branch is not known has no commit to answer.
+    if (!defaultBranch) return null;
+    const repository = this.repositories.ofBranch(defaultBranch);
+    // Read from the ref files and compared with git's output: git's own name, not the reference.
+    const name = gitBranchOf(defaultBranch);
+    const local = `refs/heads/${name}`;
+    const published = `refs/remotes/origin/${name}`;
     // From the ref files, with no process: this is asked by every read of
     // every draft (see `storeViewOf` on what a process per read costs). Git
     // is asked only when the files cannot say.
     let fromFiles = true;
     for (const ref of [local, published]) {
-      const read = await readRefSha(this.repository.dir, ref);
+      const read = await readRefSha(repository.dir, ref);
       if (read === 'unreadable') {
         fromFiles = false;
         break;
@@ -712,7 +778,7 @@ export class WorkspaceService implements IWorkspaceService {
       if (read !== 'missing') return read.sha;
     }
     if (fromFiles) return null;
-    const out = (await this.gitRunner.run(this.repository.dir, ['for-each-ref', '--format=%(refname) %(objectname)', local, published])).stdout;
+    const out = (await this.gitRunner.run(repository.dir, ['for-each-ref', '--format=%(refname) %(objectname)', local, published])).stdout;
     const heads = new Map(out.split(/\r?\n/).filter(Boolean).map((line) => line.trim().split(' ') as [string, string]));
     return heads.get(local) ?? heads.get(published) ?? null;
   }
@@ -739,16 +805,16 @@ export class WorkspaceService implements IWorkspaceService {
    * `disk` reads what sits beside the repository folder (the staged files
    * under `tmp/`), as it does for a workspace with a checkout. `objects` is
    * the repository's objects as these reads take them, bounded in what it
-   * remembers (`GitStoreObjects` over this service's repository, built by the
-   * composition root).
+   * remembers (`GitStoreObjects` over the repository of the branch that is
+   * read, built by the composition root: asked with the branch reference).
    *
    * `saves`, when given, are the draft's saves not in a commit yet
    * (`draft_saves`): every read of a branch with no checkout sees them over
    * its commit, as a read of a checkout sees a save before its commit.
    */
-  readCheckoutlessFromStore(disk: IFsProbe & ITreeWalker, objects: StoreObjects, saves?: DraftSaveRows): void {
+  readCheckoutlessFromStore(disk: IFsProbe & ITreeWalker, objects: PerBranch<StoreObjects>, saves?: DraftSaveRows): void {
     this.besideDisk = disk;
-    this.storeObjects = objects;
+    this.storeObjects = resolverOf(objects);
     this.draftSaveRows = saves ?? null;
   }
 
@@ -780,7 +846,7 @@ export class WorkspaceService implements IWorkspaceService {
     const { workspaceDir, view } = await this.readPlace(workspaceId);
     const commit = view?.commit;
     if (view && commit) {
-      const repository = this.repository;
+      const repository = this.repositories.ofBranch(branchForWorkspaceId(workspaceId));
       return { repoDir: this.repoRoot(workspaceDir), gitDir: repository.dir, store: { commit, tip: view.tip ?? commit, files: view, fetch: (opts) => repository.fetch(opts), accessSaved: view.accessSaved, savesKey: view.savesKey } };
     }
     const checkoutDir = this.repoRoot(view ? await this.resolveWorkspaceDir(workspaceId) : workspaceDir);
@@ -805,7 +871,8 @@ export class WorkspaceService implements IWorkspaceService {
     if (!view || !commit) return null;
     let date = this.commitDates.get(commit);
     if (!date) {
-      date = this.gitRunner.run(this.repository.dir, ['show', '-s', '--format=%cI', commit]).then((r) => new Date(r.stdout.trim()));
+      const repositoryDir = this.repositories.ofBranch(branchForWorkspaceId(workspaceId)).dir;
+      date = this.gitRunner.run(repositoryDir, ['show', '-s', '--format=%cI', commit]).then((r) => new Date(r.stdout.trim()));
       date.catch(() => this.commitDates.delete(commit));
       this.commitDates.set(commit, date);
       if (this.commitDates.size > 1_024) this.commitDates.delete(this.commitDates.keys().next().value!);
@@ -887,11 +954,14 @@ export class WorkspaceService implements IWorkspaceService {
 
   /** The repository's answer for a branch with no checkout, or null when the checkout path must decide. */
   private async storeViewOf(workspaceId: string): Promise<{ workspaceDir: string; view: StoreWorkspaceView } | null> {
-    const objects = this.storeObjects;
+    const objectsOf = this.storeObjects;
     const besideDisk = this.besideDisk;
-    if (!objects || !besideDisk || !workspaceId) return null;
+    if (!objectsOf || !besideDisk || !workspaceId) return null;
     const branch = branchForWorkspaceId(workspaceId);
     assertValidBranchName(branch);
+    // The repository the branch is in. One the deployment does not have: the branch does not exist.
+    const repository = this.repositories.ofBranch(branch);
+    const objects = objectsOf(branch);
     if (this.branchDirs.has(branch)) return null;
     await this.awaitBootstrapOrEvict(branch).catch(() => undefined);
     if (this.branchDirs.has(branch)) return null;
@@ -907,10 +977,11 @@ export class WorkspaceService implements IWorkspaceService {
     // One that fails is said, as making the checkout would say it (it asks
     // the remote for the branch): refs from before it are never served as
     // the branch's.
-    if (!(await this.repository.fetch({ maxAgeMs: FETCH_CACHE_TTL_MS }))) {
-      throw new Error(`git fetch origin failed: ${this.repository.lastFetchFailure() ?? 'unknown failure'}`);
+    if (!(await repository.fetch({ maxAgeMs: FETCH_CACHE_TTL_MS }))) {
+      throw new Error(`git fetch origin failed: ${repository.lastFetchFailure() ?? 'unknown failure'}`);
     }
-    const tip = `refs/remotes/origin/${branch}`;
+    // Git's own name: the ref files are read with it, not through the runner.
+    const tip = `refs/remotes/origin/${gitBranchOf(branch)}`;
     // Read with no lock, on purpose: only the repository's refs and objects
     // are read, and an object never changes. A tip that moves while it is
     // read is the staleness every read of a draft tolerates: the next read
@@ -924,7 +995,7 @@ export class WorkspaceService implements IWorkspaceService {
     // answers in milliseconds (the rig, 2026-11-30). Git is asked only for
     // what the files cannot say, and once for the tree of a commit this
     // worker has not read the draft at before.
-    const fromFiles = await readRefSha(this.repository.dir, tip);
+    const fromFiles = await readRefSha(repository.dir, tip);
     // Not on the remote: the checkout path answers it, as it always has.
     if (fromFiles === 'missing') return null;
     let commit: string;
@@ -936,14 +1007,14 @@ export class WorkspaceService implements IWorkspaceService {
       // git does. A branch pruned between the two calls fails this one read
       // with git's error, and the next read finds it gone.
       try {
-        await this.gitRunner.run(this.repository.dir, ['show-ref', '--verify', '--quiet', tip]);
+        await this.gitRunner.run(repository.dir, ['show-ref', '--verify', '--quiet', tip]);
       } catch (err) {
         // Not on the remote (`show-ref` says so with exit 1 and nothing
         // else). Any other failure is git's, and is said.
         if (err instanceof GitRunError && err.exitCode === 1 && !err.timedOut) return null;
         throw err;
       }
-      const out = (await this.gitRunner.run(this.repository.dir, ['rev-parse', `${tip}^{commit}`, `${tip}^{tree}`])).stdout;
+      const out = (await this.gitRunner.run(repository.dir, ['rev-parse', `${tip}^{commit}`, `${tip}^{tree}`])).stdout;
       const [askedCommit, askedTree] = out.trim().split('\n').map((line) => line.trim());
       if (!askedCommit || !askedTree) throw new Error(`git rev-parse gave no commit and tree for ${tip}`);
       commit = askedCommit;
@@ -951,14 +1022,15 @@ export class WorkspaceService implements IWorkspaceService {
     }
     // A draft is read over the default branch as it stands now; the default branch is read as it is.
     let at: { commit: string; tree: string | undefined } = { commit, tree };
-    if (this.floating && branch !== this.kb.defaultBranch) {
-      const main = await this.defaultBranchHead();
-      if (main !== null) at = await this.floating.at(commit, main);
+    // "The default branch" is the one of the draft's own repository.
+    if (this.floating && branch !== this.defaultBranchOf(branch)) {
+      const main = await this.defaultBranchHead(branch);
+      if (main !== null) at = await this.floating(branch).at(commit, main);
     }
     let read = this.storeTrees.get(branch);
     if (!read || read.commit !== at.commit) {
       // A commit's tree never changes: asked once, when the commit is new here.
-      const readTree = at.tree ?? (await this.gitRunner.run(this.repository.dir, ['rev-parse', `${at.commit}^{tree}`])).stdout.trim();
+      const readTree = at.tree ?? (await this.gitRunner.run(repository.dir, ['rev-parse', `${at.commit}^{tree}`])).stdout.trim();
       if (!readTree) throw new Error(`git rev-parse gave no tree for ${at.commit}`);
       read = new StoreTree(repoDir, at.commit, readTree, objects);
     }
@@ -1074,9 +1146,13 @@ export class WorkspaceService implements IWorkspaceService {
     return this.repositoryOfCheckout(path.join(workspaceDir, this.kbDirName));
   }
 
-  /** {@link sharedRepositoryOf}, for a caller that already has the checkout folder. */
+  /**
+   * {@link sharedRepositoryOf}, for a caller that already has the checkout
+   * folder. Which repository is read from the folder, as the git runner reads
+   * it: a checkout's folder is named by its workspace id.
+   */
   async repositoryOfCheckout(repoDir: string): Promise<IKbRepository | null> {
-    return (await this.isWorktree(repoDir)) ? this.repository : null;
+    return (await this.isWorktree(repoDir)) ? this.repositories.ofKey(repositoryKeyOfDir(repoDir)) : null;
   }
 
   /**
@@ -1172,7 +1248,9 @@ export class WorkspaceService implements IWorkspaceService {
     // repository and never checked out: without it every tool call on such a
     // draft asked the remote whether the branch exists (`isBranchMissing`),
     // a process and a network round trip each (the rig, 2026-11-30).
-    const tip = await readRefSha(this.repository.dir, `refs/remotes/origin/${branch}`);
+    // (The ref file is read with git's own name for the branch, in the branch's repository.)
+    const repository = this.repositories.ofKey(repositoryKeyOfBranch(branch));
+    const tip = repository ? await readRefSha(repository.dir, `refs/remotes/origin/${gitBranchOf(branch)}`) : 'missing';
     if (tip !== 'missing' && tip !== 'unreadable') {
       this.branchesEverHeardOf.add(branch);
       return true;
@@ -1210,22 +1288,29 @@ export class WorkspaceService implements IWorkspaceService {
     } catch {
       return false;
     }
+    // A branch of a repository the deployment does not have is no branch at all.
+    const repository = this.repositories.ofKey(repositoryKeyOfBranch(branch));
+    if (!repository) return true;
     if (this.branchDirs.has(branch) || this.inFlightBootstraps.has(branch)) return false;
     if (await this.hasHeardOfBranch(branch)) return false;
-    const helper = credentialHelperValue(this.gitRunner.credentials);
+    const primary = repository.key === PRIMARY_REPOSITORY_KEY;
+    // The first repository's credential is the runner's own. Any other's is
+    // the one the runner picks for the folder the command runs in.
+    const helper = primary ? credentialHelperValue(this.gitRunner.credentials) : null;
     try {
-      const { stdout } = await this.gitRunner.run(this.workspacesRoot, [
+      // Git's own name: it goes to the remote, and is compared with what the remote lists.
+      const ref = `refs/heads/${gitBranchOf(branch)}`;
+      const { stdout } = await this.gitRunner.run(primary ? this.workspacesRoot : await this.folderNaming(repository), [
         ...(helper ? ['-c', `credential.helper=${helper}`] : []),
         'ls-remote',
         '--exit-code',
         '--heads',
         '--end-of-options',
-        this.kbRepoUrl(),
-        `refs/heads/${branch}`,
+        this.configuredUrlOf(repository),
+        ref,
       ]);
       // The argument is a PATTERN, matched at any slash boundary: it also
       // lists `refs/heads/refs/heads/<branch>`. Only the exact ref counts.
-      const ref = `refs/heads/${branch}`;
       return !stdout.split('\n').some((line) => line.split('\t')[1]?.trim() === ref);
     } catch (err) {
       // `--exit-code`: 2 is "the remote answered, and has no matching ref".
@@ -1235,7 +1320,21 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   /**
-   * Return the id of any workspace already cloned on disk, or null if none
+   * A folder that exists and whose path names `repository`, for a git command
+   * that is about it and needs no repository on disk (asking its remote): the
+   * git runner reads from the folder which repository's credential the
+   * command carries. The folder the repository itself is made in; made here
+   * when the repository is not there yet.
+   */
+  private async folderNaming(repository: IKbRepository): Promise<string> {
+    const dir = path.dirname(repository.dir);
+    await fs.mkdir(dir, { recursive: true });
+    return dir;
+  }
+
+  /**
+   * Return the id of any workspace of the FIRST repository already cloned on
+   * disk, or null if none
    * exists. Every clone tracks the same origin, so for a *repo-global* operation
    * that doesn't act on a particular draft — listing branches, reading or
    * merging a change request by number — any existing clone is interchangeable.
@@ -1266,6 +1365,9 @@ export class WorkspaceService implements IWorkspaceService {
     }
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
+      // A working copy of another repository tracks another origin: it does
+      // not stand in for one of the first, which is what every caller means.
+      if (repositoryKeyOfWorkspaceId(entry.name) !== PRIMARY_REPOSITORY_KEY) continue;
       const repoDir = path.join(this.workspacesRoot, entry.name, this.kbDirName);
       // No working copy — half-built, a worktree whose repository is gone, or
       // an unrelated dir; keep looking.
@@ -1350,6 +1452,10 @@ export class WorkspaceService implements IWorkspaceService {
    */
   async getOrCreateForBranch(branch: string): Promise<WorkspaceInfo> {
     assertValidBranchName(branch);
+    // The repository the branch is in: its working copy is a worktree of that
+    // one. A reference to a repository the deployment does not have names a
+    // branch that does not exist (`BranchNotFoundError`), before anything is made.
+    const repository = this.repositories.ofBranch(branch);
     const id = workspaceIdForBranch(branch);
     const workspaceDir = path.join(this.workspacesRoot, id);
     const repoDir = path.join(workspaceDir, this.kbDirName);
@@ -1440,11 +1546,11 @@ export class WorkspaceService implements IWorkspaceService {
       await setAsideInFlight;
     } else if (
       onDisk
-        ? await this.isCloneOfAnotherRepository(repoDir)
+        ? await this.isCloneOfAnotherRepository(repoDir, this.configuredUrlOf(repository))
         : // Nothing of this branch on disk yet, but the worktree it is about to
-          // get would be of the one repository — whose address may be the
+          // get would be of its repository — whose address may be the
           // replaced one, until the startup phase has been through.
-          await this.isRepositoryOfAnother()
+          await this.isRepositoryOfAnother(repository)
     ) {
       // Asked again: another caller may have started the move while the
       // address was being read.
@@ -1465,7 +1571,7 @@ export class WorkspaceService implements IWorkspaceService {
         // REPOSITORY's, and its commits are the repository's, so the repository
         // and every worktree of it are set aside together, into one folder.
         const kept = path.join(setAsideRootFor(this.workspacesRoot, this.setAsideRoot), setAsideStamp());
-        const ids = await this.worktreeIdsOnDisk();
+        const ids = await this.worktreeIdsOnDisk(repository);
         if (onDisk && !ids.includes(id)) ids.push(id);
         let movedIds: string[] | null = null;
         const move = async (): Promise<void> => {
@@ -1475,8 +1581,8 @@ export class WorkspaceService implements IWorkspaceService {
           // repository may be done by the time this one holds it. Moving then
           // would set aside the replacement and the first branch's worktree.
           let superseded = false;
-          const ids = await setAsideRepository(this.repository, this.workspacesRoot, this.kbDirName, kept, async () => {
-            superseded = !(await this.isRepositoryOfAnother());
+          const ids = await setAsideRepository(repository, this.workspacesRoot, this.kbDirName, kept, async () => {
+            superseded = !(await this.isRepositoryOfAnother(repository));
             return !superseded;
           });
           if (superseded) return;
@@ -1760,13 +1866,14 @@ export class WorkspaceService implements IWorkspaceService {
    * worktree would be added to that repository and fetch from the old
    * address.
    */
-  private async isRepositoryOfAnother(): Promise<boolean> {
-    if (!(await this.repository.exists())) return false;
-    return this.isCloneOfAnotherRepository(this.repository.dir, 'knowledge-base repository');
+  private async isRepositoryOfAnother(repository: IKbRepository): Promise<boolean> {
+    if (!(await repository.exists())) return false;
+    return this.isCloneOfAnotherRepository(repository.dir, this.configuredUrlOf(repository), 'knowledge-base repository');
   }
 
-  private async isCloneOfAnotherRepository(repoDir: string, label?: string): Promise<boolean> {
-    const configured = this.kbRepoUrl().trim();
+  /** `configuredUrl` is the configured address of the repository the clone's branch is in. */
+  private async isCloneOfAnotherRepository(repoDir: string, configuredUrl: string, label?: string): Promise<boolean> {
+    const configured = configuredUrl.trim();
     if (configured === '') return false;
     let origin: string;
     try {
@@ -1879,14 +1986,15 @@ export class WorkspaceService implements IWorkspaceService {
       // A worktree reads the repository's one config: the branch's keys are
       // written there, one writer at a time, and the credential helper is the
       // repository's, stamped once for every worktree.
+      const repository = this.repositories.ofBranch(branch);
       try {
-        await this.repository.writeConfig(repoDir, cloneTrackingConfigArgs(branch));
+        await repository.writeConfig(repoDir, cloneTrackingConfigArgs(branch));
       } catch (err) {
         log.warn(`could not normalize the config of the "${branch}" worktree:`, {
           detail: redactError(err, this.gitRunner.credentials.token()),
         });
       }
-      await this.repository.refreshCredentials();
+      await repository.refreshCredentials();
       return;
     }
     try {
@@ -1984,14 +2092,18 @@ export class WorkspaceService implements IWorkspaceService {
     if (await this.isWorktree(repoDir)) {
       // The repository's helper serves every worktree; it keeps its own
       // fingerprint, and a no-op costs no git.
-      await this.repository.refreshCredentials();
+      await this.repositories.ofBranch(branch).refreshCredentials();
       return;
     }
     await this.stampCredentialHelper(repoDir, branch);
   }
 
-  /** The workspace ids whose checkout folder is a worktree (sound or broken) — a disk scan. */
-  private async worktreeIdsOnDisk(): Promise<string[]> {
+  /**
+   * The workspace ids of `repository`'s branches whose checkout folder is a
+   * worktree (sound or broken) — a disk scan. A workspace id names its
+   * branch's repository.
+   */
+  private async worktreeIdsOnDisk(repository: IKbRepository): Promise<string[]> {
     let entries: Array<{ name: string; isDirectory: () => boolean }>;
     try {
       entries = await fs.readdir(this.workspacesRoot, { withFileTypes: true });
@@ -2001,6 +2113,7 @@ export class WorkspaceService implements IWorkspaceService {
     const ids: string[] = [];
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
+      if (repositoryKeyOfWorkspaceId(entry.name) !== repository.key) continue;
       if (await this.isWorktree(path.join(this.workspacesRoot, entry.name, this.kbDirName))) ids.push(entry.name);
     }
     return ids;
@@ -2008,6 +2121,7 @@ export class WorkspaceService implements IWorkspaceService {
 
   private async cloneProcessMapForBranch(workspaceDir: string, branch: string): Promise<void> {
     const targetDir = path.join(workspaceDir, this.kbDirName);
+    const repository = this.repositories.ofBranch(branch);
 
     // Probe whether `targetDir` exists. We split the existence check from
     // the inner `.git` validation so unexpected errors from EITHER probe
@@ -2068,13 +2182,13 @@ export class WorkspaceService implements IWorkspaceService {
     }
 
     try {
-      // A worktree of the one repository: no history is copied. The
+      // A worktree of the branch's repository: no history is copied. The
       // repository is created and fetched first if this is the first branch
       // opened on the deployment, and the identity, the long-paths setting,
       // the credential helper and the branch's tracking config are the
       // repository's (see `KbRepository`). The add asks the remote for the
       // branch, so the worktree starts at its tip as a fresh clone would.
-      await this.repository.addWorktree(branch, targetDir);
+      await repository.addWorktree(branch, targetDir);
       log.info(`Added the ${this.kbDirName} worktree for branch "${branch}"`);
       // A working copy was just made — tell the git layer, so a fetch record
       // it kept for this workspace id (a clone it replaced) is not read as
@@ -2092,7 +2206,7 @@ export class WorkspaceService implements IWorkspaceService {
       const redacted = redactError(err, this.gitRunner.credentials.token());
       // Roll back partial state so the next bootstrap retries cleanly.
       await fs.rm(targetDir, { recursive: true, force: true }).catch(() => {});
-      await this.repository.prune().catch(() => {});
+      await repository.prune().catch(() => {});
       // A branch origin does not have is a fact about the branch, not a
       // failure of ours — but WHICH fact depends on whether the platform ever
       // knew the name. A branch it cloned or listed and origin no longer has
@@ -2147,7 +2261,9 @@ export class WorkspaceService implements IWorkspaceService {
     // worktree are untouched. Under the checkout's setup lock, so no
     // server-worker makes the checkout again while it is being taken away.
     await this.checkoutSetup.run(branch, async () => {
-      if (await this.isWorktree(repoDir)) await this.repository.removeWorktree(repoDir, branch);
+      // Of the branch's own repository. One the deployment no longer has cannot be asked: the folder goes all the same.
+      const repository = this.repositories.ofKey(repositoryKeyOfBranch(branch));
+      if (repository && (await this.isWorktree(repoDir))) await repository.removeWorktree(repoDir, branch);
       await fs.rm(workspaceDir, { recursive: true, force: true });
     });
     // Forgotten here and, told through the signal, on every other
@@ -2663,9 +2779,10 @@ export class WorkspaceService implements IWorkspaceService {
     const { workspaceDir, view } = await this.readPlace(workspaceId);
     const repoDir = path.join(workspaceDir, this.kbDirName);
     if (view || (await this.isWorktree(repoDir))) {
-      // ONE fetch for every workspace: the repository's, throttled and joined
-      // there.
-      const ok = await this.repository.fetch({ maxAgeMs: FETCH_CACHE_TTL_MS, force: opts.force });
+      // ONE fetch for every workspace of the branch's repository: the
+      // repository's, throttled and joined there.
+      const repository = this.repositories.ofBranch(branchForWorkspaceId(workspaceId));
+      const ok = await repository.fetch({ maxAgeMs: FETCH_CACHE_TTL_MS, force: opts.force });
       if (opts.strict && !ok) throw new Error('git fetch origin failed — remote refs could not be refreshed');
       return;
     }
@@ -3373,8 +3490,12 @@ export class WorkspaceService implements IWorkspaceService {
     this.besideMirror = mirror;
   }
 
-  /** Set by the composition root: the content store, the saves, and the plugins root. */
-  writeDraftsToStoreWith(deps: DraftWriteDeps): void {
+  /**
+   * Set by the composition root: the content store, the saves, and the
+   * plugins root. The content store is the one of the draft's own repository:
+   * asked with the draft's branch reference.
+   */
+  writeDraftsToStoreWith(deps: DraftWriteDepsPerBranch): void {
     this.draftWriteDeps = deps;
   }
 
@@ -3433,7 +3554,7 @@ export class WorkspaceService implements IWorkspaceService {
     const branch = branchForWorkspaceId(workspaceId);
     const writer = new DraftWriter(
       { workspaceId: workspaceIdForBranch(branch), branch, repoDir: place.repoDir, read: place.read },
-      this.draftWriteDeps,
+      { ...this.draftWriteDeps, store: resolverOf(this.draftWriteDeps.store)(branch) },
     );
     return { writer, ...(await this.resolveInsideRepo(workspaceId, wsPath, undefined, place.workspaceDir)) };
   }
@@ -4035,7 +4156,15 @@ export class WorkspaceService implements IWorkspaceService {
     knownBranches: Iterable<string>,
   ): Promise<{ removed: string[] }> {
     const validIds = new Set<string>();
-    for (const b of knownBranches) validIds.add(workspaceIdForBranch(b));
+    // The repositories the caller's list is about: the first one, as it
+    // always was, and any other it names a branch of. A caller that listed
+    // one repository's branches said nothing about the others' working
+    // copies, and they are left where they are.
+    const listed = new Set<string>([PRIMARY_REPOSITORY_KEY]);
+    for (const b of knownBranches) {
+      validIds.add(workspaceIdForBranch(b));
+      listed.add(repositoryKeyOfBranch(b));
+    }
 
     let entries: Array<{ name: string; isDirectory: () => boolean }>;
     try {
@@ -4048,6 +4177,7 @@ export class WorkspaceService implements IWorkspaceService {
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       if (validIds.has(entry.name)) continue;
+      if (!listed.has(repositoryKeyOfWorkspaceId(entry.name))) continue;
       // Skip dirs that don't look like an encoded workspace id — third-
       // party tooling sometimes drops scratch dirs alongside ours.
       try {
@@ -4065,12 +4195,15 @@ export class WorkspaceService implements IWorkspaceService {
         log.warn(`sweep failed for ${entry.name}:`, { err });
       }
     }
-    // The repository is not under the root, so the sweep never touched it.
+    // A repository is not under the root, so the sweep never touched it.
     // What it forgets is the worktrees whose folders went, and their
     // branches' local refs, as removing a clone took its branch with it.
-    if (removed.length > 0) {
-      await this.repository
-        .forgetWorktrees(removed.map((id) => branchForWorkspaceId(id)))
+    // Each repository forgets its own.
+    for (const repository of this.repositories.all()) {
+      const gone = removed.map((id) => branchForWorkspaceId(id)).filter((branch) => repositoryKeyOfBranch(branch) === repository.key);
+      if (gone.length === 0) continue;
+      await repository
+        .forgetWorktrees(gone)
         .catch((err: unknown) => log.warn('could not prune the swept worktrees from the repository:', { err }));
     }
     return { removed };

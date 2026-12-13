@@ -28,6 +28,7 @@ import { normalizeRepositoryAddress, sameRepository, assertValidBranchName } fro
 import { setAsideClone, setAsideRepository, setAsideRootFor, setAsideStamp } from '../set-aside-clone.js';
 import { workingCopyShape, type WorkingCopyShape } from '../kb-repository.js';
 import type { FetchOptions, IKbRepository } from '../kb-repository.contract.js';
+import type { IKbRepositories } from '../kb-repositories.js';
 import { fetchInstant } from '../fetch-instant.js';
 import { SharedStartupPhase, type PhaseRunOptions, type SharedStartupPhaseState } from './shared-startup-phase.js';
 
@@ -171,6 +172,16 @@ export interface KbStartupRunnerOptions {
    * `kb-repository.ts`). Built by the composition root, never here.
    */
   repository: IKbRepository;
+  /**
+   * Every repository of the deployment, {@link repository} first, and the
+   * default branch of each by its key (as a branch reference; `''` when not
+   * known). Given both, each repository beside the first is made on disk and
+   * its default branch given a working copy, after the phase and whenever
+   * {@link KbStartupRunner.prepareOtherRepositories} is called. The phase
+   * itself (the seed, the steps, the conversions) is the first repository's.
+   */
+  repositories?: IKbRepositories;
+  defaultBranchOfRepository?: (repositoryKey: string) => string;
   /**
    * The disk the steps were given (see `startup-fs.ts`). Given, a draft that
    * has no working copy is read from the repository and its changes are
@@ -337,6 +348,74 @@ export class KbStartupRunner {
       classify: failureOf,
       survivable: bootMaySurvive,
     });
+  }
+
+  /**
+   * The repository a branch's working copy is a worktree of: the one its
+   * reference names. Every branch the phase itself visits is the first
+   * repository's; another one's is asked for only when its default branch is
+   * given a working copy ({@link prepareOtherRepositories}).
+   */
+  private repositoryOf(branch: string): IKbRepository {
+    return this.opts.repositories?.ofBranch(branch) ?? this.repository;
+  }
+
+  /** The repositories beside the first that this server-worker has seen made, with a working copy of their default branch. */
+  // eslint-disable-next-line bevel/no-worker-local-state -- spares this worker asking again for what is on the shared disk; a worker that has not seen one made looks at the disk, and finds it made
+  private readonly otherRepositoriesPrepared = new Set<string>();
+  /** The preparation in progress on this worker: a second caller's follows it. */
+  private preparingOthers: Promise<void> = Promise.resolve();
+
+  /**
+   * For each repository beside the first: make sure it is on disk, and that
+   * its default branch has a working copy, made or brought up to the remote
+   * as the first repository's default branch's is. One that fails (its remote
+   * cannot be reached, its default branch is not there) is logged and tried
+   * again at the next call; it never fails the caller, the boot, or the first
+   * repository's phase.
+   *
+   * `onlyNew` leaves alone the ones this worker has already seen made: for a
+   * repository that appears while the server runs, when the others' working
+   * copies are in use and must not be moved under whoever works in them.
+   */
+  prepareOtherRepositories(opts: { onlyNew?: boolean } = {}): Promise<void> {
+    const next = this.preparingOthers.then(async () => {
+      // Never beside the phase, which may be setting working copies aside.
+      await this.inFlight?.catch(() => undefined);
+      await this.prepareOthersOnce(opts.onlyNew === true);
+    });
+    this.preparingOthers = next.catch(() => undefined);
+    return this.preparingOthers;
+  }
+
+  private async prepareOthersOnce(onlyNew: boolean): Promise<void> {
+    const { repositories, defaultBranchOfRepository } = this.opts;
+    if (!repositories || !defaultBranchOfRepository) return;
+    // As the phase: nothing is prepared on a deployment whose setup is not finished.
+    if (!this.opts.defaultBranch()) return;
+    const others = repositories.all().filter((repository) => repository !== this.repository);
+    for (const key of [...this.otherRepositoriesPrepared]) {
+      // One that was removed and is added again is new again.
+      if (!others.some((repository) => repository.key === key)) this.otherRepositoriesPrepared.delete(key);
+    }
+    for (const repository of others) {
+      if (onlyNew && this.otherRepositoriesPrepared.has(repository.key)) continue;
+      try {
+        const branch = defaultBranchOfRepository(repository.key);
+        if (!branch) throw new Error('its default branch is not known');
+        await repository.ensure();
+        await this.ensureClone(branch);
+        // Its collection, once per start as the first repository's (never throws). Not for one added to a server that is serving.
+        if (!onlyNew) await repository.maintain();
+        this.otherRepositoriesPrepared.add(repository.key);
+        startupLog.info(`repository "${repository.key}": ready, with a working copy of its default branch "${branch}".`);
+      } catch (err) {
+        this.otherRepositoriesPrepared.delete(repository.key);
+        startupLog.error(`repository "${repository.key}" could not be prepared; the rest of the deployment is not affected, and it is tried again later:`, {
+          detail: this.redact(err instanceof Error ? err.message : String(err)),
+        });
+      }
+    }
   }
 
   /** The run in progress on THIS worker, so two invokers share one rather than racing clones. */
@@ -656,6 +735,9 @@ export class KbStartupRunner {
       // disk no more: a later run reads them afresh.
       for (const h of handles.values()) if (h instanceof StoreBranchHandle) h.release();
     }
+    // The first repository is maintained. The others are made and given a
+    // working copy of their default branch; none of them can fail the run.
+    await this.prepareOthersOnce(false);
     startupLog.info(`phase complete (${((Date.now() - phaseStart) / 1000).toFixed(1)}s).`);
   }
 
@@ -1508,8 +1590,9 @@ export class KbStartupRunner {
     // The phase opens every branch: the repository's one fetch in the window
     // brought them all, so each add reads it instead of asking the remote
     // for its branch again. A fetch that failed leaves the add to ask.
-    await this.repository.fetch(this.fetchWindow());
-    await this.repository.addWorktree(branch, repoDir, { fetchedSince: this.fetchedSince() });
+    const repository = this.repositoryOf(branch);
+    await repository.fetch(this.fetchWindow());
+    await repository.addWorktree(branch, repoDir, { fetchedSince: this.fetchedSince() });
     try {
       this.opts.onCloneCreated?.(workspaceIdForBranch(branch));
     } catch (err) {
@@ -1544,8 +1627,9 @@ export class KbStartupRunner {
       // ONE fetch for every worktree the phase visits, within the window: the
       // repository's. The phase is fail-closed, so a failed fetch stops it
       // with git's words, as the clone's own fetch did.
-      if (!(await this.repository.fetch(this.fetchWindow()))) {
-        const raw = `git fetch origin failed: ${String(this.repository.lastFetchFailure() ?? 'unknown failure')}`;
+      const repository = this.repositoryOf(branch);
+      if (!(await repository.fetch(this.fetchWindow()))) {
+        const raw = `git fetch origin failed: ${String(repository.lastFetchFailure() ?? 'unknown failure')}`;
         throw new ClassifiedFailure(this.redact(raw), classifyGitFailure(raw));
       }
       // The branch was listed before the fetch and deleted on the remote
