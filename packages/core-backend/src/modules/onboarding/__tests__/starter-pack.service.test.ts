@@ -95,6 +95,8 @@ function harness({
   const accessControl = {
     canReadBatch: vi.fn(async (_ws: string, _email: string, paths: string[]) => new Map(paths.map((p) => [p, !denied(p)]))),
   };
+  /** Where the rules of a pack's plugin are written: the composition root's, recorded here. */
+  const seedPluginRules = vi.fn(async (_ws: string, _user: AuthUser, _folder: string, _plugin: string, _shipped: string | null) => undefined);
   const svc = new StarterPackService({
     packsDir,
     kb,
@@ -110,12 +112,13 @@ function harness({
     adminAccess: { isAdmin: async (email) => admins.includes(email ?? '') },
     settings: settings as never,
     accessControl,
+    seedPluginRules,
     events,
     // The two locks as the composition root makes them: a choice is taken
     // first, a plugin's name inside it, which is their order.
     choosing: new WorkspaceMutex(LOCKS.starterPack),
   });
-  return { svc, store, settings, locks, lockRequests, versionControl, events, accessControl, unreadable };
+  return { svc, store, settings, locks, lockRequests, versionControl, events, accessControl, unreadable, seedPluginRules };
 }
 
 beforeEach(async () => {
@@ -227,7 +230,6 @@ describe('choosing a pack', () => {
       `${KB}/KnowledgeBase/About us.md`,
       `${KB}/KnowledgeBase/Customers.md`,
       `${KB}/Plugins/sales-starter/LICENSE`,
-      `${KB}/Plugins/sales-starter/access.md`,
       `${KB}/Plugins/sales-starter/plugin.json`,
       `${KB}/Plugins/sales-starter/skills/call-prep/SKILL.md`,
       `${KB}/Plugins/sales-starter/skills/forecast/SKILL.md`,
@@ -237,28 +239,27 @@ describe('choosing a pack', () => {
   });
 
   it('runs the plugin by the admin who chose it, on top of the rules the pack ships', async () => {
-    const { svc } = harness();
+    const { svc, seedPluginRules, versionControl } = harness();
     await svc.choose(ADMIN, 'sales');
 
-    const access = await fs.readFile(path.join(wsDir, KB, 'Plugins/sales-starter/access.md'), 'utf8');
-    const body = access.split('---').pop()!;
-    // The team still uses it; the admin reads, changes and owns it.
-    expect(body).toMatch(/read:\n(\s+- .+\n)*\s+- everyone/);
-    for (const verb of ['read', 'write', 'owner']) {
-      expect(body).toMatch(new RegExp(`${verb}:\\n(\\s+- .+\\n)*\\s+- Ada Admin <ada@example.com>`));
-    }
+    // The rules are asked for once, for the admin, with what the pack ships
+    // for the folder, and before the files are committed. The rules file
+    // itself is not written into the knowledge base.
+    expect(seedPluginRules.mock.calls).toEqual([['ws-main', ADMIN, 'Plugins/sales-starter', 'sales-starter', SHIPPED_ACCESS]]);
+    expect(seedPluginRules.mock.invocationCallOrder[0]!).toBeLessThan(versionControl.commitChanges.mock.invocationCallOrder[0]!);
+    await expect(fs.stat(path.join(wsDir, KB, 'Plugins/sales-starter/access.md'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('gives a pack plugin without rules or a manifest the ones "Create a plugin" writes', async () => {
     await fs.rm(path.join(packsDir, 'sales/Plugins/sales-starter/access.md'));
     await fs.rm(path.join(packsDir, 'sales/Plugins/sales-starter/plugin.json'));
-    const { svc } = harness();
+    const { svc, seedPluginRules } = harness();
     await svc.choose(ADMIN, 'sales');
 
     const manifest = JSON.parse(await fs.readFile(path.join(wsDir, KB, 'Plugins/sales-starter/plugin.json'), 'utf8'));
     expect(manifest).toMatchObject({ name: 'sales-starter', displayName: 'sales-starter' });
-    const access = await fs.readFile(path.join(wsDir, KB, 'Plugins/sales-starter/access.md'), 'utf8');
-    expect(access).toContain('Ada Admin <ada@example.com>');
+    // The admin's own rules alone: the pack ships none to bring in beside them.
+    expect(seedPluginRules.mock.calls).toEqual([['ws-main', ADMIN, 'Plugins/sales-starter', 'sales-starter', null]]);
   });
 
   it('writes only what is absent: a page made meanwhile is never replaced', async () => {
@@ -278,13 +279,14 @@ describe('choosing a pack', () => {
   });
 
   it('leaves a plugin that is already there alone, files and rules', async () => {
-    await put(wsDir, `${KB}/Plugins/Sales-Starter/access.md`, '# theirs\n');
-    const { svc, versionControl } = harness();
+    await put(wsDir, `${KB}/Plugins/Sales-Starter/notes.md`, '# theirs\n');
+    const { svc, versionControl, seedPluginRules } = harness();
 
     const applied = await svc.choose(ADMIN, 'sales');
 
     const paths = (versionControl.commitChanges.mock.calls[0] as unknown as [string, AuthUser, string, string[]])[3];
     expect(paths.filter((p) => p.includes('/Plugins/'))).toEqual([]);
+    expect(seedPluginRules).not.toHaveBeenCalled();
     expect(applied).toMatchObject({ pages: 2, skills: 0 });
   });
 

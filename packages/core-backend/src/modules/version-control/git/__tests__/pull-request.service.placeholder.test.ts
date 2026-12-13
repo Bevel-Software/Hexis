@@ -59,12 +59,12 @@ describe('PullRequestService summaries — folder placeholder', () => {
       ensureRemotesFetched: async () => undefined,
     } as unknown as WorkspaceService;
     // Bob may write under `Reports/` and nowhere else.
-    const canWriteBatchAtRef = vi.fn(async (_ws: string, _ref: string, _email: string, asked: string[]) =>
+    const canWriteBatch = vi.fn(async (_ws: string, _email: string, asked: string[]) =>
       new Map(asked.map((p) => [p, p.startsWith('Reports/')])),
     );
-    const access = { canWriteBatchAtRef } as unknown as IAccessControl;
+    const access = { canWriteBatch } as unknown as IAccessControl;
     const svc = new PullRequestService(db, workspace, access, git);
-    return { svc, changedPathsForPr, canWriteBatchAtRef };
+    return { svc, changedPathsForPr, canWriteBatch };
   }
 
   it('listOpenPrs reports only real files as touched paths', async () => {
@@ -75,13 +75,13 @@ describe('PullRequestService summaries — folder placeholder', () => {
   });
 
   it('a request that only creates a folder still routes to the folder\'s owners', async () => {
-    const { svc, canWriteBatchAtRef } = harness(['Reports/Empty/.gitkeep']);
+    const { svc, canWriteBatch } = harness(['Reports/Empty/.gitkeep']);
     const [routed] = await svc.listPrsForOwnerEmail('ws-main', 'bob@bevel.software', { fresh: true });
     expect(routed?.number).toBe(9);
     // Routed by the placeholder, but never showing it.
     expect(routed.touchedNodePaths).toEqual([]);
     // Access was asked about the placeholder, however the lookup is batched.
-    expect(canWriteBatchAtRef.mock.calls.some((c) => c[3].includes('Reports/Empty/.gitkeep'))).toBe(true);
+    expect(canWriteBatch.mock.calls.some((c) => c[2].includes('Reports/Empty/.gitkeep'))).toBe(true);
   });
 
   it('a folder-only request outside the viewer\'s scope does not route to them', async () => {

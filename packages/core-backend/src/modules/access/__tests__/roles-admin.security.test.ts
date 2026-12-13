@@ -10,7 +10,7 @@ import { realAccountRoutes, realAdminAccess } from '../../../__tests__/account-a
 import { rolesGroupsOf } from '../../../__tests__/roles-groups.js';
 import { MemorySignalHub } from '../../../__tests__/memory-signal-hub.js';
 import { MemoryRolesGroupsStore, RolesGroups } from '../../roles-groups/index.js';
-import { AccessControlService } from '../access-control.service.js';
+import { accessOverMemory } from '../../../__tests__/real-access.js';
 import { RolesAdminService } from '../roles-admin.service.js';
 import type { AuthService, IAccountErasureService } from '../../auth/index.js';
 import type { AuthUser } from '@bevel-software/platform-shared';
@@ -64,8 +64,8 @@ describe('SECURITY: Admin-role removal takes effect on the next request', () => 
     // how the composition root wires it. A second instance would have its own
     // cache and could pass this test while production still served stale
     // verdicts, which is the failure mode worth guarding.
-    const access = new AccessControlService({} as never, 'kb', {} as never, rolesGroups, [OWNER]);
-    rolesAdmin = new RolesAdminService(rolesGroups, {} as never, access, {} as never, 'kb', () => '', undefined, [OWNER]);
+    const { access, rules } = accessOverMemory(rolesGroups, { deploymentOwners: [OWNER] });
+    rolesAdmin = new RolesAdminService(rolesGroups, access, rules, [OWNER]);
     const adminAccess = realAdminAccess(access, [OWNER]);
 
     const authService = {
@@ -117,11 +117,11 @@ describe('SECURITY: Admin-role removal takes effect on the next request', () => 
     const here = new RolesGroups(store, hub.join());
     const there = new RolesGroups(store, hub.join());
     await here.edit({ id: null }, (draft) => void draft.roles.push({ name: 'Admin', members: [ACTOR.email, ALICE], groups: [] }));
-    const accessThere = new AccessControlService({} as never, 'kb', {} as never, there, []);
+    const accessThere = accessOverMemory(there).access;
     expect(await accessThere.isAdmin(ALICE)).toBe(true);
 
-    const accessHere = new AccessControlService({} as never, 'kb', {} as never, here, []);
-    await new RolesAdminService(here, {} as never, accessHere, {} as never, 'kb', () => '').removeMember(ACTOR, 'admin', ALICE, false);
+    const overHere = accessOverMemory(here);
+    await new RolesAdminService(here, overHere.access, overHere.rules).removeMember(ACTOR, 'admin', ALICE, false);
     expect(await accessThere.isAdmin(ALICE)).toBe(false);
     expect(await accessThere.isAdmin(ACTOR.email)).toBe(true);
   });

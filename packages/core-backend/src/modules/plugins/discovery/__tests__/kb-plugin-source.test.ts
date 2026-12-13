@@ -89,7 +89,6 @@ describe('KbPluginSource — bundles', () => {
     const example = byName.get('example-plugin')!;
     expect(example.folder).toBe('plugins/functional/cluster-a/example-plugin');
     expect(example.relFolder).toBe('functional/cluster-a/example-plugin');
-    expect(example.exists).toBe(true);
     expect(example.linksAreManaged).toBe(false);
     expect(example.linkedRoots).toEqual([
       'skills/departments/engineering/shared/cluster-a',
@@ -233,11 +232,11 @@ describe('KbPluginSource — one walk, both shapes', () => {
     const { plugins, warnings } = await new KbPluginSource(realDisk(), kbContext).discover(kb);
     // Folders are visited in locale order (case-insensitive), depth first.
     // Position means nothing: only the two files make a plugin.
-    expect(plugins.map((p) => [p.name, p.folder, p.linksAreManaged, p.exists])).toEqual([
-      ['both', 'Plugins/Both', true, false],
-      ['example', 'Plugins/functional/cluster/example', false, true],
-      ['gtm', 'Plugins/GTM', true, true],
-      ['deep', 'Plugins/teams/deep', true, false],
+    expect(plugins.map((p) => [p.name, p.folder, p.linksAreManaged])).toEqual([
+      ['both', 'Plugins/Both', true],
+      ['example', 'Plugins/functional/cluster/example', false],
+      ['gtm', 'Plugins/GTM', true],
+      ['deep', 'Plugins/teams/deep', true],
     ]);
     expect(plugins.find((p) => p.name === 'gtm')?.linkedRoots).toEqual(['Skills/Eng']);
     expect(plugins.find((p) => p.name === 'both')?.linkedRoots).toEqual([]);

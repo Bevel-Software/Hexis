@@ -89,8 +89,6 @@ describe('a group named Admin (QA reproduction)', () => {
     expect(await svc.canRead(WS, BUSINESS, 'Knowledge/Board/Minutes.md')).toBe(false);
     expect(await svc.canWrite(WS, BUSINESS, 'Knowledge/Board/Minutes.md')).toBe(false);
     expect(await svc.canWrite(WS, BUSINESS, 'Knowledge/Doc.md')).toBe(false);
-    // …and the gate paths, which read the committed state, agree.
-    expect(await svc.canWriteAtRef(WS, 'main', BUSINESS, 'Knowledge/Board/Minutes.md')).toBe(false);
     // The Admin capability is the role's alone.
     expect(await svc.canWrite(WS, BUSINESS, 'roles.yaml')).toBe(false);
     expect(await svc.adminEmails()).toEqual([ADMIN]);

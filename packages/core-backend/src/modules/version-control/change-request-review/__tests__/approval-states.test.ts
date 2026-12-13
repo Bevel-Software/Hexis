@@ -132,16 +132,24 @@ type EligibilityByPath = Record<
 >;
 
 function makeAccessControl(byPath: EligibilityByPath, admins: string[] = []): IAccessControl {
+  /** Whether `email` may write `path`, by the live rules this stub stands for. */
+  const mayWrite = (email: string, path: string): boolean => {
+    const e = byPath[path];
+    if (!e) return false;
+    const canonicalEmail = email.trim().toLowerCase();
+    if ((e.excludedEmails ?? []).map((x) => x.toLowerCase()).includes(canonicalEmail)) return false;
+    if (e.roles.includes('everyone')) return true;
+    return e.emails.map((x) => x.toLowerCase()).includes(canonicalEmail);
+  };
   return {
     isBot: () => false,
     // Who is an admin is a fact about the person, not about a file.
     isAdmin: async (email: string) => admins.includes(email.trim().toLowerCase()),
-    canWrite: async () => false,
-    canWriteBatch: async () => new Map(),
+    canWrite: async (_ws: string, email: string, path: string) => mayWrite(email, path),
+    canWriteBatch: async (_ws: string, email: string, paths: string[]) => new Map(paths.map((p) => [p, mayWrite(email, p)])),
     canRead: async () => true,
     canReadBatch: async () => new Map(),
     eligibleReaders: async () => ({ restricted: false, roles: [], users: [] }),
-    canReadAtRef: async () => null,
     canDownload: async () => false,
     canOwner: async () => false,
     eligibleOwners: async () => ({ roles: [], users: [] }),
@@ -150,18 +158,7 @@ function makeAccessControl(byPath: EligibilityByPath, admins: string[] = []): IA
     eligibleWriterEmails: async () => new Map(),
     eligibleOwnerEmails: async () => new Map(),
     grantSources: async () => ({}),
-    invalidate: () => {},
-    canWriteAtRef: async (_ws, _ref, email, path) => {
-      const e = byPath[path];
-      if (!e) return null;
-      const canonicalEmail = email.trim().toLowerCase();
-      if ((e.excludedEmails ?? []).map((x) => x.toLowerCase()).includes(canonicalEmail)) return false;
-      if (e.roles.includes('everyone')) return true;
-      return e.emails.map((x) => x.toLowerCase()).includes(canonicalEmail);
-    },
-    canWriteBatchAtRef: async () => null,
-    eligibleWritersAtRef: async () => null,
-    eligibleWritersForPathsAtRef: async (_ws, _ref, paths) => {
+    eligibleWritersForPaths: async (_ws: string, paths: string[]) => {
       const result = new Map<
         string,
         {
@@ -268,8 +265,8 @@ describe('ChangeRequestReviewService.getApprovalStates', () => {
   it('a failed eligibility lookup is marked unresolved, not "outside the gate"', async () => {
     const failing: IAccessControl = {
       ...makeAccessControl({}),
-      eligibleWritersForPathsAtRef: async () => {
-        throw new Error('git show timed out');
+      eligibleWritersForPaths: async () => {
+        throw new Error('the rules could not be read');
       },
     };
     const svc = makeService([], {}, failing);
@@ -370,7 +367,7 @@ describe('ChangeRequestReviewService.getApprovalStates', () => {
     const access: IAccessControl = {
       ...makeAccessControl({ 'Knowledge/Foo.md': EVERYONE_ELIGIBLE }),
       isBot: (email) => email === BOT_EMAIL,
-      canWriteBatchAtRef: async (_ws, _ref, email, paths) =>
+      canWriteBatch: async (_ws, email, paths) =>
         new Map(paths.map((p) => [p, email === BOT_EMAIL && botMayWrite])),
     };
     const svc = makeService(
@@ -874,7 +871,7 @@ describe('ChangeRequestReviewService.getApprovalStates — unreadable access tre
 
   it('propagates AccessUnreadableError from the eligibility lookup', async () => {
     const svc = serviceWith({
-      eligibleWritersForPathsAtRef: async () => {
+      eligibleWritersForPaths: async () => {
         throw new AccessUnreadableError('origin/current-company-state', 'Knowledge/access.md');
       },
     });
@@ -885,7 +882,7 @@ describe('ChangeRequestReviewService.getApprovalStates — unreadable access tre
 
   it('propagates AccessUnreadableError from the viewer batch too', async () => {
     const svc = serviceWith({
-      canWriteBatchAtRef: async () => {
+      canWriteBatch: async () => {
         throw new AccessUnreadableError('origin/current-company-state', 'Knowledge/access.md');
       },
     });
@@ -898,8 +895,8 @@ describe('ChangeRequestReviewService.getApprovalStates — unreadable access tre
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       const svc = serviceWith({
-        eligibleWritersForPathsAtRef: async () => {
-          throw new Error('origin not fetched yet');
+        eligibleWritersForPaths: async () => {
+          throw new Error('the rules could not be read');
         },
       });
       const states = await svc.getApprovalStates(1, FILES, 'head-sha-1', 'current-company-state', null, 'ws-base');
@@ -966,15 +963,7 @@ describe('a move out of a folder the person may not write', () => {
 
   /** The service over `rows`, with the viewer batch answering as the single lookup does. */
   function makeMoveService(rows: ApprovalRow[]) {
-    const base = makeAccessControl(byPath);
-    const access: IAccessControl = {
-      ...base,
-      canWriteBatchAtRef: async (ws, ref, email, paths) => {
-        const out = new Map<string, boolean>();
-        for (const p of paths) out.set(p, (await base.canWriteAtRef(ws, ref, email, p)) === true);
-        return out;
-      },
-    };
+    const access = makeAccessControl(byPath);
     const workspace = {
       ensureRemotesFetched: vi.fn(async () => undefined),
       getOrCreateForBranch: vi.fn(async () => ({ id: 'ws-base' })),
@@ -1001,9 +990,9 @@ describe('a move out of a folder the person may not write', () => {
     const access: IAccessControl = {
       ...base,
       isBot: (email) => email === BOT_EMAIL,
-      canWriteBatchAtRef: async (_ws, _ref, email, paths) =>
+      canWriteBatch: async (_ws, email, paths) =>
         new Map(paths.map((p) => [p, email === BOT_EMAIL && botWrites.includes(p)])),
-      canReadBatchAtRef: async (_ws, _ref, _email, paths) => new Map(paths.map((p) => [p, true])),
+      canReadBatch: async (_ws, _email, paths) => new Map(paths.map((p) => [p, true])),
     };
     const rows: ApprovalRow[] = [
       { prNumber: 1, path: MOVED, approverEmail: BOT_EMAIL, approverName: 'Release helper', headSha: HEAD, approvedAt: new Date('2026-04-20T12:00:00Z') },

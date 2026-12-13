@@ -84,8 +84,7 @@ function makeHarness(requests: PullRequestSummary[], access: Access = {}) {
 
   const accessControl = {
     isAdmin: vi.fn(async (email: string) => (access.admins ?? []).includes(email)),
-    canWriteBatchAtRef: vi.fn(async (_ws: string, ref: string, email: string, paths: string[]) => {
-      expect(ref).toBe('origin/main');
+    canWriteBatch: vi.fn(async (_ws: string, email: string, paths: string[]) => {
       const prefixes = access.writes?.[email] ?? [];
       return new Map(paths.map((p) => [p, prefixes.some((prefix) => p.startsWith(prefix))]));
     }),

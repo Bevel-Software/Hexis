@@ -92,8 +92,8 @@ function makeService(
     landed.count += 1;
     return { merged: true };
   });
-  const canWriteBatchAtRef = vi.fn(async (_ws: string, sha: string, email: string, paths: string[]) =>
-    sha === TARGET_TIP ? new Map(paths.map((p) => [p, mayWrite(email, p)])) : null,
+  const canWriteBatch = vi.fn(async (_ws: string, email: string, paths: string[]) =>
+    new Map(paths.map((p) => [p, mayWrite(email, p)])),
   );
   const svc = new VersionControlService(
     db as Database,
@@ -104,7 +104,7 @@ function makeService(
       getOrCreateForBranch: vi.fn(async () => ({ id: 'ws-draft' })),
       openForReading: vi.fn(async () => ({ id: 'ws-draft' })),
     } as unknown as WorkspaceService,
-    { canWriteBatchAtRef } as unknown as IAccessControl,
+    { canWriteBatch } as unknown as IAccessControl,
     { acquire, get: vi.fn(async () => null) } as unknown as FileLockService,
     { queuedOnBranch: vi.fn(async () => ({ queued: 0, stuck: 0, needsAttention: null })) } as unknown as PendingCommitsService,
     testKbContext({ kbDirName: KB }),
@@ -116,11 +116,11 @@ function makeService(
     undefined,
     isBot,
   );
-  return { svc, acquire, mergePr, landed, git, canWriteBatchAtRef };
+  return { svc, acquire, mergePr, landed, git, canWriteBatch };
 }
 
 describe('a bot at the lock', () => {
-  it.each(['roles.yaml', 'access.md', 'Team/access.md', 'groups.yaml', 'synced-groups.yaml', 'Team/page.md'])(
+  it.each(['roles.yaml', 'groups.yaml', 'synced-groups.yaml', 'Team/page.md'])(
     'takes the lock on %s on a draft branch, as a person does',
     async (file) => {
       const { svc, acquire } = makeService();
@@ -129,6 +129,17 @@ describe('a bot at the lock', () => {
       expect(acquire).toHaveBeenCalledTimes(2);
     },
   );
+
+  it.each(['access.md', 'Team/access.md'])('is refused the lock on %s, as a person is: Hexis writes that file', async (file) => {
+    const { svc, acquire } = makeService();
+    for (const who of [BOT, PERSON]) {
+      await expect(svc.acquireLock(WS, DRAFT, `${KB}/${file}`, who)).rejects.toMatchObject({
+        status: 409,
+        payload: { kind: 'access-file-not-edited' },
+      });
+    }
+    expect(acquire).not.toHaveBeenCalled();
+  });
 });
 
 describe('a bot merging a change request', () => {
@@ -140,10 +151,10 @@ describe('a bot merging a change request', () => {
     ["a file's own access lines", { 'Team/page.md': { base: '---\nread:\n  - Eng\n---\n# p\n', head: '---\nread:\n  - everyone\n---\n# p\n' } }],
     ['a group file', { 'groups.yaml': { base: 'groups: {}\n', head: 'groups:\n  Ops: [x@acme.com]\n' } }],
   ])('merges one that changes %s where it may write every changed file', async (_what, changed) => {
-    const { svc, landed, canWriteBatchAtRef } = makeService(changed);
+    const { svc, landed, canWriteBatch } = makeService(changed);
     await merge(svc, BOT);
     expect(landed.count).toBe(1);
-    expect(canWriteBatchAtRef).toHaveBeenCalledWith('ws-main', TARGET_TIP, BOT.email, Object.keys(changed));
+    expect(canWriteBatch).toHaveBeenCalledWith('ws-main', BOT.email, Object.keys(changed));
   });
 
   it("is refused one that changes a file it may not write, though others approved it, naming the file; a person's Apply is not asked", async () => {
@@ -152,7 +163,7 @@ describe('a bot merging a change request', () => {
       'Ops/runbook.md': { base: '# r\n', head: '# r, edited\n' },
     };
     const mayWrite = (email: string, p: string) => email !== BOT.email || p.startsWith('Team/');
-    const { svc, landed, canWriteBatchAtRef } = makeService(changed, {}, mayWrite);
+    const { svc, landed, canWriteBatch } = makeService(changed, {}, mayWrite);
     const refused = merge(svc, BOT);
     await expect(refused).rejects.toMatchObject({
       status: 403,
@@ -160,20 +171,14 @@ describe('a bot merging a change request', () => {
     });
     expect(landed.count).toBe(0);
     // Judged for the bot, at the target commit the merge is built on.
-    expect(canWriteBatchAtRef).toHaveBeenCalledWith('ws-main', TARGET_TIP, BOT.email, Object.keys(changed));
+    expect(canWriteBatch).toHaveBeenCalledWith('ws-main', BOT.email, Object.keys(changed));
 
     const person = makeService(changed, {}, () => false);
     await merge(person.svc, PERSON);
     expect(person.landed.count).toBe(1);
-    expect(person.canWriteBatchAtRef).not.toHaveBeenCalled();
+    expect(person.canWriteBatch).not.toHaveBeenCalled();
   });
 
-  it('is refused when its write access cannot be read at the target commit', async () => {
-    const { svc, landed, canWriteBatchAtRef } = makeService({ 'Team/page.md': { base: '# p\n', head: '# q\n' } });
-    canWriteBatchAtRef.mockResolvedValueOnce(null);
-    await expect(merge(svc, BOT)).rejects.toMatchObject({ payload: { kind: 'bot-merge-outside-grant' } });
-    expect(landed.count).toBe(0);
-  });
 });
 
 describe('a bot merging a branch into a protected branch', () => {
@@ -239,23 +244,23 @@ describe("a change request as a bot reads it: its own refusals are among the blo
   });
 
   it('judges a file of the old roles name like any other file the merge writes', async () => {
-    const { svc, canWriteBatchAtRef } = makeService({
+    const { svc, canWriteBatch } = makeService({
       'roles.yaml': { base: 'roles: {}\n', head: 'roles:\n  admin: [x]\n' },
       'Team/page.md': { base: '# a\n', head: '# b\n' },
     });
     const d = await detail(svc, BOT);
     expect(d?.mergeBlockedReasons).toEqual([]);
-    expect(canWriteBatchAtRef).toHaveBeenCalledWith('ws-main', TARGET_TIP, BOT.email, ['roles.yaml', 'Team/page.md']);
+    expect(canWriteBatch).toHaveBeenCalledWith('ws-main', BOT.email, ['roles.yaml', 'Team/page.md']);
   });
 
   it('judges a pair of commits once while its verdict is kept, and judges again once it is not', async () => {
     vi.useFakeTimers();
     try {
-      const { svc, git, canWriteBatchAtRef } = makeService({ 'Team/page.md': { base: '# a\n', head: '# b\n' } });
+      const { svc, git, canWriteBatch } = makeService({ 'Team/page.md': { base: '# a\n', head: '# b\n' } });
       await detail(svc, BOT);
       await detail(svc, BOT);
       expect(git.writtenPathsBetweenCommits).toHaveBeenCalledTimes(1);
-      expect(canWriteBatchAtRef).toHaveBeenCalledTimes(1);
+      expect(canWriteBatch).toHaveBeenCalledTimes(1);
       vi.advanceTimersByTime(30_001);
       await detail(svc, BOT);
       expect(git.writtenPathsBetweenCommits).toHaveBeenCalledTimes(2);

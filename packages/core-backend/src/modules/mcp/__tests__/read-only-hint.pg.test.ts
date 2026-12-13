@@ -150,6 +150,13 @@ async function startPlatform(opts: PlatformOptions = {}) {
     },
   }, { boot: false });
   server.on('request', app);
+  // This server is not booted, so no space is made or read: they are here, as
+  // a start does it. The rules the seed's `access.md` files state come in
+  // with the first read of a space.
+  await core.workspaceService.getOrCreateForBranch('main');
+  await core.spaces.service.seedFirstSpaces();
+  const [space] = await core.spaces.service.list();
+  await core.spaces.sync.syncSpace(space!.id);
   const login = await fetch(`${baseUrl}/api/auth/login`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: config.adminEmail, password: config.adminPassword }),

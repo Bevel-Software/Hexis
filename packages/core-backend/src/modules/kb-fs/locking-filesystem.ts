@@ -56,7 +56,8 @@ import { mapPooled } from '../../shared/map-pooled.js';
 import { assertNoGitInternalsSegment } from '../../shared/git-internals.js';
 import { assertInsideRepo } from './repo-path.js';
 import { GitGuardedFilesystem } from './git-guarded-filesystem.js';
-import type { CreationGrantPlan, ICreatorAccess } from '../access-model/index.js';
+import type { ICreatorAccess } from '../access-model/index.js';
+import type { FolderLocks } from './access-file.js';
 
 /** How many times to retry a contended acquire before giving up. */
 const ACQUIRE_RETRY_ATTEMPTS = 3;
@@ -168,7 +169,7 @@ export class MoveUndoError extends Error {
  * target a different workspace through this filesystem.
  */
 export interface LockingFilesystemContext {
-  versionControl: IVersionControlService;
+  versionControl: IVersionControlService & FolderLocks;
   workspaceId: string;
   branch: string;
   user: AuthUser;
@@ -183,13 +184,12 @@ export interface LockingFilesystemContext {
    */
   kbDirName: string;
   /**
-   * Optional creator read-grant planner (see `modules/access/creator-access`).
-   * When present, a write/mkdir that starts a NEW FOLDER directly under one
-   * of the three roots the acting user can't read gets an automatic `read:`
-   * grant seeded into that folder's `access.md`, so the agent's creations
-   * don't vanish from the driving user's explorer under default-deny reads.
+   * The creator's read rule (see `modules/access/creator-access`). When
+   * present, a write or mkdir that starts a new folder at the top of a space
+   * the acting user cannot read gives that user a read rule on the folder,
+   * so the agent's creations do not vanish from the driving user's explorer.
    * Any other creation the user could not see is refused by the lock's read
-   * gate. Absent (tests, non-KB filesystems) → no grants.
+   * gate. Absent (tests, other filesystems): no rule is written.
    */
   creatorAccess?: ICreatorAccess;
   /**
@@ -230,12 +230,9 @@ export class LockingFilesystem extends GitGuardedFilesystem {
   ): Promise<void> {
     await this.assertNotGitInternals(inputPath);
     this.assertInsideRepo(inputPath);
-    // Creator read grant (see LockingFilesystemContext.creatorAccess): planned
-    // BEFORE the write so the new-folder detection sees the pre-creation
-    // tree. The seed lands first in its own lock+commit cycle so the grant is
-    // on disk before the file it makes visible.
-    const plan = await this.planCreate(inputPath, 'file');
-    if (plan?.kind === 'seed-access-md') await this.seedAccessMd(plan);
+    // The creator's read rule (see LockingFilesystemContext.creatorAccess),
+    // before the write, so the new folder is told from one that is there.
+    await this.grantCreate(inputPath, 'file');
     const toWrite = content;
     // An EXCLUSIVE write (`overwrite: false`, the `wx` flag) that finds the
     // name taken is refused as a copy is (`asTakenRefusal`): the refusal is a
@@ -452,6 +449,11 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     // them mid-move would otherwise recreate the old path, or ride this
     // move's commit, whose scope names every one of them.
     const movedNow = src === dest ? [] : await this.filesBelow(src);
+    // The files a folder takes along, at both ends. Their locks say so
+    // (`withFolder`): a folder's `access.md` moves with the folder.
+    const carried = new Set(
+      movedNow.length === 1 && movedNow[0] === src ? [] : movedNow.flatMap((f) => [f, dest + f.slice(src.length)]),
+    );
     const paths = [
       ...new Set([
         src,
@@ -487,7 +489,9 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       let ok = false;
       try {
         for (let attempt = 0; attempt < ACQUIRE_RETRY_ATTEMPTS; attempt++) {
-          const result = await versionControl.acquireLock(workspaceId, branch, p, user);
+          const result = carried.has(p)
+            ? await versionControl.acquireLock(workspaceId, branch, p, user, { withFolder: true })
+            : await versionControl.acquireLock(workspaceId, branch, p, user);
           if (result.acquired) {
             ok = true;
             break;
@@ -661,8 +665,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
    * no discard and no release, since both are keyed on the user and would
    * reset the file and drop the lock its new holder holds; what the batch
    * wrote there stays on disk. A lock the batch knows it lost is never
-   * released, and a creator seed under one never rolled back, on any of its
-   * unwinds: also when a write or the commit fails after a renewal found the
+   * released, on any of its unwinds: also when a write or the commit fails after a renewal found the
    * path taken. A lock lost during the commit and its push is known only if a
    * renewal comes round in that time; nothing else looks for one then.
    *
@@ -673,12 +676,10 @@ export class LockingFilesystem extends GitGuardedFilesystem {
    * `check` is the batch counterpart of `writeFile`'s: it runs once EVERY
    * path's lock is held and before any byte lands, is handed this batch's
    * writes in the order it was given them, and returns the subset that may
-   * still land (the same objects — the creator-grant transform has already
-   * been applied to their content). It is where a per-path verdict that
+   * still land (the same objects). It is where a per-path verdict that
    * depends on what a path currently holds belongs, because only here is that
    * state one no other writer can move. A write it drops is never written: its
-   * path releases untouched, stays out of the commit's scope, and takes its
-   * creator-grant seed with it when no surviving write still wants one. A
+   * path releases untouched and stays out of the commit's scope. A
    * `check` that THROWS refuses the whole batch, untouched.
    *
    * `refused` is asked when taking a WRITE's lock throws — the lock's own gates
@@ -688,6 +689,10 @@ export class LockingFilesystem extends GitGuardedFilesystem {
    * refuses the whole batch with what it threw, untouched. Without it, the
    * error refuses the batch as it is. A delete's lock is never offered: a
    * delete the gates refuse refuses the batch.
+   *
+   * `deletesAreOneFolder` says that `deletes` are every file of one folder
+   * that is being deleted. Their locks say so, and the folder's `access.md`
+   * goes with it. Any other delete of an `access.md` is refused by the lock.
    */
   async writeFiles<C extends FileContent>(
     writes: { path: string; content: C }[],
@@ -695,6 +700,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     deletes: string[] = [],
     check?: (writes: readonly { path: string; content: C }[]) => Promise<{ path: string; content: C }[]>,
     refused?: (path: string, err: unknown) => void,
+    deletesAreOneFolder = false,
   ): Promise<Change | null> {
     const { versionControl, workspaceId, branch, user } = this.lockContext;
     // Fail the whole batch before any plan or lock: one stray path
@@ -704,30 +710,9 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     for (const w of writes) assertNoGitInternalsSegment(w.path);
     for (const d of deletes) assertNoGitInternalsSegment(d);
     for (const w of writes) this.assertInsideRepo(w.path);
-    // Creator read grants for the batch: fold any new-root-folder access.md
-    // seeds into the SAME atomic batch (deduped — several files landing in
-    // one new folder share one seed). Plans are computed against the
-    // pre-batch disk state, which is exactly right: nothing below has hit
-    // disk yet. A seed whose path the caller explicitly writes in this batch
-    // is skipped — the caller's bytes win.
-    const seeds = new Map<string, (current: string) => string>();
-    // Which of the caller's writes asked for each seed. A seed exists only to
-    // make the files below it visible to their creator, so one whose every
-    // origin `check` drops has nothing left to make visible and is dropped too.
-    const seedOrigins = new Map<string, string[]>();
-    for (const w of writes) {
-      const plan = await this.planCreate(w.path, 'file');
-      if (plan?.kind === 'seed-access-md' && !writes.some((x) => x.path === plan.wsRelPath)) {
-        seeds.set(plan.wsRelPath, plan.apply);
-        seedOrigins.set(plan.wsRelPath, [...(seedOrigins.get(plan.wsRelPath) ?? []), w.path]);
-      }
-    }
-    /** Drop every seed none of the writes still in the batch asked for. */
-    const pruneSeeds = (): void => {
-      for (const [seedPath, origins] of seedOrigins) {
-        if (!origins.some((o) => writes.some((w) => w.path === o))) seeds.delete(seedPath);
-      }
-    };
+    // The creator's read rule for each new folder the batch starts at the top
+    // of a space, before anything is on disk.
+    for (const w of writes) await this.grantCreate(w.path, 'file');
     // Deterministic lock order (string sort) so two concurrent batch writes
     // can't deadlock by acquiring the same paths in opposite orders — the same
     // discipline `moveFile` uses for its two paths, generalized to N. Deletes are
@@ -736,15 +721,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     const acquired: string[] = [];
     // Paths whose on-disk bytes THIS batch replaced (caller writes/deletes,
     // recorded just before each disk op so a mid-write throw still counts).
-    // Deliberately NOT the seed paths: a seed write is an additive merge of
-    // the CURRENT bytes, and a failed one restores its pre-image itself —
-    // only a seed whose restore ALSO failed joins the discard set, via
-    // `failedSeedDiscards` (see the seed loop).
     const dirtied = new Set<string>();
-    // Seed paths left holding known-partial bytes: the seed write threw
-    // mid-write AND the pre-image restore failed too. These must release
-    // with the discard so the corrupt bytes can't outlive the batch.
-    const failedSeedDiscards = new Set<string>();
     // Every lock the batch is granted is renewed, and checked, until
     // `releaseAll` gives it back (see the doc above).
     const leases = this.renewLeases();
@@ -753,8 +730,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     //
     //   'discard'   → releaseLockNoCommit: resets the path's working tree to
     //     HEAD. Only for bytes this batch itself owns — its own failed
-    //     writes, and a failed-restore seed (fail-closed: partial bytes must
-    //     not land).
+    //     writes (fail-closed: partial bytes must not land).
     //   'committed' → `releaseCommitted`: a path the batch's commit holds. On
     //     a checkout that is the discard (clean tree, it no-ops and announces
     //     the file); a filesystem with no commit of its own says otherwise.
@@ -762,8 +738,8 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     //     for the push-retry unwind, and only on the batch's OWN committed
     //     paths — the enqueued row is the vehicle that retries the push.
     //   'untouched' → releaseLockUntouched: drops the lock row and nothing
-    //     else. For every path the batch merely LOCKED (a creator seed that
-    //     no-op'd or fully restored itself, a caller path never reached):
+    //     else. For every path the batch merely LOCKED (a caller path never
+    //     reached):
     //     such a path may hold a PRIOR save's dirty bytes whose commit is
     //     still queued — a discard would silently destroy that landed save,
     //     and an enqueue would re-attribute its queued row to THIS user and
@@ -801,7 +777,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
 
     /**
      * Take `p`'s lock, retrying a held one up to `attempts` times. The ONE way
-     * this batch takes a lock, the caller's paths and the creator seeds alike:
+     * this batch takes a lock:
      * when the lock cannot be had — held past the retries ({@link
      * PathHeldError}), refused by the lock's gates, or the lock service
      * failing — every lock already held goes back untouched before the
@@ -820,7 +796,10 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       for (let attempt = 0; attempt < attempts; attempt++) {
         let result: Awaited<ReturnType<typeof versionControl.acquireLock>>;
         try {
-          result = await versionControl.acquireLock(workspaceId, branch, p, user);
+          result =
+            deletesAreOneFolder && deletes.includes(p)
+              ? await versionControl.acquireLock(workspaceId, branch, p, user, { withFolder: true })
+              : await versionControl.acquireLock(workspaceId, branch, p, user);
         } catch (refusal) {
           let reason: unknown = refusal;
           if (alone) {
@@ -856,7 +835,6 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     }
     if (droppedAtLock.size > 0) {
       writes = writes.filter((w) => !droppedAtLock.has(w.path));
-      pruneSeeds();
       if (writes.length === 0 && deletes.length === 0) {
         // Nothing left to write: no commit, for the reason given below.
         await releaseAll(() => 'untouched');
@@ -875,7 +853,6 @@ export class LockingFilesystem extends GitGuardedFilesystem {
         await releaseAll(() => 'untouched');
         throw err;
       }
-      pruneSeeds();
       if (writes.length === 0 && deletes.length === 0) {
         // Every write dropped and nothing to delete: no bytes, so no commit
         // either. An unscoped one here would sweep in whatever another save
@@ -898,18 +875,6 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       throw err;
     }
 
-    // Creator-grant seed locks: single attempt, acquired after the caller's
-    // paths (a single non-blocking attempt cannot deadlock against another
-    // batch). A contended access.md fails the batch the same way a contended
-    // caller path does, with nothing written, and so does a seed lock the
-    // gates refuse or the lock service fails to give: the seed exists to keep
-    // a new root folder visible to the person creating it, and a batch that
-    // landed without it would leave that folder invisible to them.
-    for (const p of [...seeds.keys()].sort()) {
-      if (paths.includes(p)) continue; // already locked as a caller path
-      await acquireOrGiveBack(p, 1);
-    }
-
     // Ownership before the first byte (see the doc above): a lock lost while
     // the batch judged refuses it here with nothing written. The locks still
     // its own go back untouched; a lost one is left to its new holder.
@@ -919,21 +884,11 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       throw new PathHeldError(lostBeforeWrites, null, true);
     }
 
-    // The paths this batch actually TOUCHED — the caller's writes + deletes,
-    // plus each seed whose bytes really landed below. Kept separate from
-    // `acquired` (which only tracks held LOCKS): a seed lock is taken before
-    // we know whether the seed write happens, and scoping the commit to a
-    // merely-locked path would sweep in another save's still-queued dirty
-    // bytes on that path under this batch's author/summary.
-    // Normally every locked caller path; after a `check` drop, only the
-    // survivors — a path this batch does not write must stay out of the
-    // commit's scope, or the commit sweeps in another save's queued bytes.
+    // The paths this batch actually touched: the caller's writes and deletes.
+    // Normally every locked path; after a `check` drop, only the survivors. A
+    // path this batch does not write must stay out of the commit's scope, or
+    // the commit sweeps in another save's queued bytes.
     const touched = [...new Set([...writes.map((w) => w.path), ...deletes])].sort();
-    // Seeds whose bytes LANDED, with the pre-image read under their lock:
-    // if the batch's commit then fails, these must be rolled back to that
-    // pre-image (not to HEAD — the pre-image may be a prior save's queued
-    // bytes) so an uncommitted grant can't sit on disk as if it were real.
-    const landedSeeds = new Map<string, { current: string; existedBefore: boolean }>();
     let change: Change | null;
     try {
       // Write/delete every file to disk inside the locks (workspace-relative;
@@ -947,73 +902,15 @@ export class LockingFilesystem extends GitGuardedFilesystem {
         dirtied.add(p);
         await this.rawDelete(p);
       }
-      // Seeds merge into the CURRENT on-disk bytes (read under the lock) so a
-      // concurrent creator's grant survives; per-seed failures are best-effort.
-      for (const [p, apply] of seeds) {
-        // Not there yet (or unreadable) is the normal case for a brand-new directory.
-        const held = await this.readTextIfReadable(p);
-        const current = held ?? '';
-        const existedBefore = held !== null;
-        let next: string;
-        try {
-          next = apply(current);
-        } catch (err) {
-          // Plan failed before any bytes moved — the path is untouched.
-          log.warn(`creator access.md seed failed for "${p}":`, { err });
-          continue;
-        }
-        if (next === current) continue;
-        try {
-          await this.rawWrite(p, next);
-          touched.push(p);
-          landedSeeds.set(p, { current, existedBefore });
-        } catch (err) {
-          // The write itself threw — it may have died MID-WRITE, leaving
-          // partial bytes on disk. Left alone, those bytes would ride the
-          // path's release (or the next save) as if they were real content.
-          // Restore the pre-image we read under this very lock: on success
-          // the path is byte-identical to before the batch and releases as
-          // merely-locked; only when even the restore fails does the path
-          // join the discard set (reset to HEAD on release — fail-closed,
-          // partial bytes must never land). Residual risk, documented: in
-          // that double-failure case a prior save's still-queued dirty bytes
-          // on this path are lost to the discard — accepted, because the
-          // alternative is committing known-corrupt bytes under their name.
-          log.warn(`creator access.md seed failed for "${p}":`, { err });
-          // Not when a renewal found this seed's lock taken while the write
-          // ran: the path is its new holder's now, and the pre-image (or the
-          // removal) would replace what they saved there. The same rule the
-          // rollback below keeps, and `releaseAll` keeps a lost lock too.
-          if (leases.lost(p)) continue;
-          let restored = false;
-          try {
-            if (existedBefore) {
-              await this.rawWrite(p, current);
-              restored = true;
-            } else {
-              // Didn't exist before — remove whatever the failed write left.
-              await this.rawRemoveIfPresent(p);
-              restored = true;
-            }
-          } catch {
-            // Fall through to the discard set.
-          }
-          if (!restored) {
-            failedSeedDiscards.add(p);
-            log.warn(`could not restore pre-seed bytes for "${p}" — releasing with discard`);
-          }
-        }
-      }
       // Ownership again before the commit: a lock lost while the batch wrote
       // must not have this batch's bytes committed over its new holder's.
       const lostBeforeCommit = await leases.verify();
       if (lostBeforeCommit !== null) throw new PathHeldError(lostBeforeCommit, null, true);
-      // Scope the commit to this batch's own paths (caller paths + landed
-      // seeds): on the shared per-branch workspace another save's bytes may be
-      // dirty with their commit still queued, and an unscoped commit would
-      // sweep them in under this batch's author/summary.
+      // Scope the commit to this batch's own paths: on the shared per-branch
+      // workspace another save's bytes may be dirty with their commit still
+      // queued, and an unscoped commit would sweep them in under this batch's
+      // author/summary.
       change = await this.commitBatch(summary, touched);
-      if (seeds.size > 0) this.lockContext.creatorAccess?.noteAccessFileWritten(workspaceId);
     } catch (err) {
       if (err instanceof PushNeedsAgentResolutionError) {
         // POST-commit failure: the commit LANDED and only the push needs help
@@ -1021,77 +918,41 @@ export class LockingFilesystem extends GitGuardedFilesystem {
         // release would strand the landed commit with nothing to retry the
         // push — the next identical write no-ops against the committed bytes
         // and the change stays unpublished forever. Release the batch's OWN
-        // committed paths WITH commit-on-release instead (the same posture
-        // AdminLockedCommits takes): each enqueued release commit no-ops on
-        // the clean tree, and the pending-commits worker then notices the
-        // unpushed commits and re-runs the cooperative push ladder. Merely-
-        // locked paths still release untouched — arming the retry never
-        // justifies re-attributing someone else's queued row (see
-        // releaseAll), and `touched` is never empty here (the commit that
-        // just landed had to have paths in scope).
+        // committed paths WITH commit-on-release instead: each enqueued
+        // release commit no-ops on the clean tree, and the pending-commits
+        // worker then notices the unpushed commits and re-runs the
+        // cooperative push ladder. Merely-locked paths still release
+        // untouched — arming the retry never justifies re-attributing
+        // someone else's queued row (see releaseAll), and `touched` is never
+        // empty here (the commit that just landed had to have paths in scope).
         const committed = new Set(touched);
-        await releaseAll((p) =>
-          committed.has(p) ? 'enqueue' : failedSeedDiscards.has(p) ? 'discard' : 'untouched',
-        );
+        await releaseAll((p) => (committed.has(p) ? 'enqueue' : 'untouched'));
         throw err;
       }
-      // A write or the commit threw — nothing of THIS batch should land.
-      // Landed seed bytes are uncommitted now too: roll each back to the
-      // pre-image read under its lock (which may be a prior save's queued
-      // bytes — a discard to HEAD would destroy those), and only a seed
-      // whose rollback ALSO fails joins the discard set, same fail-closed
-      // posture as a failed seed write. A seed whose lock the batch knows it
-      // lost is not its to roll back, whatever made the batch fail: the check
-      // before the commit, or a write or the commit itself failing after a
-      // renewal found the path taken. Its new holder may have saved there
-      // since, and the pre-image would replace what they wrote.
-      for (const [p, pre] of landedSeeds) {
-        if (leases.lost(p)) continue;
-        try {
-          if (pre.existedBefore) await this.rawWrite(p, pre.current);
-          else await this.rawRemoveIfPresent(p);
-        } catch {
-          failedSeedDiscards.add(p);
-          log.warn(`could not roll back seed bytes for "${p}" after a failed batch — releasing with discard`);
-        }
-      }
-      // The batch's own dirtied paths (and any failed-restore seed) release
-      // no-commit (the discard reverts them). Merely-locked paths — rolled-
-      // back seeds included — release untouched (see releaseAll). A path
+      // A write or the commit threw: nothing of this batch should land. The
+      // batch's own dirtied paths release no-commit (the discard reverts
+      // them). Merely-locked paths release untouched (see releaseAll). A path
       // whose lock was lost is not released at all: `releaseAll` keeps it,
       // whatever mode it is handed.
-      await releaseAll((p) =>
-        dirtied.has(p) || failedSeedDiscards.has(p) ? 'discard' : 'untouched',
-      );
+      await releaseAll((p) => (dirtied.has(p) ? 'discard' : 'untouched'));
       throw err;
     }
-    // Commit already landed synchronously — the `touched` paths are clean
+    // Commit already landed synchronously: the `touched` paths are clean
     // (nothing to discard, nothing to enqueue), so they release no-commit
     // like the batch's other own-bytes paths; the discard no-ops on the
-    // clean tree, and a failed-restore seed's discard reverts its partial
-    // bytes. A seed lock whose write no-op'd (or fully restored itself)
-    // releases untouched: it was never this batch's to discard OR enqueue.
+    // clean tree.
     const committed = new Set(touched);
-    await releaseAll((p) =>
-      failedSeedDiscards.has(p) ? 'discard' : committed.has(p) ? 'committed' : 'untouched',
-    );
+    await releaseAll((p) => (committed.has(p) ? 'committed' : 'untouched'));
     // The commit, if one landed, was reported by the git layer as it landed
-    // (`VersionControlHooks.onCommitLanded`) with the paths it committed —
-    // `touched` plus any creator-grant seed in the same commit. Nothing to
-    // announce here.
+    // (`VersionControlHooks.onCommitLanded`) with the paths it committed.
     return change;
   }
 
   override async mkdir(inputPath: string, options?: { recursive?: boolean }): Promise<void> {
     await this.assertNotGitInternals(inputPath);
     this.assertInsideRepo(inputPath);
-    // Creator read grant: planned BEFORE the dir exists (the plan's
-    // new-directory detection needs the pre-creation tree), seeded right
-    // after — so the new folder's access.md names the acting user under
-    // `read:` before anything else lands in it. Seeding also makes the dir
-    // non-empty, so the .gitkeep below is skipped when the seed targets this
-    // very dir (a deeper mkdir under a seeded ancestor still gets one).
-    const plan = await this.planCreate(inputPath, 'dir');
+    // The creator's read rule, before the folder exists.
+    await this.grantCreate(inputPath, 'dir');
     // mkdir itself is not a lockable op (it touches no file content), so we
     // do the bare super-call without acquiring. The lock + commit happens on
     // the `.gitkeep` write below — that's the file the version-control change
@@ -1099,7 +960,6 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     // create where a sibling already exists), we skip the .gitkeep — empty-
     // folder placeholders are only useful for actually-empty folders.
     await this.rawMkdir(inputPath, options);
-    if (plan?.kind === 'seed-access-md') await this.seedAccessMd(plan);
     // Read-back failed (raced delete? permissions?): skip the .gitkeep —
     // recovering here is more complex than the value gained.
     const entries = await this.namesIn(inputPath);
@@ -1319,46 +1179,14 @@ export class LockingFilesystem extends GitGuardedFilesystem {
   }
 
   /**
-   * Land a `seed-access-md` creation-grant plan: under the access.md's own
-   * lock (single acquire+release cycle → one commit), re-read the CURRENT
-   * bytes and splice the grant into them — never a blind overwrite, so a
-   * concurrent creator's just-landed grant on the same new directory
-   * survives. A contended lock, read, write, or release failure here FAILS
-   * the creation that triggered the seed: the seed is planned only for a new
-   * folder at a root the acting user cannot read, and without the grant the
-   * folder would come into existence invisible to them — the very thing the
-   * read gate exists to prevent.
+   * The creator's read rule for a pending creation at `inputPath`, when the
+   * creation starts a new folder at the top of a space the acting user
+   * cannot read (`ICreatorAccess`). A failure fails the creation: without
+   * the rule the folder would come into existence invisible to its creator.
    */
-  private async seedAccessMd(
-    plan: Extract<CreationGrantPlan, { kind: 'seed-access-md' }>,
-  ): Promise<void> {
-    await this.withLock(plan.wsRelPath, async () => {
-      // Not there yet — the normal case for a brand-new directory.
-      const current = (await this.readTextIfReadable(plan.wsRelPath)) ?? '';
-      const next = plan.apply(current);
-      if (next !== current) await this.rawWrite(plan.wsRelPath, next);
-    });
-    this.lockContext.creatorAccess?.noteAccessFileWritten(this.lockContext.workspaceId);
-  }
-
-  /**
-   * Plan the creator read grant for a pending creation at `inputPath`
-   * (workspace-relative, same shape every override receives). Null when no
-   * planner is wired, the path isn't a grantable KB creation, or planning
-   * fails — the grant is best-effort UX and must never block the write.
-   */
-  private async planCreate(
-    inputPath: string,
-    kind: 'file' | 'dir',
-  ): Promise<CreationGrantPlan | null> {
+  private async grantCreate(inputPath: string, kind: 'file' | 'dir'): Promise<void> {
     const { creatorAccess, workspaceId, user } = this.lockContext;
-    if (!creatorAccess) return null;
-    try {
-      return await creatorAccess.planForCreate(workspaceId, user, inputPath, kind);
-    } catch (err) {
-      log.warn(`creator read-grant planning failed for "${inputPath}":`, { err });
-      return null;
-    }
+    await creatorAccess?.grantForCreate(workspaceId, user, inputPath, kind);
   }
 
   /**

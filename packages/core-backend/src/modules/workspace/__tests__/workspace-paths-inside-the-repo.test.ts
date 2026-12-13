@@ -74,6 +74,8 @@ async function makeHarness(): Promise<Harness> {
     // Each file of a zipped folder is judged too; this suite is about where
     // the FOLDER is placed, so the files all pass.
     canDownloadBatch: async (_w: string, _e: string, paths: string[]) => new Map(paths.map((p) => [p, true])),
+    // No folder or file here has access rules of its own.
+    rulesUnder: async () => [],
   } as unknown as IAccessControl;
 
   const locked: string[] = [];
@@ -91,10 +93,7 @@ async function makeHarness(): Promise<Harness> {
     commitChanges: vi.fn(async () => null),
   } as unknown as IVersionControlService;
 
-  const stubCreatorAccess: ICreatorAccess = {
-    planForCreate: async () => null,
-    noteAccessFileWritten: () => {},
-  } as unknown as ICreatorAccess;
+  const stubCreatorAccess: ICreatorAccess = { grantForCreate: async () => {} };
 
   const app = express();
   app.use(express.json());

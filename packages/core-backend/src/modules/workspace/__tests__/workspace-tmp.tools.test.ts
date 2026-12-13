@@ -146,13 +146,11 @@ const SPREADSHEET = xlsxBytes({ Plan: [['Quarter', 'Revenue'], ['Q1', 100]], Not
 const access = {
   canRead: async () => true,
   canReadBatch: async (_w: string, _u: string, paths: string[]) => new Map(paths.map((p) => [p, true])),
-  canWrite: async () => true,
-  canWriteBatch: async (_w: string, _u: string, paths: string[]) => new Map(paths.map((p) => [p, true])),
+  canWrite: async (_w: string, _u: string, p: string) => !p.startsWith('Locked/'),
+  canWriteBatch: async (_w: string, _u: string, paths: string[]) => new Map(paths.map((p) => [p, !p.startsWith('Locked/')])),
   canDownload: async () => true,
   canOwner: async () => true,
-  canWriteBatchAtRef: async (_w: string, _r: string, _u: string, paths: string[]) =>
-    new Map(paths.map((p) => [p, !p.startsWith('Locked/')])),
-  eligibleWritersAtRef: async () => ({ roles: [], users: [] }),
+  eligibleWriters: async () => ({ roles: [], users: [] }),
   // Records what each preview was asked, so a dry run can be checked for the
   // staged text it hands over; the real reading is the access service's own
   // test (`access-control.preview-relocation.test.ts`).

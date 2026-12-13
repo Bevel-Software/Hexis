@@ -6,9 +6,7 @@ import os from 'node:os';
 import type { WorkspaceService } from '../../../workspace/index.js';
 import { VersionControlHooks } from '../../version-control-hooks.js';
 import { GitService } from '../git.service.js';
-import { NodeGitRunner } from '../node-git-runner.js';
 import { gitOut, runGit } from './git-test-helpers.js';
-import type { IGitRunner } from '../../../../shared/git.contract.js';
 
 /**
  * `GitService.commitFile` says what kind of change it committed
@@ -72,67 +70,14 @@ describe('GitService.commitFile — what kind of change it was', () => {
     expect((await commit('notes.txt'))?.contentEdit).toEqual({ frontmatterChanged: false });
   });
 
-  // The access gate reads a file's own entries whatever its kind, so a .txt or .csv that opens
-  // with a `---` block is restricted by it, and a change to that block changes who may read it.
-  it('a changed access entry in the frontmatter of a file of another kind is reported', async () => {
+  // Access is not in a file's content: a `---` block that changes, appears or goes is an edit like any other.
+  it('an edit that changes, adds or removes the `---` block is a content edit like any other', async () => {
     await fs.writeFile(path.join(repo, 'notes.txt'), '---\nread: [Finance]\n---\nA note\n');
-    expect((await commit('notes.txt'))?.contentEdit).toEqual({ frontmatterChanged: true });
-  });
-
-  it('a version the replaced file cannot be read at counts as a changed frontmatter', async () => {
-    // The real runner, except that git answers the replaced version as missing, as
-    // `cat-file --batch` does for a path HEAD does not hold: nothing to compare is no proof
-    // the file's own entries stayed the same.
-    const real = new NodeGitRunner();
-    const runner: IGitRunner = {
-      defaultTimeoutMs: real.defaultTimeoutMs,
-      credentials: real.credentials,
-      run: ((cwd: string, args: string[], opts?: { input?: string | Buffer }) => {
-        const input = String(opts?.input ?? '');
-        if (args[0] === 'cat-file' && args[1] === '--batch' && input.startsWith('HEAD:notes.txt')) {
-          return Promise.resolve({ stdout: Buffer.from('HEAD:notes.txt missing\n'), stderr: '' });
-        }
-        return real.run(cwd, args, opts as never);
-      }) as IGitRunner['run'],
-    };
-    const blind = new GitService(
-      { getWorkspacePath: async () => path.dirname(repo) } as unknown as WorkspaceService,
-      new VersionControlHooks(),
-      testKbContext(),
-      undefined,
-      null,
-      runner,
-    );
-    await fs.writeFile(path.join(repo, 'notes.txt'), '---\nread: [Sales]\n---\nA note, longer\n');
-    expect((await blind.commitFile(WS, USER, 'notes.txt', undefined, true))?.contentEdit).toEqual({ frontmatterChanged: true });
-  });
-
-  it('frontmatter added to a file of another kind is reported', async () => {
+    expect((await commit('notes.txt'))?.contentEdit).toEqual({ frontmatterChanged: false });
     await fs.writeFile(path.join(repo, 'data.csv'), '---\nread: [Everyone]\n---\na,b\n');
-    expect((await commit('data.csv'))?.contentEdit).toEqual({ frontmatterChanged: true });
-  });
-
-  it('a changed access entry in the frontmatter is reported', async () => {
-    await fs.writeFile(path.join(repo, 'page.md'), PAGE.replace('[Sales]', '[Sales, Finance]'));
-    expect((await commit('page.md'))?.contentEdit).toEqual({ frontmatterChanged: true });
-  });
-
-  it('a changed entry behind a fence padded with spaces is reported', async () => {
-    const padded = '--- \nread: [Sales]\n--- \n\n# Name\nA page\n';
-    await fs.writeFile(path.join(repo, 'page.md'), padded);
-    await commit('page.md');
-    await fs.writeFile(path.join(repo, 'page.md'), padded.replace('[Sales]', '[Finance]'));
-    expect((await commit('page.md'))?.contentEdit).toEqual({ frontmatterChanged: true });
-  });
-
-  it('frontmatter added to a page that had none is reported', async () => {
-    await fs.writeFile(path.join(repo, 'plain.md'), '---\nread: [Sales]\n---\n# Name\nNo frontmatter\n');
-    expect((await commit('plain.md'))?.contentEdit).toEqual({ frontmatterChanged: true });
-  });
-
-  it('frontmatter removed from a page is reported', async () => {
+    expect((await commit('data.csv'))?.contentEdit).toEqual({ frontmatterChanged: false });
     await fs.writeFile(path.join(repo, 'page.md'), '# Name\nA page\n');
-    expect((await commit('page.md'))?.contentEdit).toEqual({ frontmatterChanged: true });
+    expect((await commit('page.md'))?.contentEdit).toEqual({ frontmatterChanged: false });
   });
 
   it('a new file is not a content edit', async () => {

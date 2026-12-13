@@ -11,6 +11,12 @@ import { createPluginCreationRoutes } from '../plugins.routes.js';
 import { CREATE_PLUGIN } from '../plugins.tools.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { realDisk, realPluginSource } from '../../../__tests__/real-disk.js';
+import { accessOverMemory } from '../../../__tests__/real-access.js';
+import { rolesGroupsOf } from '../../../__tests__/roles-groups.js';
+import { repositoryKeyOfWorkspaceId, workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import type { SpaceView } from '../../spaces/index.js';
+
+const WS = workspaceIdForBranch('main');
 
 /**
  * Both doors into plugin creation, through the code each one really runs.
@@ -55,7 +61,7 @@ async function makeHarness(
 ): Promise<Harness> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-create-names-'));
   const workspaceService = {
-    getOrCreateForBranch: async () => ({ id: 'ws-main' }),
+    getOrCreateForBranch: async () => ({ id: WS }),
     getWorkspacePath: async () => dir,
     writeFile: async (_id: string, rel: string, content: string, opts?: { failIfExists?: boolean }) => {
       const abs = path.join(dir, rel);
@@ -71,10 +77,18 @@ async function makeHarness(
       }
     },
   } as unknown as WorkspaceService;
+  // The real rules, kept in memory, over one space that is the whole repository.
+  const spaces = [
+    { id: 'space-all', app: 'knowledge', name: 'All', kind: 'git', repositoryKey: repositoryKeyOfWorkspaceId(WS), folder: '', formerNames: [] } as SpaceView,
+  ];
+  const { access, rules } = accessOverMemory(await rolesGroupsOf({ roles: { Admin: ['admin@x.io'] } }), { spaces });
+  rules.addSpace('space-all', 'All');
   const svc = new PluginProvisionService(
     workspaceService,
     { runPendingCommit: vi.fn(async () => undefined) },
-    { filesChanged: vi.fn(), invalidate: vi.fn() },
+    access,
+    rules,
+    () => spaces,
     testKbContext({ kbDirName: KB }),
     undefined,
     realPluginSource(realDisk(), testKbContext({ kbDirName: KB })),
@@ -186,7 +200,7 @@ describe('creation derives and stores the display name the same way through ever
     const h = await makeHarness();
     await h.byDialog('Sales Team');
     await h.byTool('design');
-    // `access.md` is what makes a folder exist to discovery; provisioning
+    // The manifest is what makes a folder a plugin to discovery; provisioning
     // wrote it, so the catalog sees both plugins.
     const { plugins } = await realPluginSource(realDisk(), testKbContext({ kbDirName: KB })).discover(path.join(h.dir, KB));
     // Walk order, which is the folders' — `design` before `Sales Team`.
@@ -266,13 +280,9 @@ describe('creation derives and stores the display name the same way through ever
     // write is what finds it, and the ensure takes its 409 path.
     let raced = false;
     const h = await makeHarness(async (abs) => {
-      if (raced || !abs.endsWith(path.join('alice-u-alice', 'access.md'))) return;
+      if (raced || !abs.endsWith(path.join('alice-u-alice', 'plugin.json'))) return;
       raced = true;
-      await fs.writeFile(abs, 'theirs');
-      await fs.writeFile(
-        path.join(path.dirname(abs), 'plugin.json'),
-        JSON.stringify({ name: 'qa-toolkit', displayName: 'QA Toolkit' }),
-      );
+      await fs.writeFile(abs, JSON.stringify({ name: 'qa-toolkit', displayName: 'QA Toolkit' }));
     });
     const answer = await h.svc.ensurePersonalPlugin(ALICE);
     expect(raced).toBe(true);

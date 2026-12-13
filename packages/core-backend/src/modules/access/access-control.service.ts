@@ -1,168 +1,66 @@
-import { refAtCommit } from '../../shared/ref-at-commit.js';
-import { canonicalWorkspaceId, workspaceIdForBranch } from '../../shared/workspace-id.js';
-import { createHash } from 'node:crypto';
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import { logger } from '../../shared/logging.js';
-
-const log = logger('access');
-
-import { isAbsence, isSkippedEntry, type ITreeWalker, type WalkListener } from '../../shared/fs.contract.js';
-import { isCommitSha, isGitTimeout, type IGitRunner } from '../../shared/git.contract.js';
-import { catFileBatchBytes } from '../../shared/cat-file-batch.js';
+import { isPersonalPluginFolder } from '@bevel-software/platform-shared';
 import { hashEmail } from '../../shared/email-identity.js';
-import { NodeGitRunner } from '../version-control/index.js';
-import { readRevSha } from '../kb-fs/index.js';
+import { InvalidationRelay } from '../../shared/invalidation-relay.js';
+import { repositoryKeyOfWorkspaceId } from '../../shared/workspace-id.js';
+import type { ISignal } from '../../contracts/state/index.js';
 import type { IBotAddresses } from '../bots/index.js';
-import type { StoreReadFiles, WorkspaceService } from '../workspace/index.js';
+import { KIND_NODE_KIND, SPACE_KIND, type IAccessRules, type RuleNode } from '../access-index/index.js';
+import {
+  EVERYONE_CANONICAL,
+  EVERYONE_DISPLAY,
+  GROUP_TOKEN_PREFIX,
+  KNOWN_VERBS,
+  ROLE_TOKEN_PREFIX,
+  canonicalEmail,
+  sourceVerbsFor,
+  type OwnEntries,
+  type ParsedEntry,
+  type Verb,
+} from '../access-model/index.js';
+import type { IRolesGroupsSource } from '../roles-groups/index.js';
+import { spaceHolding, type SpaceView } from '../spaces/index.js';
 import type {
-  IAccessControl,
   AccessDecision,
-  AccessDecisionSource,
   AccessTargetKind,
   DenialSource,
   DenialSources,
+  EligibleHoldersOfPath,
   GrantPrincipal,
   GrantSource,
   GrantSources,
-  PathHolders,
-  PathVerbs,
   HolderChange,
   HolderChanges,
+  HolderList,
+  IAccessControl,
+  PathHolders,
+  PathVerbs,
   ProspectiveHolders,
   ResolvedPrincipal,
-  EligibleHoldersAtRef,
-  EligibleHoldersOfPath,
 } from './access-control.interface.js';
 import {
-  DEFAULT_KB_LAYOUT,
-  PLUGIN_MANIFEST_FILE,
-  isPersonalPluginDir,
-  pluginIdentityOf,
-  platformRestoreDestination,
-} from '@bevel-software/platform-shared';
-import type { KbContext } from '../../shared/kb-context.js';
-import { InvalidationRelay } from '../../shared/invalidation-relay.js';
-import type { ISignal } from '../../contracts/state/index.js';
-import {
-  AccessUnreadableError,
-  synthesizePluginPrincipals,
-  ADMIN_CANONICAL,
-  AGENTS_CANONICAL,
-  EVERYONE_CANONICAL,
-  EVERYONE_DISPLAY,
-  isBuiltInPrincipal,
-  KNOWN_VERBS,
-  ROLE_TOKEN_PREFIX,
-  GROUP_TOKEN_PREFIX,
-  splitPrincipalToken,
-  accessMdSelfEntries,
-  accessSourceOf,
-  canonicalEmail,
-  canonicalRoleName,
-  hasAccessFrontmatterExtension,
-  isAccessMdPath,
-  mergeGroupsIntoRoles,
-  parseAccessFile,
-  parseOwnAccessEntries,
-  requiredVerbsFor,
-  rolesIndexOf,
-  sourceVerbsFor,
-  type GroupsIndex,
-  type AccessFile,
-  type OwnEntries,
-  type ParsedEntry,
-  type RolesIndex,
-  type Verb,
-} from '../access-model/index.js';
-import { activeGroups, type IRolesGroupsSource, type RolesGroupsSnapshot } from '../roles-groups/index.js';
-import { OwnEntriesMemo, type IOwnEntriesMemo, type WorkspaceOwnEntries } from './own-entries-memo.js';
-import { TreeIndexer, type CommitPaths, type ITreeIndexer } from './tree-index.js';
-import { visitTreeListing } from './commit-listing.js';
-import { frontmatterHead, frontmatterHeadByStarts } from './frontmatter-head.js';
-import { mapPooled } from '../../shared/map-pooled.js';
+  ADMIN_ROLE_KEY,
+  NO_KEYS,
+  decidePermissionResolved,
+  eligibleHolderEmailsResolved,
+  eligibleHoldersResolved,
+  explainDecision,
+  hasPermissionForKeys,
+  hasPermissionResolved,
+  holderChangesFor,
+  ineligibleNamedEmailsResolved,
+  isAdminEmail,
+  principalKeysOfGroup,
+  readersResolved,
+  resolveDenialSourcesForVerb,
+  resolveGrantSourcesForVerb,
+  roleKnown,
+  withMovedRules,
+  type AccessModel,
+  type MoveSide,
+} from './access-resolver.js';
+import { buildRulesModel, type RulesModel } from './access-rules-model.js';
+import { declarationsUnder, type AccessDeclaration } from './access-declarations.js';
 import { rolesWithCapability, type Capability } from './capability-registry.js';
-
-/**
- * What one spec of a batched read came back as: a blob's text, nothing at
- * that path, or an object that is not a file (a directory, say). The last
- * two are told apart on purpose: for the model at a commit, a path that is
- * there but is not a file is not "absent", it is config the model cannot be
- * read from.
- */
-type CatFileOutcome =
-  | { kind: 'blob'; text: string }
-  | { kind: 'missing' }
-  | { kind: 'non-blob'; type: string };
-
-/**
- * Read many objects from a git repo in ONE `git cat-file --batch` process.
- * `specs` are `<ref>:<path>` lines; the result array is index-aligned with
- * them. Output protocol per request: `<oid> <type> <size>\n<size bytes>\n`,
- * or `<spec> missing\n` (the spec may itself contain spaces, hence the
- * endsWith checks).
- */
-async function catFileBatchOutcomes(
-  runner: IGitRunner,
-  repoDir: string,
-  specs: string[],
-): Promise<CatFileOutcome[]> {
-  // One reader of the protocol (`catFileBatchBytes`); here each blob is text.
-  const outcomes = await catFileBatchBytes(runner, repoDir, specs);
-  return outcomes.map((o) => (o.kind === 'blob' ? { kind: 'blob', text: o.bytes.toString('utf-8') } : o));
-}
-
-/**
- * {@link catFileBatchOutcomes} for callers that want text or nothing: the
- * blob's text, or null when the spec is missing at the ref or resolves to a
- * non-blob — the own-entries reads, where a directory where a file was
- * named simply carries no entries.
- */
-async function catFileBatch(
-  runner: IGitRunner,
-  repoDir: string,
-  specs: string[],
-): Promise<(string | null)[]> {
-  const outcomes = await catFileBatchOutcomes(runner, repoDir, specs);
-  return outcomes.map((o) => (o.kind === 'blob' ? o.text : null));
-}
-
-
-/** Whether two grant or denial sources name the same scope. */
-function sameSource(a: DenialSource, b: DenialSource): boolean {
-  return a.kind === 'direct' ? b.kind === 'direct' : b.kind === 'ancestor' && a.path === b.path;
-}
-
-/** How close a source is to its target: the target's own scope, then deeper folders before shallower ones. */
-function closeness(s: DenialSource): number {
-  return s.kind === 'direct' ? Number.MAX_SAFE_INTEGER : s.path.split('/').length;
-}
-
-/** The rules of one tree: what a branch model (or a model at a commit) holds, opaque to everything but this file. */
-export interface AccessModel {
-  roles: RolesIndex;
-  accessFilesByDir: Map<string, AccessFile>;
-  /**
-   * Canonical emails that count as Admin whoever the Admin role names: the
-   * deployment owner (`ADMIN_EMAIL`). Empty when none is configured.
-   *
-   * An owner IS an Admin, for every verb: resolution gives them the Admin
-   * role's own keys (`principalKeysOf`), so they read, download, write and
-   * own exactly where a member of the role does and are excluded exactly
-   * where the role is, and they hold the `access.md` write rescue and the
-   * root floor as the role does. The owner is the person who can already
-   * change `ADMIN_EMAIL` itself, so none of this concedes anything they could
-   * not already take. Withholding it would leave a deployment whose Admin
-   * role names nobody who can sign in with no way to repair it in the app.
-   */
-  deploymentOwners: ReadonlySet<string>;
-  /**
-   * Which addresses are bots'. A bot is part of `everyone` like any account
-   * and holds the built-in `Agents` principal on top; it holds no role and is
-   * no admin (see `modules/bots`).
-   */
-  bots: IBotAddresses;
-}
 
 /** The address book of a deployment without bots: nobody is one. */
 const NO_BOTS: IBotAddresses = {
@@ -170,2074 +68,261 @@ const NO_BOTS: IBotAddresses = {
   domain: () => '',
 };
 
-function roleKnown(roles: RolesIndex, canonicalRole: string): boolean {
-  return roles.byCanonical.has(canonicalRole) || isBuiltInPrincipal(canonicalRole);
+export interface AccessControlDeps {
+  /** The rules, as the database holds them. */
+  readonly rules: Pick<IAccessRules, 'snapshot'>;
+  /** The deployment's roles and groups, as they stand now. */
+  readonly principals: IRolesGroupsSource;
+  /** Every live space, as this worker knows them. */
+  readonly spaces: () => readonly SpaceView[];
+  /** Addresses that count as Admin whoever the Admin role names: `ADMIN_EMAIL`. */
+  readonly deploymentOwners?: readonly string[];
+  /** The deployment's signal, so a change of the rules reaches every server-worker. */
+  readonly signal?: ISignal;
+  /** Which addresses are bots'. Without it every bot reads as a person. */
+  readonly bots?: IBotAddresses;
 }
 
-
-/**
- * The principal index of the deployment's roles and groups: every role, with
- * the active groups merged in (`mergeGroupsIntoRoles`). Made fresh on every
- * call, because a branch's model adds its plugin principals to the one it
- * takes. A role or group whose node could not be read has no members here
- * and is still known, so an entry that denies it still denies.
- */
-function principalIndexOf(principals: RolesGroupsSnapshot): RolesIndex {
-  const index = rolesIndexOf(
-    principals.roles.map((role) => ({ displayName: role.name, emails: role.members, groupRefs: role.groups })),
-  );
-  const groups: GroupsIndex = new Map();
-  for (const group of activeGroups(principals)) {
-    const canonical = canonicalRoleName(group.name);
-    if (!groups.has(canonical)) groups.set(canonical, { displayName: group.name, emails: new Set(group.members) });
-  }
-  for (const warning of mergeGroupsIntoRoles(index, groups)) log.warn(warning);
-  return index;
-}
-
-// ---------------------------------------------------------------------------
-// Resolver — walks repo root → file dir, accumulating per-principal state.
-// ---------------------------------------------------------------------------
-
-type GrantState = 'grant' | 'denied';
-
-
-/**
- * Where a single access scope's rules live. `'own'` is the node's own
- * frontmatter (the most-specific scope, only present for a file target);
- * otherwise it's the repo-relative `access.md` path that governs the scope
- * (e.g. `access.md`, `Knowledge/Sales/access.md`). `grantSources` reads this
- * to tell the dialog WHERE a principal's access comes from. */
-export type ScopeSource = { kind: 'own' } | { kind: 'access-md'; path: string };
-
-/**
- * The grant/deny state a single access scope (one `access.md` or a node's own
- * frontmatter) declares for `verb`, keyed by principal. Superset grants are
- * already folded in (grant-only — see `buildScope`), so `byRole`/`byEmail`
- * hold the *effective* verdict each named principal gets at this one scope.
- *
- * `byRole` and `byEmail` hold FILE-BACKED entries only — every key is a
- * token some line in the file spells, which is what makes them the source
- * of "what can be removed here" (`grantSources`). `everyone` is the one
- * DERIVED verdict: what an unnamed signed-in caller gets at this scope. It
- * is the literal `everyone` entry's state, promoted to a grant when the
- * scope grants a PUBLIC plugin principal (one whose plugin admits everyone,
- * so everyone holds it). Kept apart from `byRole` on purpose: a synthetic
- * `everyone` key there would read as a line to revoke that no file has.
- *
- * `source` identifies the file the scope's rules come from (see `ScopeSource`),
- * so a caller can map a per-scope verdict back to the editable file.
- */
-interface AccessScope {
-  byRole: Map<string, GrantState>;
-  byEmail: Map<string, GrantState>;
-  everyone: GrantState | undefined;
-  source: ScopeSource;
-  /**
-   * The keys whose `'denied'` in `byRole` / `byEmail` is IMPLIED — a denial
-   * of a verb the target presupposes (`deny write` when resolving `owner`),
-   * with no `deny <target>` line of their own here. The verdict is as real as
-   * any (the effective walk, the eligible lists and the collapsed view treat
-   * it as denied), but it is not a LINE in this file: `denialSources`, which
-   * reports the entries a person can lift, leaves it out.
-   */
-  implied: { byRole: Set<string>; byEmail: Set<string> };
-}
-
-/**
- * Resolve the per-scope verdicts for `verb` at `relativePath`, ordered
- * **closest-to-the-file first**: the node's own frontmatter, then its
- * directory's `access.md`, then each parent up to the repo root.
- *
- * Permission resolution honours closeness *before* tier: the first scope that
- * yields any verdict for a principal wins, and only ties *within* that scope
- * fall back to the email > role > everyone ordering (see
- * `hasPermissionResolved`). `collapseScopes` flattens this into the
- * closest-wins-per-principal view the display helpers use.
- */
-/** How the access check reads the files of a workspace, at absolute paths under its repository folder. */
-interface PlaceFiles {
-  /** A file's text; throws as the disk does (`isAbsence` for a file that is not there). */
-  readText(file: string): Promise<string>;
-  /** As much of a file as its frontmatter takes (see {@link frontmatterHead}). */
-  frontmatterHead(file: string): Promise<string>;
-  /** What is at `file`, not following a link; null when nothing is. */
-  lstatOrNull(file: string): Promise<{ isSymbolicLink(): boolean; isDirectory(): boolean } | null>;
-  /** What is at `file`, following a link; null when nothing is. */
-  statOrNull(file: string): Promise<unknown>;
-  walkKb(root: string, listeners: readonly WalkListener[]): Promise<unknown>;
-}
-
-/** Where the access check reads a workspace (`AccessControlService.place`). */
-interface AccessPlace {
-  /** The repository folder: the checkout's path, whether or not a checkout is there. */
-  readonly repoDir: string;
-  /** Where git runs: the checkout, or the shared repository for a branch with no checkout. */
-  readonly gitDir: string;
-  /** For a branch with no checkout, the commit it is read at, which stands in for `HEAD`. Null for a checkout. */
-  readonly commit: string | null;
-  readonly files: PlaceFiles;
-  /**
-   * For a branch with no checkout, whether it holds a save not in a commit
-   * yet that changed its access rules: it is then answered from `files` (its
-   * commit with its saves), never from a map of the commit alone.
-   */
-  readonly fromFiles: boolean;
-  /** What a model read from `files` answers for: the commit, with the saves it holds. Null for a checkout. */
-  readonly snapshot: string | null;
-}
-
-/** Re-exported where the access check's callers and tests have always found it. */
-export { refAtCommit } from '../../shared/ref-at-commit.js';
-
-/** A branch with no checkout's files, as the repository holds them at its commit. */
-function storeFiles(files: StoreReadFiles): PlaceFiles {
-  return {
-    readText: (file) => files.readTextFile(file),
-    // By its start, never the whole file: a transcript beside the pages may be
-    // larger than git hands over in one read, and a read that failed must not
-    // be what decides a file has no rules of its own (`readOwnEntries`).
-    frontmatterHead: (file) => frontmatterHeadByStarts((n) => files.readHead(file, n)),
-    lstatOrNull: (file) => files.lstatOrNull(file),
-    statOrNull: (file) => files.statOrNull(file),
-    walkKb: (root, listeners) => files.walkKb(root, listeners),
-  };
-}
-
-/** A manifest's parsed object, or null for absent, unparsable or not-an-object text. */
-function parseManifestText(text: string | null): Record<string, unknown> | null {
-  if (text === null) return null;
-  try {
-    const parsed: unknown = JSON.parse(text);
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-function resolveScopes(
-  model: AccessModel,
-  verb: Verb,
-  relativePath: string,
-  fileOwn?: OwnEntries | null,
-): AccessScope[] {
-  const target = verb;
-  // Both lists come from the grammar's one dependency graph (`VERB_REQUIRES`):
-  // the verbs whose grant confers the target, and the verbs the target
-  // presupposes, whose denial strips it.
-  const supersets = sourceVerbsFor(verb).filter((v) => v !== verb);
-  const prerequisites = requiredVerbsFor(verb).filter((v) => v !== verb);
-
-  // Build one scope's effective verdicts. The target verb contributes both
-  // grants and denials. Superset verbs contribute grants only (a `deny write`
-  // never strips `read`); prerequisite verbs contribute DENIALS only (a `deny
-  // write` strips `owner`, a `deny read` strips all three — nobody owns what
-  // they may not edit, or edits what they may not open), and a `read` grant
-  // confers no `write`. Within the scope a grant always wins over a deny of
-  // the same principal, so a same-file grant of the target or of a superset
-  // overrides a deny of the target or of a prerequisite (`owner:` beats `deny
-  // write`, `write:` beats `deny read`).
-  const buildScope = (
-    entries: Record<Verb, ParsedEntry[]>,
-    filterRoles: boolean,
-    source: ScopeSource,
-  ): AccessScope => {
-    const byRole = new Map<string, GrantState>();
-    const byEmail = new Map<string, GrantState>();
-    const implied = { byRole: new Set<string>(), byEmail: new Set<string>() };
-    const set = (entry: ParsedEntry, state: GrantState) => {
-      const map = entry.kind === 'role' ? byRole : byEmail;
-      const key = entry.kind === 'role' ? entry.role : entry.email;
-      if (map.get(key) === 'grant') return; // a grant in this scope sticks
-      map.set(key, state);
-    };
-    const skip = (entry: ParsedEntry) =>
-      filterRoles && entry.kind === 'role' && !roleKnown(model.roles, entry.role);
-    for (const entry of entries[target]) {
-      if (skip(entry)) continue;
-      set(entry, entry.deny ? 'denied' : 'grant');
-    }
-    for (const src of supersets) {
-      for (const entry of entries[src]) {
-        if (entry.deny) continue; // grant-only fold
-        if (skip(entry)) continue;
-        set(entry, 'grant');
-      }
-    }
-    // Last, so a target or superset GRANT already in the map stands, and a
-    // target's own `deny` line is never re-labelled as implied.
-    for (const src of prerequisites) {
-      for (const entry of entries[src]) {
-        if (!entry.deny) continue; // deny-only fold
-        if (skip(entry)) continue;
-        const map = entry.kind === 'role' ? byRole : byEmail;
-        const key = entry.kind === 'role' ? entry.role : entry.email;
-        if (map.has(key)) continue; // an own verdict (grant or deny) is already the answer
-        map.set(key, 'denied');
-        (entry.kind === 'role' ? implied.byRole : implied.byEmail).add(key);
-      }
-    }
-    // The anonymous caller's verdict at this scope — what someone who holds
-    // exactly the PUBLIC keys (a plugin principal whose plugin admits
-    // everyone, so everyone holds it) resolves to, by the same tiers a named
-    // caller gets: a grant via any public key wins, else a denial via one
-    // denies, else the built-in `everyone` entry decides. Derived HERE, where
-    // a scope's verdicts are built, so every reader of it — the permission
-    // check, the eligible lists, the `restricted` flag, the compiler's
-    // everyone audience — sees one truth; and derived into its own field,
-    // never into `byRole`, so the entries a person can remove stay exactly
-    // the lines the files hold.
-    let publicGrant = false;
-    let publicDeny = false;
-    for (const [key, state] of byRole) {
-      if (!model.roles.publicKeys?.has(key)) continue;
-      if (state === 'grant') publicGrant = true;
-      else if (state === 'denied') publicDeny = true;
-    }
-    const everyone: GrantState | undefined = publicGrant
-      ? 'grant'
-      : publicDeny
-        ? 'denied'
-        : byRole.get(EVERYONE_CANONICAL);
-    return { byRole, byEmail, everyone, source, implied };
-  };
-
-  const scopes: AccessScope[] = [];
-  // The node's own frontmatter is the most specific scope. Role refs there are
-  // not pre-filtered (the dir chain is, in loadModel), so drop unknown roles.
-  if (fileOwn) scopes.push(buildScope(fileOwn, true, { kind: 'own' }));
-  const chain = dirChainFor(relativePath);
-  for (let i = chain.length - 1; i >= 0; i--) {
-    const file = model.accessFilesByDir.get(chain[i]);
-    if (file) scopes.push(buildScope(file.entries, false, { kind: 'access-md', path: file.path }));
-  }
-  return scopes;
-}
-
-/** The collapsed closest-wins view: per-principal verdicts with no single
- * source (it's a flattening across scopes). */
-type CollapsedScope = Pick<AccessScope, 'byRole' | 'byEmail' | 'everyone'>;
-
-/**
- * Flatten ordered scopes (closest→farthest) into a single closest-wins
- * per-principal view. Used by the display / eligibility helpers, which only
- * need "what's this principal's effective verdict?" — not the scope-by-scope
- * precedence the permission decision applies.
- */
-function collapseScopes(scopes: AccessScope[]): CollapsedScope {
-  const byRole = new Map<string, GrantState>();
-  const byEmail = new Map<string, GrantState>();
-  let everyone: GrantState | undefined;
-  for (let i = scopes.length - 1; i >= 0; i--) {
-    for (const [k, v] of scopes[i].byRole) byRole.set(k, v);
-    for (const [k, v] of scopes[i].byEmail) byEmail.set(k, v);
-    if (scopes[i].everyone !== undefined) everyone = scopes[i].everyone;
-  }
-  return { byRole, byEmail, everyone };
-}
-
-function resolveAtPath(
-  model: AccessModel,
-  verb: Verb,
-  relativePath: string,
-  fileOwn?: OwnEntries | null,
-): CollapsedScope {
-  return collapseScopes(resolveScopes(model, verb, relativePath, fileOwn));
-}
-
-/**
- * Every principal key a caller holds: the tokens their email is a member of,
- * plus the PUBLIC keys every caller holds regardless (a plugin principal
- * whose plugin grants `everyone`), plus — for a deployment owner — the Admin
- * role's own keys, whether or not the Admin role names them: the owner IS an
- * Admin (see `AccessModel.deploymentOwners`), so every rule that binds the
- * role binds them, for every verb. Undefined when there is nothing at all,
- * matching the plain `byEmail.get` the tier-2 check used to read.
- */
-function principalKeysOf(model: AccessModel, email: string): Set<string> | undefined {
-  if (model.bots.isBot(email)) return botKeysOf(model, email);
-  const own = model.roles.byEmail.get(email);
-  const pub = model.roles.publicKeys;
-  const asOwner = model.deploymentOwners.has(email) && !own?.has(ADMIN_ROLE_KEY);
-  if (!pub?.size && !asOwner) return own;
-  return new Set([
-    ...(own ?? []),
-    ...(pub ?? []),
-    ...(asOwner ? principalKeysOfToken(model, ADMIN_ROLE_KEY) : []),
-  ]);
-}
-
-/**
- * A bot's principal keys: the built-in `Agents` principal every bot holds, the
- * groups its address is a member of, the plugin principals whose own rules
- * name its address or one of those groups, and the public keys every caller
- * holds. Never a role's key, a role that folds one of its groups in
- * included, nor a plugin principal it would hold only through a role; never
- * the owner's Admin keys.
- */
-function botKeysOf(model: AccessModel, email: string): Set<string> {
-  const keys = new Set<string>([AGENTS_CANONICAL]);
-  for (const key of model.roles.byEmail.get(email) ?? []) {
-    const record = model.roles.byCanonical.get(key);
-    if (record?.kind === 'group' || (record?.kind === 'plugin' && record.namedEmails?.has(email))) keys.add(key);
-  }
-  return addDerivedKeys(model, keys);
-}
-
-/** The explicit key of the Admin ROLE — never the bare token, which a same-named group may own. */
-const ADMIN_ROLE_KEY = `${ROLE_TOKEN_PREFIX}${ADMIN_CANONICAL}`;
-
-/**
- * The verbs the Admin floor at the repository root confers: write, and the
- * read that write implies (`VERB_REQUIRES`). An admin who may change
- * everything under the root may see it; otherwise the read-before-write gate
- * refuses them the very change the floor grants. Download is not implied by
- * write and stays with the access tree.
- */
-function holdsAdminFloor(verb: Verb): boolean {
-  return verb === 'write' || verb === 'read';
-}
-
-/**
- * Add to `keys` what holding them confers on top: every plugin principal
- * expanded from one of the keys, and the public keys every caller holds.
- */
-function addDerivedKeys(model: AccessModel, keys: Set<string>): Set<string> {
-  for (const [key, principal] of model.roles.byCanonical) {
-    if (principal.kind !== 'plugin' || !principal.sourceKeys) continue;
-    for (const source of principal.sourceKeys) {
-      if (keys.has(source)) {
-        keys.add(key);
-        break;
-      }
-    }
-  }
-  for (const key of model.roles.publicKeys ?? []) keys.add(key);
-  return keys;
-}
-
-/**
- * Every principal key that being in `group` confers — the group's OWN key,
- * the roles assigned to the group (a `group:<Name>` member of the role), the plugin
- * principals whose roster admits the group directly or through one of those
- * roles, and the public keys every caller holds. This is the group-shaped
- * twin of `principalKeysOf`: a member's key set minus everything they hold
- * for reasons of their own. `null` when no group of that name exists.
- *
- * Groups are keyed by `group/<name>`, and by their bare canonical name
- * when no role owns it (`mergeGroupsIntoRoles`); roles by the bare name and
- * `role/<name>`. `group` may be spelled either way: a bare name whose record
- * is a ROLE still finds the group through its `group/` alias, because this
- * question is always asked of the group.
- */
-function principalKeysOfGroup(model: AccessModel, group: string): Set<string> | null {
-  const { name } = splitPrincipalToken(canonicalRoleName(group));
-  const record = model.roles.byCanonical.get(`${GROUP_TOKEN_PREFIX}${name}`);
-  if (!record || record.kind !== 'group') return null;
-  const keys = new Set<string>();
-  for (const [key, principal] of model.roles.byCanonical) {
-    if (principal === record) keys.add(key);
-    else if (principal.kind === 'role' && principal.groupRefs?.has(name)) keys.add(key);
-  }
-  // Plugin principals were expanded from role/group entries; a plugin that
-  // admits the group, or a role the group is folded into, admits the group.
-  return addDerivedKeys(model, keys);
-}
-
-/** The key set of a caller who holds nothing: `hasPermissionForKeys` then answers as `everyone`. */
-const NO_KEYS: ReadonlySet<string> = new Set();
-
-/**
- * The tier-2 half of `hasPermissionResolved` on its own: a verdict for a set
- * of principal KEYS with no person behind them — no direct-email tier, no
- * admin rescue — only the Admin floor (write, and the
- * read it implies), when the keys include the Admin role. Closest scope
- * first; within a scope a grant to any key wins over a denial to another,
- * exactly as for a person.
- */
-function hasPermissionForKeys(
-  model: AccessModel,
-  verb: Verb,
-  keys: ReadonlySet<string>,
-  relativePath: string,
-  fileOwn?: OwnEntries | null,
-): boolean {
-  const adminFloor = holdsAdminFloor(verb) && keys.has(ADMIN_ROLE_KEY);
-  for (const scope of resolveScopes(model, verb, relativePath, fileOwn)) {
-    if (adminFloor && isAdminFloorScope(scope, relativePath)) return true;
-    let grant = false;
-    let deny = false;
-    for (const key of keys) {
-      const state = scope.byRole.get(key);
-      if (state === 'denied') deny = true;
-      else if (state === 'grant') grant = true;
-    }
-    if (grant) return true;
-    if (deny) return false;
-    if (scope.everyone) return scope.everyone === 'grant';
-  }
-  return adminFloor;
-}
-
-/**
- * Whether a scope sits at the Admin write floor: the repository root's own
- * `access.md`, or the own frontmatter of a file directly in the root (those
- * files are part of the root, so their own rules cannot take Admin's write
- * away either). A folder directly in the root is not covered — its own
- * `access.md` is an ordinary subfolder scope that may exclude Admin.
- */
-function isAdminFloorScope(scope: AccessScope, relativePath: string): boolean {
-  if (scope.source.kind === 'own') return !relativePath.includes('/');
-  return scope.source.path === 'access.md';
-}
-
-function isAdminEmail(model: AccessModel, email: string): boolean {
-  // A bot is never an admin, whatever the Admin role or the environment says.
-  if (model.bots.isBot(email)) return false;
-  if (model.deploymentOwners.has(email)) return true;
-  const roles = model.roles.byEmail.get(email);
-  // Check the explicit `role/admin` alias: it is the role's whatever the
-  // bare key holds, and a group that happens to be named "Admin" is only
-  // ever `group/admin` — its members never inherit the capability.
-  return !!roles && roles.has(ADMIN_ROLE_KEY);
-}
-
-/**
- * Resolve whether `userEmail` has `verb` on `relativePath`.
- *
- * Precedence is **closeness first, tier second**: scopes are walked from the
- * node's own frontmatter outward to the repo root, and the first scope that
- * yields any verdict for the caller decides. Only *within* a single scope do
- * the tiers break the tie, most-specific first: a direct email entry beats a
- * role entry, which beats the built-in `everyone` role. When two of the
- * caller's roles conflict at the same scope, grant wins (a deny on one role
- * does not undo a grant via another). A closer scope's `everyone` grant
- * therefore overrides a farther scope's email deny, and vice versa.
- * Default-deny: no verdict at any scope → no access.
- *
- * One hardcoded override for `write`, applied before scope resolution: any
- * `access.md` file is always writable by admins, even if the file itself
- * excludes them or fails to parse cleanly. It is the rescue for the rest of
- * the tree: without it, a typo in an `access.md` could lock admins out of
- * fixing it.
- *
- * "Admin" means a member of the `Admin` role, directly or through a group,
- * OR the deployment owner (`ADMIN_EMAIL`), who is whoever can already set
- * `ADMIN_EMAIL` (see `isAdminEmail`).
- *
- * One floor for `write` and the `read` it implies (`holdsAdminFloor`), applied
- * during the walk: an admin (same definition) always holds both at the
- * repository root. When the walk reaches the root `access.md` (or the own
- * frontmatter of a file directly in the root) — or runs out of scopes without
- * a verdict — an admin is granted, whatever the root file says, so no root
- * rule can lock the deployment out of its own tree, and nobody who may change
- * everything under the root is refused the sight of it. A NEARER scope still
- * decides first: a subfolder that denies Admin (or denies `everyone` without
- * naming Admin) excludes admins there like anyone else. The root file's own
- * entries are not rewritten — the floor is a verdict, not a grant line — so
- * `grantSources` stays file-backed.
- *
- * No special-case for `download` (or `owner`) — they fall through to scope
- * resolution; write implies read, not download.
- */
-function hasPermissionResolved(
-  model: AccessModel,
-  verb: Verb,
-  userEmail: string,
-  relativePath: string,
-  fileOwn?: OwnEntries | null,
-): boolean {
-  return decidePermissionResolved(model, verb, userEmail, relativePath, fileOwn).allowed;
-}
-
-/**
- * WHAT decided one caller's verdict: `hasPermissionResolved` with its reasoning
- * kept. `scope` is the scope whose entry settled it (null for the hardcoded
- * admin rescues and for default-deny; the root scope, or null when there is
- * none, for the Admin write floor); `via` is the tier that matched and `key`
- * the principal key it matched on (the caller's email, a role/group/plugin
- * key, or `everyone`). `hasPermissionResolved` IS this function's `allowed`,
- * so an explanation can never disagree with the gate.
- */
-interface PermissionDecision {
-  allowed: boolean;
-  scope: AccessScope | null;
-  via: 'email' | 'principal' | 'everyone' | 'admin-rescue' | 'admin-floor' | 'default-deny';
-  key?: string;
-}
-
-function decidePermissionResolved(
-  model: AccessModel,
-  verb: Verb,
-  userEmail: string,
-  relativePath: string,
-  fileOwn?: OwnEntries | null,
-): PermissionDecision {
-  const email = canonicalEmail(userEmail);
-
-  if (verb === 'write' && isAccessMdPath(relativePath) && isAdminEmail(model, email)) {
-    return { allowed: true, scope: null, via: 'admin-rescue' };
-  }
-
-  const adminFloor = holdsAdminFloor(verb) && isAdminEmail(model, email);
-  // The deployment owner IS Admin: `principalKeysOf` gives them the role's
-  // keys, so the Admin rules along the way bind them too — a subfolder
-  // denying Admin excludes the owner exactly as it excludes the role's
-  // members, and one granting Admin admits them.
-  const userRoles = principalKeysOf(model, email);
-  const scopes = resolveScopes(model, verb, relativePath, fileOwn);
-
-  for (const scope of scopes) {
-    if (adminFloor && isAdminFloorScope(scope, relativePath)) return { allowed: true, scope, via: 'admin-floor' };
-
-    // Tier 1 — direct email entry is the most specific verdict at this scope.
-    const direct = scope.byEmail.get(email);
-    if (direct) return { allowed: direct === 'grant', scope, via: 'email', key: email };
-
-    // Tier 2 — the caller's roles. A grant via any one of them wins over a deny
-    // via another at this same scope (a `deny Engineer` doesn't undo an
-    // unrelated `Admin` grant).
-    if (userRoles && userRoles.size) {
-      let granted: string | undefined;
-      let denied: string | undefined;
-      for (const r of userRoles) {
-        const s = scope.byRole.get(r);
-        if (s === 'denied') denied ??= r;
-        else if (s === 'grant') granted ??= r;
-      }
-      if (granted !== undefined) return { allowed: true, scope, via: 'principal', key: granted };
-      if (denied !== undefined) return { allowed: false, scope, via: 'principal', key: denied };
-    }
-
-    // Tier 3 — the built-in `everyone` role (derived: a public plugin
-    // principal granted here counts, see `AccessScope.everyone`). It binds a
-    // bot like any account: a nearer `deny everyone` excludes it too.
-    if (scope.everyone) {
-      return { allowed: scope.everyone === 'grant', scope, via: 'everyone', key: EVERYONE_CANONICAL };
-    }
-
-    // No verdict at this scope — fall through to the next (farther) one.
-  }
-
-  // No verdict anywhere (and no root access.md to stop at): the floor still holds.
-  return adminFloor
-    ? { allowed: true, scope: null, via: 'admin-floor' }
-    : { allowed: false, scope: null, via: 'default-deny' };
-}
-
-/**
- * The `access.md` that a FOLDER target's own grants live in — its direct scope.
- * Root (`''`) → `access.md`; otherwise `<dir>/access.md`. (Mirrors
- * `accessMdPathForFolder` in the mutation service; duplicated here to keep the
- * resolver free of a write-side import.)
- */
-function ownAccessMdForFolder(repoRelDir: string): string {
-  return repoRelDir ? `${repoRelDir}/access.md` : 'access.md';
-}
-
-/**
- * Map the scope that granted a principal to a `GrantSource`, given the target.
- * The scope's own source (`own` frontmatter vs an `access.md` path) plus the
- * target kind decides direct-vs-ancestor:
- *   - file target:   own-frontmatter scope → direct; any `access.md` → ancestor.
- *   - folder target: the folder's OWN `access.md` → direct; any other → ancestor.
- */
-function scopeToGrantSource(
-  scope: AccessScope,
-  kind: AccessTargetKind,
-  relativePath: string,
-): GrantSource {
-  if (scope.source.kind === 'own') return { kind: 'direct' };
-  const path = scope.source.path;
-  const ownPath = kind === 'folder' ? ownAccessMdForFolder(relativePath) : null;
-  if (ownPath !== null && path === ownPath) return { kind: 'direct' };
-  return { kind: 'ancestor', path };
-}
-
-/**
- * Where a scope's rules live, as the place a person edits: a folder (the
- * directory of its `access.md`) or the target's own frontmatter.
- */
-function decisionSourceOf(
-  scope: AccessScope,
-  kind: AccessTargetKind,
-  relativePath: string,
-): AccessDecisionSource {
-  if (scope.source.kind === 'own') return { kind: 'frontmatter', path: relativePath, inherited: false };
-  const folder = path.posix.dirname(scope.source.path);
-  const dir = folder === '.' ? '' : folder;
-  const grant = scopeToGrantSource(scope, kind, relativePath);
-  return { kind: 'folder', path: dir, inherited: grant.kind === 'ancestor' };
-}
-
-/** A resolver decision in the terms `explainAccess` reports. */
-function explainDecision(
-  model: AccessModel,
-  decision: PermissionDecision,
-  kind: AccessTargetKind,
-  relativePath: string,
-): AccessDecision {
-  const source = decision.scope ? decisionSourceOf(decision.scope, kind, relativePath) : null;
-  const base = { allowed: decision.allowed, source };
-  switch (decision.via) {
-    case 'admin-rescue':
-    case 'default-deny':
-      return { ...base, via: decision.via, principal: null };
-    case 'admin-floor':
-      return { ...base, via: decision.via, principal: 'Admin' };
-    case 'email':
-      return { ...base, via: 'person', principal: decision.key ?? null };
-    case 'everyone':
-      return { ...base, via: 'everyone', principal: EVERYONE_CANONICAL };
-    case 'principal': {
-      const key = decision.key ?? '';
-      const record = model.roles.byCanonical.get(key);
-      return { ...base, via: record?.kind ?? 'role', principal: record?.displayName ?? key };
-    }
-  }
-}
-
-/**
- * Resolve EVERY file scope that names a principal for `verb`, ordered
- * closest-first — the source-returning twin of `hasPermissionResolved`, but
- * returning the WHOLE list of removable entries rather than just the winner.
- *
- * Only the principal's OWN named entry yields a source — a `user` by their email,
- * a `role` by its role token. A grant that reaches the user via a group/role they
- * belong to, the built-in `everyone`, or admin-rescue is NOT their entry, so it
- * never adds a source (the group/role shows as its own row instead). The list is:
- *   - `[]` (verb omitted by the caller) when the principal effectively holds no
- *     `verb` via a named entry: they're not named, OR their CLOSEST own-email
- *     verdict is a `deny` (cut off — any farther grant is dead), OR they only
- *     resolve via a group/everyone/rescue.
- *   - otherwise `[closest, …farther]` — each scope where the principal's own
- *     entry GRANTS the verb, closest-first, up to (but not including) a closer
- *     own-email `deny`. `[0]` is the effective source.
- *
- * Why all of them, not just `[0]`: the dialog must tell "granted here" apart from
- * "granted here AND also inherited from a parent" (both collapse to `direct`
- * under closest-wins), and the revoke flow needs the inherited remainder that
- * survives removing the direct entry. A group/everyone grant at some scope does
- * not add a source AND does not hide a farther own-entry the principal is named
- * in (removing it is still meaningful if the group/role grant is later removed).
- */
-function resolveGrantSourcesForVerb(
-  model: AccessModel,
-  verb: Verb,
-  kind: AccessTargetKind,
-  relativePath: string,
-  principal: GrantPrincipal,
-  fileOwn?: OwnEntries | null,
-  tokenMatch?: 'exact' | 'name',
-): GrantSource[] {
-  const scopes = resolveScopes(model, verb, relativePath, fileOwn);
-  const out: GrantSource[] = [];
-
-  if (principal.kind === 'role') {
-    // A named principal can be spelled two ways in a file: the bare token and
-    //     its explicit `role/<name>` or `group/<name>` token. Which spellings
-    //     are THIS principal's entries is `ownTokensOf`'s one rule — the bare
-    //     token counts only when the bare key is this principal's (the role
-    //     when one exists, else the group), and a pinned `'exact'` counts the
-    //     literal spelling alone.
-    const tokens = ownTokensOf(model, principal.role, tokenMatch);
-    for (const scope of scopes) {
-      const states = tokens.map((t) => scope.byRole.get(t));
-      if (states.includes('grant')) {
-        out.push(scopeToGrantSource(scope, kind, relativePath));
-        continue;
-      }
-      if (states.includes('denied')) break; // a closer deny cuts off farther grants
-    }
-    return out;
-  }
-
-  const email = canonicalEmail(principal.email);
-  for (const scope of scopes) {
-    // The principal's OWN email entry at this scope is the only thing that yields
-    // a removable source. A grant adds it; a deny cuts off everything farther
-    // (closeness-first: a closer deny shadows farther grants).
-    const direct = scope.byEmail.get(email);
-    if (direct === 'denied') break;
-    if (direct === 'grant') out.push(scopeToGrantSource(scope, kind, relativePath));
-    // A group/everyone grant or deny at this scope is NOT this user's own entry:
-    // it neither adds a source nor hides a farther own-entry, so we keep walking.
-  }
-  return out;
-}
-
-/**
- * WHICH token spellings in a file are THIS role-shaped principal's own entries
- * — in one place because the grant walk, the denial walk and the revoke splice
- * must all agree on it (a disagreement attributes a bare token to the wrong
- * principal, which is how a "restrict" silently strips a same-named role's
- * grant).
- *
- *   - `role/X` is the role: its own entries are `role/X`, plus the bare `X`
- *     unless a GROUP owns the bare key (no role X exists, a group X does).
- *   - `group/X` is the group: `group/X`, plus the bare `X` unless a ROLE
- *     owns it — under role-first precedence a same-named role always does.
- *   - A bare `X` is whoever owns the bare key, with that kind's explicit
- *     spelling; a bare token with no record (`everyone`, a plugin token, a
- *     vanished principal) is just itself plus the `role/` spelling a legacy
- *     role grant may carry.
- *   - PINNED EXACT (`tokenMatch: 'exact'`): only the literal spelling. The
- *     caller pinned the same identity into the splice it is checking.
- */
-function ownTokensOf(
-  model: AccessModel,
-  role: string,
-  tokenMatch?: 'exact' | 'name',
-): string[] {
-  const canonical = canonicalRoleName(role);
-  if (tokenMatch === 'exact') return [canonical];
-  const { prefix, name } = splitPrincipalToken(canonical);
-  const bareOwner = model.roles.byCanonical.get(name)?.kind;
-  if (prefix === 'role') return bareOwner === 'group' ? [canonical] : [name, canonical];
-  if (prefix === 'group') return bareOwner === 'role' ? [canonical] : [name, canonical];
-  if (bareOwner === 'group') return [name, `${GROUP_TOKEN_PREFIX}${name}`];
-  if (bareOwner === 'plugin') return [name];
-  return [name, `${ROLE_TOKEN_PREFIX}${name}`];
-}
-
-/**
- * The polarity twin of {@link resolveGrantSourcesForVerb}: every file scope
- * whose own entry for this principal DENIES `verb`, closest-first.
- *
- * Same walk, mirrored stopping rule. A grant in the principal's own entry at a
- * scope ENDS the list — under closest-wins a farther deny is dead, and reporting
- * it would have the dialog say "restricted" about a verb the principal holds.
- * A grant or deny reaching the principal through a group/role/`everyone` is not
- * their own entry: it is neither a denial to report nor a reason to stop, so the
- * walk carries on past it, exactly as the grant twin does.
- *
- * Returns `[]` when the principal is not denied `verb` by any file entry.
- */
-function resolveDenialSourcesForVerb(
-  model: AccessModel,
-  verb: Verb,
-  kind: AccessTargetKind,
-  relativePath: string,
-  principal: GrantPrincipal,
-  fileOwn?: OwnEntries | null,
-  tokenMatch?: 'exact' | 'name',
-): GrantSource[] {
-  const scopes = resolveScopes(model, verb, relativePath, fileOwn);
-  const out: GrantSource[] = [];
-
-  if (principal.kind === 'role') {
-    const tokens = ownTokensOf(model, principal.role, tokenMatch);
-    for (const scope of scopes) {
-      const states = tokens.map((t) => scope.byRole.get(t));
-      // A grant under EITHER spelling wins within the scope (`buildScope` lets a
-      // grant stick over a deny of the same principal), so it ends the walk
-      // whether or not the other spelling denies here.
-      if (states.includes('grant')) break;
-      // Only a `deny <verb>` LINE is a source; a denial the scope implies from
-      // a prerequisite verb's line (`deny write` when asking about owner) is
-      // real but is not this verb's entry — the prerequisite's own report is
-      // where it can be lifted.
-      const written = tokens.some(
-        (t) => scope.byRole.get(t) === 'denied' && !scope.implied.byRole.has(t),
-      );
-      if (written) out.push(scopeToGrantSource(scope, kind, relativePath));
-    }
-    return out;
-  }
-
-  const email = canonicalEmail(principal.email);
-  for (const scope of scopes) {
-    const own = scope.byEmail.get(email);
-    if (own === 'grant') break;
-    if (own === 'denied' && !scope.implied.byEmail.has(email)) {
-      out.push(scopeToGrantSource(scope, kind, relativePath));
-    }
-  }
-  return out;
-}
-
-/**
- * The model as it will be once `fromPath` has been moved or copied to
- * `toPath`: every `access.md` the operation carries, keyed at the directory
- * it lands in, since the rules a folder carries travel with its bytes.
- *
- * What travels is BYTES, and the name they land under decides what they
- * govern — `landing` is the caller's answer to that (see
- * `relocationSubject`), already parsed as the destination path:
- *
- * - a FOLDER takes every `access.md` at or under it, each re-keyed to the
- *   directory it lands in, and `landing` plays no part;
- * - a FILE governs a directory exactly when it lands as that directory's
- *   `access.md`, whatever it was called before — a copy `copy_file` allows,
- *   and one that governs the destination folder the moment it lands. Its key
- *   is a PARENT directory, never a path under `fromPath`, which is why the
- *   prefix walk above cannot see it.
- *
- * The emptied side is the mirror: an `access.md` that MOVES stops governing
- * the directory it left, whether or not it governs anything where it lands.
- *
- * PREVIEW ONLY. Nothing here reads disk and nothing here decides whether an
- * operation may run — the gates resolve against the model as it IS. This
- * answers the other question, the one a dry run asks: what will be true
- * afterwards. Judging the destination as it stands today is what made a
- * rename warn about losing the owner access the folder's own `access.md` was
- * about to hand straight back.
- *
- * `sourceRemains` is the difference between a copy and a move: a copy leaves
- * the rules where they were, a move takes them away. It changes the answer
- * only when the destination resolves through a directory the source
- * occupied; nothing else consults those keys.
- */
-function withRelocatedAccessFiles(
-  model: AccessModel,
-  fromPath: string,
-  toPath: string,
-  opts: { sourceRemains: boolean; sourceIsFolder: boolean; landing?: AccessFile | null },
-): AccessModel {
-  /** Directories the operation takes an `access.md` AWAY from. */
-  const emptied: string[] = [];
-  /** Directories it leaves one IN, with the file as it will be read there. */
-  const landing: { toDir: string; file: AccessFile }[] = [];
-  if (opts.sourceIsFolder) {
-    for (const [dir, file] of model.accessFilesByDir) {
-      if (dir !== fromPath && !dir.startsWith(`${fromPath}/`)) continue;
-      emptied.push(dir);
-      landing.push({ toDir: `${toPath}${dir.slice(fromPath.length)}`, file });
-    }
-  } else {
-    const fromDir = parentDirOf(fromPath);
-    if (isAccessMdPath(fromPath) && model.accessFilesByDir.has(fromDir)) emptied.push(fromDir);
-    if (opts.landing) landing.push({ toDir: parentDirOf(toPath), file: opts.landing });
-  }
-  if (emptied.length === 0 && landing.length === 0) return model;
-  const accessFilesByDir = new Map(model.accessFilesByDir);
-  if (!opts.sourceRemains) for (const dir of emptied) accessFilesByDir.delete(dir);
-  for (const { toDir, file } of landing) {
-    // A directory that already has an `access.md` keeps it. The operation
-    // would be refused for landing on something that exists long before the
-    // two files could meet, so the model must not invent a merge either.
-    if (accessFilesByDir.has(toDir)) continue;
-    accessFilesByDir.set(toDir, {
-      ...file,
-      dir: toDir,
-      path: toDir ? `${toDir}/access.md` : 'access.md',
-    });
-  }
-  return { ...model, accessFilesByDir };
-}
-
-/** The directory a repo-relative file path sits in; `''` for the repo root. */
-function parentDirOf(relativePath: string): string {
-  const cut = relativePath.lastIndexOf('/');
-  return cut === -1 ? '' : relativePath.slice(0, cut);
-}
-
-/**
- * One file's own-entries, parsed as the path `asName` would be read.
- *
- * The same frontmatter means two different things by name: in an `access.md`
- * it is the FOLDER's rules (and the file governs itself only through the
- * body format — see {@link accessMdSelfEntries}), and anywhere else it is the
- * file's own. Which is why a preview must read the bytes as the name they
- * LAND under, not the one they are leaving.
- */
-function ownEntriesFromText(text: string, asName: string): OwnEntries | null {
-  return isAccessMdPath(asName) ? accessMdSelfEntries(text) : parseOwnAccessEntries(text);
-}
-
-/**
- * Build the repo-root → path chain of directory scopes that govern
- * `relativePath`, e.g. `Knowledge/Sales/Foo.md` →
- * `['', 'Knowledge', 'Knowledge/Sales', 'Knowledge/Sales/Foo.md']`.
- *
- * Every segment is included, INCLUDING the leaf. For a file leaf the leaf
- * entry simply never matches a directory key in `accessFilesByDir` (those are
- * keyed by the access.md's parent dir), so it's a harmless no-op. For a
- * DIRECTORY leaf (e.g. resolving `canRead('Knowledge/Secret')` for a folder),
- * including it means `Knowledge/Secret/access.md`'s own rules apply to the
- * folder itself — without this, a folder's own read grant would not apply to
- * the directory node that names it.
- */
-function dirChainFor(relativePath: string): string[] {
-  const chain: string[] = [''];
-  let acc = '';
-  for (const p of relativePath.split('/')) {
-    if (!p) continue;
-    acc = acc ? `${acc}/${p}` : p;
-    chain.push(acc);
-  }
-  return chain;
-}
-
-/**
- * Whether this path is readable by every signed-in user via the built-in
- * `everyone` role. Used only for display semantics: when this is true
- * the UI can say "everyone can see this" instead of listing a meaningless
- * role set. Any effective denial that carves someone out keeps the node
- * reported as restricted.
- */
-function canEveryoneReadResolved(
-  model: AccessModel,
-  relativePath: string,
-  fileOwn?: OwnEntries | null,
-): boolean {
-  const { byEmail, everyone } = resolveAtPath(model, 'read', relativePath, fileOwn);
-  // Baseline: an unnamed signed-in user (no email/role entries) reads only via
-  // `everyone`. As a single principal, its collapsed verdict is its closest —
-  // exactly what that user resolves to.
-  if (everyone !== 'grant') return false;
-  // Every *named* principal must also still read. A collapsed deny may have
-  // been shadowed by a closer-scope `everyone` grant, so re-resolve each
-  // candidate through the closeness-first gate rather than trusting the
-  // collapsed deny state. The candidates are the same set the eligible-email
-  // lists enumerate — the members of roles, inline-named users, and the
-  // deployment owner, whom a `deny Admin` carves out like any member of the
-  // role whether or not the role names them.
-  for (const email of namedCandidateEmails(model, byEmail)) {
-    if (!hasPermissionResolved(model, 'read', email, relativePath, fileOwn)) return false;
-  }
-  // Bots are part of everyone and no list names them: a rule that keeps the
-  // built-in `Agents` principal out (`deny Agents`) carves every bot out, so
-  // the path is restricted, as it is when a role is denied. Asked with the
-  // keys of a bot no rule names, as `botKeysOf` builds them: `Agents` and
-  // every plugin principal a roster naming `Agents` gives it, so a deny of
-  // such a plugin carves every bot out too.
-  const unnamedBot = addDerivedKeys(model, new Set([AGENTS_CANONICAL]));
-  return hasPermissionForKeys(model, 'read', unnamedBot, relativePath, fileOwn);
-}
-
-/**
- * Resolve whether `userEmail` may READ `relativePath`.
- *
- * Read is default-deny: a path is readable only when resolution grants the
- * caller `read` directly, via one of their roles, via the built-in `everyone`
- * role, or via `write:`/`owner:` (both imply read).
- *
- * No admin rescue on root files (that is write's), but the Admin floor
- * holds: an admin — a member of the role or the deployment owner — reads
- * wherever no nearer scope excludes Admin, whether or not the root names it,
- * because the floor gives them write there and write implies read. A
- * subfolder that denies Admin, or everyone, takes the read away as it does
- * for any principal.
- */
-function canReadResolved(
-  model: AccessModel,
-  userEmail: string,
-  relativePath: string,
-  fileOwn?: OwnEntries | null,
-): boolean {
-  return hasPermissionResolved(model, 'read', userEmail, relativePath, fileOwn);
-}
-
-/**
- * The key set someone holding exactly the principal behind `token` carries —
- * the question "would a member of this principal be allowed?" put to
- * `hasPermissionForKeys`. A group gets its full member key set
- * (`principalKeysOfGroup`); a role or plugin principal gets every key its
- * record is registered under (the bare name and the `role/` alias share one
- * record) plus the plugin principals expanded from those keys; a token with no
- * record (`everyone`, a vanished principal) is just itself. Public keys are
- * always included — every caller holds them.
- */
-function principalKeysOfToken(model: AccessModel, token: string): Set<string> {
-  const record = model.roles.byCanonical.get(token);
-  if (record?.kind === 'group') return principalKeysOfGroup(model, token) ?? new Set([token]);
-  const keys = new Set<string>([token]);
-  if (!record) {
-    for (const key of model.roles.publicKeys ?? []) keys.add(key);
-    return keys;
-  }
-  for (const [key, principal] of model.roles.byCanonical) {
-    if (principal === record) keys.add(key);
-  }
-  return addDerivedKeys(model, keys);
-}
-
-function eligibleHoldersResolved(
-  model: AccessModel,
-  verb: Verb,
-  relativePath: string,
-  fileOwn?: OwnEntries | null,
-): { principals: ResolvedPrincipal[]; roles: string[]; users: { name: string; email: string }[] } {
-  const { byRole, byEmail, everyone } = resolveAtPath(model, verb, relativePath, fileOwn);
-
-  // (kind, display name) → one entry. The `byRole` keys are the merged
-  // index's canonical tokens exactly as granted (bare, or the
-  // `role/` or `group/` alias); the `byCanonical` record a key hits carries
-  // its kind — a `role/` alias always hits the role record, a `group/` alias
-  // the group record, a bare key the role when one exists, else the group. A
-  // token with no record (the built-in `everyone`, or a grant naming a
-  // since-vanished principal) degrades to 'role', the pre-groups display.
-  // When one display name is granted as BOTH (the role plus a same-named
-  // group via `group/`) BOTH entries survive — they are DIFFERENT
-  // principals, and collapsing them to one would hide one of the grants from
-  // every consumer of the eligible list.
-  const byIdentity = new Map<string, ResolvedPrincipal>();
-  const addPrincipal = (name: string, kind: ResolvedPrincipal['kind']) => {
-    const key = `${kind}\0${name.toLowerCase()}`;
-    if (!byIdentity.has(key)) byIdentity.set(key, { name, kind });
-  };
-  // Every row is re-checked against the resolver. The collapsed view keeps a
-  // principal's closest OWN verdict, but a nearer scope can still decide for
-  // them without naming them — a `deny everyone` in a subfolder cuts off a
-  // root `write: Admin` — and a list that named them anyway would tell the
-  // dialog and the denial message that someone is eligible whom the gate then
-  // refuses.
-  const allowedFor = (keys: ReadonlySet<string>) =>
-    hasPermissionForKeys(model, verb, keys, relativePath, fileOwn);
-  for (const [canonical, state] of byRole) {
-    if (state !== 'grant') continue;
-    if (!allowedFor(principalKeysOfToken(model, canonical))) continue;
-    const record = model.roles.byCanonical.get(canonical);
-    addPrincipal(record ? record.displayName : canonical, record?.kind ?? 'role');
-  }
-  // The Admin floor (see `hasPermissionResolved`): Admin holds write, and the
-  // read it implies, here whenever no nearer scope excludes it, whether or not
-  // any file names it.
-  if (holdsAdminFloor(verb) && model.roles.byCanonical.has(ADMIN_ROLE_KEY)) {
-    const adminRole = model.roles.byCanonical.get(ADMIN_ROLE_KEY)!;
-    if (allowedFor(principalKeysOfToken(model, ADMIN_ROLE_KEY))) addPrincipal(adminRole.displayName, 'role');
-  }
-  // The derived everyone verdict: a public plugin principal granted here
-  // means anyone signed in holds the verb, and a list that counts holders (an
-  // approval gate, a "restricted to" banner) must say so — as `everyone`, the
-  // same row a literal grant produces.
-  if (everyone === 'grant' && allowedFor(NO_KEYS)) addPrincipal(EVERYONE_CANONICAL, 'role');
-
-  // Mirror the admin override applied in `hasPermissionResolved`: write on
-  // any `access.md` is granted to Admin even if the file content doesn't
-  // list it. Without surfacing that here, the "restricted to …" banner
-  // under-reports who can actually fix a bad access.md (it'd say
-  // "restricted to no one" when Admin is the answer).
-  if (verb === 'write' && isAccessMdPath(relativePath)) {
-    // Look the Admin ROLE up via its explicit alias, the key that is always
-    // the role's. The override is the ROLE's capability, so the row's kind is
-    // 'role' regardless.
-    const adminRole = model.roles.byCanonical.get(ADMIN_ROLE_KEY);
-    addPrincipal(adminRole ? adminRole.displayName : ADMIN_CANONICAL, 'role');
-  }
-
-  const principals: ResolvedPrincipal[] = [...byIdentity.values()].sort((a, b) =>
-    a.name < b.name ? -1 : a.name > b.name ? 1 : a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0,
-  );
-  // Legacy name-only list, kind erased — kept for the many consumers that
-  // only ever render names (banners, contact lines, PR-routing messages).
-  // De-duplicated: a name granted as both group and role appears once here.
-  const roles = [...new Set(principals.map((p) => p.name))];
-
-  const users: { name: string; email: string }[] = [];
-  for (const [email, state] of byEmail) {
-    if (state !== 'grant') continue;
-    if (!hasPermissionResolved(model, verb, email, relativePath, fileOwn)) continue;
-    users.push({ name: '', email });
-  }
-  users.sort((a, b) => a.email.localeCompare(b.email));
-
-  return { principals, roles, users };
-}
-
-type Holders = ReturnType<typeof eligibleHoldersResolved>;
-
-/**
- * One file's holders of `verb` under every copy of its own entries, against
- * the same rules (`ownCopiesOf`); `lists[i]` is the list `copies[i]` gives.
- * Each candidate is put to every copy's resolver, as `holderChangesFor` puts
- * its candidates to a move's two sides: the candidates here are the rows any
- * copy's list names, and each is kept that every copy's resolver allows. A
- * person is put to `hasPermissionResolved` under each copy. A principal is
- * allowed under a copy whose own list names it (so a row the list adds of
- * its own, as Admin's on an `access.md`, stays) or whose
- * `hasPermissionForKeys` allows its keys. Intersecting the lists instead
- * would drop a holder the copies write differently: a role or group in one,
- * a member of it by name in the other. One copy's list is returned as it is.
- */
-function holdersUnderEveryCopy<H extends Holders>(
-  model: AccessModel,
-  verb: Verb,
-  relativePath: string,
-  copies: readonly (OwnEntries | null)[],
-  lists: readonly H[],
-): H {
-  if (lists.length === 1) return lists[0]!;
-  const identity = (p: ResolvedPrincipal) => `${p.kind}\0${p.name.toLowerCase()}`;
-  const candidates = new Map<string, ResolvedPrincipal>();
-  for (const p of lists.flatMap((list) => list.principals)) {
-    if (!candidates.has(identity(p))) candidates.set(identity(p), p);
-  }
-  const principals = [...candidates.values()]
-    .filter((p) =>
-      copies.every(
-        (own, i) =>
-          lists[i]!.principals.some((q) => identity(q) === identity(p)) ||
-          hasPermissionForKeys(model, verb, keysOfHolder(model, p), relativePath, own),
-      ),
-    )
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0));
-  const users = [...new Set(lists.flatMap((list) => list.users.map((u) => u.email)))]
-    .filter((email) => copies.every((own) => hasPermissionResolved(model, verb, email, relativePath, own)))
-    .sort((a, b) => a.localeCompare(b))
-    .map((email) => ({ name: '', email }));
-  return { ...lists[0]!, principals, roles: [...new Set(principals.map((p) => p.name))], users };
-}
-
-/**
- * Who may read `relativePath` as `eligibleReaders` reports it. `restricted` is
- * the verdict — whether `read: everyone` applies cleanly — and the lists are
- * the GRANTS that exist regardless: on a public node they name what makes it
- * public (`everyone`, and a public plugin principal whose grant is the one to
- * remove), so the share dialog can show that grant as a row. Consumers that
- * only want to know whether the node is public read the flag; the lists may be
- * empty for a default-denied path with no grants.
- */
-function readersResolved(model: AccessModel, relativePath: string, own: OwnEntries | null) {
-  const { principals, roles, users } = eligibleHoldersResolved(model, 'read', relativePath, own);
-  // WHY it is public, when it is: the public plugin principals granted read
-  // here — the one thing the dialog cannot tell from the lists alone (a
-  // plugin principal in them may or may not be public), so the resolver,
-  // which knows, says it. A literal `everyone` line shows up as a source
-  // of the `everyone` row instead; together the two answer "what remains
-  // public after this grant is removed".
-  const collapsed = resolveAtPath(model, 'read', relativePath, own);
-  const publicVia = [...collapsed.byRole]
-    .filter(([key, state]) => state === 'grant' && model.roles.publicKeys?.has(key))
-    .map(([key]) => key)
-    .sort();
-  return { restricted: !canEveryoneReadResolved(model, relativePath, own), principals, roles, users, publicVia };
-}
-
-/**
- * `eligibleHolderEmailsResolved` under every copy of one file's own entries,
- * by the rule of `holdersUnderEveryCopy`: every email any copy's map holds,
- * kept where every copy allows it. A map holds only people the rules name,
- * its own copy among them, so an email one copy alone names inline is in no
- * other copy's map, even where that copy allows it. One copy's map is
- * returned as it is.
- */
-function holderEmailsUnderEveryCopy(
-  model: AccessModel,
-  verb: Verb,
-  relativePath: string,
-  copies: readonly (OwnEntries | null)[],
-  maps: readonly Map<string, { name: string; email: string }>[],
-): Map<string, { name: string; email: string }> {
-  if (maps.length === 1) return maps[0]!;
-  const emails = new Set(maps.flatMap((map) => [...map.keys()]));
-  return new Map(
-    [...emails]
-      .filter((email) => copies.every((own) => hasPermissionResolved(model, verb, email, relativePath, own)))
-      .map((email) => [email, { name: '', email }]),
-  );
-}
-
-/** One side of a move: the access model, the path, and the rules the file carries there. */
-type MoveSide = { model: AccessModel; path: string; own: OwnEntries | null };
-
-/** The key set behind one entry of an eligible-holders list, read back from its name and kind. */
-function keysOfHolder(model: AccessModel, holder: ResolvedPrincipal): ReadonlySet<string> {
-  for (const [canonical, record] of model.roles.byCanonical) {
-    if (record.kind === holder.kind && record.displayName === holder.name) return principalKeysOfToken(model, canonical);
-  }
-  return principalKeysOfToken(model, canonicalRoleName(holder.name));
-}
-
-/**
- * Who loses and who gains `verb` between the two sides of a move. The
- * candidates are every principal and person a rule on either side names for
- * the verb, as a grant or as a denial, and every holder either side lists;
- * each is put to both sides' resolvers as the gates would put it. The holder
- * lists alone are not enough: they name grants, so they miss a group still
- * covered by `everyone`, and they cannot show someone whose only access was
- * `everyone` and whom a rule on the far side denies by name.
- */
-function holderChangesFor(verb: 'read' | 'write', here: MoveSide, there: MoveSide): HolderChanges {
-  const collectives = new Map<string, { holder: ResolvedPrincipal; keys: ReadonlySet<string> }>();
-  const people = new Set<string>();
-  const addCollective = (holder: ResolvedPrincipal, keys: ReadonlySet<string>) => {
-    const id = `${holder.kind}\0${holder.name.toLowerCase()}`;
-    if (!collectives.has(id)) collectives.set(id, { holder, keys });
-  };
-  for (const side of [here, there]) {
-    const held = eligibleHoldersResolved(side.model, verb, side.path, side.own);
-    for (const holder of held.principals) addCollective(holder, keysOfHolder(side.model, holder));
-    for (const user of held.users) people.add(user.email);
-    const { byRole, byEmail } = resolveAtPath(side.model, verb, side.path, side.own);
-    for (const token of byRole.keys()) {
-      const record = side.model.roles.byCanonical.get(token);
-      addCollective(
-        { name: record ? record.displayName : token, kind: record?.kind ?? 'role' },
-        principalKeysOfToken(side.model, token),
-      );
-    }
-    for (const email of byEmail.keys()) people.add(email);
-  }
-  const lose: HolderChange[] = [];
-  const gain: HolderChange[] = [];
-  const record = (had: boolean, has: boolean, change: HolderChange) => {
-    if (had && !has) lose.push(change);
-    if (!had && has) gain.push(change);
-  };
-  for (const { holder, keys } of collectives.values()) {
-    record(
-      hasPermissionForKeys(here.model, verb, keys, here.path, here.own),
-      hasPermissionForKeys(there.model, verb, keys, there.path, there.own),
-      { kind: holder.kind, name: holder.name, verb },
-    );
-  }
-  for (const email of [...people].sort()) {
-    record(
-      hasPermissionResolved(here.model, verb, email, here.path, here.own),
-      hasPermissionResolved(there.model, verb, email, there.path, there.own),
-      { kind: 'person', name: email, email, verb },
-    );
-  }
-  return { lose, gain };
-}
-
-/**
- * Every individual the model names: the members of roles, emails named inline
- * at this path's scope, and the deployment owner (bound by every rule that
- * names Admin even when the Admin role does not list them).
- */
-function namedCandidateEmails(model: AccessModel, byEmail: CollapsedScope['byEmail']): Set<string> {
-  const candidates = new Set<string>(model.deploymentOwners);
-  for (const email of model.roles.byEmail.keys()) candidates.add(email);
-  for (const email of byEmail.keys()) candidates.add(email);
-  return candidates;
-}
-
-/**
- * Expand the eligible-writer set to the underlying emails.
- *
- * Algorithm: for every email a role or group names, ask `canWriteResolved` whether
- * that email can write this path. That walks both the role-level and
- * email-level state with the correct precedence (user-level entries trump
- * role-level), so we don't have to reimplement the resolution logic — we
- * just enumerate candidates and let the resolver answer each one.
- *
- * Direct user grants (emails named inline that no role or group names) are
- * picked up from `byEmail` separately.
- */
-function eligibleHolderEmailsResolved(
-  model: AccessModel,
-  verb: Verb,
-  relativePath: string,
-  fileOwn?: OwnEntries | null,
-): Map<string, { name: string; email: string }> {
-  const { byEmail } = resolveAtPath(model, verb, relativePath, fileOwn);
-  const out = new Map<string, { name: string; email: string }>();
-
-  // Candidate emails: every email a role or group names, plus everyone named directly
-  // in an access.md entry at this path's scope (whether granted or denied —
-  // `hasPermissionResolved` filters denials out below). The built-in
-  // `everyone` role can grant arbitrary signed-in users, but this finite
-  // expansion can only return emails the access tree explicitly names. The
-  // deployment owner is a candidate too: the Admin write floor admits them
-  // whether or not the Admin role lists them.
-  const candidates = namedCandidateEmails(model, byEmail);
-
-  for (const email of candidates) {
-    if (hasPermissionResolved(model, verb, email, relativePath, fileOwn)) {
-      out.set(email, { name: '', email });
-    }
-  }
-  return out;
-}
-
-/**
- * The set of explicitly-named individuals (the members of roles + emails named
- * inline at this path's scope) who do NOT hold `verb` here. This is the
- * general exclusion set used by the merge gate to subtract from a blanket
- * `everyone` grant: it catches denials at *any* tier — a `deny email`, a
- * `deny role` covering one of the user's roles, or a `deny everyone` carve-out
- * — not just direct user denials, because each candidate is run through full
- * scope resolution. (The complement of `eligibleHolderEmailsResolved` over the
- * same candidate set.)
- */
-function ineligibleNamedEmailsResolved(
-  model: AccessModel,
-  verb: Verb,
-  relativePath: string,
-  fileOwn?: OwnEntries | null,
-): Set<string> {
-  const { byEmail } = resolveAtPath(model, verb, relativePath, fileOwn);
-  const candidates = namedCandidateEmails(model, byEmail);
-
-  const out = new Set<string>();
-  for (const email of candidates) {
-    if (!hasPermissionResolved(model, verb, email, relativePath, fileOwn)) out.add(email);
-  }
-  return out;
-}
-
-// ---------------------------------------------------------------------------
-// Service
-// ---------------------------------------------------------------------------
-
-/**
- * An access model read at a git ref. `resolvedRef` is the COMMIT the model
- * was built from (not the ref name that led there), so the per-file
- * own-entries reads that follow a gate resolve against exactly that tree.
- */
-/**
- * A model built at a commit, with the commit it was built at and, when the
- * tree is not too large to hold, every path the commit carries: what the
- * own-entries reads need to tell a path that is absent at the commit (a
- * fact, remembered) from a blob the batch could not read (never remembered).
- */
-type AtRefModel = {
-  model: AccessModel;
-  resolvedRef: string;
-  tree: CommitPaths | null;
-  /** What the model was derived from, as content (see `modelsBySources`). */
-  sourcesKey: string;
-};
-
-/** How many files a batch reads for their own entries at once. */
-const OWN_READS_AT_ONCE = 16;
-
-/** A rule file's text, or why one that is there could not be read (a manifest: it degrades). */
-type RuleText = string | { readonly unreadable: string };
-
-/**
- * One branch's rules as they stand: the rule files' texts by repo-relative
- * path (every `access.md`, every plugin manifest), the roles and groups they
- * were read with, and the model derived from both. Never changed once made:
- * an update makes a new one, so a request that took it answers wholly from it.
- */
-interface BranchRules {
-  readonly texts: ReadonlyMap<string, RuleText>;
-  readonly principals: RolesGroupsSnapshot;
+/** Where a path of a repository is judged. */
+interface Place {
+  /** The space that holds the path; null for a path in no space. */
+  readonly space: SpaceView | null;
   readonly model: AccessModel;
+  /** The path inside the space; the repository path when in no space. */
+  readonly path: string;
+  /** A path of the space, as a path of the repository. */
+  outward(spacePath: string): string;
 }
 
-/** A change reported to a branch's model (`filesChanged`, `headMoved`, `invalidate`). */
-type BranchChange =
-  | { readonly kind: 'paths'; readonly paths: readonly string[] }
-  | { readonly kind: 'head'; readonly from: string; readonly to: string }
-  | { readonly kind: 'unknown' };
-
-/** A change as one server-worker passes it to the others. */
-interface BranchReport {
-  readonly workspaceId: string;
-  readonly change: BranchChange;
+function join(folder: string, rest: string): string {
+  return folder === '' ? rest : rest === '' ? folder : `${folder}/${rest}`;
 }
 
-/** Told to the others in place of a {@link BranchReport}: drop every branch's model. */
-interface EveryBranch {
-  readonly everyBranch: true;
-}
-
-/** A branch's model and the changes reported to it that no question has applied yet. */
-interface BranchHolder {
-  /** The latest state, or the build or update that makes it. */
-  state: Promise<BranchRules>;
-  /** Reported and not applied yet: the next question applies them, in order. */
-  readonly pending: BranchChange[];
-  /** For a branch read with no checkout: the commit (with its saves) the state was last brought to. */
-  snapshot: string | null;
-  /** Whether that snapshot held a save that changed access rules. */
-  accessSaved: boolean;
-  /** The stamp of the roles and groups its state was last derived with. */
-  principalsStamp: string;
+function closeness(source: DenialSource): number {
+  return source.kind === 'direct' ? Number.MAX_SAFE_INTEGER : source.path.length;
 }
 
 /**
- * The one key a branch's model and memo are held under. A workspace id
- * reaches the service in two spellings, a route's `:id` decoded by Express
- * (`alice/x`) and `workspaceIdForBranch` (`alice%2Fx`); keyed apart they
- * would be two models of one branch, and a write reported under one
- * spelling would not reach a question asked under the other.
+ * Answers who may do what, from the rules in the database. The rules are the
+ * same on every branch: a workspace only says which repository a path is in.
+ *
+ * A path in no space has no rules. An admin reads and writes it. Anyone else
+ * reads it only when it is a folder above a space they can read, and holds
+ * nothing else there.
  */
-const branchKey = canonicalWorkspaceId;
-
-/**
- * The branch whose present state `ref` may name, asked of `workspaceId`:
- * its own `HEAD` (`head`), or the branch of a plain `origin/<branch>`
- * (`remote`, which names it only when the ref resolves: `rulesAtRef`).
- * Null for any other ref (a commit, a relative or peeled ref), which is
- * answered at its commit.
- */
-function presentBranchOf(workspaceId: string, ref: string): { kind: 'head' | 'remote'; workspaceId: string } | null {
-  if (ref === 'HEAD' || ref === '@') return { kind: 'head', workspaceId };
-  const remote = /^(?:refs\/remotes\/)?origin\/(.+)$/.exec(ref);
-  const branch = remote?.[1];
-  if (!branch || branch === 'HEAD' || /[~^:@{}\\\s]|\.\.|\/\/|^\/|\/$/.test(branch)) return null;
-  return { kind: 'remote', workspaceId: workspaceIdForBranch(branch) };
-}
-
-/** The commit a store snapshot (`<commit>` or `<commit>+<saves>`) stands on. */
-function commitOfSnapshot(snapshot: string): string {
-  const cut = snapshot.indexOf('+');
-  return cut === -1 ? snapshot : snapshot.slice(0, cut);
-}
-
 export class AccessControlService implements IAccessControl {
-  /**
-   * At-ref models keyed by workspace, the COMMIT the ref resolved to, and the
-   * stamp of the roles and groups it was built with. The tree at a commit is
-   * immutable, so an entry can never go stale: a push that moves
-   * `origin/<base>` resolves to a new commit and simply misses, and a change
-   * to a role or a group changes the stamp and misses too. No TTL, and
-   * `invalidate()` leaves it alone, for the same reason.
-   *
-   * This is what makes the change-request gates affordable. One detail read
-   * plus one approval click runs six at-ref gates, and before this cache
-   * every one of them rebuilt the model from git. A build is at most two git
-   * calls (`buildModelAtCommit`: one `ls-tree`, one `cat-file --batch` for
-   * every file the model reads; only the `ls-tree` when a model for the same
-   * files is already held), and each call forks the server process, which
-   * costs tens of milliseconds on a server holding a large heap.
-   *
-   * Bounded FIFO. The bound is sized for a listing that resolves access at
-   * every open change request's two refs: one commit per open request plus
-   * the targets, and a knowledge base with a hundred open requests was
-   * evicting in a cycle under the old bound of 64, rebuilding every model on
-   * every listing — thousands of forks, minutes of the main thread, and
-   * every other request waiting behind them. A commit's tree never changes,
-   * so a model is good for as long as it is held; the bound only caps memory.
-   *
-   * What is never cached is a build that saw a git read FAIL: it throws
-   * AccessUnreadableError and the gate fails closed for that call, and
-   * pinning that to a commit would turn one hiccup into a wrong verdict until
-   * the branch moved. Concurrent misses on the same commit share one build
-   * via `atRefInFlight`.
-   */
-  private readonly atRefCache = new Map<string, AtRefModel>();
-  /**
-   * The models the cached commits hold, by what each was derived from: the
-   * files a build reads (every access.md and plugin manifest), as path and
-   * object id, and the stamp of the roles and groups. Most commits change
-   * none of them, so the commits a branch moves through hold ONE model
-   * between them, and a commit whose key is already here is not read or
-   * parsed again: its listing is all a build costs. `holders` counts the
-   * cached commits using a model; it is dropped with the last of them.
-   */
-  private readonly modelsBySources = new Map<string, { model: AccessModel; holders: number }>();
-  private readonly atRefInFlight = new Map<string, Promise<AtRefModel>>();
-  private static readonly AT_REF_CACHE_MAX = 512;
-
-  /**
-   * A path's own access entries AT A COMMIT, keyed by commit + path. A blob
-   * at a commit never changes, so neither does what it declares for itself:
-   * no TTL, no invalidation, and no workspace in the key (every clone holds
-   * the same objects). This is the read every at-ref gate makes after the
-   * model: one `cat-file --batch` per call for the paths asked, which a
-   * change-request listing made once per ref per listing for the same paths
-   * at the same commits. Bounded FIFO; the bound only caps memory.
-   */
-  private readonly ownEntriesAtCommit = new Map<string, OwnEntries | null>();
-  private static readonly OWN_ENTRIES_AT_COMMIT_MAX = 16_384;
-  /** Paths a cached model keeps of its commit's tree, at most; a larger tree is not kept. */
-  private static readonly TREE_INDEX_MAX_PATHS = 20_000;
-  /** Paths held across every cached model's tree, at most; past it the oldest models let their tree go. */
-  private static readonly TREE_INDEX_BUDGET = 500_000;
-  private readonly treeIndexMaxPaths: number;
-  private readonly treeIndexBudget: number;
-  /** The service's clock, for the model cache's TTL. */
-  private readonly now: () => number;
-
-  /**
-   * Canonicalised deployment-owner emails (see `AccessModel.deploymentOwners`).
-   * Held on the service rather than read per-model because it comes from the
-   * environment, not from the knowledge base.
-   */
   private readonly deploymentOwners: ReadonlySet<string>;
+  private readonly bots: IBotAddresses;
+  private readonly changed: InvalidationRelay<null>;
+  /** This worker's reading of the rules; null until asked, and after any change. */
+  private model: Promise<RulesModel> | null = null;
+  // eslint-disable-next-line bevel/no-worker-local-state -- callbacks into this worker's own services
+  private readonly listeners = new Set<(nodeIds: readonly string[]) => void>();
 
-  /**
-   * Three collaborators below have defaults this constructor builds itself
-   * (`gitRunner`, `treeIndexer`, `ownEntriesMemo`): an exception
-   * to constructor injection, kept because many suites construct this service
-   * without them. The composition root passes every one, so in this
-   * repository only those suites run the defaults.
-   */
-  constructor(
-    private readonly workspaceService: WorkspaceService,
-    private readonly kbDirName: string,
-    private readonly disk: ITreeWalker,
-    /**
-     * The deployment's roles and groups, as they stand now: the same for
-     * every repository, every branch and every commit asked about.
-     */
-    private readonly principals: IRolesGroupsSource,
-    /**
-     * Emails that count as Admin whoever the Admin role names: in practice
-     * `ADMIN_EMAIL`. Optional so the many test fixtures that construct this
-     * service directly run with no owner, and the Admin role is the only
-     * authority.
-     */
-    deploymentOwners: readonly string[] = [],
-    /**
-     * How git is run — see `shared/git.contract.ts`. The composition root
-     * passes the one runner; the default is the same runner on its default
-     * deadline, kept for the same reason as `deploymentOwners` above: a great
-     * many fixtures construct this service directly.
-     */
-    private readonly gitRunner: IGitRunner = new NodeGitRunner(),
-    /**
-     * The knowledge base's layout — which folder is the plugins root, what the
-     * platform files are called. Read per use, never captured: the roots are
-     * renameable from the setup screen. Defaulted for the same reason as
-     * `deploymentOwners`: the fixtures that construct this service directly
-     * run on the default layout.
-     */
-    private readonly kb: Pick<KbContext, 'layout'> & Partial<Pick<KbContext, 'defaultBranch'>> = {
-      layout: DEFAULT_KB_LAYOUT,
-    },
-    /**
-     * How much of the commits' trees the at-ref models may hold (see
-     * `TREE_INDEX_MAX_PATHS`, `TREE_INDEX_BUDGET`). The defaults are the
-     * deployment's; a suite lowers them to reach the bounds with a small
-     * repository. `now` is the clock the model cache's TTL reads, `Date.now`
-     * unless a suite moves time itself.
-     */
-    limits: {
-      treeIndexMaxPaths?: number;
-      treeIndexBudget?: number;
-      now?: () => number;
-    } = {},
-    /**
-     * Builds the cached at-ref models' trees and counts what they hold
-     * together, through its contract (`ITreeIndexer`). The composition root
-     * passes the one `TreeIndexer`; defaulted for the same reason as
-     * `gitRunner`.
-     */
-    private readonly treeIndexer: ITreeIndexer = new TreeIndexer(),
-    /**
-     * Per-workspace memo of what files declare for themselves (keyed by
-     * repo-relative path), for the BATCH checks: the explorer tree resolves
-     * every KB file on each load, which would otherwise cost one
-     * `fs.readFile` per node per tree build. A reported path is forgotten
-     * when it is reported (`filesChanged`, a moved head's paths) and the
-     * whole workspace by `invalidate()`, so those are the PRIMARY freshness
-     * mechanism; its age limit is only a backstop. Single-file gates
-     * (`canRead` / `canWrite`, through `rulesOf` and `ownCopiesOf`) keep
-     * out of it: a file's own entries are read disk-fresh, on purpose for the
-     * write gate.
-     *
-     * The memo keeps entries only for paths in the access-frontmatter
-     * extension set; a batch reads any other path as before, without keeping
-     * it. Held through its contract (`IOwnEntriesMemo`); bounded in age,
-     * workspaces and entries: see `OwnEntriesMemo`. The composition root
-     * passes the one `OwnEntriesMemo`, on the deployment's limits and
-     * the service's clock; the default reads `limits.now`, for the same
-     * reason as `gitRunner`.
-     */
-    private readonly ownEntriesMemo: IOwnEntriesMemo = new OwnEntriesMemo(limits.now),
-    /**
-     * The deployment's signal (`contracts/state`). Every server-worker keeps
-     * its own model of each branch, and a change reported to one of them
-     * ({@link filesChanged}, {@link headMoved}, {@link invalidate}) is passed
-     * to the others, which apply it to theirs. Absent (a fixture, a single
-     * worker), a report stays in this object.
-     */
-    signal?: ISignal,
-    /**
-     * Which addresses are bots' (`modules/bots`), read on every decision.
-     * Defaulted for the same reason as `deploymentOwners`: the fixtures that
-     * construct this service directly run without bots. Without it every bot
-     * reads as a person, so the composition root must pass the real book;
-     * `core/__tests__/bot-check-wired.test.ts` checks that it does.
-     */
-    private readonly bots: IBotAddresses = NO_BOTS,
-  ) {
-    this.deploymentOwners = new Set(
-      deploymentOwners.filter(Boolean).map((e) => canonicalEmail(e)),
-    );
-    this.treeIndexMaxPaths = limits.treeIndexMaxPaths ?? AccessControlService.TREE_INDEX_MAX_PATHS;
-    this.treeIndexBudget = limits.treeIndexBudget ?? AccessControlService.TREE_INDEX_BUDGET;
-    this.now = limits.now ?? Date.now;
-    // No model this worker holds can be trusted: each is built again when
-    // next asked.
-    const dropEvery = (): void => {
-      this.branches.clear();
-      this.ownEntriesMemo.clear();
+  constructor(private readonly deps: AccessControlDeps) {
+    this.deploymentOwners = new Set((deps.deploymentOwners ?? []).filter(Boolean).map((e) => canonicalEmail(e)));
+    this.bots = deps.bots ?? NO_BOTS;
+    const drop = (): void => {
+      this.model = null;
     };
-    this.branchChanged = new InvalidationRelay<BranchReport | EveryBranch>(
-      signal,
-      { name: 'access-branch-changed' },
-      // A model dropped on another worker is dropped here by the same call a
-      // listener on this worker uses.
-      (report) => {
-        if ('everyBranch' in report) dropEvery();
-        else if (report.change.kind === 'unknown') this.invalidateLocal(report.workspaceId);
-        else this.receive(report);
-      },
-      // Reports from the other workers may have been missed.
-      dropEvery,
-    );
-    this.invalidateAll = () => {
-      dropEvery();
-      this.branchChanged.announce({ everyBranch: true });
-    };
+    this.changed = new InvalidationRelay<null>(deps.signal, { name: 'access-rules-changed' }, drop, drop);
   }
 
-  /** Passes every change reported to this server-worker to the others. */
-  private readonly branchChanged: InvalidationRelay<BranchReport | EveryBranch>;
-
-  /**
-   * Drop every branch's model, on every server-worker: checkouts changed and
-   * nobody can name which (the startup phase ran over a server that answers).
-   */
-  readonly invalidateAll: () => void;
-
-  /**
-   * One model for each branch asked about, by workspace, in the order they
-   * were last asked (the least recently asked is dropped first past
-   * `MAX_BRANCHES`). A model is built in full once, at the first question,
-   * and from then on follows the changes reported to it: it holds what it
-   * was derived from (the rule files' texts), never anything per commit, so
-   * its size follows the rule files and not the commits the branch receives.
-   */
-  // eslint-disable-next-line bevel/no-worker-local-state -- each worker's own copy of each branch's rules, kept for speed; every change reaches every worker through `branchChanged`, and a missed one drops them all.
-  private readonly branches = new Map<string, BranchHolder>();
-  /** At most this many branch models are held; each is a few hundred rule files at most. */
-  private static readonly MAX_BRANCHES = 256;
-
-  /**
-   * Drop a branch's model: its files changed and nobody can name which. The
-   * next question builds it in full. Every server-worker is told.
-   */
-  invalidate(workspaceId: string): void {
-    this.invalidateLocal(workspaceId);
-    this.branchChanged.announce({ workspaceId, change: { kind: 'unknown' } });
+  rulesChanged(nodeIds: readonly string[]): void {
+    this.model = null;
+    this.changed.announce(null);
+    for (const listener of this.listeners) listener(nodeIds);
   }
 
-  /**
-   * {@link invalidate} for THIS server-worker's model only, for a listener
-   * that already runs on every worker.
-   */
-  invalidateLocal(workspaceId: string): void {
-    this.receive({ workspaceId, change: { kind: 'unknown' } });
+  onRulesChanged(listener: (nodeIds: readonly string[]) => void): void {
+    this.listeners.add(listener);
   }
 
-  filesChanged(workspaceId: string, repoRelativePaths: readonly string[]): void {
-    if (repoRelativePaths.length === 0) return;
-    const report: BranchReport = { workspaceId, change: { kind: 'paths', paths: [...repoRelativePaths] } };
-    this.receive(report);
-    this.branchChanged.announce(report);
+  nodesChanged(): void {
+    this.model = null;
+    this.changed.announce(null);
   }
 
-  /**
-   * {@link filesChanged} for THIS server-worker's model only, for a listener
-   * that already runs on every worker (a commit announcement, a file event).
-   */
-  filesChangedLocal(workspaceId: string, repoRelativePaths: readonly string[]): void {
-    if (repoRelativePaths.length > 0) this.receive({ workspaceId, change: { kind: 'paths', paths: [...repoRelativePaths] } });
-  }
-
-  headMoved(workspaceId: string, from: string | null, to: string): void {
-    if (from === to) return;
-    const report: BranchReport = {
-      workspaceId,
-      change: from === null ? { kind: 'unknown' } : { kind: 'head', from, to },
-    };
-    this.receive(report);
-    this.branchChanged.announce(report);
-  }
-
-  /**
-   * Take a report in. Synchronous on purpose: from the moment it returns,
-   * the next question about the branch applies it before it answers, so a
-   * write that reported its bytes answers after its change is in force. The
-   * own-entries memo forgets the named paths at once, so a batch that read
-   * them before stores nothing it read.
-   */
-  private receive(report: BranchReport): void {
-    const { change } = report;
-    const workspaceId = branchKey(report.workspaceId);
-    if (change.kind === 'unknown') {
-      this.branches.delete(workspaceId);
-      this.ownEntriesMemo.drop(workspaceId);
-      return;
+  /** The rules as they stand, read again when they, the nodes or the roles and groups changed. */
+  private async rules(): Promise<RulesModel> {
+    const principals = await this.deps.principals.current();
+    const held = this.model;
+    if (held) {
+      const model = await held;
+      if (model.principals.stamp === principals.stamp) return model;
+      if (this.model !== held) return this.rules();
     }
-    if (change.kind === 'paths') this.ownEntriesMemo.forget(workspaceId, change.paths);
-    this.branches.get(workspaceId)?.pending.push(change);
-  }
-
-  /**
-   * The branch's rules as they stand now, with every reported change
-   * applied. A request takes them once and answers wholly from what it took:
-   * an update that lands meanwhile makes a new state and leaves this one as
-   * it was. A build or an update that fails drops the holder, so the next
-   * question builds in full; a partial model is never kept.
-   */
-  private async rulesNow(asked: string, place: AccessPlace): Promise<BranchRules> {
-    return this.rulesWith(asked, place, await this.principals.current());
-  }
-
-  /**
-   * The roles and groups with nothing of a branch in them: what the
-   * questions about a person and the deployment are answered from (is this
-   * an admin, which groups are they in). One per state of the roles and
-   * groups, never changed once made.
-   */
-  private async principalModel(): Promise<AccessModel> {
-    const principals = await this.principals.current();
-    let model = this.principalModels.get(principals);
-    if (!model) {
-      model = {
-        roles: principalIndexOf(principals),
-        accessFilesByDir: new Map(),
-        deploymentOwners: this.deploymentOwners,
-        bots: this.bots,
-      };
-      this.principalModels.set(principals, model);
-    }
-    return model;
-  }
-
-  // eslint-disable-next-line bevel/no-worker-local-state -- derived from the roles and groups this worker holds (`principals`), and dropped with them
-  private readonly principalModels = new WeakMap<RolesGroupsSnapshot, AccessModel>();
-
-  private rulesWith(asked: string, place: AccessPlace, principals: RolesGroupsSnapshot): Promise<BranchRules> {
-    const workspaceId = branchKey(asked);
-    let holder = this.branches.get(workspaceId);
-    if (holder) {
-      // Most recently asked last: the first entry is the one to drop.
-      this.branches.delete(workspaceId);
-      this.branches.set(workspaceId, holder);
-    } else {
-      holder = {
-        state: this.buildRules(place, principals),
-        pending: [],
-        snapshot: place.snapshot,
-        accessSaved: place.fromFiles,
-        principalsStamp: principals.stamp,
-      };
-      this.branches.set(workspaceId, holder);
-      while (this.branches.size > AccessControlService.MAX_BRANCHES) {
-        const oldest = this.branches.keys().next().value;
-        if (oldest === undefined) break;
-        this.branches.delete(oldest);
-      }
-      this.dropOnFailure(workspaceId, holder);
-    }
-    // A branch read with no checkout stands on a commit, with its saves, that
-    // the workspace service names with each read. When the commit moved, the
-    // paths between the two are applied like any other move of the head. When
-    // saves that change access rules came or went (the store says which
-    // snapshots hold one, not which files), the model is built again. So it
-    // is when the branch gained or lost its checkout since the last question
-    // (`to` or `from` null): what happened to it in between was reported to
-    // nobody.
-    if (place.snapshot !== holder.snapshot) {
-      const from = holder.snapshot === null ? null : commitOfSnapshot(holder.snapshot);
-      const to = place.commit;
-      const accessSaves = holder.accessSaved || place.fromFiles;
-      holder.snapshot = place.snapshot;
-      holder.accessSaved = place.fromFiles;
-      if (to === null || from === null || accessSaves) holder.pending.push({ kind: 'unknown' });
-      else if (from !== to) holder.pending.push({ kind: 'head', from, to });
-    }
-    if (holder.pending.length > 0) {
-      const changes = holder.pending.splice(0);
-      holder.state = holder.state.then((rules) => this.applyChanges(workspaceId, rules, place, changes));
-      this.dropOnFailure(workspaceId, holder);
-    }
-    // A role or a group changed since this branch's model was made: the
-    // same rule files, derived again with the roles and groups as they are.
-    if (holder.principalsStamp !== principals.stamp) {
-      holder.principalsStamp = principals.stamp;
-      holder.state = holder.state.then((rules) =>
-        rules.principals.stamp === principals.stamp
-          ? rules
-          : { texts: rules.texts, principals, model: this.deriveModel(rules.texts, principals) },
-      );
-      this.dropOnFailure(workspaceId, holder);
-    }
-    return holder.state;
-  }
-
-  /** When `holder`'s current state fails, drop it, unless something newer has replaced it. */
-  private dropOnFailure(workspaceId: string, holder: BranchHolder): void {
-    const state = holder.state;
-    state.catch((err: unknown) => {
-      if (this.branches.get(workspaceId) !== holder || holder.state !== state) return;
-      this.branches.delete(workspaceId);
-      log.warn(`the access model of ${workspaceId} could not be brought up to date; it is built again at the next question`, {
-        err: err instanceof Error ? err.message : String(err),
-      });
+    const building = this.deps.rules
+      .snapshot()
+      .then((snapshot) => buildRulesModel(snapshot, principals, this.deploymentOwners, this.bots));
+    this.model = building;
+    // A read that failed is not kept: the next question reads again.
+    building.catch(() => {
+      if (this.model === building) this.model = null;
     });
+    return building;
   }
 
-  /**
-   * Apply `changes` to `rules`: the rule files among the changed paths are
-   * read again, alone, and only when one of them changed is the model
-   * derived again, from the texts already held. Any other path costs
-   * nothing here (the memo forgot it when it was reported). A head move asks
-   * git for the paths between the two commits first; one git cannot answer
-   * (an unknown commit) builds the branch in full.
-   */
-  private async applyChanges(
-    workspaceId: string,
-    rules: BranchRules,
-    place: AccessPlace,
-    changes: readonly BranchChange[],
-  ): Promise<BranchRules> {
-    const paths = new Set<string>();
-    for (const change of changes) {
-      if (change.kind === 'unknown') return this.buildRules(place, rules.principals);
-      if (change.kind === 'paths') {
-        for (const p of change.paths) paths.add(p);
-        continue;
-      }
-      const moved = await this.pathsBetween(place.gitDir, change.from, change.to);
-      if (moved === null) return this.buildRules(place, rules.principals);
-      this.ownEntriesMemo.forget(workspaceId, moved);
-      for (const p of moved) paths.add(p);
+  /** The tree of a personal space: the same rules, with no Admin floor. Kept per tree, so a batch makes it once. */
+  private readonly floorless = new WeakMap<AccessModel, AccessModel>();
+  private withoutFloor(model: AccessModel): AccessModel {
+    let made = this.floorless.get(model);
+    if (!made) {
+      made = { ...model, noAdminFloor: true };
+      this.floorless.set(model, made);
     }
-    const texts = new Map(rules.texts);
-    let changed = false;
-    for (const reported of paths) {
-      const p = reported.replace(/^\/+|\/+$/g, '');
-      // A reported folder (deleted, moved away) takes the rule files held below it along.
-      for (const held of rules.texts.keys()) {
-        if (held.startsWith(`${p}/`) && (await this.readRuleInto(texts, place, held))) changed = true;
-      }
-      if (this.ruleSourceOf(p) === null) continue;
-      if (await this.readRuleInto(texts, place, p)) changed = true;
+    return made;
+  }
+
+  private placeOf(rules: RulesModel, repositoryKey: string, relativePath: string): Place {
+    const space = spaceHolding(this.deps.spaces(), repositoryKey, relativePath);
+    if (!space) return { space: null, model: rules.base, path: relativePath, outward: (p) => p };
+    const path =
+      space.folder === '' ? relativePath : relativePath === space.folder ? '' : relativePath.slice(space.folder.length + 1);
+    const model = rules.bySpace.get(space.id) ?? rules.base;
+    return {
+      space,
+      model: space.kind === 'personal' ? this.withoutFloor(model) : model,
+      path,
+      outward: (p) => join(space.folder, p),
+    };
+  }
+
+  private async place(workspaceId: string, relativePath: string): Promise<{ rules: RulesModel; at: Place }> {
+    const rules = await this.rules();
+    return { rules, at: this.placeOf(rules, repositoryKeyOfWorkspaceId(workspaceId), relativePath) };
+  }
+
+  private ownOf(at: Place): OwnEntries | null {
+    return at.model.ownByPath.get(at.path) ?? null;
+  }
+
+  /**
+   * The verdict on a path in no space. `admin` reads and writes. Anyone reads
+   * a folder above a space whose top `asks` true.
+   */
+  private outside(
+    rules: RulesModel,
+    repositoryKey: string,
+    relativePath: string,
+    verb: Verb,
+    admin: boolean,
+    asks: (model: AccessModel) => boolean,
+  ): boolean {
+    if (admin && (verb === 'read' || verb === 'write')) return true;
+    if (verb !== 'read') return false;
+    for (const space of this.deps.spaces()) {
+      if (space.repositoryKey !== repositoryKey) continue;
+      const below = relativePath === '' || space.folder.startsWith(`${relativePath}/`);
+      if (below && asks(rules.bySpace.get(space.id) ?? rules.base)) return true;
     }
-    if (!changed) return rules;
-    return { texts, principals: rules.principals, model: this.deriveModel(texts, rules.principals) };
+    return false;
   }
 
-  /**
-   * Read the rule file at `relativePath` into `texts` as it is now, or take
-   * it out when nothing (or nothing a fresh build would read: a link, a
-   * folder) is there. Whether that changed what `texts` held.
-   */
-  private async readRuleInto(texts: Map<string, RuleText>, place: AccessPlace, relativePath: string): Promise<boolean> {
-    const before = texts.get(relativePath);
-    const now = await this.readRuleSource(place, relativePath);
-    if (now === undefined) texts.delete(relativePath);
-    else texts.set(relativePath, now);
-    return before !== now;
-  }
-
-  /**
-   * One rule file's text as a full build reads it: `undefined` when the walk
-   * would not see it (absent, a link, a folder, below a skipped folder), and
-   * why for a manifest that could not be read (it degrades, as in a full
-   * build). Any other failure to read is thrown: the update cannot be
-   * completed.
-   */
-  private async readRuleSource(place: AccessPlace, relativePath: string): Promise<RuleText | undefined> {
-    const kind = this.ruleSourceOf(relativePath);
-    if (kind === null) return undefined;
-    const file = path.join(place.repoDir, relativePath);
-    const stat = await place.files.lstatOrNull(file);
-    if (stat === null || stat.isSymbolicLink() || stat.isDirectory()) return undefined;
-    try {
-      return await place.files.readText(file);
-    } catch (err) {
-      if (isAbsence(err)) return undefined;
-      if (kind === 'manifest') return { unreadable: err instanceof Error ? err.message : String(err) };
-      throw err;
-    }
-  }
-
-  /** Which rule file `relativePath` is, as a full build would read it; null for any other file. */
-  private ruleSourceOf(relativePath: string): 'rules' | 'manifest' | null {
-    if (relativePath.split('/').some((segment) => segment === '' || isSkippedEntry(segment))) return null;
-    return accessSourceOf(relativePath, this.kb.layout.pluginsDir);
-  }
-
-  /**
-   * The repo-relative paths that differ between two commits, or null when git
-   * cannot say (an unknown commit). Run outside the workspace's git turn on
-   * purpose: it reads two commits by id, which no later operation changes,
-   * and touches neither the index nor the working tree.
-   */
-  private async pathsBetween(gitDir: string, from: string, to: string): Promise<string[] | null> {
-    try {
-      const { stdout } = await this.gitRunner.run(gitDir, ['diff', '--name-only', '--no-renames', '-z', from, to]);
-      return stdout.split('\0').filter(Boolean);
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * What a batch check resolves against: the branch's rules as they stand
-   * now (`rulesNow`, taken once), and what each of `relativePaths` declares
-   * for itself, index-aligned with them, read from the branch's files: a
-   * checkout's through `ownEntriesMemo`, opened after the rules were taken
-   * and before any read, so a path reported changed meanwhile is not stored
-   * from what was read before its change.
-   */
-  private async batchRules(
-    workspaceId: string,
-    relativePaths: readonly string[],
-    /**
-     * Asked of the model before anything is read for the paths: a check that
-     * the model already settles (a group it does not know) answers false, and
-     * `owns` is then empty.
-     */
-    needsPaths: (model: AccessModel) => boolean = () => true,
-    /** Read the files' own entries fresh, past the memo (a single-file gate's reading: `rulesOf`). */
-    fresh = false,
-  ): Promise<{ model: AccessModel; owns: (OwnEntries | null)[]; place: AccessPlace }> {
-    const place = await this.place(workspaceId);
-    for (let attempt = 1; ; attempt++) {
-      const rules = await this.rulesNow(workspaceId, place);
-      const { model } = rules;
-      if (!needsPaths(model)) return { model, owns: [], place };
-      // A branch read with no checkout is read at its commit each time: the
-      // memo is a checkout's. A second reading (below) keeps nothing either:
-      // the change it follows may have dropped the memo it would write to.
-      const memo = fresh || attempt > 1 || place.commit !== null ? null : this.ownEntriesMemo.open(branchKey(workspaceId));
-      // A few files at a time: a batch may name thousands of paths.
-      const owns = await mapPooled(relativePaths, OWN_READS_AT_ONCE, (p) => this.cachedOwnEntries(memo, place, p));
-      // The files were read after the rules were taken. A change that moved
-      // a restriction between a rule file and a file's own entries meanwhile
-      // would be answered from the rules of before it and the file of after
-      // it, which holds the restriction in neither. So the rules are asked
-      // for again: when a rule file changed while the files were read, both
-      // are taken again, and the answer is of one state. Rule files change
-      // rarely; one that keeps changing refuses the request.
-      if ((await this.rulesNow(workspaceId, place)) === rules) return { model, owns, place };
-      if (attempt === AccessControlService.CONSISTENT_READ_ATTEMPTS) {
-        throw new Error(`the access rules of ${workspaceId} kept changing while they were read`);
-      }
-    }
-  }
-  private static readonly CONSISTENT_READ_ATTEMPTS = 5;
-
-  /**
-   * The model and `relativePath`'s own entries for a single-file gate, read
-   * as a batch reads them (`batchRules`), the entries fresh, past the memo,
-   * as the write gate has always read them. `needsOwn` false (a folder
-   * target, whose own rules are in the model) reads no entries, and `own`
-   * is null.
-   */
-  private async rulesOf(
-    workspaceId: string,
-    relativePath: string,
-    needsOwn = true,
-  ): Promise<{ model: AccessModel; own: OwnEntries | null; place: AccessPlace }> {
-    const { model, owns, place } = await this.batchRules(workspaceId, [relativePath], () => needsOwn, true);
-    return { model, own: owns[0] ?? null, place };
-  }
-
-  /**
-   * The rules and the copies of `relativePath`'s own entries a single-file
-   * answer is judged under. There is one copy, the file's as it is now; the
-   * list shape is what the holder lists and explanations take.
-   */
-  private async ownCopiesOf(
-    workspaceId: string,
-    relativePath: string,
-  ): Promise<{ model: AccessModel; copies: [OwnEntries | null, ...(OwnEntries | null)[]] }> {
-    const { model, own } = await this.rulesOf(workspaceId, relativePath);
-    return { model, copies: [own] };
-  }
-
-  /** Whether a single-file gate allows what `allows` asks, under every copy `ownCopiesOf` reads. */
-  private async gateAllows(
-    workspaceId: string,
-    relativePath: string,
-    allows: (model: AccessModel, own: OwnEntries | null) => boolean,
-  ): Promise<boolean> {
-    const { model, copies } = await this.ownCopiesOf(workspaceId, relativePath);
-    return copies.every((own) => allows(model, own));
-  }
-
-  private async cachedOwnEntries(
-    /** Null reads fresh and keeps nothing (`batchRules`' `fresh`). */
-    memo: WorkspaceOwnEntries | null,
-    place: AccessPlace,
-    relativePath: string,
-  ): Promise<OwnEntries | null> {
-    // A path outside the access-frontmatter extension set is read on every
-    // batch and not kept. What it declares is still read and enforced, exactly
-    // as before; only the memo leaves it out, because the file tree asks about
-    // every file, screenshots and transcripts included, and the memo would
-    // hold one entry for each.
-    if (memo === null || !hasAccessFrontmatterExtension(relativePath)) return this.readOwnEntries(place, relativePath);
-    const hit = memo.get(relativePath);
-    if (hit !== undefined) return hit;
-    const own = await this.readOwnEntries(place, relativePath);
-    memo.set(relativePath, own);
-    return own;
-  }
-
-  async canWrite(
-    workspaceId: string,
-    userEmail: string,
-    relativePath: string,
-  ): Promise<boolean> {
-    return this.gateAllows(workspaceId, relativePath, (model, own) =>
-      hasPermissionResolved(model, 'write', userEmail, relativePath, own),
+  private allowed(rules: RulesModel, repositoryKey: string, userEmail: string, verb: Verb, relativePath: string): boolean {
+    const at = this.placeOf(rules, repositoryKey, relativePath);
+    if (at.space) return hasPermissionResolved(at.model, verb, userEmail, at.path, this.ownOf(at));
+    const email = canonicalEmail(userEmail);
+    return this.outside(rules, repositoryKey, relativePath, verb, isAdminEmail(rules.base, email), (model) =>
+      hasPermissionResolved(model, 'read', userEmail, '', null),
     );
   }
 
-  async canRead(
-    workspaceId: string,
-    userEmail: string,
-    relativePath: string,
-  ): Promise<boolean> {
-    return this.gateAllows(workspaceId, relativePath, (model, own) => canReadResolved(model, userEmail, relativePath, own));
+  private allowedForKeys(rules: RulesModel, repositoryKey: string, keys: ReadonlySet<string>, relativePath: string): boolean {
+    const at = this.placeOf(rules, repositoryKey, relativePath);
+    if (at.space) return hasPermissionForKeys(at.model, 'read', keys, at.path, this.ownOf(at));
+    return this.outside(rules, repositoryKey, relativePath, 'read', false, (model) =>
+      hasPermissionForKeys(model, 'read', keys, '', null),
+    );
   }
 
-  async canReadBatch(
-    workspaceId: string,
-    userEmail: string,
-    relativePaths: string[],
-  ): Promise<Map<string, boolean>> {
-    // The model and each path's own entries, from one reading of where the
-    // checkout stands (see `batchRules`).
-    const { model, owns } = await this.batchRules(workspaceId, relativePaths);
+  private async one(workspaceId: string, userEmail: string, verb: Verb, relativePath: string): Promise<boolean> {
+    return this.allowed(await this.rules(), repositoryKeyOfWorkspaceId(workspaceId), userEmail, verb, relativePath);
+  }
+
+  private async batch(workspaceId: string, userEmail: string, verb: Verb, relativePaths: string[]): Promise<Map<string, boolean>> {
+    const rules = await this.rules();
+    const repositoryKey = repositoryKeyOfWorkspaceId(workspaceId);
     const result = new Map<string, boolean>();
-    relativePaths.forEach((p, i) => {
-      result.set(p, canReadResolved(model, userEmail, p, owns[i]));
-    });
+    for (const p of relativePaths) result.set(p, this.allowed(rules, repositoryKey, userEmail, verb, p));
     return result;
   }
 
-  async canReadAsGroupBatch(
-    workspaceId: string,
-    group: string,
-    relativePaths: string[],
-  ): Promise<Map<string, boolean> | null> {
-    // The same per-path own-entries `canReadBatch` folds in: a file's own
-    // frontmatter rules are part of the walk for a group as for a person.
-    // An unknown group is settled by the model alone: nothing is read for the paths.
-    const found: { keys: Set<string> | null } = { keys: null };
-    const { model, owns } = await this.batchRules(workspaceId, relativePaths, (m) => {
-      found.keys = principalKeysOfGroup(m, group);
-      return found.keys !== null;
-    });
-    const keys = found.keys;
+  canWrite(workspaceId: string, userEmail: string, relativePath: string): Promise<boolean> {
+    return this.one(workspaceId, userEmail, 'write', relativePath);
+  }
+
+  canRead(workspaceId: string, userEmail: string, relativePath: string): Promise<boolean> {
+    return this.one(workspaceId, userEmail, 'read', relativePath);
+  }
+
+  canDownload(workspaceId: string, userEmail: string, relativePath: string): Promise<boolean> {
+    return this.one(workspaceId, userEmail, 'download', relativePath);
+  }
+
+  canOwner(workspaceId: string, userEmail: string, relativePath: string): Promise<boolean> {
+    return this.one(workspaceId, userEmail, 'owner', relativePath);
+  }
+
+  canReadBatch(workspaceId: string, userEmail: string, relativePaths: string[]): Promise<Map<string, boolean>> {
+    return this.batch(workspaceId, userEmail, 'read', relativePaths);
+  }
+
+  canWriteBatch(workspaceId: string, userEmail: string, relativePaths: string[]): Promise<Map<string, boolean>> {
+    return this.batch(workspaceId, userEmail, 'write', relativePaths);
+  }
+
+  canDownloadBatch(workspaceId: string, userEmail: string, relativePaths: string[]): Promise<Map<string, boolean>> {
+    return this.batch(workspaceId, userEmail, 'download', relativePaths);
+  }
+
+  canOwnerBatch(workspaceId: string, userEmail: string, relativePaths: string[]): Promise<Map<string, boolean>> {
+    return this.batch(workspaceId, userEmail, 'owner', relativePaths);
+  }
+
+  async canReadAsGroupBatch(workspaceId: string, group: string, relativePaths: string[]): Promise<Map<string, boolean> | null> {
+    const rules = await this.rules();
+    const keys = principalKeysOfGroup(rules.base, group);
     if (keys === null) return null;
+    const repositoryKey = repositoryKeyOfWorkspaceId(workspaceId);
     const result = new Map<string, boolean>();
-    relativePaths.forEach((p, i) => {
-      result.set(p, hasPermissionForKeys(model, 'read', keys, p, owns[i]));
-    });
+    for (const p of relativePaths) result.set(p, this.allowedForKeys(rules, repositoryKey, keys, p));
     return result;
   }
 
   async canReadAsEveryoneBatch(workspaceId: string, relativePaths: string[]): Promise<Map<string, boolean>> {
-    const { model, owns } = await this.batchRules(workspaceId, relativePaths);
+    const rules = await this.rules();
+    const repositoryKey = repositoryKeyOfWorkspaceId(workspaceId);
     const result = new Map<string, boolean>();
-    relativePaths.forEach((p, i) => {
-      // No keys at all: the walk then falls through to each scope's derived
-      // `everyone` verdict — the built-in entry, or a public plugin's grant
-      // or denial, whichever the scope builder settled on — which is exactly
-      // what a caller holding nothing of their own resolves to.
-      result.set(p, hasPermissionForKeys(model, 'read', NO_KEYS, p, owns[i]));
-    });
+    // No keys at all: the walk falls through to what each scope says of everyone.
+    for (const p of relativePaths) result.set(p, this.allowedForKeys(rules, repositoryKey, NO_KEYS, p));
     return result;
   }
 
+  async canReadNode(userEmail: string, node: Pick<RuleNode, 'id' | 'kind' | 'spaceId' | 'path' | 'name'>): Promise<boolean> {
+    if (node.kind === KIND_NODE_KIND) return this.canOnKind(userEmail, node.name, 'read');
+    const rules = await this.rules();
+    const spaceId = node.kind === SPACE_KIND ? node.id : node.spaceId;
+    const space = this.deps.spaces().find((candidate) => candidate.id === spaceId);
+    if (!space) return false;
+    const held = rules.bySpace.get(space.id) ?? rules.base;
+    const model = space.kind === 'personal' ? this.withoutFloor(held) : held;
+    const path = node.path ?? '';
+    return hasPermissionResolved(model, 'read', userEmail, path, model.ownByPath.get(path) ?? null);
+  }
+
+  async canOnKind(userEmail: string, kind: string, verb: Verb): Promise<boolean> {
+    const rules = await this.rules();
+    // The node of a kind is the top of a tree of its own, so the Admin floor holds there.
+    return hasPermissionResolved(rules.byKind.get(kind) ?? rules.base, verb, userEmail, '', null);
+  }
+
   async groupsOfUser(userEmail: string): Promise<string[]> {
-    const model = await this.principalModel();
+    const { base } = await this.rules();
     const email = canonicalEmail(userEmail);
     const names: string[] = [];
-    // Each group once, through its `group/` alias (the bare key, when the
-    // group owns it, is the same record).
-    for (const [key, principal] of model.roles.byCanonical) {
+    // Each group once, through its `group/` key.
+    for (const [key, principal] of base.roles.byCanonical) {
       if (!key.startsWith(GROUP_TOKEN_PREFIX)) continue;
       if (principal.kind === 'group' && principal.emails.has(email)) names.push(principal.displayName);
     }
@@ -2251,191 +336,62 @@ export class AccessControlService implements IAccessControl {
     return groups.filter((g) => mine.has(g));
   }
 
-  async canWriteBatch(
-    workspaceId: string,
-    userEmail: string,
-    relativePaths: string[],
-  ): Promise<Map<string, boolean>> {
-    // Same shape as `canReadBatch`.
-    const { model, owns } = await this.batchRules(workspaceId, relativePaths);
-    const result = new Map<string, boolean>();
-    relativePaths.forEach((p, i) => {
-      result.set(p, hasPermissionResolved(model, 'write', userEmail, p, owns[i]));
-    });
-    return result;
+  private async holders(workspaceId: string, verb: Verb, relativePath: string): Promise<Required<HolderList>> {
+    const { at } = await this.place(workspaceId, relativePath);
+    if (!at.space) return { principals: [], roles: [], users: [] };
+    return eligibleHoldersResolved(at.model, verb, at.path, this.ownOf(at));
   }
 
-  async canDownload(
-    workspaceId: string,
-    userEmail: string,
-    relativePath: string,
-  ): Promise<boolean> {
-    return this.gateAllows(workspaceId, relativePath, (model, own) =>
-      hasPermissionResolved(model, 'download', userEmail, relativePath, own),
-    );
+  eligibleOwners(workspaceId: string, relativePath: string): Promise<Required<HolderList>> {
+    return this.holders(workspaceId, 'owner', relativePath);
   }
 
-  async canDownloadBatch(
-    workspaceId: string,
-    userEmail: string,
-    relativePaths: string[],
-  ): Promise<Map<string, boolean>> {
-    // Same shape as `canWriteBatch`.
-    const { model, owns } = await this.batchRules(workspaceId, relativePaths);
-    const result = new Map<string, boolean>();
-    relativePaths.forEach((p, i) => {
-      result.set(p, hasPermissionResolved(model, 'download', userEmail, p, owns[i]));
-    });
-    return result;
+  eligibleWriters(workspaceId: string, relativePath: string): Promise<Required<HolderList>> {
+    return this.holders(workspaceId, 'write', relativePath);
   }
 
-  async canOwnerBatch(
-    workspaceId: string,
-    userEmail: string,
-    relativePaths: string[],
-  ): Promise<Map<string, boolean>> {
-    // Same shape as `canWriteBatch`.
-    const { model, owns } = await this.batchRules(workspaceId, relativePaths);
-    const result = new Map<string, boolean>();
-    relativePaths.forEach((p, i) => {
-      result.set(p, hasPermissionResolved(model, 'owner', userEmail, p, owns[i]));
-    });
-    return result;
-  }
-
-  async canOwner(
-    workspaceId: string,
-    userEmail: string,
-    relativePath: string,
-  ): Promise<boolean> {
-    return this.gateAllows(workspaceId, relativePath, (model, own) =>
-      hasPermissionResolved(model, 'owner', userEmail, relativePath, own),
-    );
-  }
-
-  async eligibleOwners(
-    workspaceId: string,
-    relativePath: string,
-  ): Promise<{
-    principals: ResolvedPrincipal[];
-    roles: string[];
-    users: { name: string; email: string }[];
-  }> {
-    const { model, copies } = await this.ownCopiesOf(workspaceId, relativePath);
-    const lists = copies.map((own) => eligibleHoldersResolved(model, 'owner', relativePath, own));
-    return holdersUnderEveryCopy(model, 'owner', relativePath, copies, lists);
-  }
-
-  async eligibleWriters(
-    workspaceId: string,
-    relativePath: string,
-  ): Promise<{
-    principals: ResolvedPrincipal[];
-    roles: string[];
-    users: { name: string; email: string }[];
-  }> {
-    const { model, copies } = await this.ownCopiesOf(workspaceId, relativePath);
-    const lists = copies.map((own) => eligibleHoldersResolved(model, 'write', relativePath, own));
-    return holdersUnderEveryCopy(model, 'write', relativePath, copies, lists);
+  eligibleDownloaders(workspaceId: string, relativePath: string): Promise<Required<HolderList>> {
+    return this.holders(workspaceId, 'download', relativePath);
   }
 
   async eligibleReaders(
     workspaceId: string,
     relativePath: string,
-  ): Promise<{
-    restricted: boolean;
-    principals: ResolvedPrincipal[];
-    roles: string[];
-    users: { name: string; email: string }[];
-    publicVia: string[];
-  }> {
-    const { model, copies } = await this.ownCopiesOf(workspaceId, relativePath);
-    const lists = copies.map((own) => readersResolved(model, relativePath, own));
-    // Restricted where any copy is; public through what every copy says.
-    return {
-      ...holdersUnderEveryCopy(model, 'read', relativePath, copies, lists),
-      restricted: lists.some((r) => r.restricted),
-      publicVia: lists[0]!.publicVia.filter((key) => lists.every((r) => r.publicVia.includes(key))),
-    };
-  }
-
-  async eligibleDownloaders(
-    workspaceId: string,
-    relativePath: string,
-  ): Promise<{
-    principals: ResolvedPrincipal[];
-    roles: string[];
-    users: { name: string; email: string }[];
-  }> {
-    const { model, copies } = await this.ownCopiesOf(workspaceId, relativePath);
-    const lists = copies.map((own) => eligibleHoldersResolved(model, 'download', relativePath, own));
-    return holdersUnderEveryCopy(model, 'download', relativePath, copies, lists);
+  ): Promise<Required<HolderList> & { restricted: boolean; publicVia: string[] }> {
+    const { at } = await this.place(workspaceId, relativePath);
+    if (!at.space) return { restricted: true, principals: [], roles: [], users: [], publicVia: [] };
+    return readersResolved(at.model, at.path, this.ownOf(at));
   }
 
   /**
-   * The read and write holders of one file or folder at its current path and
-   * at a path it has not moved to yet (see the interface).
-   *
-   * A move changes nothing about what the thing itself carries — a file's
-   * frontmatter and a folder's `access.md` files travel with the bytes — and
-   * everything about the folder chain above it. So the hypothetical side is
-   * the ordinary resolution at the destination path, over what travels:
-   *
-   * - a FILE's own-entries, read from the SOURCE (nothing sits at the
-   *   destination to read) and parsed as the name they LAND under, layered
-   *   over the destination's ancestors — the two sides can differ, because
-   *   the same frontmatter is a folder's rules in an `access.md` and the
-   *   file's own anywhere else;
-   * - a FOLDER's `access.md` files, keyed at the directories they land in,
-   *   and a file landing as a directory's `access.md` at the directory it
-   *   lands in (`withRelocatedAccessFiles`). A folder has no frontmatter of
-   *   its own, so it passes none.
-   *
-   * One model load and one file read serve all four lookups.
+   * The two sides of a move. Inside one space the moved nodes keep their
+   * rules. Across spaces the nodes are new where they land, so nothing goes
+   * with them.
    */
-  async prospectiveHolders(
-    workspaceId: string,
-    fromPath: string,
-    toPath: string,
-  ): Promise<ProspectiveHolders> {
-    const place = await this.place(workspaceId);
-    // The thing moved is read from the branch's files (`relocationSubject`),
-    // parsed under the name it lands under, against the branch's rules now.
-    const { model } = await this.rulesNow(workspaceId, place);
-    const { isFolder, ownHere, ownThere, landing } =
-      await this.relocationSubject(place, fromPath, toPath);
-    const after = withRelocatedAccessFiles(model, fromPath, toPath, {
-      sourceRemains: false,
-      sourceIsFolder: isFolder,
-      landing,
-    });
-    const holdersAt = (m: AccessModel, relativePath: string, own: OwnEntries | null): PathHolders => ({
-      read: eligibleHoldersResolved(m, 'read', relativePath, own),
-      write: eligibleHoldersResolved(m, 'write', relativePath, own),
-    });
-    return {
-      before: holdersAt(model, fromPath, ownHere),
-      after: holdersAt(after, toPath, ownThere),
-    };
+  private async moveSides(workspaceId: string, fromPath: string, toPath: string): Promise<{ here: MoveSide; there: MoveSide }> {
+    const rules = await this.rules();
+    const repositoryKey = repositoryKeyOfWorkspaceId(workspaceId);
+    const from = this.placeOf(rules, repositoryKey, fromPath);
+    const to = this.placeOf(rules, repositoryKey, toPath);
+    const here: MoveSide = { model: from.model, path: from.path, own: this.ownOf(from) };
+    if (from.space && to.space && from.space.id === to.space.id) {
+      const after = withMovedRules(from.model, from.path, to.path);
+      return { here, there: { model: after, path: to.path, own: after.ownByPath.get(to.path) ?? null } };
+    }
+    return { here, there: { model: to.model, path: to.path, own: null } };
   }
 
-  /** Who loses and who gains `read` or `write` in a move (see the interface). */
-  async prospectiveHolderChanges(
-    workspaceId: string,
-    fromPath: string,
-    toPath: string,
-  ): Promise<HolderChanges> {
-    const place = await this.place(workspaceId);
-    // The branch's rules now, and the thing moved as its files hold it (see `prospectiveHolders`).
-    const { model } = await this.rulesNow(workspaceId, place);
-    const { isFolder, ownHere, ownThere, landing } =
-      await this.relocationSubject(place, fromPath, toPath);
-    const here: MoveSide = { model, path: fromPath, own: ownHere };
-    const there: MoveSide = {
-      model: withRelocatedAccessFiles(model, fromPath, toPath, { sourceRemains: false, sourceIsFolder: isFolder, landing }),
-      path: toPath,
-      own: ownThere,
-    };
+  async prospectiveHolders(workspaceId: string, fromPath: string, toPath: string): Promise<ProspectiveHolders> {
+    const { here, there } = await this.moveSides(workspaceId, fromPath, toPath);
+    const holdersAt = (side: MoveSide): PathHolders => ({
+      read: eligibleHoldersResolved(side.model, 'read', side.path, side.own),
+      write: eligibleHoldersResolved(side.model, 'write', side.path, side.own),
+    });
+    return { before: holdersAt(here), after: holdersAt(there) };
+  }
+
+  async prospectiveHolderChanges(workspaceId: string, fromPath: string, toPath: string): Promise<HolderChanges> {
+    const { here, there } = await this.moveSides(workspaceId, fromPath, toPath);
     const lose: HolderChange[] = [];
     const gain: HolderChange[] = [];
     for (const verb of ['read', 'write'] as const) {
@@ -2446,65 +402,92 @@ export class AccessControlService implements IAccessControl {
     return { lose, gain };
   }
 
-  /**
-   * The caller's own verbs at `toPath` as they will be once `fromPath` has
-   * been moved or copied there (see the interface).
-   *
-   * Identical to asking `canRead`/`canWrite`/`canDownload`/`canOwner` at
-   * `toPath` whenever nothing travels — an ordinary file with no rules of its
-   * own, or a folder with no `access.md` of its own — so the cases this was
-   * not written for answer exactly as they always did.
-   *
-   * What travels is what `prospectiveHolders` says travels, and for the same
-   * reason: the preview and the dialog's holder lists must not disagree about
-   * one move. A file's own-entries come from the SOURCE, where the bytes
-   * carrying them still are — asking the destination, which does not exist
-   * yet, always answered null and so dropped the frontmatter a rename hands
-   * straight back (requirement 6: what the caller has afterwards equals what
-   * the preview said) — and they are parsed as the name they LAND under,
-   * because that is the parse the gates will use a moment later.
-   */
   async previewAccessAfterRelocation(
     workspaceId: string,
     userEmail: string,
     fromPath: string,
     toPath: string,
-    opts?: { sourceRemains?: boolean; sourceContent?: string },
+    opts?: { sourceRemains?: boolean },
   ): Promise<PathVerbs> {
-    const place = await this.place(workspaceId);
-    const { isFolder, ownThere: own, landing } =
-      await this.relocationSubject(place, fromPath, toPath, opts?.sourceContent);
-    // The branch's rules now (see `prospectiveHolders`).
-    const model = withRelocatedAccessFiles(
-      (await this.rulesNow(workspaceId, place)).model,
-      fromPath,
-      toPath,
-      { sourceRemains: opts?.sourceRemains === true, sourceIsFolder: isFolder, landing },
-    );
+    const rules = await this.rules();
+    const repositoryKey = repositoryKeyOfWorkspaceId(workspaceId);
+    const to = this.placeOf(rules, repositoryKey, toPath);
+    if (!to.space) {
+      const verdict = (verb: Verb): boolean => this.allowed(rules, repositoryKey, userEmail, verb, toPath);
+      return { read: verdict('read'), write: verdict('write'), download: verdict('download'), owner: verdict('owner') };
+    }
+    // A copy makes new nodes, which have no rules of their own.
+    const there =
+      opts?.sourceRemains === true
+        ? { model: to.model, path: to.path, own: null }
+        : (await this.moveSides(workspaceId, fromPath, toPath)).there;
+    const verdict = (verb: Verb): boolean => hasPermissionResolved(there.model, verb, userEmail, there.path, there.own);
+    return { read: verdict('read'), write: verdict('write'), download: verdict('download'), owner: verdict('owner') };
+  }
+
+  private async holderEmails(workspaceId: string, verb: Verb, relativePath: string): Promise<Map<string, { name: string; email: string }>> {
+    const { at } = await this.place(workspaceId, relativePath);
+    if (!at.space) return new Map();
+    return eligibleHolderEmailsResolved(at.model, verb, at.path, this.ownOf(at));
+  }
+
+  eligibleWriterEmails(workspaceId: string, relativePath: string): Promise<Map<string, { name: string; email: string }>> {
+    return this.holderEmails(workspaceId, 'write', relativePath);
+  }
+
+  eligibleOwnerEmails(workspaceId: string, relativePath: string): Promise<Map<string, { name: string; email: string }>> {
+    return this.holderEmails(workspaceId, 'owner', relativePath);
+  }
+
+  /** The Admins, as the holders of a path in no space: the Admin role, and everyone who is an admin. */
+  private adminHolders(rules: RulesModel): Required<EligibleHoldersOfPath> {
+    const { base } = rules;
+    const candidates = new Set<string>(base.deploymentOwners);
+    for (const email of base.roles.byEmail.keys()) candidates.add(email);
+    const role = base.roles.byCanonical.get(ADMIN_ROLE_KEY);
     return {
-      read: canReadResolved(model, userEmail, toPath, own),
-      write: hasPermissionResolved(model, 'write', userEmail, toPath, own),
-      download: hasPermissionResolved(model, 'download', userEmail, toPath, own),
-      owner: hasPermissionResolved(model, 'owner', userEmail, toPath, own),
+      roles: role ? [role.displayName] : [],
+      users: [],
+      emails: new Set([...candidates].filter((email) => isAdminEmail(base, email))),
+      excludedEmails: new Set(),
     };
   }
 
-  async eligibleWriterEmails(
+  private async holdersForPaths(
     workspaceId: string,
-    relativePath: string,
-  ): Promise<Map<string, { name: string; email: string }>> {
-    const { model, copies } = await this.ownCopiesOf(workspaceId, relativePath);
-    const maps = copies.map((own) => eligibleHolderEmailsResolved(model, 'write', relativePath, own));
-    return holderEmailsUnderEveryCopy(model, 'write', relativePath, copies, maps);
+    relativePaths: string[],
+    verb: 'write' | 'owner',
+  ): Promise<Map<string, EligibleHoldersOfPath>> {
+    const rules = await this.rules();
+    const repositoryKey = repositoryKeyOfWorkspaceId(workspaceId);
+    const result = new Map<string, EligibleHoldersOfPath>();
+    for (const p of relativePaths) {
+      const at = this.placeOf(rules, repositoryKey, p);
+      if (!at.space) {
+        // A path in no space is the Admins' to write, so a change to it is theirs to approve.
+        result.set(p, this.adminHolders(rules));
+        continue;
+      }
+      const own = this.ownOf(at);
+      const display = eligibleHoldersResolved(at.model, verb, at.path, own);
+      const emails = new Set(eligibleHolderEmailsResolved(at.model, verb, at.path, own).keys());
+      const excludedEmails = ineligibleNamedEmailsResolved(at.model, verb, at.path, own);
+      result.set(p, { roles: display.roles, users: display.users, emails, excludedEmails });
+    }
+    return result;
   }
 
-  async eligibleOwnerEmails(
-    workspaceId: string,
-    relativePath: string,
-  ): Promise<Map<string, { name: string; email: string }>> {
-    const { model, copies } = await this.ownCopiesOf(workspaceId, relativePath);
-    const maps = copies.map((own) => eligibleHolderEmailsResolved(model, 'owner', relativePath, own));
-    return holderEmailsUnderEveryCopy(model, 'owner', relativePath, copies, maps);
+  eligibleWritersForPaths(workspaceId: string, relativePaths: string[]): Promise<Map<string, EligibleHoldersOfPath>> {
+    return this.holdersForPaths(workspaceId, relativePaths, 'write');
+  }
+
+  eligibleOwnersForPaths(workspaceId: string, relativePaths: string[]): Promise<Map<string, EligibleHoldersOfPath>> {
+    return this.holdersForPaths(workspaceId, relativePaths, 'owner');
+  }
+
+  /** A file's own rules count for a file target only. */
+  private ownFor(at: Place, kind: AccessTargetKind): OwnEntries | null {
+    return kind === 'file' ? this.ownOf(at) : null;
   }
 
   async grantSources(
@@ -2514,36 +497,16 @@ export class AccessControlService implements IAccessControl {
     principal: GrantPrincipal,
     opts?: { tokenMatch?: 'exact' | 'name' },
   ): Promise<GrantSources> {
-    // A file target consults its own frontmatter as the most-specific scope; a
-    // folder target's most-specific scope is its own access.md (in the dir
-    // chain), so it passes no fileOwn. A file's grant is reported only where
-    // every copy of its own entries grants it (`ownCopiesOf`), as its gates
-    // allow only what every copy allows.
-    const { model, copies } = await this.copiesFor(workspaceId, kind, relativePath);
+    const { at } = await this.place(workspaceId, relativePath);
     const out: GrantSources = {};
+    if (!at.space) return out;
+    const outward = (source: GrantSource): GrantSource =>
+      source.kind === 'ancestor' ? { kind: 'ancestor', path: at.outward(source.path) } : source;
     for (const verb of KNOWN_VERBS) {
-      const [first, ...rest] = copies.map((own) =>
-        resolveGrantSourcesForVerb(model, verb, kind, relativePath, principal, own, opts?.tokenMatch),
-      );
-      const sources = rest.reduce((kept, next) => kept.filter((s) => next.some((n) => sameSource(s, n))), first!);
-      if (sources.length > 0) out[verb] = sources;
+      const sources = resolveGrantSourcesForVerb(at.model, verb, kind, at.path, principal, this.ownFor(at, kind), opts?.tokenMatch);
+      if (sources.length > 0) out[verb] = sources.map(outward);
     }
     return out;
-  }
-
-  /**
-   * The rules and the copies of a target's own entries an annotation is read
-   * under: every copy `ownCopiesOf` reads for a file, none for a folder (its
-   * own rules are its `access.md`, in the model).
-   */
-  private async copiesFor(
-    workspaceId: string,
-    kind: AccessTargetKind,
-    relativePath: string,
-  ): Promise<{ model: AccessModel; copies: (OwnEntries | null)[] }> {
-    if (kind === 'file') return this.ownCopiesOf(workspaceId, relativePath);
-    const { model } = await this.rulesOf(workspaceId, relativePath, false);
-    return { model, copies: [null] };
   }
 
   async denialSources(
@@ -2553,22 +516,15 @@ export class AccessControlService implements IAccessControl {
     principal: GrantPrincipal,
     opts?: { tokenMatch?: 'exact' | 'name' },
   ): Promise<DenialSources> {
-    // Same own-scope rule as `grantSources`: a file target consults its own
-    // frontmatter, a folder target's own access.md is already in the dir chain.
-    // A file's denial is reported where any copy of its own entries writes it,
-    // as its gates refuse what any copy refuses.
-    const { model, copies } = await this.copiesFor(workspaceId, kind, relativePath);
+    const { at } = await this.place(workspaceId, relativePath);
     const out: DenialSources = {};
+    if (!at.space) return out;
     for (const verb of KNOWN_VERBS) {
-      const sources: DenialSource[] = [];
-      for (const own of copies) {
-        for (const s of resolveDenialSourcesForVerb(model, verb, kind, relativePath, principal, own, opts?.tokenMatch)) {
-          if (!sources.some((kept) => sameSource(kept, s))) sources.push(s);
-        }
-      }
-      // Closest first, as each copy lists them: the target's own denial, then its folders from the nearest up.
+      const sources = resolveDenialSourcesForVerb(at.model, verb, kind, at.path, principal, this.ownFor(at, kind), opts?.tokenMatch);
       sources.sort((a, b) => closeness(b) - closeness(a));
-      if (sources.length > 0) out[verb] = sources;
+      if (sources.length > 0) {
+        out[verb] = sources.map((s) => (s.kind === 'ancestor' ? { kind: 'ancestor', path: at.outward(s.path) } : s));
+      }
     }
     return out;
   }
@@ -2578,43 +534,25 @@ export class AccessControlService implements IAccessControl {
     kind: AccessTargetKind,
     relativePath: string,
   ): Promise<{ principals: ResolvedPrincipal[]; users: { name: string; email: string }[] }> {
-    // The target's OWN entries, and only those — the one scope whose rules a
-    // restriction made here is written into. A folder's are its `access.md` in
-    // the dir model; a file node's are its own frontmatter, in every copy
-    // `ownCopiesOf` reads, as its gates refuse what any copy denies.
-    const { model, copies } = await this.copiesFor(workspaceId, kind, relativePath);
-    const owns: OwnEntries[] = (
-      kind === 'folder' ? [model.accessFilesByDir.get(relativePath)?.entries ?? null] : copies
-    ).filter((o): o is OwnEntries => o !== null);
-    if (owns.length === 0) return { principals: [], users: [] };
+    const { at } = await this.place(workspaceId, relativePath);
+    // Only the rules on the target itself.
+    const own = kind === 'folder' ? (at.model.accessFilesByDir.get(at.path)?.entries ?? null) : this.ownOf(at);
+    if (!at.space || !own) return { principals: [], users: [] };
 
     const byIdentity = new Map<string, ResolvedPrincipal>();
     const byEmail = new Map<string, { name: string; email: string }>();
-    for (const own of owns) for (const verb of KNOWN_VERBS) {
+    for (const verb of KNOWN_VERBS) {
       for (const entry of own[verb] ?? []) {
-        // Grants are already reported by the eligible lists; only the denials
-        // are invisible there, and only they are this method's business.
+        // Grants are in the lists of holders. Only denials are missing there.
         if (!entry.deny) continue;
         if (entry.kind === 'user') {
-          if (!byEmail.has(entry.email)) {
-            byEmail.set(entry.email, { name: entry.displayName, email: entry.email });
-          }
+          if (!byEmail.has(entry.email)) byEmail.set(entry.email, { name: entry.displayName, email: entry.email });
           continue;
         }
-        // A token naming a role nobody knows is not a rule: `loadModel` drops
-        // such entries from every `access.md`, and `resolveScopes` filters them
-        // out of a file's own frontmatter (the one scope it does not pre-filter)
-        // — so the resolver denies nothing, `denialSources` reports nothing, and
-        // a row here would claim a restriction the server does not enforce. Skip
-        // it on the same rule, so this list and the denial sources agree.
-        if (!roleKnown(model.roles, entry.role)) continue;
-        // Resolve the token's kind and display name through the SAME merged
-        // index the eligible lists use, so a denied group keys as `g:` and a
-        // denied role as `r:` — matching the row keys the view is built on. A
-        // KNOWN token with no record is a built-in (`everyone`, `admin` before
-        // a role node names it), which displays as the role it is.
-        const record = model.roles.byCanonical.get(entry.role);
-        const name = record ? record.displayName : (entry.displayRole || entry.role);
+        if (!roleKnown(at.model.roles, entry.role)) continue;
+        // A known token with no record is a built-in, which shows as a role.
+        const record = at.model.roles.byCanonical.get(entry.role);
+        const name = record ? record.displayName : entry.displayRole || entry.role;
         const kindOf = record?.kind ?? 'role';
         const key = `${kindOf}\0${name.toLowerCase()}`;
         if (!byIdentity.has(key)) byIdentity.set(key, { name, kind: kindOf });
@@ -2633,18 +571,51 @@ export class AccessControlService implements IAccessControl {
     kind: AccessTargetKind,
     relativePath: string,
   ): Promise<Record<Verb, AccessDecision>> {
-    // The same reading `canRead`/`canWrite`/… make, whatever the kind: a
-    // directory simply has no own entries. As at the gates, a file the commit
-    // holds is asked as the checkout has it too (`ownCopiesOf`), and the first
-    // copy that refuses is the one explained.
-    const { model, copies } = await this.ownCopiesOf(workspaceId, relativePath);
-    const decide = (verb: Verb): PermissionDecision => {
-      const decisions = copies.map((own) => decidePermissionResolved(model, verb, userEmail, relativePath, own));
-      return decisions.find((d) => !d.allowed) ?? decisions[0];
-    };
+    const { rules, at } = await this.place(workspaceId, relativePath);
     const out = {} as Record<Verb, AccessDecision>;
-    for (const verb of KNOWN_VERBS) out[verb] = explainDecision(model, decide(verb), kind, relativePath);
+    if (!at.space) {
+      const repositoryKey = repositoryKeyOfWorkspaceId(workspaceId);
+      const admin = isAdminEmail(rules.base, canonicalEmail(userEmail));
+      for (const verb of KNOWN_VERBS) {
+        const allowed = this.allowed(rules, repositoryKey, userEmail, verb, relativePath);
+        out[verb] = {
+          allowed,
+          source: null,
+          via: allowed && admin ? 'admin-floor' : 'default-deny',
+          principal: allowed && admin ? 'Admin' : null,
+        };
+      }
+      return out;
+    }
+    // The same reading the gates make, whatever the kind: a folder has no rules of a file.
+    const own = this.ownOf(at);
+    for (const verb of KNOWN_VERBS) {
+      const decision = explainDecision(at.model, decidePermissionResolved(at.model, verb, userEmail, at.path, own), kind, at.path);
+      out[verb] = decision.source ? { ...decision, source: { ...decision.source, path: at.outward(decision.source.path) } } : decision;
+    }
     return out;
+  }
+
+  async ownFolderRules(workspaceId: string, folder: string): Promise<{ isPrivate: boolean; ownerEmails: string[]; readerEmails: string[] }> {
+    const { at } = await this.place(workspaceId, folder);
+    const entries = at.space ? at.model.accessFilesByDir.get(at.path)?.entries : undefined;
+    if (!entries) return { isPrivate: false, ownerEmails: [], readerEmails: [] };
+    const conferring = sourceVerbsFor('read').flatMap((verb) => entries[verb]);
+    const deniesEveryone = entries.read.some((e) => e.kind === 'role' && e.deny && e.role === EVERYONE_CANONICAL);
+    const emailsOf = (list: readonly ParsedEntry[]): string[] => [
+      ...new Set(list.flatMap((e) => (e.kind === 'user' && !e.deny ? [e.email] : []))),
+    ];
+    return {
+      isPrivate: deniesEveryone && conferring.every((e) => e.deny || e.kind === 'user'),
+      ownerEmails: emailsOf(entries.owner),
+      readerEmails: emailsOf(conferring),
+    };
+  }
+
+  async rulesUnder(workspaceId: string, folder: string): Promise<AccessDeclaration[]> {
+    const { at } = await this.place(workspaceId, folder);
+    if (!at.space) return [];
+    return declarationsUnder(at.model, at.path).map((d) => ({ ...d, governs: at.outward(d.governs) }));
   }
 
   async kbPrincipals(workspaceId: string): Promise<{
@@ -2653,172 +624,47 @@ export class AccessControlService implements IAccessControl {
     plugins: { name: string; folder: string }[];
     people: { name: string; email: string }[];
   }> {
-    let model: AccessModel;
-    try {
-      model = await this.loadModel(workspaceId);
-    } catch {
-      return { roles: [], groups: [], plugins: [], people: [] };
-    }
-    // Roles = the built-in `everyone` role plus every declared role's display
-    // name — ROLE principals only, never groups. Each role is enumerated via
-    // its `role/<canonical>` alias key, which exists exactly once per role;
-    // each group likewise via its `group/<canonical>` alias (a group that
-    // owns its bare key is registered under both, as one record). `everyone`
-    // is surfaced so the share UI can grant public read; the grant route
-    // gates it to the `read` verb only (write/owner/download everyone stay a
-    // direct-access.md edit).
+    const rules = await this.rules();
+    const repositoryKey = repositoryKeyOfWorkspaceId(workspaceId);
+    // Each role once through its `role/` key, each group through its `group/` key.
     const roles = [EVERYONE_DISPLAY];
     const groups: string[] = [];
-    // Plugins = the identities behind the synthesised `plugin/<name>/<verb>`
-    // principals, once each (three keys share a folder). Personal shelves are
-    // plugins to the resolver but not to a person picking a grantee — told
-    // apart by their FOLDER (the one structural rule), never by their name.
-    const plugins = new Map<string, string>();
-    for (const [key, principal] of model.roles.byCanonical) {
+    for (const [key, principal] of rules.base.roles.byCanonical) {
       if (key.startsWith(ROLE_TOKEN_PREFIX)) roles.push(principal.displayName);
       else if (key.startsWith(GROUP_TOKEN_PREFIX) && principal.kind === 'group') groups.push(principal.displayName);
-      else if (
-        principal.kind === 'plugin' &&
-        principal.pluginName &&
-        principal.pluginDir &&
-        !isPersonalPluginDir(principal.pluginDir, this.kb.layout)
-      ) {
-        plugins.set(principal.pluginName, principal.pluginDir);
-      }
     }
-    // People = the emails roles and groups name (name-less) ∪ access.md `Name <email>`
-    // grants (named). The login-only users table is unioned in by the caller.
-    const byEmail = new Map<string, string>(); // email -> display name ('' if unknown)
-    for (const email of model.roles.byEmail.keys()) {
-      if (!byEmail.has(email)) byEmail.set(email, '');
+    // The plugins of this repository. A personal plugin is nobody's to grant to.
+    const spaces = new Map(this.deps.spaces().map((space) => [space.id, space] as const));
+    const plugins = new Map<string, string>();
+    for (const plugin of rules.plugins) {
+      const space = spaces.get(plugin.spaceId);
+      if (!space || space.repositoryKey !== repositoryKey) continue;
+      if (plugin.path.split('/').some(isPersonalPluginFolder)) continue;
+      if (!plugins.has(plugin.plugin)) plugins.set(plugin.plugin, join(space.folder, plugin.path));
     }
-    for (const file of model.accessFilesByDir.values()) {
-      for (const verb of KNOWN_VERBS) {
-        for (const entry of file.entries[verb]) {
-          if (entry.kind === 'user' && entry.displayName && !byEmail.get(entry.email)) {
-            byEmail.set(entry.email, entry.displayName);
-          }
-        }
-      }
-    }
-    const people = [...byEmail.entries()].map(([email, name]) => ({
-      name: name || email.split('@')[0],
-      email,
-    }));
+    const people = [...this.namedPeople(rules)].map(([email, name]) => ({ name: name || email.split('@')[0]!, email }));
     return {
       roles,
       groups,
-      plugins: [...plugins.entries()]
-        .map(([name, folder]) => ({ name, folder }))
-        .sort((a, b) => a.name.localeCompare(b.name)),
+      plugins: [...plugins].map(([name, folder]) => ({ name, folder })).sort((a, b) => a.name.localeCompare(b.name)),
       people,
     };
   }
 
-  async findEmailByHash(
-    workspaceId: string,
-    hash: string,
-  ): Promise<{ email: string; displayName: string } | null> {
-    let model: AccessModel;
-    try {
-      model = await this.loadModel(workspaceId);
-    } catch {
-      return null;
-    }
+  /** Everyone a role, a group or a rule names, with the name they were granted under when there is one. */
+  private namedPeople(rules: RulesModel): Map<string, string> {
+    const byEmail = new Map<string, string>();
+    for (const email of rules.base.roles.byEmail.keys()) byEmail.set(email, '');
+    for (const [email, name] of rules.peopleNames) byEmail.set(email, name);
+    return byEmail;
+  }
 
-    // Build a name index from access.md user grants — those carry an
-    // explicit `Name <email>` so we can show "Felix Kissel" instead of
-    // "felix.kissel". A role has emails only, no names. Scan every
-    // verb's entries so a user named only under `download:` still
-    // contributes their display name.
-    const namesByEmail = new Map<string, string>();
-    for (const file of model.accessFilesByDir.values()) {
-      for (const verb of KNOWN_VERBS) {
-        for (const entry of file.entries[verb]) {
-          if (entry.kind === 'user' && entry.displayName && !namesByEmail.has(entry.email)) {
-            namesByEmail.set(entry.email, entry.displayName);
-          }
-        }
-      }
-    }
-
-    const candidates = new Set<string>([
-      ...model.roles.byEmail.keys(),
-      ...namesByEmail.keys(),
-    ]);
-    for (const email of candidates) {
-      if (hashEmail(email) === hash) {
-        const displayName = namesByEmail.get(email) ?? email.split('@')[0];
-        return { email, displayName };
-      }
+  async findEmailByHash(_workspaceId: string, hash: string): Promise<{ email: string; displayName: string } | null> {
+    const rules = await this.rules();
+    for (const [email, name] of this.namedPeople(rules)) {
+      if (hashEmail(email) === hash) return { email, displayName: name || email.split('@')[0]! };
     }
     return null;
-  }
-
-  async canWriteAtRef(
-    workspaceId: string,
-    ref: string,
-    userEmail: string,
-    relativePath: string,
-  ): Promise<boolean | null> {
-    const at = await this.rulesAtRef(workspaceId, ref, [relativePath]);
-    if (!at) return null;
-    return hasPermissionResolved(at.model, 'write', userEmail, relativePath, at.owns.get(relativePath) ?? null);
-  }
-
-  async canReadAtRef(
-    workspaceId: string,
-    ref: string,
-    userEmail: string,
-    relativePath: string,
-  ): Promise<boolean | null> {
-    const at = await this.rulesAtRef(workspaceId, ref, [relativePath]);
-    if (!at) return null;
-    return canReadResolved(at.model, userEmail, relativePath, at.owns.get(relativePath) ?? null);
-  }
-
-  async canWriteBatchAtRef(
-    workspaceId: string,
-    ref: string,
-    userEmail: string,
-    relativePaths: string[],
-  ): Promise<Map<string, boolean> | null> {
-    // No shortcut for an empty path set, as in `canReadBatchAtRef`.
-    const at = await this.rulesAtRef(workspaceId, ref, relativePaths);
-    if (!at) return null;
-    const result = new Map<string, boolean>();
-    for (const p of relativePaths) {
-      result.set(p, hasPermissionResolved(at.model, 'write', userEmail, p, at.owns.get(p) ?? null));
-    }
-    return result;
-  }
-
-  async canReadBatchAtRef(
-    workspaceId: string,
-    ref: string,
-    userEmail: string,
-    relativePaths: string[],
-  ): Promise<Map<string, boolean> | null> {
-    // No shortcut for an empty path set: the null-semantics are the contract,
-    // so an unresolvable ref must answer null however many paths were asked
-    // about. Returning an empty map early would tell a caller the ref resolved.
-    const at = await this.rulesAtRef(workspaceId, ref, relativePaths);
-    if (!at) return null;
-    const result = new Map<string, boolean>();
-    for (const p of relativePaths) {
-      result.set(p, canReadResolved(at.model, userEmail, p, at.owns.get(p) ?? null));
-    }
-    return result;
-  }
-
-  async eligibleWritersAtRef(
-    workspaceId: string,
-    ref: string,
-    relativePath: string,
-  ): Promise<{ roles: string[]; users: { name: string; email: string }[] } | null> {
-    const at = await this.rulesAtRef(workspaceId, ref, [relativePath]);
-    if (!at) return null;
-    return eligibleHoldersResolved(at.model, 'write', relativePath, at.owns.get(relativePath) ?? null);
   }
 
   isBot(email: string): boolean {
@@ -2826,777 +672,26 @@ export class AccessControlService implements IAccessControl {
   }
 
   async isAdmin(userEmail: string): Promise<boolean> {
-    return isAdminEmail(await this.principalModel(), canonicalEmail(userEmail));
+    return isAdminEmail((await this.rules()).base, canonicalEmail(userEmail));
   }
 
   async holdsCapability(userEmail: string, capability: Capability): Promise<boolean> {
-    const model = await this.principalModel();
+    const { base } = await this.rules();
     const email = canonicalEmail(userEmail);
     // A bot holds no app role, as it is never an admin.
-    if (model.bots.isBot(email)) return false;
+    if (base.bots.isBot(email)) return false;
     // The deployment owner holds every capability, as it holds Admin.
-    if (model.deploymentOwners.has(email)) return true;
-    const held = model.roles.byEmail.get(email);
+    if (base.deploymentOwners.has(email)) return true;
+    const held = base.roles.byEmail.get(email);
     if (!held) return false;
     // The explicit `role/<name>` key: a group of the same name confers nothing.
     return rolesWithCapability(capability).some((role) => held.has(`${ROLE_TOKEN_PREFIX}${role}`));
   }
 
   async adminEmails(): Promise<string[]> {
-    const model = await this.principalModel();
-    const candidates = new Set<string>(model.deploymentOwners);
-    for (const email of model.roles.byEmail.keys()) candidates.add(email);
-    return [...candidates].filter((email) => isAdminEmail(model, email));
-  }
-
-  async canRestorePlatformFile(
-    workspaceId: string,
-    userEmail: string,
-    destinationRelativePath: string,
-  ): Promise<boolean> {
-    const target = platformRestoreDestination(destinationRelativePath, this.kb.layout);
-    if (target === null) return false;
-    if (!(await this.isAdmin(userEmail))) return false;
-
-    // A restore puts back what is MISSING, so the place it lands must be
-    // empty. An `access.md` goes back only into a folder that has none —
-    // into a folder that already has one it would not be a restore but a rule
-    // change wearing a move's clothes, and the destination's own rules would
-    // be the thing it bypassed the write gate to overwrite. The same holds at
-    // the root: a move is a rename on disk, so landing `.bevelignore` on a
-    // root that already has one would silently replace it, and the repository
-    // was never missing that file to begin with.
-    const destination =
-      target.kind === 'root' ? target.name : path.join(target.dir, 'access.md');
-    const place = await this.place(workspaceId);
-    try {
-      return (await place.files.statOrNull(path.join(place.repoDir, destination))) === null;
-    } catch {
-      // Anything other than genuine absence is not an answer: fail closed.
-      return false;
-    }
-  }
-
-  eligibleWritersForPathsAtRef(workspaceId: string, ref: string, relativePaths: string[]): Promise<EligibleHoldersAtRef> {
-    return this.eligibleHoldersForPathsAtRef(workspaceId, ref, relativePaths, 'write');
-  }
-
-  eligibleOwnersForPathsAtRef(workspaceId: string, ref: string, relativePaths: string[]): Promise<EligibleHoldersAtRef> {
-    return this.eligibleHoldersForPathsAtRef(workspaceId, ref, relativePaths, 'owner');
-  }
-
-  /**
-   * The holders of `verb` per path at `ref`, in one model load and one
-   * batched own-entries read: the one mechanism behind both the writers and
-   * the owners of a request's paths, so the two cannot resolve differently.
-   */
-  private async eligibleHoldersForPathsAtRef(
-    workspaceId: string,
-    ref: string,
-    relativePaths: string[],
-    verb: 'write' | 'owner',
-  ): Promise<EligibleHoldersAtRef> {
-    const result = new Map<string, EligibleHoldersOfPath>();
-    const at = await this.rulesAtRef(workspaceId, ref, relativePaths);
-    if (!at) return null;
-    for (const p of relativePaths) {
-      const own = at.owns.get(p) ?? null;
-      const display = eligibleHoldersResolved(at.model, verb, p, own);
-      const emails = new Set(eligibleHolderEmailsResolved(at.model, verb, p, own).keys());
-      const excludedEmails = ineligibleNamedEmailsResolved(at.model, verb, p, own);
-      result.set(p, { roles: display.roles, users: display.users, emails, excludedEmails });
-    }
-    return result;
-  }
-
-  /**
-   * What every gate at a ref resolves against: the rules and `relativePaths`'
-   * own entries. A ref that names a branch as it is now is answered from that
-   * branch's one model, as its reads are: `HEAD` of this workspace (the
-   * write gate), and `origin/<branch>` (the approval gates of a change
-   * request, asked at its target) when that ref resolves in this clone, read
-   * from its ref files with no git process. So a grant or a revoke applies to
-   * every gate from the moment its save has answered, and a write is judged
-   * before its own bytes land, on the rules as they were. The model is the
-   * branch as this platform holds it: a push made straight to the remote is
-   * in it once the sync after the remote's webhook moves the branch's head
-   * (`headMoved`). An `origin/<branch>` that does not resolve here, and any
-   * other ref (a commit, a history or compare view), is answered at its
-   * commit, as always, after a fetch. A caller that means what is PUBLISHED,
-   * and not the branch as it is now, asks at that commit by its id: the push
-   * gate does (`GitService.assertUnpushedCommitsMayLand`). Null for a ref
-   * that does not resolve, and for nothing else: roles and groups are the
-   * deployment's, so every commit has rules to be judged by.
-   */
-  private async rulesAtRef(
-    workspaceId: string,
-    ref: string,
-    relativePaths: readonly string[],
-  ): Promise<{ model: AccessModel; owns: ReadonlyMap<string, OwnEntries | null> } | null> {
-    const present = await this.presentBranchAt(workspaceId, ref);
-    if (present !== null) {
-      const { model, owns } = await this.batchRules(present, relativePaths, () => true, true);
-      return { model, owns: new Map(relativePaths.map((p, i) => [p, owns[i] ?? null])) };
-    }
-    const loaded = await this.loadModelAtRef(workspaceId, ref);
-    if (!loaded) return null;
-    const repoDir = (await this.place(workspaceId)).gitDir;
-    // One `git cat-file --batch` for the whole path set: a per-path `git
-    // show` spawn made CR owner-routing take minutes on large change sets.
-    const owns = await this.readOwnEntriesAtRefBatch(repoDir, loaded.resolvedRef, [...relativePaths], loaded.tree);
-    return { model: loaded.model, owns };
-  }
-
-  /**
-   * The workspace whose one model answers `ref` (`presentBranchOf`), or
-   * null when `ref` is answered at its commit. An `origin/<branch>` names
-   * its branch only when it resolves in `workspaceId`'s clone, so a branch
-   * that is not there still answers null, as a ref that does not resolve
-   * always has.
-   */
-  private async presentBranchAt(workspaceId: string, ref: string): Promise<string | null> {
-    const present = presentBranchOf(workspaceId, ref);
-    if (present === null || present.kind === 'head') return present?.workspaceId ?? null;
-    const { gitDir } = await this.place(workspaceId);
-    return (await this.revParseCommit(gitDir, ref)) === null ? null : present.workspaceId;
-  }
-
-  // -------------------------------------------------------------------------
-  // Model loading
-  // -------------------------------------------------------------------------
-
-  private async loadModel(workspaceId: string): Promise<AccessModel> {
-    return (await this.rulesNow(workspaceId, await this.place(workspaceId))).model;
-  }
-
-  /**
-   * Build a branch's rules in full: one walk of the branch's files for every
-   * `access.md` at any depth (the access tree is structure-agnostic, the
-   * root's included) and every plugin manifest, keeping each one's text,
-   * read with the deployment's roles and groups. The walk skips VCS metadata
-   * and `node_modules`; nothing else. Done once per branch per server-worker,
-   * and again only after a change nobody could name or an update that failed
-   * (`rulesNow`). Throws whatever a failed read throws.
-   */
-  private async buildRules(place: AccessPlace, principals: RolesGroupsSnapshot): Promise<BranchRules> {
-    const { repoDir, files } = place;
-    const pluginsDir = this.kb.layout.pluginsDir;
-    const texts = new Map<string, RuleText>();
-    await files.walkKb(repoDir, [
-      {
-        async onFile(dir, name) {
-          const rel = dir ? `${dir}/${name}` : name;
-          const source = accessSourceOf(rel, pluginsDir);
-          if (source === 'manifest') {
-            texts.set(rel, await files.readText(path.join(repoDir, rel)).catch((err: unknown) => ({ unreadable: String(err) })));
-          }
-          else if (source === 'rules') texts.set(rel, await files.readText(path.join(repoDir, rel)));
-        },
-      },
-    ]);
-    return { texts, principals, model: this.deriveModel(texts, principals) };
-  }
-
-  /**
-   * The model the rule files' `texts` and the roles and groups make, with no
-   * read of any file: how a full build ends, and how an update to a rule
-   * file, a role or a group derives the rules again from what is held
-   * (`applyChanges`, `rulesWith`).
-   *
-   * Plugin principals are made from each plugin folder's `access.md` (a
-   * plugin being a folder with a manifest), and entries naming a role nobody
-   * declares are dropped with a warning. A malformed `access.md` is left out
-   * with a log line: a typo in one nested file must not 500 the editor, and
-   * admins can still write an `access.md` because `hasPermissionResolved`
-   * admin-rescues that path. Files are taken in path order, so a model
-   * derived again equals one built fresh over the same files.
-   */
-  private deriveModel(texts: ReadonlyMap<string, RuleText>, principals: RolesGroupsSnapshot): AccessModel {
-    const roles = principalIndexOf(principals);
-
-    const accessFiles = new Map<string, AccessFile>();
-    const pluginDirs = new Map<string, string>();
-    const pluginsDir = this.kb.layout.pluginsDir;
-    for (const rel of [...texts.keys()].sort()) {
-      const held = texts.get(rel);
-      const text = typeof held === 'string' ? held : null;
-      const source = accessSourceOf(rel, pluginsDir);
-      if (source === 'manifest') {
-        const dir = path.posix.dirname(rel);
-        pluginDirs.set(dir, pluginIdentityOf(parseManifestText(text), path.posix.basename(dir)));
-        continue;
-      }
-      if (source !== 'rules' || text === null) continue;
-      const parsed = parseAccessFile(text, rel);
-      if (!parsed.ok) {
-        for (const e of parsed.errors) log.warn(`${e} — file ignored`);
-        continue;
-      }
-      for (const w of parsed.warnings) log.warn(w);
-      if (accessFiles.has(parsed.file.dir)) {
-        log.warn(`${rel}: duplicate access.md for directory '${parsed.file.dir}' — keeping the first one seen`);
-        continue;
-      }
-      accessFiles.set(parsed.file.dir, parsed.file);
-    }
-
-    // Plugin principals (`plugin/<Name>/<verb>`), after groups merged (so their
-    // rosters expand through the finished index) and before the unknown-role
-    // sweep below (so a grant naming one counts as known).
-    synthesizePluginPrincipals(roles, accessFiles, pluginDirs);
-
-    // `everyone` is a built-in role: it needs no role of its own. Unknown
-    // refs are dropped (with a warning) so the rest of the file still applies.
-    for (const [, file] of accessFiles) {
-      for (const verb of KNOWN_VERBS) {
-        file.entries[verb] = file.entries[verb].filter((entry) => {
-          if (entry.kind === 'role' && !roleKnown(roles, entry.role)) {
-            log.warn(`${file.path}: '${verb}' references unknown role '${entry.displayRole}' — entry ignored`);
-            return false;
-          }
-          return true;
-        });
-      }
-    }
-
-    return {
-      roles,
-      accessFilesByDir: accessFiles,
-      deploymentOwners: this.deploymentOwners,
-      bots: this.bots,
-    };
-  }
-
-  private readsFromStore = false;
-
-  /**
-   * From here on, a branch with no checkout is checked where the workspace
-   * service reads it (`WorkspaceService.readCheckoutlessFromStore`, which
-   * must be on too): at its commit, in the repository, with no checkout made
-   * for it. Off, every check reads the checkout, made if it is missing.
-   */
-  readCheckoutlessFromStore(): void {
-    this.readsFromStore = true;
-  }
-
-  /**
-   * Where `workspaceId` is read (`WorkspaceService.readPlaceOf`): its
-   * checkout, or, for a branch with no checkout, the repository at the
-   * branch's commit. Every read of the workspace goes through it, the git
-   * ones in `gitDir`: for a branch with no checkout that is the repository,
-   * whose `HEAD` is the default branch's, so its commit (`commit`) stands in
-   * for `HEAD` wherever this service would read it.
-   */
-  private async place(workspaceId: string): Promise<AccessPlace> {
-    if (!this.readsFromStore) {
-      const repoDir = path.join(await this.workspaceService.getWorkspacePath(workspaceId), this.kbDirName);
-      return { repoDir, gitDir: repoDir, commit: null, files: this.checkoutFiles, fromFiles: false, snapshot: null };
-    }
-    const at = await this.workspaceService.readPlaceOf(workspaceId);
-    if (!at.store) return { repoDir: at.repoDir, gitDir: at.gitDir, commit: null, files: this.checkoutFiles, fromFiles: false, snapshot: null };
-    return {
-      repoDir: at.repoDir,
-      gitDir: at.gitDir,
-      commit: at.store.commit,
-      files: storeFiles(at.store.files),
-      fromFiles: at.store.accessSaved,
-      snapshot: at.store.savesKey ? `${at.store.commit}+${at.store.savesKey}` : at.store.commit,
-    };
-  }
-
-  /** The checkout's files, read from the disk as they always were. */
-  private readonly checkoutFiles: PlaceFiles = {
-    readText: (file) => fs.readFile(file, 'utf-8'),
-    frontmatterHead: (file) => frontmatterHead(file),
-    lstatOrNull: (file) =>
-      fs.lstat(file).catch((err: unknown) => {
-        if (isAbsence(err)) return null;
-        throw err;
-      }),
-    statOrNull: (file) =>
-      fs.stat(file).catch((err: unknown) => {
-        if (isAbsence(err)) return null;
-        throw err;
-      }),
-    walkKb: (root, listeners) => this.disk.walkKb(root, listeners),
-  };
-
-  /**
-   * Read the access verbs a file declares FOR ITSELF from the working tree.
-   * Returns null when the file has no per-file access config (the common
-   * case). An `access.md` governs itself only
-   * in the new (body-governed) format, where its frontmatter is self-access —
-   * see {@link accessMdSelfEntries}. A legacy `access.md` still yields null:
-   * its frontmatter IS the folder rules the dir chain already applies.
-   *
-   * Any other file declares them in its frontmatter alone, so only as much of
-   * it is read as the frontmatter takes (see {@link frontmatterHead}): a batch
-   * over a tree of megabyte transcripts reads a line of each, not the tree.
-   */
-  private async readOwnEntries(
-    { repoDir, files, commit }: AccessPlace,
-    relativePath: string,
-  ): Promise<OwnEntries | null> {
-    const file = path.join(repoDir, relativePath);
-    let text: string;
-    try {
-      text = isAccessMdPath(relativePath) ? await files.readText(file) : await files.frontmatterHead(file);
-    } catch (err) {
-      // A branch read from the repository: only "there is no such file to
-      // read" (nothing there, a folder, a link that leads nowhere or round)
-      // says the path has no rules of its own. Any other failure is git's,
-      // and a deny must not be dropped because git could not be asked: the
-      // check fails closed, the way every other git read of the rules does
-      // (`AccessUnreadableError`, a 503).
-      const code = (err as { code?: unknown } | null)?.code;
-      if (commit !== null && !isAbsence(err) && code !== 'EISDIR' && code !== 'ELOOP') {
-        throw new AccessUnreadableError(commit, relativePath);
-      }
-      return null;
-    }
-    return ownEntriesFromText(text, relativePath);
-  }
-
-  /**
-   * What a move or a copy of `fromPath` to `toPath` CARRIES — the one disk
-   * read both preview surfaces need:
-   *
-   * - `isFolder`: the source is a folder, so the `access.md` files under it
-   *   travel, keyed at the directories they land in;
-   * - `ownHere` / `ownThere`: a file's own-entries as the SOURCE's name reads
-   *   them and as the DESTINATION's name will. They differ because the same
-   *   frontmatter means two things by name (see `ownEntriesFromText`), so
-   *   `Sales/access.md` copied to `Legal/rules-copy.md` arrives as an
-   *   ordinary file whose frontmatter is its own — reading it as the source's
-   *   name had the preview contradict the copy it was previewing;
-   * - `landing`: the folder rules the bytes WILL be, when they land under the
-   *   name `access.md`. Parsed as the destination path, so the directory it
-   *   governs is already the right one. An `access.md` that will not parse
-   *   travels as nothing, as the loader treats it.
-   *
-   * `lstat`, not `stat`: a SYMLINK is none of this. `move_file` refuses a
-   * symlink source outright, so a link to a directory must not be previewed
-   * as a folder taking access files along, and nothing is read THROUGH the
-   * link either — the link's target is not what would move.
-   *
-   * Only absence is an answer (see `isAbsence`): a probe that failed on
-   * permissions or I/O does not say "this is a file", and reading a folder as
-   * one would resolve it through frontmatter it does not have.
-   *
-   * `sourceContent` is the text of a source that is NO repository path — a
-   * file staged in the workspace's `tmp/` folder, which `copy_file` lands in
-   * the repository. Nothing is probed on disk for it: it is one file by the
-   * ref's own rule, and its text is read exactly as a repository file's is,
-   * so the copy previews the rules it carries in.
-   */
-  private async relocationSubject(
-    { repoDir, files }: AccessPlace,
-    fromPath: string,
-    toPath: string,
-    sourceContent?: string,
-  ): Promise<{
-    isFolder: boolean;
-    ownHere: OwnEntries | null;
-    ownThere: OwnEntries | null;
-    landing: AccessFile | null;
-  }> {
-    const nothing = { isFolder: false, ownHere: null, ownThere: null, landing: null };
-    if (sourceContent === undefined) {
-      const fromStat = await files.lstatOrNull(path.join(repoDir, fromPath));
-      if (fromStat?.isSymbolicLink() === true) return nothing;
-      if (fromStat?.isDirectory() === true) return { ...nothing, isFolder: true };
-    }
-    // A read that fails for any reason is no rules, which is what the gates
-    // would say about the same file.
-    let text: string;
-    try {
-      text = sourceContent ?? (await files.readText(path.join(repoDir, fromPath)));
-    } catch {
-      return nothing;
-    }
-    const parsed = isAccessMdPath(toPath) ? parseAccessFile(text, toPath) : null;
-    return {
-      isFolder: false,
-      ownHere: ownEntriesFromText(text, fromPath),
-      ownThere: ownEntriesFromText(text, toPath),
-      landing: parsed?.ok === true ? parsed.file : null,
-    };
-  }
-
-  /**
-   * What each path declares for itself at `ref`: ONE `git cat-file --batch` process reads
-   * every path's blob at `ref`, instead of one `git show` SPAWN per path —
-   * the difference between minutes and sub-second when a change request
-   * touches hundreds of files. Paths missing at the ref and non-blob paths
-   * resolve to null, mirroring the single-path helper.
-   */
-  private async readOwnEntriesAtRefBatch(
-    repoDir: string,
-    ref: string,
-    relativePaths: string[],
-    tree: CommitPaths | null = null,
-  ): Promise<Map<string, OwnEntries | null>> {
-    const result = new Map<string, OwnEntries | null>();
-    const wanted: string[] = [];
-    const memo = isCommitSha(ref) ? this.ownEntriesAtCommit : null;
-    for (const p of relativePaths) {
-      const key = `${ref}\0${p}`;
-      if (memo?.has(key)) {
-        result.set(p, memo.get(key) ?? null);
-        continue;
-      }
-      // A path the commit's tree does not carry has no own entries, as a
-      // fact about the commit: remembered, and not read. (A change request
-      // that adds a file asks about it at the base, where it does not exist
-      // yet; one that deletes a file asks at the head.)
-      if (tree && !tree.has(p)) {
-        result.set(p, null);
-        if (memo) this.rememberOwnEntriesAtCommit(key, null);
-        continue;
-      }
-      if (!wanted.includes(p)) wanted.push(p);
-    }
-    if (wanted.length === 0) return result;
-    const texts = await catFileBatch(this.gitRunner, repoDir, wanted.map((p) => `${ref}:${p}`));
-    wanted.forEach((p, i) => {
-      const text = texts[i];
-      if (text === null) {
-        // Absent at the commit (when no tree was there to say so first), or
-        // a blob git could not read: the batch says "missing" for both, and
-        // only the first is a fact about the commit. Answered as no own
-        // entries, as before, but never remembered.
-        result.set(p, null);
-        return;
-      }
-      const own = isAccessMdPath(p) ? accessMdSelfEntries(text) : parseOwnAccessEntries(text);
-      result.set(p, own);
-      // What a blob declares for itself — including nothing — is a fact about the commit.
-      if (memo) this.rememberOwnEntriesAtCommit(`${ref}\0${p}`, own);
-    });
-    return result;
-  }
-
-  private rememberOwnEntriesAtCommit(key: string, value: OwnEntries | null): void {
-    this.ownEntriesAtCommit.set(key, value);
-    if (this.ownEntriesAtCommit.size > AccessControlService.OWN_ENTRIES_AT_COMMIT_MAX) {
-      const oldest = this.ownEntriesAtCommit.keys().next().value;
-      if (oldest !== undefined) this.ownEntriesAtCommit.delete(oldest);
-    }
-  }
-
-  /**
-   * Resolve a candidate ref to one git accepts. Falls back to `origin/<ref>`
-   * for short branch names, matching the heuristic in
-   * `WorkspaceService.readFileAtRef`.
-   */
-  private refCandidates(ref: string): string[] {
-    if (ref.startsWith('origin/') || ref.startsWith('refs/')) return [ref];
-    return [ref, `origin/${ref}`];
-  }
-
-  /**
-   * List every `access.md` path that exists at any depth as of `ref`.
-   * The access tree is structure-agnostic: any `access.md` participates
-   * regardless of where it sits. Uses `git ls-tree -r -z`: `-z` puts a NUL
-   * after each record and prints paths as they are, where the default output
-   * C-quotes a path with a non-ASCII or special character, which would then
-   * name nothing when read back. Each record carries the file's object id,
-   * which is what `sourcesKey` is made of. `'error'` when git failed or
-   * printed a listing that cannot be read whole: a model built without its
-   * access files is not the model, and the caller must not cache it as one.
-   */
-  private async listAccessFilesAtRef(
-    repoDir: string,
-    ref: string,
-  ): Promise<{ accessFiles: string[]; pluginDirs: string[]; all: string[]; sourcesKey: string } | 'error'> {
-    try {
-      // Bytes, decoded one path at a time (`visitTreeListing`): every path
-      // below is a string of its own. Cut from one decoded listing, each
-      // would be a view onto it, and a cached model keeping any of them
-      // would keep the commit's whole listing alive.
-      const args = ['ls-tree', '-r', '-z', ref];
-      // Outside the workspace's git turn, on purpose, in both modes: `ref` is
-      // the commit id `buildModelAtCommit` was given, and this reads its
-      // objects, which no write to the checkout changes.
-      const { stdout } = await this.gitRunner.run(repoDir, args, { encoding: 'buffer' });
-      const out: string[] = [];
-      const pluginDirs: string[] = [];
-      const all: string[] = [];
-      const { pluginsDir } = this.kb.layout;
-      // What the model is derived from in this tree, as content: every file
-      // the build reads, by path and object id, in the order git lists them,
-      // and the plugins root that decides which manifests count. Two commits
-      // with the same key hold the same rule files (see `modelsBySources`).
-      const sources = createHash('sha256').update(`${pluginsDir}\0commit\0`);
-      visitTreeListing(stdout, (p, file) => {
-        if (file.folder) return;
-        // One past the cap is enough to know the tree is not kept.
-        if (all.length <= this.treeIndexMaxPaths) all.push(p);
-        const source = accessSourceOf(p, pluginsDir);
-        if (source === null) return;
-        if (source === 'rules') out.push(p);
-        else pluginDirs.push(p.slice(0, -(PLUGIN_MANIFEST_FILE.length + 1)));
-        sources.update(`${p}\0${file.objectId()}\n`);
-      });
-      return { accessFiles: out, pluginDirs, all, sourcesKey: sources.digest('hex') };
-    } catch {
-      return 'error';
-    }
-  }
-
-  /**
-   * Build the access model from the access tree as it exists on a specific
-   * commit: the gates at a ref that does not name a branch as it is now
-   * (`rulesAtRef`): a commit, a history or compare view, an
-   * `origin/<branch>` this clone does not hold yet. The `access.md` files
-   * and plugin manifests are the commit's, so a person can't grant
-   * themselves approval rights by editing an `access.md` in their working
-   * tree (or even on an unmerged branch). The roles and groups are the
-   * deployment's as they stand now, whatever commit is asked: a check at an
-   * old commit uses today's roles. NEVER fall back to the working tree here.
-   *
-   * Returns null when the ref does not resolve. Callers treat null as
-   * "can't determine eligibility, deny."
-   *
-   * Cached per commit and roles stamp (see `atRefCache`): the ref is
-   * resolved to the commit it points at first, and that commit is the ref
-   * every read is pinned to. `resolvedRef` in the result is therefore a
-   * commit SHA, so the own-entries read callers do afterwards can never
-   * straddle a push that lands between the two.
-   */
-  private async loadModelAtRef(workspaceId: string, ref: string): Promise<AtRefModel | null> {
-    const place = await this.place(workspaceId);
-    const repoDir = place.gitDir;
-    const principals = await this.principals.current();
-
-    // Refresh remote-tracking refs so a PR branch we've never personally
-    // checked out is resolvable. Best-effort — a fetch failure shouldn't
-    // block the lookup if the ref already exists locally.
-    await this.workspaceService.ensureRemotesFetched(workspaceId).catch(() => undefined);
-
-    // The first candidate that resolves is the one asked about.
-    for (const candidate of this.refCandidates(ref)) {
-      // A branch with no checkout: git runs in the repository, whose `HEAD`
-      // is the default branch's, so the branch's own commit stands for it.
-      const asked = place.commit === null ? candidate : refAtCommit(candidate, place.commit);
-      const commit = asked !== null && asked === place.commit ? asked : await this.revParseCommit(repoDir, asked);
-      if (!commit) continue;
-      const key = `${workspaceId}\0${commit}\0${principals.stamp}`;
-      const hit = this.atRefCache.get(key);
-      if (hit) return hit;
-      // Registered BEFORE the first await on the build path, so concurrent
-      // misses on one commit share a single build instead of all racing past
-      // an empty in-flight check together.
-      let pending = this.atRefInFlight.get(key);
-      if (!pending) {
-        pending = this.buildModelAtCommit(repoDir, commit, candidate, principals)
-          .then((built) => {
-            this.rememberAtRef(key, built);
-            return built;
-          })
-          .finally(() => {
-            if (this.atRefInFlight.get(key) === pending) this.atRefInFlight.delete(key);
-          });
-        this.atRefInFlight.set(key, pending);
-      }
-      return pending;
-    }
-    return null;
-  }
-
-  /** The commit `ref` points at in this clone, or null when it doesn't resolve. */
-  private async revParseCommit(repoDir: string, ref: string | null): Promise<string | null> {
-    if (!ref || ref.startsWith('-')) return null;
-    // The ref files first (`readRevSha`): the names git would try, in git's
-    // order, read without a process. "Missing" from the files is what
-    // rev-parse answers nothing for; "unreadable" — a spelling the reader
-    // does not resolve, a tag it cannot peel, a file it could not read — is
-    // git's to decide, as the authority.
-    const fromFiles = await readRevSha(repoDir, ref);
-    if (fromFiles === 'missing') return null;
-    if (fromFiles !== 'unreadable') return fromFiles.sha;
-    try {
-      const { stdout } = await this.gitRunner.run(repoDir, [
-        'rev-parse',
-        '--verify',
-        '--quiet',
-        `${ref}^{commit}`,
-      ]);
-      const sha = stdout.trim();
-      return /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
-    } catch (err) {
-      // Null means "does not resolve". A deadline says nothing about the ref,
-      // and as a null it would turn a stalled git into a gate that quietly
-      // reads no roles at that ref; it surfaces instead, as a read failure.
-      if (isGitTimeout(err)) throw err;
-      return null;
-    }
-  }
-
-  private rememberAtRef(key: string, value: AtRefModel): void {
-    // One model per `sourcesKey`: a commit built while another with the same
-    // sources was building takes the model already held, so the two never
-    // keep a copy each.
-    const shared = this.modelsBySources.get(value.sourcesKey);
-    if (shared) {
-      value.model = shared.model;
-      shared.holders++;
-    } else {
-      this.modelsBySources.set(value.sourcesKey, { model: value.model, holders: 1 });
-    }
-    this.atRefCache.set(key, value);
-    if (value.tree) this.treeIndexer.hold(value.tree);
-    if (this.atRefCache.size > AccessControlService.AT_REF_CACHE_MAX) {
-      const oldest = this.atRefCache.keys().next().value;
-      if (oldest !== undefined) {
-        const evicted = this.atRefCache.get(oldest);
-        if (evicted?.tree) this.treeIndexer.release(evicted.tree);
-        if (evicted) this.releaseModel(evicted.sourcesKey);
-        this.atRefCache.delete(oldest);
-      }
-    }
-    // The trees are a budget of their own, across every held model: past
-    // it, the oldest models keep their model and let their tree go — the
-    // gate still answers, absence is just no longer remembered for them.
-    // A tree shares its base with the trees around it, so what counts is the
-    // paths held across them all, each shared base once (`TreeIndexer`).
-    for (const held of this.atRefCache.values()) {
-      if (this.treeIndexer.heldPaths <= this.treeIndexBudget) break;
-      if (!held.tree) continue;
-      this.treeIndexer.release(held.tree);
-      held.tree = null;
-    }
-  }
-
-  /** A cached commit that held the model for `sourcesKey` was dropped. */
-  private releaseModel(sourcesKey: string): void {
-    const shared = this.modelsBySources.get(sourcesKey);
-    if (!shared) return;
-    if (shared.holders <= 1) this.modelsBySources.delete(sourcesKey);
-    else shared.holders--;
-  }
-
-  /**
-   * The uncached build behind `loadModelAtRef`: the whole access tree read
-   * at `commit`, with the roles and groups it is given. `label` is the
-   * candidate ref the commit came from, kept for log lines only; every git
-   * read here is pinned to the commit.
-   *
-   * At most TWO git calls, whatever the tree holds: one `ls-tree` to learn
-   * which files the model is made of, then one `cat-file --batch` that reads
-   * all of them — every access.md and every
-   * plugin manifest. When a model for the same files is already held (the
-   * listing's `sourcesKey` in `modelsBySources`), the build ends after the
-   * `ls-tree` and takes that model. It used to be one `git show` per file, and each git call forks
-   * the server process, which on a server holding a large heap costs tens of
-   * milliseconds of the main thread per call: a knowledge base with a few
-   * dozen access files paid a second or more per commit, times every ref a
-   * listing resolves.
-   */
-  private async buildModelAtCommit(
-    repoDir: string,
-    commit: string,
-    label: string,
-    principals: RolesGroupsSnapshot,
-  ): Promise<AtRefModel> {
-    // Every read below tells "absent" apart from "git failed". A failure
-    // refuses the whole build: a model missing one access.md could grant what
-    // that file denies, so no verdict is answered from it, nothing is cached,
-    // and the caller fails closed (AccessUnreadableError, a 503) until a
-    // retry reads the tree in full.
-    const tag = `${label}@${commit.slice(0, 7)}`;
-
-    const listed = await this.listAccessFilesAtRef(repoDir, commit);
-    if (listed === 'error') {
-      logger(`access@${tag}`).warn('listing access.md files failed; refusing to decide from a partial tree');
-      throw new AccessUnreadableError(label, 'access.md (ls-tree)');
-    }
-    const treeOf = () =>
-      listed.all.length <= this.treeIndexMaxPaths ? this.treeIndexer.index(listed.all) : null;
-    // The same sources as a commit already cached: the same rules, so the
-    // model that commit holds is this one's too, and nothing more is read.
-    // The roles and groups are part of what the model is derived from.
-    const sourcesKey = `${listed.sourcesKey}\0${principals.stamp}`;
-    const shared = this.modelsBySources.get(sourcesKey);
-    if (shared) return { model: shared.model, resolvedRef: commit, tree: treeOf(), sourcesKey };
-    const wanted = [...listed.accessFiles, ...listed.pluginDirs.map((dir) => `${dir}/${PLUGIN_MANIFEST_FILE}`)];
-    let outcomes: CatFileOutcome[];
-    try {
-      outcomes = await catFileBatchOutcomes(this.gitRunner, repoDir, wanted.map((p) => `${commit}:${p}`));
-    } catch (err) {
-      // The operational signal: one line per failed build, naming the commit,
-      // so a run of these is visible in the logs.
-      logger(`access@${tag}`).warn(
-        `git read of the access tree failed; refusing to decide from a partial tree: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      throw new AccessUnreadableError(label, 'access tree (cat-file)');
-    }
-    const fetched = new Map<string, CatFileOutcome>();
-    wanted.forEach((p, i) => fetched.set(p, outcomes[i] ?? { kind: 'missing' }));
-    const refuse = (relativePath: string, why: string): never => {
-      logger(`access@${tag}`).warn(`${relativePath} ${why}; refusing to decide from a partial tree`);
-      throw new AccessUnreadableError(label, relativePath);
-    };
-    // What the build reads: every path here is one the tree names (an
-    // access.md, a plugin manifest). One that comes back missing has a blob
-    // git could not read (a lost object), and one that is not a file is a
-    // tree the model cannot be read from: either way the build fails closed
-    // rather than drop what that file would deny.
-    const read = (relativePath: string): string => {
-      const got = fetched.get(relativePath) ?? { kind: 'missing' as const };
-      if (got.kind === 'blob') return got.text;
-      if (got.kind === 'non-blob') return refuse(relativePath, `is a ${got.type}, not a file`);
-      return refuse(relativePath, 'is in the tree but its blob could not be read');
-    };
-
-    const roles = principalIndexOf(principals);
-
-    const accessFiles = new Map<string, AccessFile>();
-    for (const p of listed.accessFiles) {
-      const parsed = parseAccessFile(read(p), p);
-      if (!parsed.ok) continue;
-      // Last-writer-wins on dir collisions; the at-ref path should never
-      // collide in a healthy tree because the working-tree validator forbids
-      // duplicates, but be defensive.
-      accessFiles.set(parsed.file.dir, parsed.file);
-    }
-
-    // Mirror `loadModel`: plugin principals from the plugins the ref carries,
-    // each under the identity its manifest AT THAT REF declares, so a PR-time
-    // verdict on a skill granted to `plugin/<name>/write` counts the plugin's
-    // writers exactly as the working tree would.
-    const pluginIdentities = new Map<string, string>();
-    for (const dir of listed.pluginDirs) {
-      const manifest = parseManifestText(read(`${dir}/${PLUGIN_MANIFEST_FILE}`));
-      pluginIdentities.set(dir, pluginIdentityOf(manifest, path.posix.basename(dir)));
-    }
-    synthesizePluginPrincipals(roles, accessFiles, pluginIdentities);
-
-    // Mirror `loadModel`: drop entries that name no known role, while
-    // preserving the built-in `everyone` role.
-    for (const [, file] of accessFiles) {
-      for (const verb of KNOWN_VERBS) {
-        file.entries[verb] = file.entries[verb].filter(
-          (entry) => entry.kind !== 'role' || roleKnown(roles, entry.role),
-        );
-      }
-    }
-
-    return {
-      model: {
-        roles,
-        accessFilesByDir: accessFiles,
-        // Same owners as the working-tree model: the at-ref model backs the
-        // push gate, which must admit the deployment owner as the write gate does.
-        deploymentOwners: this.deploymentOwners,
-        bots: this.bots,
-      },
-      resolvedRef: commit,
-      // The listing already named every path; held so an own-entries read
-      // can tell absence from a lost blob, unless the tree is too large to
-      // hold for every cached commit (then absence is simply not remembered).
-      tree: treeOf(),
-      sourcesKey,
-    };
+    const { base } = await this.rules();
+    const candidates = new Set<string>(base.deploymentOwners);
+    for (const email of base.roles.byEmail.keys()) candidates.add(email);
+    return [...candidates].filter((email) => isAdminEmail(base, email));
   }
 }

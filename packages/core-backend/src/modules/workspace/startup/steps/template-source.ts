@@ -17,7 +17,7 @@ const log = logger('kb-startup');
  * protected branch, over a file whose shipped content is one comment. For
  * these the packaged template's copy stands in, with one line in the log;
  * every other required file keeps the strict contract (a custom template
- * missing `access.md` is a real mistake and should fail loudly).
+ * missing `.bevelignore` is a real mistake and should fail loudly).
  */
 export const PACKAGED_FALLBACK_FILES: ReadonlySet<string> = new Set([PREAMBLE_FILE]);
 

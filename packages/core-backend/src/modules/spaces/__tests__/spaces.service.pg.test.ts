@@ -22,6 +22,9 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
   let host: SpaceConnectionCheck;
   const checkConnection = vi.fn(async () => host);
   const ensureManagedRepository = vi.fn(async () => undefined);
+  /** Where the creator's rule on the top of a new space is written, in the transaction that makes the space. */
+  const grantOwner = vi.fn(async (_spaceId: string, _creator: { userId: string | null; email: string }, _tx: unknown) => undefined);
+  const ownerGranted = vi.fn((_spaceId: string) => undefined);
   let rootNames: string[];
   /** The first repository's default branch; `''` on a deployment that has not been set up. */
   let firstDefaultBranch: string;
@@ -49,6 +52,8 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       addressProblem: (url) => (url.startsWith('https://') ? null : 'The address must start with https://.'),
       checkConnection,
       ensureManagedRepository,
+      grantOwner,
+      ownerGranted,
       connectedToken: async (url) => (connection?.reaches.some((r) => r.url === url) ? connection.token : null),
       connectedRepositories: async () => connection?.reaches ?? null,
       connectedRepositoryInside: async (fullName, branch) =>
@@ -78,7 +83,9 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
     await db.delete(repositoriesTable);
     checkConnection.mockClear();
     ensureManagedRepository.mockClear();
-    host = { outcome: 'connected', branches: ['main', 'release'], defaultBranch: 'main', empty: false };
+    grantOwner.mockReset();
+    ownerGranted.mockClear();
+    host ={ outcome: 'connected', branches: ['main', 'release'], defaultBranch: 'main', empty: false };
     rootNames = ['KnowledgeBase', 'Skills', 'Plugins', 'Data', 'Agents', 'roles.yaml'];
     firstDefaultBranch = 'main';
     connection = null;
@@ -143,8 +150,13 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       });
       // A first space is read on the deployment's own default branch.
       expect((await service.list('knowledge')).find((s) => s.source === 'first')?.defaultBranch).toBe('main');
-      // Its first owner is named by address, not by user id.
-      expect(ensureManagedRepository).toHaveBeenCalledWith('team-handbook', 'main', 'mira@example.com');
+      // The repository starts empty. Its first owner is a rule on the top of
+      // the space, named by address, and said to the access model once saved.
+      expect(ensureManagedRepository).toHaveBeenCalledWith('team-handbook', 'main');
+      expect(grantOwner.mock.calls.map(([spaceId, creator]) => [spaceId, creator])).toEqual([
+        [space.id, { userId: null, email: 'mira@example.com' }],
+      ]);
+      expect(ownerGranted.mock.calls).toEqual([[space.id]]);
       expect(registry.otherKeys()).toEqual(['team-handbook']);
       expect(registry.urlOf('team-handbook')).toBe('/managed/team-handbook.git');
       expect(kb.isDefaultBranch('~team-handbook~main')).toBe(true);
@@ -160,6 +172,19 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       await repositories.create({ key: 'notes', source: 'managed', defaultBranch: 'main' });
       const space = await service.create({ app: 'knowledge', name: 'Notes' });
       expect(space.repositoryKey).toBe('notes-2');
+      // Made by nobody: there is no owner to name.
+      expect(grantOwner).not.toHaveBeenCalled();
+      expect(ownerGranted).not.toHaveBeenCalled();
+    });
+
+    it('is not made when its owner cannot be written: the space and the rule land together or not at all', async () => {
+      const { service } = build();
+      grantOwner.mockRejectedValueOnce(new Error('the rules could not be written'));
+      await expect(service.create({ app: 'knowledge', name: 'Orphan', creatorEmail: 'mira@example.com' })).rejects.toThrow(
+        'the rules could not be written',
+      );
+      expect((await service.list('knowledge')).map((s) => s.name)).not.toContain('Orphan');
+      expect(ownerGranted).not.toHaveBeenCalled();
     });
 
     it('cannot take the name of a file or folder the first repository still has, nor of another space', async () => {

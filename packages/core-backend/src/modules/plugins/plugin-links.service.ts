@@ -12,8 +12,7 @@ import {
 } from '@bevel-software/platform-shared';
 import type { WorkspaceService } from '../workspace/index.js';
 import { isAbsence } from '../../shared/fs.contract.js';
-import type { IAccessControl, IAccessMutation } from '../access/index.js';
-import { accessMdPathForFolder } from '../access/index.js';
+import { mayChangeRules, type IAccessControl, type IAccessMutation } from '../access/index.js';
 import { pluginPrincipalKey } from '../access-model/index.js';
 import type { Principal } from '../access-model/index.js';
 import { WorkspaceMutex } from '../kb-fs/index.js';
@@ -60,18 +59,6 @@ export interface LinkRepairReport {
   skipped: UnrepairedLink[];
 }
 
-/**
- * The commit subject for an automatic repair. It names the plugin, the root
- * and the fact that nobody asked for it — the commit is the ONLY trace a
- * silent repair leaves, so the history has to explain itself. Falls back to
- * the path-derived default when a very long root would blow the 200-character
- * subject limit: a missed explanation is not worth a failed repair.
- */
-function repairSummary(plugin: string, root: string): string | undefined {
-  const subject = `Repair link: ${plugin} → ${root} (automatic, on opening the plugin page)`;
-  return subject.length <= 200 ? subject : undefined;
-}
-
 /** A refusal the route passes through: message + HTTP status + a machine-readable kind. */
 export class PluginLinkError extends Error {
   constructor(
@@ -94,7 +81,7 @@ export class PluginLinkError extends Error {
  *      `extensions["software.bevel.hexis"].skills` list (see
  *      `HEXIS_LINKED_SKILLS_KEY`), which is what the catalog, the plugin page
  *      and the compiled distribution read;
- *   2. the skill folder's own `access.md` grants `read` to
+ *   2. the rules on the skill's folder grant `read` to
  *      `plugin/<Name>/read` and `write` to `plugin/<Name>/write`, which is
  *      what lets the plugin's members actually read it — ownership decides,
  *      the plugin is a view (see `plugin-principals.ts`).
@@ -114,10 +101,10 @@ export class PluginLinkError extends Error {
  * somebody who may write that plugin opens its page.
  *
  * Every operation is serialised on BOTH sides it writes — the plugin's
- * manifest slug (the same key provisioning locks on) and the skill root whose
- * access.md carries the grant — and lands as ordinary default-branch commits
- * through the pending-commit driver, so the write gate and the per-user push
- * gate apply exactly as they do to any edit.
+ * manifest slug (the same key provisioning locks on) and the skill root that
+ * carries the grant. The manifest lands as an ordinary default-branch commit
+ * through the pending-commit driver. The grants are rules: they apply at
+ * once, and are in the record of access changes.
  */
 export class PluginLinksService {
   private readonly locks: WorkspaceMutex;
@@ -158,7 +145,7 @@ export class PluginLinksService {
         { kind: 'no-skills', root },
       );
     }
-    if (!(await this.accessControl.canWrite(wsId, user.email, accessMdPathForFolder(root)))) {
+    if (!(await this.mayChangeRules(wsId, user.email, root))) {
       // The manager may edit the plugin but not the skill's rules — the link
       // would share nothing. The UI offers the request path on this shape.
       throw new PluginLinkError(
@@ -211,21 +198,9 @@ export class PluginLinksService {
       // edit the skill's rules; otherwise the grant stays for a skill editor
       // to remove — never a silent no-op that pretends it happened.
       let revoked = false;
-      if (await this.accessControl.canWrite(wsId, user.email, accessMdPathForFolder(root))) {
-        let changed = false;
+      if (await this.mayChangeRules(wsId, user.email, root)) {
         for (const principal of this.tokens(folder)) {
-          const r = await this.mutation.revoke(wsId, 'folder', root, principal, user.email, undefined, {
-            tokenMatch: 'exact',
-          });
-          changed ||= r.changed;
-        }
-        if (changed) {
-          await this.commits.runPendingCommit(
-            wsId,
-            this.kb.defaultBranch,
-            `${this.kbDirName}/${accessMdPathForFolder(root)}`,
-            user,
-          );
+          await this.mutation.revoke(wsId, 'folder', root, principal, { userId: user.id });
         }
         revoked = true;
       }
@@ -245,22 +220,13 @@ export class PluginLinksService {
    * is not consulted): the amber dot's one manual action, and the single
    * write the automatic repair runs too — see {@link repairAll}.
    *
-   * `summary` is the commit subject when the caller has a better one than the
-   * path-derived default; the automatic repair passes one that says it was
-   * automatic, because the commit is the only trace it leaves.
-   *
-   * `written` says whether the file changed. A root that already carried
-   * both lines is left alone and reports false — which, for a root the index
-   * called ungranted, means the lines are not what is missing (a `deny`
-   * beside them is): the automatic repair reads it as "still broken", not as
-   * repaired.
+   * `written` says whether a rule changed. A root that already carried both
+   * grants is left alone and reports false. For a root the index called
+   * ungranted that means the grants are not what is missing (a denial beside
+   * them is): the automatic repair reads it as still broken, not as
+   * repaired. The record of access changes says who repaired what.
    */
-  async repair(
-    user: AuthUser,
-    plugin: string,
-    rawRoot: string,
-    opts?: { summary?: string },
-  ): Promise<{ root: string; written: boolean }> {
+  async repair(user: AuthUser, plugin: string, rawRoot: string): Promise<{ root: string; written: boolean }> {
     const folder = await this.pluginFolder(plugin);
     const root = this.rootOrThrow(rawRoot);
     const wsId = this.kb.defaultWorkspaceId();
@@ -272,13 +238,13 @@ export class PluginLinksService {
       if (!linkedSkillRoots(manifest).includes(root)) {
         throw new PluginLinkError(`"${root}" is not linked into ${folder}.`, 404, { kind: 'not-linked', root });
       }
-      if (!(await this.accessControl.canWrite(wsId, user.email, accessMdPathForFolder(root)))) {
+      if (!(await this.mayChangeRules(wsId, user.email, root))) {
         throw new PluginLinkError(`You can't change who may read "${root}".`, 403, {
           kind: 'needs-skill-write',
           root,
         });
       }
-      const written = await this.grantTokens(wsId, user, folder, root, opts?.summary);
+      const written = await this.grantTokens(wsId, user, folder, root);
       this.changed(wsId);
       return { root, written };
     });
@@ -330,7 +296,7 @@ export class PluginLinksService {
     };
     for (const item of work) {
       try {
-        const { written } = await this.repair(user, folder, item.root, { summary: repairSummary(folder, item.root) });
+        const { written } = await this.repair(user, folder, item.root);
         if (written) repaired.push(item.root);
         else await leftBroken(item, 'denied');
       } catch (err) {
@@ -357,7 +323,7 @@ export class PluginLinksService {
    */
   private async editorsOf(wsId: string, root: string): Promise<LinkEditors> {
     try {
-      const writers = await this.accessControl.eligibleWriters(wsId, accessMdPathForFolder(root));
+      const writers = await this.accessControl.eligibleWriters(wsId, root);
       return {
         roles: writers.principals
           ? writers.principals.filter((p) => p.kind !== 'plugin').map((p) => p.name)
@@ -396,27 +362,19 @@ export class PluginLinksService {
   }
 
   /**
-   * The two lines, and a commit only if they were not already there — the
-   * `changed` check is what makes re-linking, Repair and the page-open repair
-   * idempotent rather than a stream of empty commits. Returns whether the
-   * file changed, so a caller can tell a repair that wrote from one that had
-   * nothing to write.
+   * The two rules of a link. Returns whether anything changed, so a caller
+   * can tell a repair that wrote from one that had nothing to write.
    */
-  private async grantTokens(
-    wsId: string,
-    user: AuthUser,
-    folder: string,
-    root: string,
-    summary?: string,
-  ): Promise<boolean> {
+  private async grantTokens(wsId: string, user: AuthUser, folder: string, root: string): Promise<boolean> {
     const [read, write] = this.tokens(folder);
-    const a = await this.mutation.grant(wsId, 'folder', root, 'read', read);
-    const b = await this.mutation.grant(wsId, 'folder', root, 'write', write);
-    if (!(a.changed || b.changed)) return false;
-    await this.commits.runPendingCommit(wsId, this.kb.defaultBranch, `${this.kbDirName}/${a.editPath}`, user, {
-      summary,
-    });
-    return true;
+    const a = await this.mutation.grant(wsId, 'folder', root, 'read', read!, { userId: user.id });
+    const b = await this.mutation.grant(wsId, 'folder', root, 'write', write!, { userId: user.id });
+    return a.changed || b.changed;
+  }
+
+  /** Whoever may change the rules of a skill root: its writers, and an admin who may read it. */
+  private mayChangeRules(wsId: string, email: string, root: string): Promise<boolean> {
+    return mayChangeRules(this.accessControl, wsId, email, root);
   }
 
   private rootOrThrow(raw: string): string {

@@ -1,8 +1,8 @@
 import { and, asc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { DbExecutor } from '../database/index.js';
-import { accessGrants, principalMembers, principals } from '../database/index.js';
+import { accessChanges, accessGrants, principalMembers, principals } from '../database/index.js';
 import { canonicalEmail } from '../../shared/email-identity.js';
-import type { IPrincipalStore, PrincipalKey, PrincipalKind, PrincipalRecord } from './access-index.contract.js';
+import type { IPrincipalStore, NodePrincipal, PrincipalKey, PrincipalKind, PrincipalRecord } from './access-index.contract.js';
 
 /** The columns a principal is read as. The blind index is left out: it is good for nothing outside SQL. */
 const COLUMNS = {
@@ -10,12 +10,14 @@ const COLUMNS = {
   kind: principals.kind,
   name: principals.name,
   email: principals.email,
+  displayName: principals.displayName,
   userId: principals.userId,
+  nodeId: principals.nodeId,
 };
 
 const PEOPLE_PER_STATEMENT = 500;
 
-/** The principals and group memberships of the access index, in `principals` and `principal_members`. */
+/** The principals and group memberships, in `principals` and `principal_members`. */
 export class DbPrincipalStore implements IPrincipalStore {
   constructor(private readonly db: DbExecutor) {}
 
@@ -39,6 +41,41 @@ export class DbPrincipalStore implements IPrincipalStore {
     const [row] = await q.select(COLUMNS).from(principals).where(matching(key)).limit(1);
     if (!row) throw new Error('a principal has no row after it was ensured');
     return toRecord(row);
+  }
+
+  async ensureForNode(principal: NodePrincipal, by: string | null, tx?: DbExecutor): Promise<PrincipalRecord> {
+    const run = async (q: DbExecutor): Promise<PrincipalRecord> => {
+      const ofNode = await q
+        .select(COLUMNS)
+        .from(principals)
+        .where(and(eq(principals.kind, principal.kind), eq(principals.nodeId, principal.nodeId)));
+      // A plugin's folder has three principals, told apart by what follows the last slash.
+      const own = ofNode.find((row) => principal.kind !== 'plugin' || lastPart(row.name) === lastPart(principal.name));
+      const named = await this.find({ kind: principal.kind, name: principal.name }, q);
+      if (own) {
+        if (own.name === principal.name) return toRecord(own);
+        // The name is taken by a principal that stands for nothing live: it goes, and its rules with it.
+        if (named && named.id !== own.id) await this.remove(named.id, q);
+        await q.update(principals).set({ name: principal.name }).where(eq(principals.id, own.id));
+        await q.insert(accessChanges).values({
+          actorUserId: by,
+          principalId: own.id,
+          principalKind: principal.kind,
+          principalName: principal.name,
+          action: 'rename',
+          before: [own.name ?? ''],
+          after: [principal.name],
+        });
+        return toRecord({ ...own, name: principal.name });
+      }
+      if (named) {
+        if (named.nodeId !== principal.nodeId) await q.update(principals).set({ nodeId: principal.nodeId }).where(eq(principals.id, named.id));
+        return { ...named, nodeId: principal.nodeId };
+      }
+      const [made] = await q.insert(principals).values({ kind: principal.kind, name: principal.name, nodeId: principal.nodeId }).returning(COLUMNS);
+      return toRecord(made);
+    };
+    return tx ? run(tx) : this.db.transaction(run);
   }
 
   async byId(id: string): Promise<PrincipalRecord | null> {
@@ -141,13 +178,28 @@ function nameOf(key: Exclude<PrincipalKey, { kind: 'person' }>): string {
   return 'name' in key ? key.name : key.kind;
 }
 
+/** What follows the last slash of a name; the whole name when it has none. */
+function lastPart(name: string | null): string {
+  return (name ?? '').slice((name ?? '').lastIndexOf('/') + 1);
+}
+
 function matching(key: PrincipalKey): SQL | undefined {
   // The blind index is compared with the address itself, through drizzle's operator.
   if (key.kind === 'person') return and(eq(principals.kind, 'person'), eq(principals.emailBidx, canonicalEmail(key.email)));
   return and(eq(principals.kind, key.kind), eq(principals.name, nameOf(key)));
 }
 
-function toRecord(row: { id: string; kind: string; name: string | null; email: string | null; userId: string | null }): PrincipalRecord {
+type Row = { id: string; kind: string; name: string | null; email: string | null; displayName: string | null; userId: string | null; nodeId: string | null };
+
+function toRecord(row: Row): PrincipalRecord {
   // `kind` is `text` with a CHECK, which is what makes this cast honest.
-  return { id: row.id, kind: row.kind as PrincipalKind, name: row.name, email: row.email, userId: row.userId };
+  return {
+    id: row.id,
+    kind: row.kind as PrincipalKind,
+    name: row.name,
+    email: row.email,
+    displayName: row.displayName,
+    userId: row.userId,
+    nodeId: row.nodeId,
+  };
 }

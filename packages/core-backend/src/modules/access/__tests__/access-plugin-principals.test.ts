@@ -256,7 +256,7 @@ describe('plugin principals', () => {
       expect(await svc.grantSources(workspaceId, 'file', skill, { kind: 'role', role: 'everyone' })).toEqual({});
       // The plugin grant IS the line, and the one whose removal ends public read.
       expect(await svc.grantSources(workspaceId, 'file', skill, { kind: 'role', role: 'plugin/open/read' })).toEqual({
-        read: [{ kind: 'ancestor', path: 'Skills/Common/tips/access.md' }],
+        read: [{ kind: 'ancestor', path: 'Skills/Common/tips' }],
       });
       // A literal grant, by contrast, is a removable line.
       const literal = await makeService({
@@ -264,7 +264,7 @@ describe('plugin principals', () => {
         'Skills/Common/tips/access.md': '---\n---\nread:\n  - everyone\n',
       });
       expect(await literal.grantSources(workspaceId, 'file', skill, { kind: 'role', role: 'everyone' })).toEqual({
-        read: [{ kind: 'ancestor', path: 'Skills/Common/tips/access.md' }],
+        read: [{ kind: 'ancestor', path: 'Skills/Common/tips' }],
       });
     });
 

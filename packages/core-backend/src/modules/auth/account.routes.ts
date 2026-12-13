@@ -256,9 +256,7 @@ export function createAccountRoutes(
         res.status(404).json({ error: 'No such user' });
         return;
       }
-      // The ACTING admin's address, not the target's: `unwritable` answers
-      // "which of these files can *you* not clean up?".
-      res.json(await accessRemoval.report(user.email, req.userEmail ?? ''));
+      res.json(await accessRemoval.report(user.email));
     } catch (err) {
       sendError(res, err, 'accounts');
     }

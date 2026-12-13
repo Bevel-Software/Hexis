@@ -115,7 +115,7 @@ describe('the shared file rules are one text, in two places', () => {
     expect(composeAgentInstructions(null, layout).instructions).toContain(section);
     // The guide is not a platform file under any name: the list a move
     // refuses does not carry it.
-    expect(section).toContain('A platform file (`access.md` or `.bevelignore` in any folder) is never moved');
+    expect(section).toContain('A platform file (`.bevelignore` in any folder) is never moved');
     expect(section).not.toContain('roles.yaml');
   });
 
@@ -224,13 +224,14 @@ describe('the default branch is named', () => {
 describe('the delete rule for platform files', () => {
   const managedItems = (): string => sharedFileRules(DEFAULT_KB_LAYOUT, '').find((r) => r.id === 'managed-items')!.body;
 
-  it('says a nested access.md is deleted by whoever may write it, and the root\'s platform files by nobody', async () => {
+  it('says an access.md is written by Hexis and changed by no tool, and that a draft does not move what has rules', async () => {
     const body = managedItems();
-    expect(body).toContain('delete_file deletes a nested `access.md` for whoever may write it');
-    expect(body).toContain("its folder then follows its parent's rules");
-    expect(body).toContain("the repository root's `access.md` is deleted by nobody");
-    // The sentence the refusal actually carries, as the tools and the app say it.
-    expect(body).toContain("\"<name> is the repository's own file and cannot be deleted.\"");
+    expect(body).toContain('An `access.md` is written by Hexis: no tool writes, moves or deletes one');
+    expect(body).toContain('an archive lands without it');
+    expect(body).toContain('Change access in the Share dialog.');
+    expect(body).toContain('On a draft, what has access rules of its own, or holds something that has, is not moved or renamed: move it on the default branch.');
+    // Nothing tells an agent to edit the file.
+    expect(body).not.toMatch(/delete_file deletes a nested `access\.md`/);
     expect(await composeAgentGuide(DEFAULT_KB_LAYOUT)).toContain(body);
   });
 });

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { AuthUser } from '@bevel-software/platform-shared';
 import { seededRolesGroups } from '../../../__tests__/roles-groups.js';
-import { AccessControlService } from '../../access/access-control.service.js';
+import { accessOverMemory } from '../../../__tests__/real-access.js';
 import { principalNodeKinds } from '../../access/principal-node-kinds.js';
 import { GroupsAdminService } from '../../access/groups-admin.service.js';
 import { AddressableKinds } from '../../nodes/index.js';
@@ -33,8 +33,9 @@ describe('roles and groups through the file tools', () => {
       roles: { Admin: ['ada@x.io'], 'Usage Manager': ['uma@x.io', 'group:platform team'] },
       groups: { 'Platform Team': ['pia@x.io'], Design: [] },
     }));
-    const access = new AccessControlService({} as never, KB, {} as never, rolesGroups);
-    const groups = new GroupsAdminService(rolesGroups, {} as never, {} as never, access, {} as never, KB, () => '');
+    // No rule stands on the node of either kind, so an Admin reads and writes them and nobody else does.
+    const { access, rules } = accessOverMemory(rolesGroups);
+    const groups = new GroupsAdminService(rolesGroups, access, rules);
     const kinds = new AddressableKinds();
     for (const kind of principalNodeKinds({ rolesGroups, accessControl: access, groups })) kinds.register(kind);
     hooks = [];

@@ -157,7 +157,6 @@ export async function readBundlePlugin(
     // The same rule as the native reader: a reserved personal folder directly
     // under the root is a place, not a plugin, whatever file it carries.
     personal: isPersonalPluginDir(folder, layout),
-    exists: true,
     manifest,
     manifestText: null,
     linkedRoots,

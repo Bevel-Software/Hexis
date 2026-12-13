@@ -37,11 +37,13 @@ import { setLogger } from '../../../shared/logging.js';
 import type { ILogger } from '../../../shared/logger.contract.js';
 import { AccessDeniedError } from '../../access-model/index.js';
 import { proposalTitleFor } from '../write-denial.js';
-import { personalAccessMd } from '../../plugins/index.js';
 import { NOT_FOUND_NEXT_STEP } from '../not-found.js';
 import { compileCheck, exampleArguments } from '@bevel-software/platform-mcp-core';
 
 const KB_DIR = 'knowledge-base';
+/** The one sentence every surface refuses a change of an `access.md` with. */
+const ACCESS_FILE_SENTENCE =
+  'access.md is written by Hexis from the access settings and is not edited; change access in the Share dialog.';
 
 /** A move that changes nobody's access: what a stand-in without rules answers. */
 const NO_CHANGES = { lose: [], gain: [] };
@@ -59,11 +61,8 @@ const allowAll = {
     new Map(paths.map((p) => [p, true])),
   canDownload: async () => true,
   canOwner: async () => true,
-  // The `canWrite` the read tools report is judged at the default branch's
-  // HEAD, so a write-scope caller here gets a COMPUTED `true` — never the
-  // fail-closed `false` of a missing method or an unresolvable ref.
-  canWriteBatchAtRef: async (_w: string, _r: string, _u: string, paths: string[]) =>
-    new Map(paths.map((p) => [p, true])),
+  // Nothing here has access rules of its own, so a draft moves anything.
+  rulesUnder: async () => [],
   // The `after` half of a move's or copy's preview. Allowing everything here
   // keeps it the same answer as the four gates above; what the relocation of
   // a folder's `access.md` files actually does to it is exercised against
@@ -3517,9 +3516,10 @@ describe('preflight for moves and deletes', () => {
     canWrite: async (_w: string, _u: string, rel: string) => verbsFor(rel).write,
     canDownload: async (_w: string, _u: string, rel: string) => verbsFor(rel).download,
     canOwner: async (_w: string, _u: string, rel: string) => verbsFor(rel).owner,
-    canWriteBatchAtRef: async (_w: string, _r: string, _u: string, rels: string[]) =>
+    canWriteBatch: async (_w: string, _u: string, rels: string[]) =>
       new Map(rels.map((p) => [p, verbsFor(p).write])),
-    eligibleWritersAtRef: async () => ({ roles: ['Admin'], users: [] }),
+    eligibleWriters: async () => ({ roles: ['Admin'], users: [] }),
+    rulesUnder: async () => [],
     // This double has no access files to carry, so the destination as it will
     // be IS the destination as it is — the answer `accessAt` gave before the
     // preview learned to relocate them, which keeps every ordering and
@@ -3965,41 +3965,39 @@ describe('preflight for moves and deletes', () => {
       expect(dry.body).toMatchObject({ allowed: true, accessChanges: true });
     });
 
-    it('a platform file is refused with the platform-file sentence, in the dry run and for real', async () => {
+    it('an access.md is never moved or made by a move: one sentence, on any branch, in the dry run and for real', async () => {
       const base = await seeded();
-      const args = { src: KB('access.md'), dest: KB('Sales/access.md') };
-      const sentence = 'access.md is a platform file and stays in its folder.';
+      await fs.writeFile(KB('Misplaced/access.md'), '---\nread: everyone\n---\n');
+      const cases: [string, string][] = [
+        [KB('access.md'), KB('Sales/access.md')],
+        [KB('Misplaced/access.md'), KB('HR/access.md')],
+        [KB('Misplaced/access.md'), KB('Misplaced/rules.md')],
+        // A note renamed to `access.md`, where none is.
+        [KB('Sales/deal.md'), KB('HR/access.md')],
+      ];
+      for (const branch of [PROTECTED, 'someone/draft']) {
+        for (const [src, dest] of cases) {
+          expect((await call(base, 'move_file', { branch, src, dest, dryRun: true })).body, `${src} to ${dest}`)
+            .toMatchObject({ allowed: false, reason: ACCESS_FILE_SENTENCE });
+          const run = await call(base, 'move_file', { branch, src, dest, confirm: true });
+          expect(run.status).toBe(400);
+          expect(run.body.error).toBe(ACCESS_FILE_SENTENCE);
+          expect(await exists(src)).toBe(true);
+          expect(await exists(KB('HR/access.md'))).toBe(false);
+        }
+      }
+    });
+
+    it('a .bevelignore stays in its folder, with the platform-file sentence', async () => {
+      const base = await seeded();
+      await fs.writeFile(KB('.bevelignore'), '*.tmp\n');
+      const args = { src: KB('.bevelignore'), dest: KB('Sales/.bevelignore') };
+      const sentence = '.bevelignore is a platform file and stays in its folder.';
       expect((await call(base, 'move_file', { ...args, dryRun: true })).body).toMatchObject({ allowed: false, reason: sentence });
       const run = await call(base, 'move_file', { ...args, confirm: true });
       expect(run.status).toBe(400);
       expect(run.body.error).toBe(sentence);
       expect(await exists(args.src)).toBe(true);
-    });
-
-    it('each of the two platform files gets the same sentence, and the agent never gets the admin restore', async () => {
-      // The agent move tool has no exception: the recovery move is a person's,
-      // made as an admin, and an agent is neither.
-      const base = await seeded();
-      await fs.writeFile(KB('.bevelignore'), '*.tmp\n');
-      await fs.writeFile(KB('Misplaced/access.md'), '---\nread: everyone\n---\n');
-      const cases: [string, string][] = [
-        [KB('access.md'), KB('Sales/access.md')],
-        [KB('.bevelignore'), KB('Sales/.bevelignore')],
-        // Including the shape of the admin's recovery move: a misplaced
-        // access.md into a folder that has none. A person holding the Admin
-        // role is allowed exactly this move from the UI; the agent is not.
-        [KB('Misplaced/access.md'), KB('HR/access.md')],
-      ];
-      for (const [src, dest] of cases) {
-        const name = src.slice(src.lastIndexOf('/') + 1);
-        const sentence = `${name} is a platform file and stays in its folder.`;
-        expect((await call(base, 'move_file', { src, dest, dryRun: true })).body)
-          .toMatchObject({ allowed: false, reason: sentence });
-        const run = await call(base, 'move_file', { src, dest, confirm: true });
-        expect(run.status).toBe(400);
-        expect(run.body.error).toBe(sentence);
-        expect(await exists(src)).toBe(true);
-      }
     });
 
     it('an existing destination is refused, never overwritten', async () => {
@@ -4090,56 +4088,28 @@ describe('preflight for moves and deletes', () => {
       expect(run.body).toMatchObject({ kind: 'write-denied', path: KB('Sales/deal.md'), canPropose: true });
     });
 
-    // A nested access.md is deleted the way a person deletes it in the app:
-    // by whoever may write it, through the same one-file delete (the locking
-    // filesystem's, which commits and pushes as the caller) as any file.
-    it('a nested access.md is deleted by a caller who may write it, like any file', async () => {
+    // An `access.md` is written by Hexis: nobody deletes one, at the root or in a
+    // folder, where they may write it or where they may not, and the refusal
+    // is the same sentence in each case.
+    it('an access.md is deleted by nobody, at the root or in a folder: one sentence, and it stays', async () => {
       const base = await seeded();
       await fs.writeFile(KB('Sales/access.md'), '---\nread: Admin\n---\n');
-      expect((await call(base, 'file_stat', { path: KB('Sales/access.md') })).body).toMatchObject({
-        managed: true, movable: false, deletable: true,
-      });
+      await fs.writeFile(KB('Locked/access.md'), '---\nread: everyone\n---\n');
       const deleted: string[] = [];
       const deleteFile = fs.deleteFile.bind(fs);
       fs.deleteFile = async (p: string) => { deleted.push(p); return deleteFile(p); };
-
-      const run = await call(base, 'delete_file', { path: KB('Sales/access.md') });
-
-      expect(run.status).toBe(200);
-      expect(run.body).toEqual({ path: KB('Sales/access.md'), deleted: true });
-      expect(deleted).toEqual([KB('Sales/access.md')]);
-      expect(await exists(KB('Sales/access.md'))).toBe(false);
-      expect(await exists(KB('Sales/deal.md'))).toBe(true);
-    });
-
-    it('a nested access.md the caller may not write is the ordinary write refusal, and stays', async () => {
-      const base = await seeded();
-      await fs.writeFile(KB('Locked/access.md'), '---\nread: everyone\n---\n');
-      expect((await call(base, 'file_stat', { path: KB('Locked/access.md') })).body).toMatchObject({
-        managed: true, deletable: false,
-      });
-
-      const run = await call(base, 'delete_file', { path: KB('Locked/access.md') });
-
-      expect(run.status).toBe(403);
-      expect(run.body).toMatchObject({ kind: 'write-denied', path: KB('Locked/access.md'), canPropose: true });
-      expect(JSON.stringify(run.body)).not.toContain('platform file');
-      expect(await exists(KB('Locked/access.md'))).toBe(true);
-    });
-
-    it('the root access.md is the repository\'s own: refused for everyone, and it stays', async () => {
-      const base = await seeded();
-      for (const name of ['access.md']) {
-        // The caller here may write and own everything: the refusal is not about who asks.
-        expect((await call(base, 'file_stat', { path: KB(name) })).body).toMatchObject({
-          managed: true, movable: false, deletable: false,
-          access: { read: true, write: true, download: true, owner: true },
-        });
-        const run = await call(base, 'delete_file', { path: KB(name) });
-        expect(run.status).toBe(400);
-        expect(run.body.error).toBe(`${name} is the repository's own file and cannot be deleted.`);
-        expect(await exists(KB(name))).toBe(true);
+      for (const branch of [PROTECTED, 'someone/draft']) {
+        for (const path of [KB('access.md'), KB('Sales/access.md'), KB('Locked/access.md')]) {
+          expect((await call(base, 'file_stat', { branch, path })).body, path).toMatchObject({
+            managed: true, movable: false, deletable: false,
+          });
+          const run = await call(base, 'delete_file', { branch, path });
+          expect(run.status, path).toBe(400);
+          expect(run.body.error).toBe(ACCESS_FILE_SENTENCE);
+          expect(await exists(path)).toBe(true);
+        }
       }
+      expect(deleted).toEqual([]);
     });
 
     it('a nested roles.yaml is content, and .bevelignore stays refused as before', async () => {
@@ -4372,8 +4342,12 @@ describe('preflight for moves and deletes', () => {
 
     it('a move cannot create a platform file or folder at the destination', async () => {
       const base = await seeded();
-      const dry = await call(base, 'move_file', { src: KB('Sales/deal.md'), dest: KB('Sales/archive/access.md'), dryRun: true });
-      expect(dry.body).toMatchObject({ allowed: false, reason: 'access.md is a platform file name; a move cannot create a platform file.' });
+      const dry = await call(base, 'move_file', { src: KB('Sales/deal.md'), dest: KB('Sales/archive/.bevelignore'), dryRun: true });
+      expect(dry.body).toMatchObject({ allowed: false, reason: '.bevelignore is a platform file name; a move cannot create a platform file.' });
+      expect((await call(base, 'move_file', { src: KB('Sales/deal.md'), dest: KB('Sales/archive/.bevelignore') })).status).toBe(400);
+      // An `access.md` is not made by a move either, with its own sentence.
+      expect((await call(base, 'move_file', { src: KB('Sales/deal.md'), dest: KB('Sales/archive/access.md'), dryRun: true })).body)
+        .toMatchObject({ allowed: false, reason: ACCESS_FILE_SENTENCE });
       expect((await call(base, 'move_file', { src: KB('Sales/deal.md'), dest: KB('Sales/archive/access.md') })).status).toBe(400);
       expect((await call(base, 'move_file', { src: KB('Sales/archive'), dest: KB('Skills'), dryRun: true })).body).toMatchObject({ allowed: false });
       expect(await exists(KB('Sales/deal.md'))).toBe(true);
@@ -4585,16 +4559,17 @@ describe('a write refused for permissions says whether and how to propose it', (
       },
       canReadBatch: async (_w: string, _u: string, paths: string[]) => new Map(paths.map((p) => [p, true])),
       // The move/delete preflight asks these before it ever reaches the
-      // filesystem. `canWriteBatchAtRef` answering null is "no rules resolve
-      // at HEAD", so the preflight blocks nothing and the refusal comes from
-      // the lock gate below — which is the denial these tests are about.
+      // filesystem. They allow everything, so the preflight blocks nothing
+      // and the refusal comes from the lock gate below, which is the denial
+      // these tests are about.
       canWrite: async () => true,
       canDownload: async () => true,
       canOwner: async () => true,
-      canWriteBatchAtRef: async () => null,
+      canWriteBatch: async (_w: string, _u: string, paths: string[]) => new Map(paths.map((p) => [p, true])),
+      rulesUnder: async () => [],
       previewAccessAfterRelocation: async () => ({ read: true, write: true, download: true, owner: true }),
       prospectiveHolderChanges: async () => NO_CHANGES,
-      eligibleWritersAtRef: async () => ({ roles: ['Sales Lead'], users: [{ name: 'Owner', email: 'owner@x' }] }),
+      eligibleWriters: async () => ({ roles: ['Sales Lead'], users: [{ name: 'Owner', email: 'owner@x' }] }),
     } as unknown as IAccessControl;
     return { ac, calls };
   };
@@ -5457,17 +5432,17 @@ describe('agent read/write hooks', () => {
     expect(batches).toEqual([[`${KB_DIR}/out/keep.md`]]);
   });
 
-  it('unzip lands nothing when the write hook refuses an access.md the archive holds', async () => {
+  it('unzip lands nothing when the write hook refuses a .bevelignore the archive holds', async () => {
     const base = await start();
     record();
     await fs.writeFile(`${KB_DIR}/a.zip`, 'not-really-a-zip');
-    unzipEntries = [`${KB_DIR}/out/access.md`, `${KB_DIR}/out/page.md`];
-    refuseWrites('Not in this conversation.', `${KB_DIR}/out/access.md`);
+    unzipEntries = [`${KB_DIR}/out/.bevelignore`, `${KB_DIR}/out/page.md`];
+    refuseWrites('Not in this conversation.', `${KB_DIR}/out/.bevelignore`);
     const res = await post(`${base}/api/agent/tools/unzip`, { path: `${KB_DIR}/a.zip`, sessionId: 's1' });
     expect(res.status).toBe(403);
     expect(((await res.json()) as { error: string }).error).toBe(
-      `"${KB_DIR}/out/access.md" could not land: Not in this conversation. ` +
-        "An archive's access rules land with its files or not at all, so nothing in it was landed.",
+      `"${KB_DIR}/out/.bevelignore" could not land: Not in this conversation. ` +
+        "An archive's rule files land with its files or not at all, so nothing in it was landed.",
     );
     expect(batches).toEqual([]);
   });
@@ -5646,7 +5621,9 @@ describe('a move preview judges the destination as it will be', () => {
       canWrite: (w: string, u: string, r: string) => fresh().canWrite(w, u, r),
       canDownload: (w: string, u: string, r: string) => fresh().canDownload(w, u, r),
       canOwner: (w: string, u: string, r: string) => fresh().canOwner(w, u, r),
-      canWriteBatchAtRef: async () => null,
+      // The write preflight blocks nothing here: these tests are about the preview.
+      canWriteBatch: async (_w: string, _u: string, r: string[]) => new Map(r.map((p) => [p, true])),
+      rulesUnder: (w: string, folder: string) => fresh().rulesUnder(w, folder),
       previewAccessAfterRelocation: (
         w: string, u: string, from: string, to: string, opts?: { sourceRemains?: boolean },
       ) => fresh().previewAccessAfterRelocation(w, u, from, to, opts),
@@ -5654,8 +5631,9 @@ describe('a move preview judges the destination as it will be', () => {
     } as unknown as IAccessControl;
   };
 
+  // On the main branch, where what has rules of its own may be moved and its rules go with it.
   const call = async (base: string, tool: string, body: Record<string, unknown>) => {
-    const res = await post(`${base}/api/agent/tools/${tool}`, body);
+    const res = await post(`${base}/api/agent/tools/${tool}`, { branch: 'target-company-state', ...body });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tool body is free-form JSON, probed field by field
     return { status: res.status, body: (await res.json()) as Record<string, any> };
   };
@@ -5859,16 +5837,50 @@ describe('a move preview judges the destination as it will be', () => {
     }
   });
 
+  describe('in a draft, what has access rules of its own stays where it is', () => {
+    const DRAFT = 'mover/draft';
+    const sentence = (rel: string) =>
+      `"${rel}" has access rules of its own, or holds something that has, so it cannot be moved or renamed in a draft; move it on the main branch.`;
+
+    it.each([
+      { what: 'a folder with rules of its own', src: 'Sales', dest: 'Revenue' },
+      { what: 'a folder that holds a folder with rules', src: 'Work', dest: 'Projects' },
+      { what: 'a file with rules of its own', src: 'Legal/own.md', dest: 'Legal/renamed.md' },
+    ])('refuses a move or rename of $what, in the dry run and for real, and moves nothing', async ({ src, dest }) => {
+      const base = await seeded();
+      await fs.writeFile(KB('Legal/own.md'), `---\nwrite:\n  - Mover <${MOVER}>\n---\n# Own\n`);
+      const args = { branch: DRAFT, src: KB(src), dest: KB(dest) };
+
+      const dry = await call(base, 'move_file', { ...args, dryRun: true });
+      expect(dry.status).toBe(200);
+      expect(dry.body).toMatchObject({ allowed: false, reason: sentence(src), moved: false });
+      const run = await call(base, 'move_file', { ...args, confirm: true });
+      expect(run.status).toBe(400);
+      expect(run.body.error).toBe(sentence(src));
+      expect(await fs.exists(args.src)).toBe(true);
+      expect(await fs.exists(args.dest)).toBe(false);
+    });
+
+    it('moves what has no rules and holds nothing that has, in the same draft', async () => {
+      const base = await seeded();
+      const args = { branch: DRAFT, src: KB('Work/Notes'), dest: KB('Work/Memos') };
+      expect((await call(base, 'move_file', { ...args, dryRun: true })).body).toMatchObject({ allowed: true });
+      expect((await call(base, 'move_file', { ...args, confirm: true })).body).toMatchObject({ moved: true });
+      expect(await fs.exists(args.dest)).toBe(true);
+    });
+  });
+
   describe('copy_file previews the same way', () => {
-    it('a folder copy counts the copied access.md at the destination', async () => {
+    it('a folder copy takes the rules of where it lands, not the rules of the folder copied', async () => {
       const base = await seeded();
       const args = { src: KB('Sales'), dest: KB('Sales-Copy') };
 
       const dry = await call(base, 'copy_file', { ...args, dryRun: true });
       expect(dry.status).toBe(200);
-      expect(dry.body).toMatchObject({ kind: 'folder', accessChanges: false, copied: false, dryRun: true });
-      expect(dry.body.access.after.owner).toBe(true);
-      expect(dry.body.access.after).toEqual(dry.body.access.before);
+      expect(dry.body).toMatchObject({ kind: 'folder', accessChanges: true, copied: false, dryRun: true });
+      // `Sales/` names the caller owner in its own rules. The copy has none: the root gives read alone.
+      expect(dry.body.access.before).toMatchObject({ write: true, owner: true });
+      expect(dry.body.access.after).toMatchObject({ read: true, write: false, owner: false });
 
       // `copy_file` copies ONE FILE, which the preview says rather than
       // promising a copy that cannot land — and the call itself refuses with
@@ -5895,30 +5907,6 @@ describe('a move preview judges the destination as it will be', () => {
       expect(await verbsAt(base, args.dest)).toEqual(dry.body.access.after);
       // A copy leaves the source exactly as it was.
       expect(await verbsAt(base, args.src)).toEqual(dry.body.access.before);
-    });
-
-    /**
-     * `copy_file` will copy a lone `access.md`, and the moment it lands it
-     * governs the folder it landed in. The preview counts it: the rules a
-     * copy carries are the point of this ticket whether they travel inside a
-     * folder or on their own.
-     */
-    it('a lone access.md previews the access it will give at the destination', async () => {
-      const base = await seeded();
-      // A folder with no rules of its own, so the destination's answer today
-      // is the root's: read and nothing else. (`Legal/access.md` is taken, and
-      // a copy onto a name that exists is refused long before access is asked.)
-      await fs.writeFile(KB('Open/note.md'), 'note');
-      const args = { src: KB('Sales/access.md'), dest: KB('Open/access.md') };
-
-      const dry = await call(base, 'copy_file', { ...args, dryRun: true });
-      expect(dry.body).toMatchObject({ kind: 'file', descendants: 1, allowed: true });
-      expect(await verbsAt(base, KB('Open'))).toMatchObject({ write: false, owner: false });
-      expect(dry.body.access.after).toMatchObject({ write: true, owner: true });
-      expect(dry.body.accessChanges).toBe(false);
-
-      expect((await call(base, 'copy_file', args)).body).toMatchObject({ copied: true });
-      expect(await verbsAt(base, args.dest)).toEqual(dry.body.access.after);
     });
 
     it('a destination that is taken is named, and the dry run changes nothing', async () => {
@@ -5954,7 +5942,12 @@ describe('a personal knowledge folder is read by its owner alone', () => {
     const base = await start('write', rules(), caller);
     await fs.writeFile(KB('roles.yaml'), 'roles:\n  Admin:\n    - admin@x.io\n');
     await fs.writeFile(KB('access.md'), '---\nowner:\n  - Admin\n---\nread:\n  - everyone\nwrite:\n  - Admin\n');
-    await fs.writeFile(KB(`${FOLDER}/access.md`), personalAccessMd(OWNER));
+    // One person's private folder: closed to everyone, the owner alone named.
+    const who = `${OWNER.name} <${OWNER.email}>`;
+    await fs.writeFile(
+      KB(`${FOLDER}/access.md`),
+      `---\nread:\n  - deny everyone\n  - ${who}\n---\nread:\n  - deny everyone\n  - ${who}\nwrite:\n  - ${who}\nowner:\n  - ${who}\n`,
+    );
     await fs.writeFile(KB(`${FOLDER}/diary.md`), 'my private needle\n');
     await fs.writeFile(KB(`${FOLDER}/Project Notes/Deep/plan.md`), 'a private plan\n');
     await fs.writeFile(KB(`${FOLDER}/Empty/.gitkeep`), '');

@@ -3,8 +3,6 @@ import { logger } from '../../shared/logging.js';
 
 const log = logger('plugins');
 import path from 'node:path';
-import { isPrivateAccessMd } from '../access-model/index.js';
-import { isAbsence } from '../../shared/fs.contract.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import type { IAccessControl } from '../access/index.js';
@@ -30,7 +28,7 @@ interface ScannedPlugin {
   displayName: string;
   warnings: string[];
   /** Where its access is judged: the workspace that holds it and its folder from that repository's root. */
-  home: { wsId: string; folder: string; readAccessMd(): Promise<string> };
+  home: { wsId: string; folder: string };
 }
 
 /**
@@ -39,13 +37,11 @@ interface ScannedPlugin {
  *
  * Two decisions worth keeping straight:
  *
- *  - **Existence is an `access.md`, counting is not.** A plugin EXISTS because
- *    its folder carries an `access.md` — the file the provisioning endpoint
- *    seeds and the one every per-caller verdict (member / manager /
- *    discoverable) resolves against. A bare directory under `Plugins/` is NOT
- *    a plugin: git cannot record an empty folder, so deleting a plugin's files
- *    leaves its directory behind on live checkouts, and enumerating by
- *    directory would resurrect every such ghost. Counts come from the
+ *  - **A plugin is a folder with a manifest.** A bare directory under
+ *    `Plugins/` is not a plugin: git cannot record an empty folder, so
+ *    deleting a plugin's files leaves its directory behind on live
+ *    checkouts, and listing by directory would bring each one back. Counts
+ *    come from the
  *    already-cached global catalogs — `skillService.listSkills(undefined)` and
  *    `toolManualService.listAllSummaries()` — bucketed by `pluginOfPath`. A
  *    second `walkFiles` pass would re-read the same tree and could disagree
@@ -175,7 +171,7 @@ export class PluginIndexService implements IPluginIndexService {
           this.accessControl.eligibleOwners(home.wsId, home.folder),
           this.accessControl.eligibleWriters(home.wsId, home.folder),
           this.accessControl.eligibleReaders(home.wsId, home.folder),
-          this.readsAsPrivate(home.readAccessMd),
+          this.accessControl.ownFolderRules(home.wsId, home.folder).then((rules) => rules.isPrivate),
         ]);
         entries.push({
           name,
@@ -204,27 +200,21 @@ export class PluginIndexService implements IPluginIndexService {
    * name → repo-relative plugin folder (always a single-element list), from
    * the configured source. Personal folders live under Plugins/ but are not
    * plugins: one exists per person, private by construction, and listing them
-   * would put a locked row per employee in everyone's index. `exists` is the
-   * source's existence rule (see `DiscoveredPlugin`) — for native plugins,
-   * the `access.md` the class doc describes.
+   * would put a locked row per employee in everyone's index.
    */
   private async scanFolders(wsId: string, kbRoot: string): Promise<Map<string, ScannedPlugin>> {
     const byName = new Map<string, ScannedPlugin>();
     const discovered = await this.source.discover(kbRoot);
     for (const w of discovered.warnings) log.warn(w);
     for (const plugin of discovered.plugins) {
-      if (plugin.personal || !plugin.exists) continue;
+      if (plugin.personal) continue;
       byName.set(plugin.name, {
         folders: [plugin.folder],
         linkedRoots: plugin.linkedRoots,
         linksAreManaged: plugin.linksAreManaged,
         displayName: plugin.displayName,
         warnings: warningsAbout(plugin.folder, discovered.warnings),
-        home: {
-          wsId,
-          folder: plugin.folder,
-          readAccessMd: () => fs.readFile(path.join(kbRoot, plugin.folder, 'access.md'), 'utf8'),
-        },
+        home: { wsId, folder: plugin.folder },
       });
     }
     return byName;
@@ -251,18 +241,13 @@ export class PluginIndexService implements IPluginIndexService {
           log.warn(`${elsewhere.outward(plugin.folder)}: plugin name "${plugin.name}" is already used — plugin skipped`);
           continue;
         }
-        const accessMd = path.join(tree.repoDir, ...plugin.folder.split('/'), 'access.md');
         byName.set(plugin.name, {
           folders: [elsewhere.outward(plugin.folder)],
           linkedRoots: [],
           linksAreManaged: false,
           displayName: plugin.displayName,
           warnings: warningsAbout(plugin.folder, discovery.warnings),
-          home: {
-            wsId: tree.wsId,
-            folder: plugin.folder,
-            readAccessMd: () => (tree.store ? tree.store.readTextFile(accessMd) : fs.readFile(accessMd, 'utf8')),
-          },
+          home: { wsId: tree.wsId, folder: plugin.folder },
         });
       }
     }
@@ -342,24 +327,6 @@ export class PluginIndexService implements IPluginIndexService {
       }
     }
     return counts;
-  }
-
-  /**
-   * What the plugin's own access.md says of itself — see
-   * `PluginCatalogEntry.isPrivate`. Read from disk rather than through the
-   * resolver: the mark reflects the file's frontmatter as written. An
-   * ABSENT file makes no statement (false: a plugin discovered by its
-   * manifest may have no rules yet); any other failure to read it is a real
-   * one and propagates, so the catalog never claims a privacy verdict it
-   * could not inspect — `build` degrades the whole read, as for any fault.
-   */
-  private async readsAsPrivate(readAccessMd: () => Promise<string>): Promise<boolean> {
-    try {
-      return isPrivateAccessMd(await readAccessMd());
-    } catch (err) {
-      if (isAbsence(err)) return false;
-      throw err;
-    }
   }
 }
 

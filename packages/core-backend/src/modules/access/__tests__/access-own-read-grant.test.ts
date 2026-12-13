@@ -6,7 +6,6 @@ import os from 'node:os';
 
 import type { WorkspaceService } from '../../workspace/index.js';
 import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
-import { registerAccessFrontmatterExtensions } from '../../access-model/index.js';
 
 const KB = 'knowledge-base';
 
@@ -92,8 +91,7 @@ describe('a file-own read grant on a whole-document configuration file', () => {
       new NodeFs(),
     );
 
-  it('the grantee reads the file (registered kinds)', async () => {
-    registerAccessFrontmatterExtensions(['.workflow', '.agent']);
+  it('the grantee reads the file, whatever its extension', async () => {
     const s = svc();
     expect(await s.canRead(ws, 'coding-agent@bevel.software', 'Workflows/Coding-Delivery.workflow')).toBe(true);
     expect(await s.canRead(ws, 'coding-agent@bevel.software', 'Agents/delivery-coder.agent')).toBe(true);
@@ -112,7 +110,6 @@ describe('a file-own read grant on a whole-document configuration file', () => {
   });
 
   it('a stranger does not', async () => {
-    registerAccessFrontmatterExtensions(['.workflow', '.agent']);
     expect(await svc().canRead(ws, 'someone@else.io', 'Workflows/Coding-Delivery.workflow')).toBe(false);
   });
 });

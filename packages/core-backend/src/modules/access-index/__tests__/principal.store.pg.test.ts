@@ -2,7 +2,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../../__tests__/pg-scratch.js';
 import { nodes, principals, users, type Database } from '../../database/index.js';
-import { DbAccessGrantStore, DbPrincipalStore, type IAccessGrantStore, type IPrincipalStore } from '../index.js';
+import { DbAccessRequestStore, DbAccessRules, DbPrincipalStore, type IPrincipalStore } from '../index.js';
+import { DbNodeStore } from '../../nodes/index.js';
+import { DbSpaceStore } from '../../spaces/index.js';
 
 /**
  * The access index: principals and group memberships (`principals`,
@@ -13,12 +15,10 @@ describe.skipIf(!PG_ADMIN_URL)('access index', () => {
   let db: Database;
   let close: () => Promise<void>;
   let store: IPrincipalStore;
-  let grants: IAccessGrantStore;
 
   beforeAll(async () => {
     ({ db, close } = await openMigratedScratchDb('access_index'));
     store = new DbPrincipalStore(db);
-    grants = new DbAccessGrantStore(db);
   }, PG_TEST_TIMEOUT);
   afterAll(async () => {
     await close?.();
@@ -116,56 +116,119 @@ describe.skipIf(!PG_ADMIN_URL)('access index', () => {
     });
   });
 
-  describe('DbAccessGrantStore', () => {
-    const newNode = async (name: string) => (await db.insert(nodes).values({ kind: 'file', name }).returning({ id: nodes.id }))[0].id;
+  describe('DbAccessRules', () => {
+    let rules: DbAccessRules;
+    let nodeStore: DbNodeStore;
+    let spaceId: string;
+    const by = { userId: null };
+    const person = (email: string) => ({ kind: 'person' as const, email, displayName: email.split('@')[0] });
 
-    it('replaces the rules written from one rules file and leaves another file\'s alone', async () => {
-      const [folder, page, rulesA, rulesB] = await Promise.all(['folder', 'page', 'access.md', 'other/access.md'].map(newNode));
-      const sales = await store.ensure({ kind: 'group', name: 'Grant sales' });
-      const mia = await store.ensure({ kind: 'person', email: 'grant-mia@x.io' });
-      const shape = (list: Array<{ nodeId: string; principalId: string; verb: string; deny: boolean; sourceNodeId: string | null }>) =>
-        list.map((g) => [g.nodeId, g.principalId, g.verb, g.deny, g.sourceNodeId].join('|')).sort();
+    beforeAll(async () => {
+      nodeStore = new DbNodeStore(db);
+      rules = new DbAccessRules(db, nodeStore, store);
+      spaceId = (await new DbSpaceStore(db, nodeStore).create({ app: 'knowledge', name: 'Rules space' })).id;
+      await nodeStore.upsertFile({ spaceId, path: 'Deals', kind: 'folder', name: 'Deals' });
+      await nodeStore.upsertFile({ spaceId, path: 'Deals/Acme.md', kind: 'page', name: 'Acme.md' });
+    }, PG_TEST_TIMEOUT);
 
-      await grants.replaceForSource(rulesA, [
-        { nodeId: folder, principalId: sales.id, verb: 'read' },
-        { nodeId: folder, principalId: sales.id, verb: 'write' },
-        { nodeId: folder, principalId: mia.id, verb: 'write', deny: true },
-        // Stated twice in the file: one row.
-        { nodeId: folder, principalId: sales.id, verb: 'read' },
-      ]);
-      await grants.replaceForSource(rulesB, [{ nodeId: page, principalId: mia.id, verb: 'owner' }]);
-      expect(shape(await grants.forNodes([folder]))).toEqual(
-        [`${folder}|${sales.id}|read|false|${rulesA}`, `${folder}|${sales.id}|write|false|${rulesA}`, `${folder}|${mia.id}|write|true|${rulesA}`].sort(),
+    it('writes a rule on a node, reads it back, and records the change', async () => {
+      const target = { spaceId, path: 'Deals' };
+      const { value, nodeIds } = await rules.write(by, (writer) =>
+        writer.edit({ target, principal: person('Row-Mia@x.io'), next: () => [{ verb: 'read', deny: false }, { verb: 'write', deny: true }], action: 'grant' }),
       );
-      expect(shape(await grants.forPrincipal(mia.id))).toEqual([`${folder}|${mia.id}|write|true|${rulesA}`, `${page}|${mia.id}|owner|false|${rulesB}`].sort());
-      expect(await grants.forNodes([])).toEqual([]);
-
-      // The file changes: its rows are exactly the new ones; the other file's stay.
-      await grants.replaceForSource(rulesA, [{ nodeId: folder, principalId: sales.id, verb: 'download' }]);
-      expect(shape(await grants.forNodes([folder, page]))).toEqual([`${folder}|${sales.id}|download|false|${rulesA}`, `${page}|${mia.id}|owner|false|${rulesB}`].sort());
-      await grants.replaceForSource(rulesA, []);
-      expect(await grants.forNodes([folder])).toEqual([]);
+      expect(value).toMatchObject({ ok: true, before: [] });
+      expect(nodeIds).toHaveLength(1);
+      const mine = (await rules.snapshot()).rules.filter((rule) => rule.node.id === nodeIds[0]);
+      expect(mine.map((rule) => `${rule.deny ? 'deny ' : ''}${rule.verb}`).sort()).toEqual(['deny write', 'read']);
+      expect(mine[0]).toMatchObject({ node: { spaceId, path: 'Deals', kind: 'folder' }, principal: { kind: 'person', email: 'row-mia@x.io' } });
+      const [change] = await rules.changes({ nodeId: nodeIds[0], limit: 5 });
+      expect(change).toMatchObject({ action: 'grant', before: [], principalEmail: 'row-mia@x.io' });
+      expect([...change.after].sort()).toEqual(['deny write', 'read']);
+      // The address is sealed in both tables.
+      const [raw] = (await db.execute(sql`select bool_or(position('row-mia' in principal_email) > 0) as plain from access_changes`)).rows;
+      expect(raw).toEqual({ plain: false });
     });
 
-    it('replaces all of a file\'s rules or none', async () => {
-      const [folder, rules] = await Promise.all(['f', 'access.md'].map(newNode));
-      const who = await store.ensure({ kind: 'role', name: 'Editors' });
-      await grants.replaceForSource(rules, [{ nodeId: folder, principalId: who.id, verb: 'read' }]);
+    it('records nothing for a change that changes nothing, and refuses a path with no node', async () => {
+      const same = await rules.write(by, (writer) =>
+        writer.edit({ target: { spaceId, path: 'Deals' }, principal: person('row-mia@x.io'), next: (now) => now, action: 'grant' }),
+      );
+      expect(same.nodeIds).toEqual([]);
+      const none = await rules.write(by, (writer) =>
+        writer.edit({ target: { spaceId, path: 'Nowhere' }, principal: person('row-mia@x.io'), next: () => [{ verb: 'read', deny: false }], action: 'grant' }),
+      );
+      expect(none.value).toEqual({ ok: false, reason: 'no-node' });
+    });
+
+    it('writes all of one change or none', async () => {
       await expect(
-        grants.replaceForSource(rules, [
-          { nodeId: folder, principalId: who.id, verb: 'write' },
-          { nodeId: folder, principalId: who.id, verb: 'admin' as never },
-        ]),
-      ).rejects.toThrow();
-      expect((await grants.forNodes([folder])).map((g) => g.verb)).toEqual(['read']);
+        rules.write(by, async (writer) => {
+          await writer.edit({ target: { spaceId, path: 'Deals/Acme.md' }, principal: { kind: 'everyone' }, next: () => [{ verb: 'read', deny: false }], action: 'grant' });
+          throw new Error('roll back');
+        }),
+      ).rejects.toThrow('roll back');
+      expect((await rules.snapshot()).rules.some((rule) => rule.node.path === 'Deals/Acme.md')).toBe(false);
     });
 
-    it('lets a rule go with its node, its principal or its rules file', async () => {
-      const [folder, rules] = await Promise.all(['g', 'access.md'].map(newNode));
-      const who = await store.ensure({ kind: 'agent', name: 'Helper' });
-      await grants.replaceForSource(rules, [{ nodeId: folder, principalId: who.id, verb: 'read' }]);
-      await db.delete(nodes).where(sql`${nodes.id} = ${rules}`);
-      expect(await grants.forPrincipal(who.id)).toEqual([]);
+    it('stands a rule on the top of a space and on the node of a kind, made when first named', async () => {
+      await rules.write(by, async (writer) => {
+        await writer.edit({ target: { spaceId, path: '' }, principal: { kind: 'everyone' }, next: () => [{ verb: 'read', deny: false }], action: 'grant' });
+        await writer.edit({ target: { kind: 'role' }, principal: { kind: 'agents' }, next: () => [{ verb: 'read', deny: false }], action: 'grant' });
+      });
+      const snapshot = await rules.snapshot();
+      expect(snapshot.rules.find((rule) => rule.node.id === spaceId)).toMatchObject({ node: { kind: 'space' }, principal: { kind: 'everyone' } });
+      expect(snapshot.rules.find((rule) => rule.node.kind === 'node-kind')).toMatchObject({ node: { name: 'role' }, principal: { kind: 'agents' } });
+      expect(await rules.nodeAt({ kind: 'group' })).toBeNull();
+    });
+
+    it('reserves a folder, makes it a plugin with three permission groups, and renames them', async () => {
+      const at = { spaceId, path: 'Plugins/GTM' };
+      await rules.write(by, async (writer) => {
+        await writer.reserveFolder(spaceId, 'Plugins/GTM');
+        expect(await writer.setPlugin(at, 'gtm')).toBe(true);
+        await writer.edit({ target: { spaceId, path: 'Deals' }, principal: { kind: 'plugin', plugin: 'gtm', verb: 'read' }, next: () => [{ verb: 'read', deny: false }], action: 'grant' });
+      });
+      expect((await rules.snapshot()).plugins).toContainEqual(expect.objectContaining({ plugin: 'gtm', spaceId, path: 'Plugins/GTM' }));
+      await rules.write(by, (writer) => writer.setPlugin(at, 'go-to-market'));
+      const snapshot = await rules.snapshot();
+      expect(snapshot.plugins.map((p) => p.plugin)).toEqual(['go-to-market']);
+      expect(snapshot.rules.find((rule) => rule.principal.kind === 'plugin')).toMatchObject({ principal: { name: 'go-to-market/read' }, node: { path: 'Deals' } });
+    });
+
+    it('takes a person out with their rules, and records it without the address', async () => {
+      const changed = await rules.erasePerson('ROW-mia@x.io', by);
+      expect(changed).toHaveLength(1);
+      expect((await rules.snapshot()).rules.some((rule) => rule.principal.email === 'row-mia@x.io')).toBe(false);
+      const log = await rules.changes({ limit: 50 });
+      expect(log.find((change) => change.action === 'erase')).toMatchObject({ principalEmail: null });
+      expect(log.some((change) => change.principalEmail === 'row-mia@x.io')).toBe(false);
+    });
+
+    it('leaves a rule out once its node is gone', async () => {
+      const node = await nodeStore.byPath(spaceId, 'Deals');
+      await nodeStore.softDelete(node!.id);
+      expect((await rules.snapshot()).rules.some((rule) => rule.node.path === 'Deals')).toBe(false);
+    });
+  });
+
+  describe('DbAccessRequestStore', () => {
+    it('keeps one pending request per requester, node and verb, and answers it once', async () => {
+      const requests = new DbAccessRequestStore(db);
+      const nodeId = (await db.insert(nodes).values({ kind: 'file', name: 'asked' }).returning({ id: nodes.id }))[0].id;
+      const ask = { requesterEmail: 'Ask@x.io', requesterName: 'Ask', nodeId, verb: 'write' as const, note: ' please ' };
+      const [first, second] = await Promise.all([requests.open(ask), requests.open(ask)]);
+      expect(second.id).toBe(first.id);
+      expect(first).toMatchObject({ requesterEmail: 'ask@x.io', status: 'pending', note: 'please' });
+      expect((await requests.pendingOn(nodeId)).map((r) => r.id)).toEqual([first.id]);
+      expect((await requests.pendingOf('ASK@x.io')).map((r) => r.id)).toEqual([first.id]);
+      expect(await requests.decide(first.id, 'declined', null)).toBe(true);
+      expect(await requests.decide(first.id, 'approved', null)).toBe(false);
+      // An answered request is over: the next ask is a new one.
+      const again = await requests.open(ask);
+      expect(again.id).not.toBe(first.id);
+      expect((await requests.ofRequester('ask@x.io', nodeId)).map((r) => r.status).sort()).toEqual(['declined', 'pending']);
+      await requests.eraseRequester('ask@x.io');
+      expect(await requests.ofRequester('ask@x.io', nodeId)).toEqual([]);
     });
   });
 
@@ -184,11 +247,14 @@ describe.skipIf(!PG_ADMIN_URL)('access index', () => {
     });
 
     it('takes a principal out with its memberships, and then the people nothing names, keeping one a rule names', async () => {
-      const [folder, rules] = await Promise.all(['h', 'access.md'].map(async (name) => (await db.insert(nodes).values({ kind: 'file', name }).returning({ id: nodes.id }))[0].id));
+      const nodeStore = new DbNodeStore(db);
+      const spaceId = (await new DbSpaceStore(db, nodeStore).create({ app: 'knowledge', name: 'Kept people' })).id;
       const crew = await store.ensure({ kind: 'group', name: 'Crew' });
       const [inCrew, inRule] = await store.ensurePeople(['in-crew@x.io']).then(async ([a]) => [a, (await store.ensure({ kind: 'person', email: 'in-rule@x.io' })).id]);
       await store.setMembers(crew.id, [inCrew]);
-      await grants.replaceForSource(rules, [{ nodeId: folder, principalId: inRule, verb: 'read' }]);
+      await new DbAccessRules(db, nodeStore, store).write({ userId: null }, (writer) =>
+        writer.edit({ target: { spaceId, path: '' }, principal: { kind: 'person', email: 'in-rule@x.io' }, next: () => [{ verb: 'read', deny: false }], action: 'grant' }),
+      );
       expect((await store.ofKind('group')).map((g) => g.name)).toContain('Crew');
 
       await store.remove(crew.id);

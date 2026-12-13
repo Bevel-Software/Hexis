@@ -91,8 +91,8 @@ function harness(
   const writes = opts.writes === undefined ? {} : opts.writes;
   const access = {
     isAdmin: vi.fn(async () => opts.isAdmin === true),
-    canWriteBatchAtRef: vi.fn(async (_ws: string, _ref: string, _email: string, paths: string[]) =>
-      writes === null ? null : new Map(paths.map((p) => [p, writes[p] === true])),
+    canWriteBatch: vi.fn(async (_ws: string, _email: string, paths: string[]) =>
+      new Map(paths.map((p) => [p, writes !== null && writes[p] === true])),
     ),
   } as unknown as IAccessControl;
   const workspaces = {
@@ -146,7 +146,7 @@ describe('VersionControlService.updateChangeRequest — who may edit', () => {
     expect(h.written).toHaveLength(1);
     // Read at the base, behind a strict fetch — never a stale local ref.
     expect(h.workspaces.ensureRemotesFetched).toHaveBeenCalledWith('main', { strict: true, force: true });
-    expect(h.access.canWriteBatchAtRef).toHaveBeenCalledWith('main', 'origin/main', 'owner@example.com', [
+    expect(h.access.canWriteBatch).toHaveBeenCalledWith('main', 'owner@example.com', [
       'Docs/a.md',
       'Docs/b.md',
     ]);
@@ -170,7 +170,7 @@ describe('VersionControlService.updateChangeRequest — who may edit', () => {
     await expect(half.svc.updateChangeRequest(9, user('half@example.com'), { title: 'New' })).rejects.toMatchObject({
       status: 403,
     });
-    expect(half.access.canWriteBatchAtRef).toHaveBeenCalledWith('main', 'origin/main', 'half@example.com', [
+    expect(half.access.canWriteBatch).toHaveBeenCalledWith('main', 'half@example.com', [
       'Open/s2-moved.md',
       'Locked/s2.md',
     ]);

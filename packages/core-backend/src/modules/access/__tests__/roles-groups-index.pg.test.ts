@@ -11,7 +11,7 @@ import type { Database } from '../../database/index.js';
 import { DbNodeStore, DbNodeVersionStore } from '../../nodes/index.js';
 import { DbRolesGroupsStore, RolesGroups, RolesGroupsRefusedError } from '../../roles-groups/index.js';
 import { RolesGroupsImportStep } from '../../workspace/startup/steps/roles-groups-import.step.js';
-import { AccessControlService } from '../access-control.service.js';
+import { accessOverMemory } from '../../../__tests__/real-access.js';
 import { GroupsAdminService } from '../groups-admin.service.js';
 import { RolesAdminService } from '../roles-admin.service.js';
 import { SyncedGroupsWriter, type SyncedGroupRecord } from '../synced-groups-writer.js';
@@ -80,10 +80,10 @@ describe.skipIf(!PG_ADMIN_URL)('the index of roles and groups', () => {
       deleteFile: async (_id: string, wsRel: string) => fs.rm(path.join(root, wsRel)),
     };
     const versionControl = { commitChanges: async () => ({}) };
-    const access = new AccessControlService(workspace as never, KB, realDisk(), rolesGroups);
-    rolesAdmin = new RolesAdminService(rolesGroups, workspace as never, access, realDisk(), KB, () => BRANCH);
-    groupsAdmin = new GroupsAdminService(rolesGroups, workspace as never, versionControl as never, access, realDisk(), KB, () => BRANCH);
-    removal = new UserAccessRemovalService(rolesGroups, workspace as never, versionControl as never, access, realDisk(), KB, () => BRANCH, undefined, []);
+    const { access, rules } = accessOverMemory(rolesGroups);
+    rolesAdmin = new RolesAdminService(rolesGroups, access, rules);
+    groupsAdmin = new GroupsAdminService(rolesGroups, access, rules);
+    removal = new UserAccessRemovalService(rolesGroups, rules, access, () => [], []);
   }, PG_TEST_TIMEOUT);
   afterAll(async () => {
     await close?.();

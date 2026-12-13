@@ -38,7 +38,7 @@ import type { WorkspaceService } from '../workspace/index.js';
 import { branchForWorkspaceId } from '../../shared/workspace-id.js';
 import type { VersionControlEventBus } from './event-bus.js';
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
-import { assertReadableAtCommits, workspaceInRepositoryOf } from './read-on-branch.js';
+import { assertReadableOnBranch, workspaceInRepositoryOf } from './read-on-branch.js';
 import { assertValidRelativePath } from '../kb-fs/index.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
 import { canonicalFileIdentity } from '../../shared/canonical-file-identity.js';
@@ -440,28 +440,15 @@ export function createVersionControlRoutes(
       return;
     }
     if (!(await requireReadPermission(req, res, req.params.id, pathParam))) return;
-    // The other history endpoints serve commits of the URL workspace's own
-    // branch, so its working-tree verdict covers what they return. This one
-    // serves content of TWO caller-named branches — the verdict must come
-    // from the commits actually served (`readableAtCommits`, the one rule
-    // this route and the agent's history tools share): the service pins the
-    // commit each side is read at and asks this verdict inside its
-    // reservation, before anything is said about the path at either, with
-    // every commit the branch resolves to — its local head and its published
-    // tip, all of which must grant, as this route has always required of
-    // both refs — never at a branch ref a fetch may move between a verdict
-    // and a read. (The
-    // working-tree side is additionally covered by the workspace `canRead`
-    // above.) An access-model failure keeps its own status: an unreadable
-    // access tree is the documented 503 a client retries, not a permanent
-    // 403 denial.
+    // This serves content of two caller-named branches. The rules are the
+    // same on both, so one verdict covers them; it is asked by the service
+    // before anything is said about the path on either.
     const user = await requireUser(req, res);
     if (!user) return;
     const repoRelative = toKbRelative(pathParam, kbDirName)!;
     try {
-      const compared = await versionControl.compareFile(req.params.id, pathParam, fromBranch, toBranch, async (sides) => {
-        await assertReadableAtCommits(accessControl, req.params.id, user.email, repoRelative, sides.from, fromBranch, pathParam);
-        await assertReadableAtCommits(accessControl, req.params.id, user.email, repoRelative, sides.to, toBranch, pathParam);
+      const compared = await versionControl.compareFile(req.params.id, pathParam, fromBranch, toBranch, async () => {
+        await assertReadableOnBranch(accessControl, req.params.id, user.email, repoRelative, fromBranch, pathParam);
       });
       res.json({ diff: compared.diff });
     } catch (err) {
@@ -1012,13 +999,7 @@ export function createVersionControlRoutes(
         return;
       }
       const workspace = { id: await workspaceOfRequest((await workspaceService.getOrCreateForUser(user)).id, cr.base) };
-      const allowed = await accessControl.canReadAtRef(
-        workspace.id,
-        `origin/${cr.base}`,
-        user.email,
-        repoPath,
-      );
-      if (allowed !== true) {
+      if (!(await accessControl.canRead(workspace.id, user.email, repoPath))) {
         res.status(403).json({ error: `You don't have permission to read "${repoPath}".` });
         return;
       }

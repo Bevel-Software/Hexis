@@ -19,7 +19,7 @@ import {
   oauthAuthCodes,
   oauthTokens,
   pendingCommits,
-  pluginJoinRequests,
+  accessRequests,
   prFileApprovals,
   prMergeLog,
   users,
@@ -213,28 +213,12 @@ export class AccountErasureService implements IAccountErasureService {
 
       // Personal-data rows the core owns.
       await tx.delete(fileLocks).where(eq(fileLocks.holderUserId, userId));
-      // Recorded plugin join requests. DELETED, not anonymised like the audit
-      // rows below: the row carries the person's address and name, it is not
-      // part of the review trail (the change request it opened is, and that
-      // is anonymised with the rest), and the table is unique on
-      // `(requester_email, plugin_key)` — so a row left behind would be
-      // INHERITED by a later account signing in with the same address, which
-      // would see a stranger's request as its own and be unable to make a new
-      // one. Sign-in is get-or-create by email, so that is not hypothetical.
-      //
-      // A JOB MAY BE MID-FLIGHT against one of these rows, and this statement
-      // says nothing to it — it is a background clone and push in another
-      // stack, possibly in another process, with no transaction to join. What
-      // stops it opening a change request in an erased person's name is the
-      // other side of the same delete: the job holds a fencing token from
-      // `plugin_join_requests.claim_token`, it re-beats that claim before the
-      // change request (see `PluginJoinRequestJobs.attempt`), and a beat
-      // against a row that no longer exists matches nothing. The job reads
-      // that as its claim being gone and stops without opening anything or
-      // writing anything back — so no row is resurrected here either.
-      await tx
-        .delete(pluginJoinRequests)
-        .where(eq(pluginJoinRequests.requesterEmailBidx, emailBidx));
+      // Requests for access. Deleted, not anonymised like the audit rows
+      // below: a row carries the person's address and name, and one left
+      // behind would be inherited by a later account signing in with the
+      // same address. Sign-in is get-or-create by email, so that is not
+      // hypothetical.
+      await tx.delete(accessRequests).where(eq(accessRequests.requesterEmailBidx, emailBidx));
 
       // Audit rows: anonymize in place (no user FK on these; they key by email).
       //
@@ -336,17 +320,11 @@ export class AccountErasureService implements IAccountErasureService {
         ),
       );
 
-    // Once more, after the commit, for the one writer that can still be
-    // holding the person's name: a join-request job that confirmed its claim
-    // just before the delete above landed and opened its change request just
-    // after. The delete is what stops it — the next confirmation finds no
-    // row — but the open it was already inside lands in the real name. The
-    // update is idempotent, so a second pass costs one statement and closes
-    // that window for a request that landed by now; the job's own re-check
-    // of the requester right before it opens (see `PluginJoinRequestJobs`)
-    // narrows what can land after. Only while NO account answers to the
-    // address: one made again with the same email since the commit is a new
-    // person, and their requests are their own.
+    // Once more, after the commit, for a change request that was being
+    // opened in the person's name while the erasure ran. The update is
+    // idempotent, so a second pass costs one statement. Only while NO account
+    // answers to the address: one made again with the same email since the
+    // commit is a new person, and their requests are their own.
     await this.db
       .update(changeRequests)
       .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })

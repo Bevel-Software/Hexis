@@ -98,23 +98,23 @@ export class DbRolesGroupsStore implements IRolesGroupsStore {
       }
       if (change.groupsSource) await this.recordSource(change.groupsSource, actor, tx);
       const after = await this.read(tx);
-      // The index, in the same transaction as the nodes it is made from. A
-      // new source changes which groups count, so every one is gone over.
-      if (after.groupsSource !== before.groupsSource) await this.index.rebuild(after, tx);
-      else if (names.length > 0) await this.index.follow(names, after, tx);
+      // The principals, in the same transaction as the nodes they stand for.
+      // A new source changes which groups count, so every one is gone over.
+      if (after.groupsSource !== before.groupsSource) await this.index.rebuild(after, actor.id, tx);
+      else if (names.length > 0) await this.index.follow(names, after, actor.id, tx);
       return { value, stored: after };
     });
   }
 
   /**
-   * Make the index in `principals` and `principal_members` again from the
-   * nodes. Every save keeps it equal already; this is for an index that was
-   * lost or changed by hand.
+   * Make the principals in `principals` and `principal_members` equal to
+   * the nodes. Every save keeps them equal already; this ties each
+   * principal to its node at start, and repairs rows changed by hand.
    */
   async rebuildIndex(): Promise<void> {
     await this.db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('roles-groups'))`);
-      await this.index.rebuild(await this.read(tx), tx);
+      await this.index.rebuild(await this.read(tx), null, tx);
     });
   }
 

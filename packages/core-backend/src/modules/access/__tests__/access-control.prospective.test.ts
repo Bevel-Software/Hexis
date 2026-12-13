@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -218,33 +218,6 @@ describe('AccessControlService.prospectiveHolders', () => {
     // `access.md`, so nobody holds anything at the destination.
     expect(names(after.read)).not.toContain('Engineering');
     expect(names(after.write)).not.toContain('Engineering');
-  });
-
-  it('a probe that fails for any reason but absence throws, never a silent "file"', async () => {
-    const svc = await makeService(TREE);
-    // A disk fault (EACCES here) must never read as "not a directory": the
-    // probe is what chooses between the two resolutions, so a folder read as
-    // a file would be answered with frontmatter it does not have and without
-    // the `access.md` files it carries — the wrong principals, named with
-    // the same confidence as the right ones. Spied rather than staged with
-    // mode bits, so the property holds as root and on Windows too. `lstat`,
-    // because that is the probe: a symlink is classified by what it IS.
-    const real = fs.lstat;
-    const spy = vi.spyOn(fs, 'lstat').mockImplementation(((p: string) =>
-      String(p).endsWith('contract.md')
-        ? Promise.reject(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }))
-        : (real as (p: string) => Promise<unknown>).call(fs, p)) as never);
-    try {
-      await expect(
-        svc.prospectiveHolders(
-          workspaceId,
-          'Knowledge/Legal/contract.md',
-          'Knowledge/Sales/contract.md',
-        ),
-      ).rejects.toMatchObject({ code: 'EACCES' });
-    } finally {
-      spy.mockRestore();
-    }
   });
 
   it('moves nothing and writes nothing', async () => {

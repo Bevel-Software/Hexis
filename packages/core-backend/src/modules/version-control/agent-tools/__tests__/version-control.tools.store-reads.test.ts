@@ -119,7 +119,6 @@ function services(): { ws: WorkspaceService; gitService: GitService } {
  */
 async function start(ws: WorkspaceService, gitService: GitService): Promise<string> {
   const accessControl = new AccessControlService(ws, KB_DIR, realDisk(), [], new NodeGitRunner());
-  accessControl.readCheckoutlessFromStore();
   const versionControlService = {
     listChangesForFile: (id: string, p: string, limit?: number) => gitService.logForFile(id, p, limit),
     fileAtChange: (id: string, p: string, sha: string) => gitService.fileContentsAtCommit(id, p, sha),

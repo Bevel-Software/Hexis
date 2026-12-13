@@ -465,12 +465,6 @@ export interface WorkspaceReadPlace {
     readonly tip: string;
     readonly files: StoreReadFiles;
     fetch(opts: FetchOptions): Promise<boolean>;
-    /**
-     * The draft holds a save not in a commit yet that changed its access
-     * rules: its access is read from `files` (the commit with its saves), not
-     * from the commit alone, until the save is in a commit.
-     */
-    readonly accessSaved: boolean;
     /** Which saves `files` holds over the commit (their ids), '' for none: a cache of what was read keys on it beside the commit. */
     readonly savesKey: string;
   } | null;
@@ -484,7 +478,7 @@ export interface WorkspaceReadPlace {
 export interface DraftSaveRows {
   savesOf(
     workspaceId: string,
-  ): Promise<ReadonlyArray<{ path: string; blobId: string | null; mode: string | null; saveId: string; touchesAccess: boolean }>>;
+  ): Promise<ReadonlyArray<{ path: string; blobId: string | null; mode: string | null; saveId: string }>>;
 }
 
 /**
@@ -852,7 +846,7 @@ export class WorkspaceService implements IWorkspaceService {
     const commit = view?.commit;
     if (view && commit) {
       const repository = this.repositories.ofBranch(branchForWorkspaceId(workspaceId));
-      return { repoDir: this.repoRoot(workspaceDir), gitDir: repository.dir, store: { commit, tip: view.tip ?? commit, files: view, fetch: (opts) => repository.fetch(opts), accessSaved: view.accessSaved, savesKey: view.savesKey } };
+      return { repoDir: this.repoRoot(workspaceDir), gitDir: repository.dir, store: { commit, tip: view.tip ?? commit, files: view, fetch: (opts) => repository.fetch(opts), savesKey: view.savesKey } };
     }
     const checkoutDir = this.repoRoot(view ? await this.resolveWorkspaceDir(workspaceId) : workspaceDir);
     return { repoDir: checkoutDir, gitDir: checkoutDir, store: null };
@@ -1045,7 +1039,7 @@ export class WorkspaceService implements IWorkspaceService {
     if (this.branchDirs.has(branch) || (await besideDisk.exists(repoDir))) return null;
     this.storeTrees.set(branch, read);
     const saved = await this.withSavesOf(workspaceId, branch, read);
-    return { workspaceDir, view: new StoreWorkspaceView(saved.tree, besideDisk, saved.accessSaved, saved.savesKey, commit) };
+    return { workspaceDir, view: new StoreWorkspaceView(saved.tree, besideDisk, saved.savesKey, commit) };
   }
 
   /**
@@ -1057,22 +1051,21 @@ export class WorkspaceService implements IWorkspaceService {
     workspaceId: string,
     branch: string,
     commitTree: StoreTree,
-  ): Promise<{ tree: StoreTree; accessSaved: boolean; savesKey: string }> {
+  ): Promise<{ tree: StoreTree; savesKey: string }> {
     const rows = this.draftSaveRows ? await this.draftSaveRows.savesOf(workspaceId) : [];
     if (rows.length === 0) {
       this.savedTrees.delete(branch);
-      return { tree: commitTree, accessSaved: false, savesKey: '' };
+      return { tree: commitTree, savesKey: '' };
     }
-    const accessSaved = rows.some((r) => r.touchesAccess);
     const saves = rows.map((r) => r.saveId).join(',');
     const kept = this.savedTrees.get(branch);
-    if (kept && kept.base === commitTree && kept.saves === saves) return { tree: kept.tree, accessSaved, savesKey: saves };
+    if (kept && kept.base === commitTree && kept.saves === saves) return { tree: kept.tree, savesKey: saves };
     // A save that no longer fits the draft's commit is left out of what is read, never a reason the draft cannot be read.
     const tree = await commitTree.withSaves(rows, (savePath, other) => {
       log.warn(`${branch}: a save of ${savePath} does not fit the draft's commit any more (${other} is there); the draft is read without it`);
     });
     this.savedTrees.set(branch, { base: commitTree, saves, tree });
-    return { tree, accessSaved, savesKey: saves };
+    return { tree, savesKey: saves };
   }
 
   /** Tells the other server-workers when a working copy this one knew is taken away. */

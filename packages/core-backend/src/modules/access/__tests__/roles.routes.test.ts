@@ -14,7 +14,8 @@ import type { WorkspaceService } from '../../workspace/index.js';
 import { realAuthService, noBotAddresses } from '../../../__tests__/real-auth.js';
 import type { VersionControlService } from '../../version-control/index.js';
 import type { VersionControlEventBus } from '../../version-control/index.js';
-import { AccessControlService } from '../access-control.service.js';
+import { accessOverMemory } from '../../../__tests__/real-access.js';
+import type { AccessMutationService } from '../access-mutation.service.js';
 import { createAccessRoutes } from '../access.routes.js';
 import { usersDbDouble } from './users-db-double.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
@@ -52,7 +53,7 @@ async function makeHarness(opts: { isAdmin?: boolean } = {}): Promise<{ server: 
     readFile: vi.fn(async (_id: string, wsRel: string) => fs.readFile(path.join(workspaceDir, wsRel), 'utf-8')),
   } as unknown as WorkspaceService;
   // The real access model over the same roles: the routes' admin gate is its `isAdmin`.
-  const accessControl = new AccessControlService(workspaceService, KB, realDisk(), rolesGroups);
+  const { access: accessControl, rules } = accessOverMemory(rolesGroups);
   const versionControlService = {} as unknown as VersionControlService;
 
   const eventBus = { emit: vi.fn() } as unknown as VersionControlEventBus;
@@ -94,7 +95,7 @@ async function makeHarness(opts: { isAdmin?: boolean } = {}): Promise<{ server: 
   });
   app.use(
     '/api',
-    createAccessRoutes(accessControl, workspaceService, authService, authService, versionControlService, eventBus, db, testKbContext({ kbDirName: KB }), realDisk(), rolesGroups),
+    createAccessRoutes(accessControl, {} as unknown as AccessMutationService, rules, authService, authService, eventBus, db, testKbContext({ kbDirName: KB }), rolesGroups),
   );
 
   const server = await new Promise<Server>((resolve) => {

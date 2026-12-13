@@ -26,7 +26,6 @@ import { createAccessRoutes } from '../modules/access/access.routes.js';
 import { createNodeIdRoutes, createSpacesRoutes } from '../modules/spaces/index.js';
 import type { AppRole } from '../modules/access/index.js';
 import { createAccessRequestRoutes } from '../modules/access/access-requests.routes.js';
-import { AccessRequestsService } from '../modules/access/access-requests.service.js';
 import { createMcpRoutes } from '../modules/mcp/mcp.routes.js';
 import { createOAuthConsentRoutes } from '../modules/mcp/oauth/oauth-consent.routes.js';
 import { createMcpAuthRouter, mcpAuthSetupValues } from '../modules/mcp/oauth/mcp-auth-router.js';
@@ -822,29 +821,24 @@ export async function createCoreServer(
   }));
   app.use('/api', core.authMiddleware, createAccessRoutes(
     core.accessControl,
-    core.workspaceService,
+    core.accessMutation,
+    core.accessRules,
     core.authService,
     core.authService,
-    core.versionControlService,
     core.eventBus,
     core.db,
     core.kb,
-    core.disk,
     core.rolesGroups,
     [core.config.adminEmail],
     ext.appRoles ?? [],
   ));
   // Asking for Can edit or Owner on an item from its Manage access dialog, and
-  // the editors' Accept / Decline. Mounted beside the access routes it shares
-  // its gate with: the request is refused by the same canWrite it would
-  // otherwise have to wait for.
+  // the answer of whoever may change its rules.
   app.use('/api', core.authMiddleware, createAccessRequestRoutes({
     accessControl: core.accessControl,
-    workspaceService: core.workspaceService,
+    requests: core.accessRequests,
     authService: core.authService,
-    versionControl: core.versionControlService,
-    lifecycle: core.joinRequestsService,
-    kb: core.kb,
+    kbDirName: core.kb.kbDirName,
   }));
   app.use(
     '/api',
@@ -859,40 +853,27 @@ export async function createCoreServer(
       core.spaces.released,
     ),
   );
-  // Asking for write on a shared skill — the join-request machinery pointed
-  // at a skill folder. Same JWT gate, same fail-closed shape.
+  // Asking for write on a shared skill. Same JWT gate, same fail-closed shape.
   app.use(
     '/api',
     core.authMiddleware,
     createSkillAccessRequestRoutes({
       skillService: core.skillService,
-      accessControl: core.accessControl,
-      versionControl: core.versionControlService,
-      requests: new AccessRequestsService({
-        versionControl: core.versionControlService,
-        workspaceService: core.workspaceService,
-        lifecycle: core.joinRequestsService,
-        kb: core.kb,
-      }),
-      joinRequests: core.joinRequestsService,
-      kb: core.kb,
+      requests: core.accessRequests,
       resolveUser: async (req) =>
         req.userId ? ((await core.authService.getUserById(req.userId)) ?? null) : null,
       places: core.spaces.released,
+      defaultWorkspaceId: () => core.kb.defaultWorkspaceId(),
     }),
   );
   // Plugin enumeration + join requests. Browser-only (JWT), and fail-closed
-  // like every other read surface: plugins the caller cannot access (member,
-  // manager, or discoverable via the access.md file's own read grant) are
-  // absent from the list. A join request is a plain change request. (The
-  // creation doors are mounted above, before the first JWT-only `/api`
-  // mount — see there.)
+  // like every other read surface: a plugin kept private is absent from the
+  // list of anyone it does not name. (The creation doors are mounted above,
+  // before the first JWT-only `/api` mount — see there.)
   app.use('/api', core.authMiddleware, createPluginsRoutes(
     core.pluginIndexService,
     core.accessControl,
-    core.versionControlService,
-    core.joinRequestsService,
-    core.pluginJoinRequestJobs,
+    core.accessRequests,
     core.pluginProvisionService,
     async (req) => (req.userId ? ((await core.authService.getUserById(req.userId)) ?? null) : null),
     core.kb,

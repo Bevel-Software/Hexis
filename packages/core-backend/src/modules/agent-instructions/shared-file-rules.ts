@@ -39,6 +39,7 @@ import {
   type KbLayout,
 } from '@bevel-software/platform-shared';
 import { CHAIN_FAILURES_RULE, CHAIN_LARGE_RESULTS_RULE } from '@bevel-software/platform-mcp-core';
+import { isAccessFile } from '../kb-fs/index.js';
 
 /** The heading the rules live under, in both places and in the pointer sentence. */
 export const SHARED_RULES_SECTION = 'Working with files';
@@ -195,10 +196,11 @@ export function sharedFileRules(layout: KbLayout, defaultBranch = ''): readonly 
       heading: 'What these tools never move or delete',
       body:
         `A platform file (${platformFileList(layout)}) is never moved: "<name> is a platform file and stays in its folder." ` +
-        'A folder moved or deleted takes its own along, in one change. delete_file deletes a nested `access.md` for ' +
-        "whoever may write it (its folder then follows its parent's rules) and refuses `.bevelignore`; the repository " +
-        "root's `access.md` is deleted by nobody: \"<name> is the repository's own file and cannot be " +
-        'deleted." A platform folder (the root, or a reserved one like ' +
+        'delete_file refuses it too. An `access.md` is written by Hexis: no tool writes, ' +
+        'moves or deletes one, and an archive lands without it. Change access in the Share dialog. ' +
+        'A folder moved or deleted takes its own along, in one change. On a draft, what has access rules of its ' +
+        'own, or holds something that has, is not moved or renamed: move it on the default branch. ' +
+        'A platform folder (the root, or a reserved one like ' +
         `\`${layout.knowledgeBaseDir}/\`), git metadata, and making a platform file or folder at a destination are ` +
         'refused; so is a path that is or crosses a symlink: links are never followed or removed. On a protected ' +
         'branch you must be able to write all a call touches — for a folder, every file under it, at its old and new ' +
@@ -230,13 +232,14 @@ export function sharedFileRules(layout: KbLayout, defaultBranch = ''): readonly 
  * which they are, so the list cannot drift from what actually refuses a move.
  *
  * WITH THE DEPTH each name counts at, because the name alone is half the rule:
- * `access.md` governs the folder it sits in and `.bevelignore` layers, so both
- * are platform files wherever they are. A name that counted at the
- * repository root only would be said apart: an agent told only the names
- * refuses a rename it may make, and trusts a nested `access.md` it may not.
+ * `.bevelignore` layers, so it is a platform file wherever it is. A name that
+ * counted at the repository root only would be said apart. `access.md` is
+ * left out: it is refused with its own sentence, which the rule states.
  */
 function platformFileList(layout: KbLayout): string {
-  const { anyDepth, rootOnly } = platformFilesByDepth(layout);
+  const byDepth = platformFilesByDepth(layout);
+  const anyDepth = byDepth.anyDepth.filter((name) => !isAccessFile(name));
+  const rootOnly = byDepth.rootOnly;
   const quoted = (names: readonly string[]): string => names.map((name) => `\`${name}\``).join(' or ');
   const everywhere = `${quoted(anyDepth)} in any folder`;
   return rootOnly.length === 0 ? everywhere : `${everywhere}, ${quoted(rootOnly)} at the repository root`;

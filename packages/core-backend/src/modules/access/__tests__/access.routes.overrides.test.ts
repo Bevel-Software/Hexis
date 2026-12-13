@@ -48,6 +48,16 @@ function buildTree(paths: string[]): FileTreeEntry {
   return root;
 }
 
+/** The rules below the folder, as the access service answers them. */
+const ROWS = [
+  { governs: 'Plugins/GTM/battlecards', source: 'folder', entries: [{ verb: 'read', deny: true, principal: { kind: 'everyone' } }] },
+  {
+    governs: 'Plugins/GTM/slack.tool',
+    source: 'file',
+    entries: [{ verb: 'owner', deny: false, principal: { kind: 'user', email: 'ali@bevel.software', name: 'Ali' } }],
+  },
+];
+
 interface Harness {
   server: Server;
   baseUrl: string;
@@ -73,7 +83,7 @@ async function makeHarness(opts: {
     return m;
   });
 
-  const accessControl = { canRead, canReadBatch } as unknown as IAccessControl;
+  const accessControl = { canRead, canReadBatch, rulesUnder: async () => ROWS } as unknown as IAccessControl;
 
   const workspaceService = {
     // The entry at the path, as the service's own folder listing answers it.
@@ -105,7 +115,7 @@ async function makeHarness(opts: {
   });
   app.use(
     '/api',
-    createAccessRoutes(accessControl, workspaceService, authService, authService, versionControlService, eventBus, db, testKbContext({ kbDirName: KB }), realDisk()),
+    createAccessRoutes(accessControl, {} as never, {} as never, authService, authService, eventBus, db, testKbContext({ kbDirName: KB })),
   );
 
   const server = await new Promise<Server>((resolve) => {
@@ -144,29 +154,7 @@ describe('GET /access/overrides', () => {
 
     const res = await get('Plugins/GTM');
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      truncated: false,
-      overrides: [
-        {
-          path: 'Plugins/GTM/battlecards/access.md',
-          governs: 'Plugins/GTM/battlecards',
-          source: 'access-md',
-          entries: [{ verb: 'read', deny: true, principal: { kind: 'everyone' } }],
-        },
-        {
-          path: 'Plugins/GTM/slack.tool',
-          governs: 'Plugins/GTM/slack.tool',
-          source: 'frontmatter',
-          entries: [
-            {
-              verb: 'owner',
-              deny: false,
-              principal: { kind: 'user', email: 'ali@bevel.software', name: 'Ali' },
-            },
-          ],
-        },
-      ],
-    });
+    expect(await res.json()).toEqual({ overrides: ROWS });
   });
 
   it('403s a caller who cannot read the folder', async () => {
@@ -184,8 +172,8 @@ describe('GET /access/overrides', () => {
     });
 
     const res = await get('Plugins/GTM');
-    const body = (await res.json()) as { overrides: { path: string }[] };
-    expect(body.overrides.map((o) => o.path)).toEqual(['Plugins/GTM/slack.tool']);
+    const body = (await res.json()) as { overrides: { governs: string }[] };
+    expect(body.overrides.map((o) => o.governs)).toEqual(['Plugins/GTM/slack.tool']);
   });
 
   it('accepts a workspace-relative path exactly like a repo-relative one', async () => {
@@ -202,14 +190,6 @@ describe('GET /access/overrides', () => {
 
     expect((await get(`${KB}/../tmp`)).status).toBe(400);
     expect((await get('/etc/passwd')).status).toBe(400);
-  });
-
-  it('400s a target that is a file, not a folder', async () => {
-    h = await makeHarness({ files: FILES });
-
-    const res = await get('Plugins/GTM/slack.tool');
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'path must be a folder' });
   });
 
   it('400s a missing path parameter', async () => {

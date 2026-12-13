@@ -32,12 +32,6 @@ async function runGit(cwd: string, args: string[]): Promise<void> {
   });
 }
 
-/** The commit `origin/<branch>` names in `repo`: what is published. */
-async function publishedCommit(repo: string, branch: string): Promise<string> {
-  const { stdout } = await execFileAsync('git', ['rev-parse', `refs/remotes/origin/${branch}`], { cwd: repo });
-  return stdout.toString().trim();
-}
-
 async function seedWorkspace(
   root: string,
   workspaceId: string,
@@ -92,24 +86,25 @@ function stubWorkspaceService(workspaceId: string, workspaceDir: string): Worksp
  */
 interface AccessRecord {
   method: string;
-  ref: string;
   userEmail: string;
   paths: string[];
 }
 
+/** The live rules, as the gates ask them: every write question is recorded. */
 function recordingAccessControl(opts: {
-  canWriteAtRef?: (ref: string, email: string, path: string) => boolean | null;
-  canWriteBatchAtRef?: (ref: string, email: string, paths: string[]) => Map<string, boolean> | null;
+  canWriteBatch?: (email: string, paths: string[]) => Map<string, boolean>;
   eligible?: () => { roles: string[]; users: { name: string; email: string }[] };
 } = {}): { ac: IAccessControl; calls: AccessRecord[] } {
   const calls: AccessRecord[] = [];
-  const ac: IAccessControl = {
+  const ac = {
     canWrite: async () => true,
-    canWriteBatch: async (_w, _u, paths) => new Map(paths.map((p) => [p, true])),
+    canWriteBatch: async (_w: string, userEmail: string, paths: string[]) => {
+      calls.push({ method: 'canWriteBatch', userEmail, paths });
+      return opts.canWriteBatch?.(userEmail, paths) ?? new Map(paths.map((p) => [p, true]));
+    },
     canRead: async () => true,
-    canReadBatch: async (_w, _u, paths) => new Map(paths.map((p) => [p, true])),
+    canReadBatch: async (_w: string, _u: string, paths: string[]) => new Map(paths.map((p) => [p, true])),
     eligibleReaders: async () => ({ restricted: false, roles: [], users: [] }),
-    canReadAtRef: async () => true,
     canDownload: async () => false,
     canOwner: async () => false,
     eligibleOwners: async () => ({ roles: [], users: [] }),
@@ -118,25 +113,12 @@ function recordingAccessControl(opts: {
     eligibleWriterEmails: async () => new Map(),
     eligibleOwnerEmails: async () => new Map(),
     grantSources: async () => ({}),
-    invalidate: () => {},
-    filesChanged: () => {},
-    headMoved: () => {},
-    canWriteAtRef: async (_w, ref, userEmail, p) => {
-      calls.push({ method: 'canWriteAtRef', ref, userEmail, paths: [p] });
-      return opts.canWriteAtRef?.(ref, userEmail, p) ?? true;
-    },
-    canWriteBatchAtRef: async (_w, ref, userEmail, paths) => {
-      calls.push({ method: 'canWriteBatchAtRef', ref, userEmail, paths });
-      return opts.canWriteBatchAtRef?.(ref, userEmail, paths) ?? new Map(paths.map((p) => [p, true]));
-    },
-    eligibleWritersAtRef: async () => opts.eligible?.() ?? { roles: ['Admin'], users: [] },
     isAdmin: async () => false,
-    eligibleWritersForPathsAtRef: async (_w, _ref, paths) =>
+    eligibleWritersForPaths: async (_w: string, paths: string[]) =>
       new Map(paths.map((p) => [p, { roles: [], users: [], emails: new Set<string>() }])),
     findEmailByHash: async () => null,
-    kbPrincipals: async () => ({ plugins: [], people: [] }),
-    validateRolesYaml: () => ({ ok: true }),
-  };
+    kbPrincipals: async () => ({ roles: [], groups: [], plugins: [], people: [] }),
+  } as unknown as IAccessControl;
   return { ac, calls };
 }
 
@@ -159,7 +141,7 @@ async function makeSvc(
 const USER = { id: 'user-alice', name: 'Alice', email: 'alice@bevel.software' };
 const SHARE_REQ = { summary: 'edit foo' };
 
-describe('GitService — commit gate uses HEAD (not working tree)', () => {
+describe('GitService — commit gate asks the live rules', () => {
   let root: string;
   const workspaceId = 'ws-commit-gate';
 
@@ -170,7 +152,7 @@ describe('GitService — commit gate uses HEAD (not working tree)', () => {
     await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
-  it('passes ref=HEAD when checking the touched paths', async () => {
+  it('asks once, for the committer, about the touched paths', async () => {
     const { ac, calls } = recordingAccessControl();
     const { svc, repo } = await makeSvc(root, workspaceId, ac);
     await commitFile(repo, 'Knowledge/Foo.md', 'seed\n', 'seed');
@@ -178,16 +160,15 @@ describe('GitService — commit gate uses HEAD (not working tree)', () => {
 
     await svc.commit(workspaceId, USER, SHARE_REQ);
 
-    const gateCalls = calls.filter((c) => c.method === 'canWriteBatchAtRef');
+    const gateCalls = calls.filter((c) => c.method === 'canWriteBatch');
     expect(gateCalls).toHaveLength(1);
-    expect(gateCalls[0].ref).toBe('HEAD');
     expect(gateCalls[0].userEmail).toBe(USER.email);
     expect(gateCalls[0].paths).toContain('Knowledge/Foo.md');
   });
 
   it('refuses the commit with AccessDeniedError when the gate says no', async () => {
     const { ac } = recordingAccessControl({
-      canWriteBatchAtRef: (_ref, _email, paths) => new Map(paths.map((p) => [p, false])),
+      canWriteBatch: (_email, paths) => new Map(paths.map((p) => [p, false])),
       eligible: () => ({ roles: ['Admin'], users: [] }),
     });
     const { svc, repo } = await makeSvc(root, workspaceId, ac);
@@ -195,24 +176,6 @@ describe('GitService — commit gate uses HEAD (not working tree)', () => {
     await writeFile(repo, 'Knowledge/Foo.md', 'modified\n');
 
     await expect(svc.commit(workspaceId, USER, SHARE_REQ)).rejects.toBeInstanceOf(AccessDeniedError);
-  });
-
-  it('allows the commit (bootstrap) when canWriteBatchAtRef returns null', async () => {
-    // null = HEAD has no usable access config (typically the very first
-    // commit creating roles.yaml). Without this, every initial commit would
-    // deadlock — you can't create the config because you don't have access,
-    // and you don't have access because there's no config.
-    const { ac, calls } = recordingAccessControl({
-      canWriteBatchAtRef: () => null,
-    });
-    const { svc, repo } = await makeSvc(root, workspaceId, ac);
-    await commitFile(repo, 'README.md', 'first\n', 'seed');
-    await writeFile(repo, 'roles.yaml', 'roles:\n  Admin:\n    - alice@bevel.software\n');
-
-    await expect(svc.commit(workspaceId, USER, SHARE_REQ)).resolves.toBeDefined();
-    const gateCalls = calls.filter((c) => c.method === 'canWriteBatchAtRef');
-    expect(gateCalls).toHaveLength(1);
-    expect(gateCalls[0].ref).toBe('HEAD');
   });
 
   it('skips the gate entirely when accessControl is null (legacy wiring)', async () => {
@@ -229,7 +192,7 @@ describe('GitService — commit gate uses HEAD (not working tree)', () => {
     // a non-admin's commit on their own draft would 403, breaking the
     // entire propose-via-PR workflow.
     const { ac, calls } = recordingAccessControl({
-      canWriteBatchAtRef: (_ref, _email, paths) => new Map(paths.map((p) => [p, false])),
+      canWriteBatch: (_email, paths) => new Map(paths.map((p) => [p, false])),
     });
     const { svc, repo } = await makeSvc(root, workspaceId, ac);
     await commitFile(repo, 'Knowledge/Foo.md', 'seed\n', 'seed');
@@ -237,11 +200,11 @@ describe('GitService — commit gate uses HEAD (not working tree)', () => {
     await writeFile(repo, 'Knowledge/Foo.md', 'modified\n');
 
     await expect(svc.commit(workspaceId, USER, SHARE_REQ)).resolves.toBeDefined();
-    expect(calls.filter((c) => c.method === 'canWriteBatchAtRef')).toHaveLength(0);
+    expect(calls.filter((c) => c.method === 'canWriteBatch')).toHaveLength(0);
   });
 });
 
-describe('GitService — push gate uses origin/<branch> (not HEAD or working tree)', () => {
+describe('GitService — push gate asks the live rules about what the unpushed commits changed', () => {
   let root: string;
   const workspaceId = 'ws-push-gate';
 
@@ -278,13 +241,12 @@ describe('GitService — push gate uses origin/<branch> (not HEAD or working tre
     return { svc, repo, calls };
   }
 
-  it('gates the push at the commit origin/<branch> names: what is published, not the branch with the commits being pushed', async () => {
-    const { svc, repo, calls } = await setupWithOrigin();
-    const published = await publishedCommit(repo, 'current-company-state');
+  it('gates the push once, for the pusher, on the paths the commits being pushed changed', async () => {
+    const { svc, calls } = await setupWithOrigin();
     await svc.push(workspaceId, USER);
-    const gateCalls = calls.filter((c) => c.method === 'canWriteBatchAtRef');
+    const gateCalls = calls.filter((c) => c.method === 'canWriteBatch');
     expect(gateCalls).toHaveLength(1);
-    expect(gateCalls[0].ref).toBe(published);
+    expect(gateCalls[0].userEmail).toBe(USER.email);
     expect(gateCalls[0].paths).toContain('Knowledge/Foo.md');
   });
 
@@ -294,10 +256,10 @@ describe('GitService — push gate uses origin/<branch> (not HEAD or working tre
     // could only read the new folder's chain at origin as `write: Admin`.
     const { svc, calls } = await setupWithOrigin();
     await svc.push(workspaceId, USER, { systemAuthorized: true });
-    expect(calls.filter((c) => c.method === 'canWriteBatchAtRef')).toHaveLength(0);
+    expect(calls.filter((c) => c.method === 'canWriteBatch')).toHaveLength(0);
   });
 
-  it('refuses the push when origin/<branch> rules deny the caller', async () => {
+  it('refuses the push when the rules deny the caller', async () => {
     const { workspaceDir, repo } = await seedWorkspace(root, workspaceId);
     const originDir = path.join(root, 'origin.git');
     await fs.mkdir(originDir);
@@ -305,14 +267,10 @@ describe('GitService — push gate uses origin/<branch> (not HEAD or working tre
     await runGit(repo, ['remote', 'add', 'origin', originDir]);
     await commitFile(repo, 'Knowledge/Foo.md', 'seed\n', 'seed');
     await runGit(repo, ['push', '-u', 'origin', 'current-company-state']);
-    const published = await publishedCommit(repo, 'current-company-state');
     await commitFile(repo, 'Knowledge/Foo.md', 'modified\n', 'edit');
 
     const { ac } = recordingAccessControl({
-      canWriteBatchAtRef: (ref, _email, paths) =>
-        ref === published
-          ? new Map(paths.map((p) => [p, false]))
-          : new Map(paths.map((p) => [p, true])),
+      canWriteBatch: (_email, paths) => new Map(paths.map((p) => [p, false])),
     });
     const svc = new GitService(
       stubWorkspaceService(workspaceId, workspaceDir),
@@ -343,7 +301,7 @@ describe('GitService — push gate uses origin/<branch> (not HEAD or working tre
     // Even an access service that would deny everything should be
     // bypassed on a non-protected branch.
     const { ac, calls } = recordingAccessControl({
-      canWriteBatchAtRef: (_ref, _email, paths) => new Map(paths.map((p) => [p, false])),
+      canWriteBatch: (_email, paths) => new Map(paths.map((p) => [p, false])),
     });
     const svc = new GitService(
       stubWorkspaceService(workspaceId, workspaceDir),
@@ -354,7 +312,7 @@ describe('GitService — push gate uses origin/<branch> (not HEAD or working tre
     );
 
     await expect(svc.push(workspaceId, USER)).resolves.toBeUndefined();
-    expect(calls.filter((c) => c.method === 'canWriteBatchAtRef')).toHaveLength(0);
+    expect(calls.filter((c) => c.method === 'canWriteBatch')).toHaveLength(0);
   });
 
 });
@@ -412,12 +370,12 @@ describe('GitService — push gate reads raw paths and judges each commit by its
     await runGit(repo, ['push', '-u', 'origin', BRANCH]);
 
     const { ac, calls } = recordingAccessControl({
-      canWriteBatchAtRef: (_ref, email, paths) => new Map(paths.map((p) => [p, opts.writable(email, p)])),
+      canWriteBatch: (email, paths) => new Map(paths.map((p) => [p, opts.writable(email, p)])),
       eligible: () => ({ roles: ['Editors'], users: [{ name: 'Bob', email: BOB }] }),
     });
-    const readCalls: { ref: string; email: string; path: string }[] = [];
-    ac.canReadAtRef = async (_w, ref, email, p) => {
-      readCalls.push({ ref, email, path: p });
+    const readCalls: { email: string; path: string }[] = [];
+    ac.canRead = async (_w, email, p) => {
+      readCalls.push({ email, path: p });
       return opts.readable?.(email, p) ?? true;
     };
     const lookups: string[] = [];
@@ -441,7 +399,7 @@ describe('GitService — push gate reads raw paths and judges each commit by its
       directory,
     );
     const gateCalls = () =>
-      calls.filter((c) => c.method === 'canWriteBatchAtRef').map((c) => ({ email: c.userEmail, paths: [...c.paths].sort() }));
+      calls.filter((c) => c.method === 'canWriteBatch').map((c) => ({ email: c.userEmail, paths: [...c.paths].sort() }));
     return { svc, repo, originDir, gateCalls, readCalls, lookups };
   }
 
@@ -604,8 +562,8 @@ describe('GitService — push gate reads raw paths and judges each commit by its
     expect(refusal.recordMessage).toBe(
       `The platform's access check refused the push of "${BRANCH}": "Secret/plan.md" may be written by Editors and 1 named person.`,
     );
-    // Asked of the PUSHER, at the published state.
-    expect(readCalls).toEqual([{ ref: await publishedCommit(repo, BRANCH), email: USER.email, path: 'Secret/plan.md' }]);
+    // Asked of the PUSHER.
+    expect(readCalls).toEqual([{ email: USER.email, path: 'Secret/plan.md' }]);
   });
 
   it('a commit whose author is not a live account (unknown, or switched off) is held to the pusher', async () => {

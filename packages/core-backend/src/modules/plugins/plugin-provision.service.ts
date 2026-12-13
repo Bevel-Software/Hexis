@@ -3,35 +3,27 @@
  * folder into existence, and (via {@link PluginProvisionService.deletePlugin})
  * for taking one back out of it.
  *
- * Creating a plugin is the single operation the access model cannot govern
+ * Creating a plugin is the one operation the access rules cannot govern
  * from inside: the folder that will carry the rules does not exist yet, and
- * the root's own rule (`write: Admin`) says no. The old answer was a
- * carve-out inside the generic write gate — every write path could claim an
- * unused name under `Plugins/`, and the gate had to re-derive "is this that
- * one blessed case?" on every check. This service replaces that: the generic
- * gate is uniformly strict again, and the privilege lives here, named,
- * behind its own endpoint.
+ * the rule above it (`write: Admin`) says no. So the write gate stays
+ * strict for everyone, and the privilege lives here, named, behind its own
+ * endpoint.
  *
- * What a provision IS: one exclusive write of the new folder's `access.md`
- * (flag `wx`, so two concurrent creators race for the fs, not for the
- * overwrite), then one SYNCHRONOUS commit+push. Synchronous on purpose — the
- * write gate reads rules at HEAD, so a creation whose access.md were still
- * sitting in the async commit queue would 403 the very next thing its
- * creator does (writing the first skill into it).
+ * What a provision is: the folder's node and its rules, in one transaction,
+ * so the rules exist before the first commit lands; then one exclusive write
+ * of the folder's first file (flag `wx`, so two concurrent creators race for
+ * the filesystem, not for the overwrite) and one synchronous commit and push.
  *
- * Two shapes, two templates:
+ * Two shapes:
  *
- *   - A NAMED plugin: discoverable by design. The access.md's own frontmatter
- *     reads `everyone` — anyone may open the FILE, see the plugin listed, and
- *     ask to join — while the BODY (the folder's actual rules) names only
- *     the creator under read, write and owner.
- *   - A PERSONAL folder (`<root>/personal/<email part>-<id>`): private by
- *     design, in both blocks. The frontmatter denies `everyone` and names
- *     only the owner, so nobody else can even see it exists; the body says the
- *     same of the folder. Created lazily (ensure semantics), and found by the
+ *   - A named plugin: its creator reads, writes and owns it. Anyone signed
+ *     in may see it listed and ask to join.
+ *   - A personal folder (`<root>/personal/<email part>-<id>`): private. Read
+ *     is denied to everyone and only the owner is named, so nobody else can
+ *     see it exists. Created lazily (ensure semantics), and found by the
  *     owner's id. Two roots have one: the plugins root (the person's skills
  *     and tools, with a manifest) and the knowledge root (their private
- *     knowledge, nothing seeded but the rules). One door serves both.
+ *     knowledge). One door serves both.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -60,7 +52,10 @@ import {
 import type { KbContext } from '../../shared/kb-context.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { IAccessControl } from '../access/index.js';
-import { creatorPrincipal, keepsFolderTo, namesOwner, spliceGrant } from '../access-model/index.js';
+import { canonicalEmail, creatorPrincipal, validatePrincipal, type Creator } from '../access-model/index.js';
+import type { IAccessRules, RuleWriter } from '../access-index/index.js';
+import { repositoryKeyOfWorkspaceId } from '../../shared/workspace-id.js';
+import { spaceHolding, type SpaceView } from '../spaces/index.js';
 import { WorkspaceMutex } from '../kb-fs/index.js';
 import type { IKeyedLock } from '../../contracts/state/index.js';
 import { LOCKS } from '../../contracts/locks.js';
@@ -191,8 +186,11 @@ export class PluginProvisionService {
   constructor(
     private readonly workspaceService: WorkspaceService,
     private readonly commits: ProvisionCommitDriver,
-    /** Hears of what a failed commit takes back off the disk (a landed commit is reported by the git layer). */
-    private readonly accessControl: Pick<IAccessControl, 'filesChanged' | 'invalidate'>,
+    private readonly accessControl: Pick<IAccessControl, 'ownFolderRules' | 'rulesUnder' | 'rulesChanged'>,
+    /** Where the rules of a new folder are written. */
+    private readonly rules: Pick<IAccessRules, 'write'>,
+    /** Every live space, as this worker knows them. */
+    private readonly spaces: () => readonly SpaceView[],
     private readonly kb: KbContext,
     private readonly events: { emit(event: { kind: 'fs-tree-changed'; workspaceId: string; branch: string }): void } | undefined,
     /** Which names are TAKEN is discovery's answer — the same one every catalog gets. */
@@ -283,7 +281,7 @@ export class PluginProvisionService {
       const folder = parent ? `${parent}/${name}` : name;
       // `name` is the creator's own spelling, trimmed — the folder's leaf AND
       // the display name persisted for it, whether or not it equals either.
-      await this.provision(user, `${this.pluginsRoot}/${folder}`, pluginAccessMd(user), name);
+      await this.provision(user, `${this.pluginsRoot}/${folder}`, { plugin: pluginManifestName(name), isPrivate: false }, name);
       return provisioned(this.pluginsRoot, folder, pluginManifestName(name), name, true);
     });
   }
@@ -365,7 +363,7 @@ export class PluginProvisionService {
       };
       if (found !== null) return alreadyThere();
       try {
-        await this.provision(user, target, personalAccessMd(user), identity);
+        await this.provision(user, target, { plugin: pluginManifestName(identity), isPrivate: true }, identity);
       } catch (err) {
         // ENSURE semantics even under a race the lock cannot see (another
         // process, a checkout that appeared between check and write): the
@@ -379,11 +377,12 @@ export class PluginProvisionService {
 
   /**
    * Ensure the caller's personal KNOWLEDGE folder exists:
-   * `<knowledge root>/personal/<email part>-<id>/`, holding nothing but its
-   * private `access.md` when made. The same door as the personal plugin —
-   * one lock per person, one exclusive write, one synchronous commit — minus
-   * the manifest, which only a plugin has. A `personal` folder the knowledge
-   * base already had is the parent; its own files are not touched.
+   * `<knowledge root>/personal/<email part>-<id>/`, holding nothing but a
+   * placeholder file when made, with private rules on its node. The same
+   * door as the personal plugin: one lock per person, one exclusive write,
+   * one synchronous commit. It has no manifest, which only a plugin has. A
+   * `personal` folder the knowledge base already had is the parent; its own
+   * files are not touched.
    *
    * The folder a person is handed is one whose rules name THEM its owner and
    * nobody else ({@link findOwnKnowledgeFolder}). The id in a folder's name
@@ -408,7 +407,7 @@ export class PluginProvisionService {
         // here, before anything of the owner's goes in.
         const target = personalFolderPath(root, user, n);
         try {
-          await this.provision(user, target, personalAccessMd(user), null);
+          await this.provision(user, target, { plugin: null, isPrivate: true }, null);
           return { path: target, created: true };
         } catch (err) {
           if (!(err instanceof PluginProvisionError && err.status === 409)) throw err;
@@ -429,26 +428,25 @@ export class PluginProvisionService {
    * The caller's personal knowledge folder below `<root>/personal/`, or null
    * when they have none. Theirs is a folder that holds their id
    * ({@link personalLeafHoldsId}) AND whose rules grant them `owner`
-   * ({@link namesOwner}); a folder holding the id under somebody else's
-   * rules, or under none, is not a candidate, so its existence is never
-   * told. The one found is handed over only when its rules keep it to the
-   * caller alone ({@link keepsFolderTo}): private, and naming no second
+   * (`IAccessControl.ownFolderRules`); a folder holding the id under
+   * somebody else's rules, or under none, is not a candidate, so its
+   * existence is never told. The one found is handed over only when its
+   * rules keep it to the caller alone: private, and naming no second
    * person. One that does not is theirs to put right (they own it), and is
    * refused by name with what is wrong, never used as private.
    */
   private async findOwnKnowledgeFolder(root: string, user: AuthUser): Promise<string | null> {
-    const wsDir = await this.workspaceService.getWorkspacePath(await this.readyWorkspaceId());
+    const wsId = await this.readyWorkspaceId();
+    const wsDir = await this.workspaceService.getWorkspacePath(wsId);
     const parentRel = `${root}/${PERSONAL_DIR}`;
     const parentDir = path.join(wsDir, this.kbDirName, root, PERSONAL_DIR);
     const entries = await listDirOrIncomplete(this.disk, parentDir, parentRel);
-    const owned: { leaf: string; rules: string }[] = [];
+    const email = canonicalEmail(user.email);
+    const owned: { leaf: string; rules: Awaited<ReturnType<IAccessControl['ownFolderRules']>> }[] = [];
     for (const e of entries ?? []) {
       if (!e.isDirectory() || !personalLeafHoldsId(e.name, user.id)) continue;
-      const rules = await this.disk.readTextFile(path.join(parentDir, e.name, 'access.md')).catch((err: unknown) => {
-        if (isAbsence(err)) return '';
-        throw err;
-      });
-      if (namesOwner(rules, `${parentRel}/${e.name}/access.md`, user.email)) owned.push({ leaf: e.name, rules });
+      const rules = await this.accessControl.ownFolderRules(wsId, `${parentRel}/${e.name}`);
+      if (rules.ownerEmails.includes(email)) owned.push({ leaf: e.name, rules });
     }
     if (owned.length === 0) return null;
     if (owned.length > 1) {
@@ -458,10 +456,10 @@ export class PluginProvisionService {
       );
     }
     const { leaf, rules } = owned[0]!;
-    if (!keepsFolderTo(rules, `${parentRel}/${leaf}/access.md`, user.email)) {
+    if (!rules.isPrivate || rules.readerEmails.some((named) => named !== email)) {
       throw new PluginProvisionError(
         `${parentRel}/${leaf}/ names you its owner, but its rules do not keep it private to you alone, so it was not used as your personal folder. ` +
-          'Change its access file so that read denies everyone and nobody but you is named, then ask again.',
+          'Change its access so that read is denied to everyone and nobody but you is named, then ask again.',
         409,
       );
     }
@@ -473,27 +471,24 @@ export class PluginProvisionService {
    * belongs to `user`, or null. Found by the id ({@link personalLeafHoldsId}),
    * never by the email part. Two leaves can hold the same id only when ids
    * are not UUIDs and one is the other's tail (`a-b-7`, `b-7`); then the one
-   * whose rules grant the user `owner` decides ({@link namesOwner}), and a
+   * whose rules grant the user `owner` decides (`IAccessControl.ownFolderRules`), and a
    * tie is refused, naming none of them, rather than guessed.
    */
   private async findPersonalFolder(root: string, user: AuthUser): Promise<string | null> {
-    const wsDir = await this.workspaceService.getWorkspacePath(await this.readyWorkspaceId());
+    const wsId = await this.readyWorkspaceId();
+    const wsDir = await this.workspaceService.getWorkspacePath(wsId);
     const parentRel = `${root}/${PERSONAL_DIR}`;
     const parentDir = path.join(wsDir, this.kbDirName, root, PERSONAL_DIR);
     // Absent: nobody has a folder here yet. Unreadable: refused as incomplete,
     // never read as "absent" — that would make a second folder for someone.
     const entries = await listDirOrIncomplete(this.disk, parentDir, parentRel);
-    const rulesOf = (leaf: string) =>
-      this.disk.readTextFile(path.join(parentDir, leaf, 'access.md')).catch((err: unknown) => {
-        if (isAbsence(err)) return '';
-        throw err;
-      });
+    const email = canonicalEmail(user.email);
     const leaves = (entries ?? []).filter((e) => e.isDirectory() && personalLeafHoldsId(e.name, user.id)).map((e) => e.name);
     let leaf = leaves[0];
     if (leaves.length > 1) {
       const named: string[] = [];
       for (const l of leaves) {
-        if (namesOwner(await rulesOf(l), `${parentRel}/${l}/access.md`, user.email)) named.push(l);
+        if ((await this.accessControl.ownFolderRules(wsId, `${parentRel}/${l}`)).ownerEmails.includes(email)) named.push(l);
       }
       // No folder names: the other candidates are other people's, and the
       // caller may not learn that they exist.
@@ -607,13 +602,11 @@ export class PluginProvisionService {
       const parkedDir = path.join(path.dirname(folderDir), `.deleting-${randomUUID()}`);
       await fs.rename(folderDir, parkedDir);
       try {
-        // Inline and `systemAuthorized`, for `provision`'s reasons in
-        // reverse: the gate reads rules at HEAD, and the endpoint has
-        // already authorized the delete (owner verdict), so the per-user
-        // push gate — which would re-read an access.md this very commit
-        // removes — is skipped for exactly this commit. `commitFile` is
-        // path-scoped (`git add -- <path>`), and a folder path stages every
-        // deletion under it: one commit, one removed plugin.
+        // Inline and `systemAuthorized`: the endpoint has already
+        // authorized the delete (owner verdict), so the per-user push gate
+        // is skipped for exactly this commit. `commitFile` is path-scoped
+        // (`git add -- <path>`), and a folder path stages every deletion
+        // under it: one commit, one removed plugin.
         await this.commits.runPendingCommit(
           wsId,
           this.kb.defaultBranch,
@@ -629,18 +622,27 @@ export class PluginProvisionService {
         } catch {
           /* the park survives for the next attempt — better than masking the real error */
         }
-        // Bytes taken back are a change like any other. Which rule files the
-        // folder brought back is not known without listing it, and a model
-        // built while it was parked holds none of them: the branch's model is
-        // built again on its next question.
-        this.accessControl.invalidate(wsId);
         throw err;
       }
       await fs.rm(parkedDir, { recursive: true, force: true }).catch(() => {});
-      // The folder's rules left the access model with the commit, which the
-      // git layer reports path by path.
+      // The plugin is gone, and so are its rules. A folder with rules keeps
+      // its node, so without this a plugin made there later would start
+      // with the old one's members.
+      await this.clearRulesOf(wsId, user, `${this.pluginsRoot}/${name}`);
       this.events?.emit({ kind: 'fs-tree-changed', workspaceId: wsId, branch: this.kb.defaultBranch });
     });
+  }
+
+  /** Take every rule off the repo-relative `folder` and off what is below it. */
+  private async clearRulesOf(wsId: string, user: AuthUser, folder: string): Promise<void> {
+    const space = spaceHolding(this.spaces(), repositoryKeyOfWorkspaceId(wsId), folder);
+    if (!space) return;
+    const inSpace = (repoRel: string): string => (space.folder === '' ? repoRel : repoRel.slice(space.folder.length + 1));
+    const ruled = [folder, ...(await this.accessControl.rulesUnder(wsId, folder)).map((declared) => declared.governs)];
+    const { nodeIds } = await this.rules.write({ userId: user.id }, async (writer) => {
+      for (const path of new Set(ruled)) await writer.clear({ spaceId: space.id, path: inSpace(path) });
+    });
+    if (nodeIds.length > 0) this.accessControl.rulesChanged(nodeIds);
   }
 
   /**
@@ -744,20 +746,30 @@ export class PluginProvisionService {
   }
 
   /**
-   * Seed the repo-relative `folder` with its `access.md` and, for a plugin,
-   * the manifest `leaf` names (null for a folder that is no plugin, a
-   * personal knowledge folder) — and commit it.
+   * Make the repo-relative `folder`: its node and rules, then its first file
+   * (the manifest `leaf` names for a plugin; a placeholder for a folder that
+   * is no plugin, a personal knowledge folder), committed.
    */
-  private async provision(user: AuthUser, folder: string, accessMd: string, leaf: string | null): Promise<void> {
+  private async provision(user: AuthUser, folder: string, shape: FolderShape, leaf: string | null): Promise<void> {
     const wsId = await this.readyWorkspaceId();
     const folderPath = `${this.kbDirName}/${folder}`;
-    const wsRelPath = `${folderPath}/access.md`;
+    const firstFile = leaf !== null ? PLUGIN_MANIFEST_FILE : '.gitkeep';
+    const space = spaceHolding(this.spaces(), repositoryKeyOfWorkspaceId(wsId), folder);
+    if (!space) throw new PluginProvisionError(`"${folder}" is in no space, so nothing can be made there.`, 422);
+    const at = { spaceId: space.id, path: space.folder === '' ? folder : folder.slice(space.folder.length + 1) };
+    // A folder that has rules already is somebody's, whatever files it
+    // holds. Nothing is written into it and no rule is added to it: the
+    // creator would become an owner beside whoever the rules name.
+    const above = folder.includes('/') ? folder.slice(0, folder.lastIndexOf('/')) : '';
+    if ((await this.accessControl.rulesUnder(wsId, above)).some((ruled) => ruled.source === 'folder' && ruled.governs === folder)) {
+      throw new PluginProvisionError(`A plugin named "${folder}" already exists.`, 409);
+    }
     try {
-      // Exclusive create — the fs is the arbiter of a same-name race, not
-      // the (stale-able) existence check above. `access.md` stays the marker
-      // that a folder is real (every scanner keys on it), so it is still the
-      // file the race is decided on.
-      await this.workspaceService.writeFile(wsId, wsRelPath, accessMd, { failIfExists: true });
+      // Exclusive create: the filesystem decides a race for one name, not
+      // the existence check above, which may be stale.
+      await this.workspaceService.writeFile(wsId, `${folderPath}/${firstFile}`, leaf !== null ? renderPluginManifest(leaf) : '', {
+        failIfExists: true,
+      });
     } catch (err) {
       if ((err as { status?: number }).status === 409) {
         throw new PluginProvisionError(`A plugin named "${folder}" already exists.`, 409);
@@ -765,53 +777,34 @@ export class PluginProvisionService {
       throw err;
     }
     try {
-      // The manifest is what makes the folder a PLUGIN to anything outside
-      // this app, so it lands in the same commit as the access rules — and
-      // INSIDE the rollback scope: a manifest write that fails must clean up
-      // the access.md it would otherwise strand as a half-made plugin.
-      //
-      // `leaf` is the name its creator typed, trimmed — the folder's last
-      // segment and, as the renderer's `displayName`, what people will see it
-      // called, persisted whether or not it equals the identifier the name
-      // folds to. Every door into here (the dialog's route, the
-      // `create_plugin` tool, the personal-folder ensure) arrives through
-      // this one write, so no two of them can derive a different name.
-      if (leaf !== null) {
-        await this.workspaceService.writeFile(wsId, `${folderPath}/${PLUGIN_MANIFEST_FILE}`, renderPluginManifest(leaf));
-      }
-      // Inline, not enqueued: the gate reads rules at HEAD, so the folder is
-      // only real once this commit lands. `runPendingCommit` is the same
-      // commit+push (with pull-rebase recovery) the queue worker runs.
-      // `systemAuthorized`: the push gate reads access at origin, where this
-      // folder does not exist yet and the root says `write: Admin` — the very
-      // rule this endpoint exists to carve through. The endpoint has already
-      // authorized the write (any signed-in user, unused name, exclusive
-      // create), so the per-user gate is skipped for exactly this commit.
+      // The rules before the commit: the creator's next write, and the push
+      // gate of this very commit's successors, find them there.
+      const { value: seeded, nodeIds } = await this.rules.write({ userId: user.id }, (writer) => seedFolderRules(writer, at, user, shape));
+      if (!seeded) throw new PluginProvisionError(`A plugin named "${shape.plugin}" already exists.`, 409);
+      this.accessControl.rulesChanged(nodeIds);
+      // `systemAuthorized`: the endpoint has already authorized the write
+      // (any signed-in user, unused name, exclusive create), so the per-user
+      // push gate is skipped for exactly this commit.
       await this.commits.runPendingCommit(wsId, this.kb.defaultBranch, folderPath, user, {
         systemAuthorized: true,
       });
     } catch (err) {
-      // The commit did not land: roll the seeded file back off the disk,
-      // best-effort, so a retry doesn't find a half-made plugin and report
-      // "already exists" for something that never got committed. Only OUR
-      // file and — when that leaves it empty — the folder; never recursive,
-      // so a concurrent writer's bytes can't be collateral.
+      // The commit did not land: take the file back off the disk and the
+      // rules off the folder, best-effort, so a retry does not find a
+      // half-made plugin. Only our file and, when that leaves it empty, the
+      // folder; never recursive.
       try {
         const wsDir = await this.workspaceService.getWorkspacePath(wsId);
         const folderDir = path.join(wsDir, this.kbDirName, ...folder.split('/'));
-        await fs.rm(path.join(folderDir, 'access.md'), { force: true });
-        if (leaf !== null) await fs.rm(path.join(folderDir, PLUGIN_MANIFEST_FILE), { force: true });
+        await fs.rm(path.join(folderDir, firstFile), { force: true });
         await fs.rmdir(folderDir).catch(() => {});
+        const { nodeIds } = await this.rules.write({ userId: user.id }, (writer) => writer.clear(at));
+        this.accessControl.rulesChanged(nodeIds);
       } catch {
-        /* leave it for the next attempt's wx conflict — better than masking the real error */
+        /* leave it for the next attempt: better than masking the real error */
       }
-      // Bytes taken back are a change like any other: a model built while the
-      // seeded rules were on disk reads them again.
-      this.accessControl.filesChanged(wsId, [`${folder}/access.md`, ...(leaf !== null ? [`${folder}/${PLUGIN_MANIFEST_FILE}`] : [])]);
       throw err;
     }
-    // The folder's rules joined the access model with the commit, which the
-    // git layer reports path by path, so the creator's first skill write sees them.
     this.events?.emit({ kind: 'fs-tree-changed', workspaceId: wsId, branch: this.kb.defaultBranch });
   }
 
@@ -821,95 +814,42 @@ export class PluginProvisionService {
   }
 }
 
-/**
- * A named plugin's access.md: discoverable file (frontmatter `read: everyone`
- * — anyone may see the plugin listed and ask to join), creator-run folder
- * (body read/write/owner name the creator). The `read: []` placeholder makes
- * the body parse as rules from the first byte, so every later splice targets
- * the body rather than the frontmatter.
- *
- * The comments are part of the template on purpose. The file is what an
- * administrator opens to widen a plugin, and the two blocks look alike: a
- * person who finds `everyone` already under the top `read:` and adds nothing
- * concludes that "everyone" does nothing. Each block says what it governs,
- * and the body says how to admit people, right where they would type it.
- * `spliceGrant` preserves comments, so every later edit keeps them.
- */
-export function pluginAccessMd(creator: { name: string; email: string }): string {
-  return withCreatorGrants(
-    [
-      '---',
-      '# THIS BLOCK (the frontmatter) governs this access.md FILE only: who may',
-      '# see it and who may change it. `read: everyone` here means every signed-in',
-      '# person can see that the plugin exists and ask to join. It admits nobody.',
-      'read:',
-      '  - everyone',
-      '---',
-      '# THIS BLOCK (the body) governs the PLUGIN FOLDER — its skills, tools and',
-      '# manifest. To admit people, add them under `read:` (use it) or `write:`',
-      '# (change it): a role (`role/<Name>`), a group (`group/<Name>`), or a person',
-      '# as `Name <email>`. `everyone` under `read:` HERE opens the plugin to all',
-      '# signed-in users. Keep this block pure YAML; explanations go in `#` lines.',
-      'read: []',
-      '',
-    ].join('\n'),
-    creator,
-  );
+/** What a new folder is: the plugin it is (null for a folder that is none), and whether it is kept private. */
+export interface FolderShape {
+  readonly plugin: string | null;
+  readonly isPrivate: boolean;
 }
 
 /**
- * A personal folder's access.md: PRIVATE, in both blocks. The body DENIES
- * `everyone` read outright, so a `read: everyone` an administrator later
- * adds at the repo root (the usual way to open the knowledge base up) cannot
- * open every person's private space with it, and names the owner directly,
- * which outranks the denial. The frontmatter says the same of the FILE — so
- * the folder's listing is invisible to everyone but the owner, and so the
- * file states its own privacy where a reader (and the Library's "Private"
- * mark, see `isPrivateAccessMd`) looks for it, rather than leaving it to
- * what an empty block happens to inherit. Nobody else is named — not even
- * Admin: a private space is private from the people who run the deployment
- * too. (An administrator can still write this file, through the resolver's
- * access.md rescue, and so grant themselves in; that is a visible act in
- * the history, not a default.)
+ * The rules a folder made by someone starts with, on its node, made when it
+ * is not there yet: its creator reads, writes and owns it. A private folder
+ * also denies read to everyone, so a grant to everyone on a folder above
+ * cannot open it; the owner is named directly, which outranks the denial,
+ * and nobody else is named, not even Admin. A plugin gets its three
+ * permission groups. False when another folder is that plugin already.
  *
- * The frontmatter is also what marks the file as body-governed. Without it
- * the splicer (and the resolver) read the older single-block format, where
- * the frontmatter IS the folder's rules.
+ * Exported for the one other door that brings a plugin into being, a starter
+ * pack (`modules/onboarding`).
  */
-export function personalAccessMd(creator: { name: string; email: string }): string {
-  const seeded = withCreatorGrants(
-    [
-      '---',
-      '# THIS BLOCK (the frontmatter) governs this access.md FILE only. Only the',
-      '# owner is named: a personal space is not listed for anyone else.',
-      'read:',
-      '  - deny everyone',
-      '---',
-      '# THIS BLOCK (the body) governs the FOLDER — one person\'s private space.',
-      '# `deny everyone` keeps it closed even when the repository root grants',
-      '# `read: everyone`; only the owner is named — not even Admin reads it.',
-      '# To share it, add a person as `Name <email>` or a role under `read:`.',
-      'read:',
-      '  - deny everyone',
-      '',
-    ].join('\n'),
-    creator,
-  );
-  return spliceGrant(seeded, 'read', creatorPrincipal(creator), { allowScalar: false, target: 'node' }).text;
-}
-
-/**
- * `base` — an access.md in the two-block shape — with `creator` named under
- * `read`, `write` and `owner` of the folder: how a plugin made by someone is
- * run by them. Exported for the one other door that brings a plugin into
- * being, a starter pack (`modules/onboarding`), whose shipped rules it adds
- * the admin who applied the pack to.
- */
-export function withCreatorGrants(base: string, creator: { name: string; email: string }): string {
-  const principal = creatorPrincipal(creator);
-  let out = base;
-  for (const verb of ['read', 'write', 'owner'] as const) {
-    out = spliceGrant(out, verb, principal, { allowScalar: false, target: 'folder' }).text;
+export async function seedFolderRules(
+  writer: RuleWriter,
+  at: { readonly spaceId: string; readonly path: string },
+  creator: Creator,
+  shape: FolderShape,
+): Promise<boolean> {
+  await writer.reserveFolder(at.spaceId, at.path);
+  if (shape.plugin !== null && !(await writer.setPlugin(at, shape.plugin))) return false;
+  const principal = validatePrincipal(creatorPrincipal(creator));
+  if (principal.kind !== 'user') return false;
+  const words = (['read', 'write', 'owner'] as const).map((verb) => ({ verb, deny: false }));
+  await writer.edit({
+    target: at,
+    principal: { kind: 'person', email: principal.email, displayName: principal.displayName },
+    next: () => words,
+    action: 'create',
+  });
+  if (shape.isPrivate) {
+    await writer.edit({ target: at, principal: { kind: 'everyone' }, next: () => [{ verb: 'read', deny: true }], action: 'create', verb: 'read' });
   }
-  return out;
+  return true;
 }

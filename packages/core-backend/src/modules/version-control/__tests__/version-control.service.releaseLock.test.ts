@@ -208,25 +208,6 @@ describe('VersionControlService.releaseLock — new (enqueue, no synchronous com
     expect(emitSpy.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual(['lock-released']);
   });
 
-  // The commit is only queued, and the bytes are already in the checkout:
-  // the branch's access model hears of them now, not when the commit lands.
-  it("reports a knowledge-base file to the branch's access model when its commit is queued, before the release answers", async () => {
-    const reported: Array<[string, readonly string[]]> = [];
-    const accessControl = {
-      filesChanged: (ws: string, paths: readonly string[]) => reported.push([ws, paths]),
-    } as unknown as IAccessControl;
-    const pending = makePending();
-    const svc = makeFacade(makeGit(), makeFileLocks(USER.id), pending, events, accessControl);
-
-    await svc.releaseLock('ws-1', 'feat/x', 'knowledge-base/Team/access.md', USER);
-    expect(pending.enqueue).toHaveBeenCalledTimes(1);
-    expect(reported).toEqual([['ws-1', ['Team/access.md']]]);
-
-    // A file outside the knowledge base (the workspace's tmp folder) is no file of the model's.
-    await svc.releaseLock('ws-1', 'feat/x', 'tmp/upload.bin', USER);
-    expect(reported).toHaveLength(1);
-  });
-
   it('on a draft with no checkout queues no commit, and tells of the file only when the release left a save of it', async () => {
     const pending = makePending();
     const svc = makeFacade(makeGit(), makeFileLocks(USER.id), pending, events);
@@ -552,17 +533,10 @@ describe('VersionControlService.runPendingCommit — worker entry point', () => 
     expect((await announced('knowledge-base/Data/Customer.md', {})).listingUnchanged).toBeUndefined();
   });
 
-  it('does not mark an edit that changed the page\'s own access entries', async () => {
-    const event = await announced('knowledge-base/Data/Customer.md', { contentEdit: { frontmatterChanged: true } });
+  it('does not mark an edit of a .bevelignore, which takes paths out of every listing', async () => {
+    const event = await announced('knowledge-base/Data/.bevelignore', { contentEdit: { frontmatterChanged: false } });
     expect(event.listingUnchanged).toBeUndefined();
   });
-
-  it.each(['knowledge-base/Data/access.md', 'knowledge-base/Data/.bevelignore', 'knowledge-base/Plugins/sales/plugin.json'])(
-    'does not mark an edit of %s, which decides what others see',
-    async (file) => {
-      expect((await announced(file, { contentEdit: { frontmatterChanged: false } })).listingUnchanged).toBeUndefined();
-    },
-  );
 
   it('skips push + file-changed on a no-op commit with nothing unpushed (double-enqueue, identical bytes)', async () => {
     // The worker treats a no-op commit as success and drops the row.

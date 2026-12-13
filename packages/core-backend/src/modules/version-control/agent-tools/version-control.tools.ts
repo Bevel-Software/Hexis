@@ -6,7 +6,7 @@ import type { ToolHandlerFactory } from '../../tool-helpers/index.js';
 import { requireInternalSource } from '../../tool-auth/index.js';
 import type { IAccessControl } from '../../access/index.js';
 import { assertAgentWriteAllowed, notifyAgentRead, SESSION_ID_INPUT, type AgentAccessGate } from '../../workspace/index.js';
-import { readablePathsAt, readableAtCommits, assertReadableAtCommits, workspaceInRepositoryOf } from '../read-on-branch.js';
+import { readablePaths, assertReadableOnBranch, workspaceInRepositoryOf } from '../read-on-branch.js';
 import type { KbContext } from '../../../shared/kb-context.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { assertInsideRepo, normalizePathArgs } from '../../kb-fs/index.js';
@@ -189,13 +189,10 @@ export function registerVersionControlTools(
   maySeeChangeRequest: (ctx: ToolContext, number: number) => Promise<boolean>,
   /**
    * The per-file read gate the history tools apply: a file's past is the
-   * file, so a history read takes the read the file itself takes — on the
-   * workspace for its own branch's history (`canRead`), at the commit
-   * another branch's content was served from (`canReadAtRef`, through
-   * `readableAtCommits`, the compare route's own rule), and in batches for
-   * the path lists `branch_status` shows.
+   * file, so a history read takes the read the file itself takes, and in
+   * batches for the path lists `branch_status` shows.
    */
-  accessControl: Pick<IAccessControl, 'canRead' | 'canReadAtRef' | 'canReadBatch' | 'canReadBatchAtRef'>,
+  accessControl: Pick<IAccessControl, 'canRead' | 'canReadBatch'>,
   /**
    * The deployment's blocking read hook, told of every file content a history
    * tool serves, as `read_file` tells it — a hook that refuses the read
@@ -841,13 +838,7 @@ export function registerVersionControlTools(
         const detail = await load();
         // Judged, approved and applied in the request's own repository.
         workspaceId = await workspaceInRepositoryOf(ctx.workspaceService, workspaceId, detail.base);
-        const readable = await readablePathsAt(
-          accessControl,
-          workspaceId,
-          ctx.user.email,
-          detail.base,
-          detail.files.flatMap(pathsOf),
-        );
+        const readable = await readablePaths(accessControl, workspaceId, ctx.user.email, detail.files.flatMap(pathsOf));
         const mayRead = (path: string) => readable.has(path);
         const readsEveryFile = detail.files.length > 0 && detail.files.every((f) => fileIsReadable(f, mayRead));
         return { detail, mayRead, readsEveryFile };
@@ -1018,19 +1009,16 @@ export function registerVersionControlTools(
   };
 
   /**
-   * The per-file read gate for content served from ANOTHER branch — the
-   * compare route's rule: at every commit the branch resolves to (the one
-   * the service serves it from, and its other tip when the local head and
-   * the published tip differ), all of which must grant, asked by the
-   * service inside its reservation before anything is said about the path
-   * there.
+   * The per-file read gate for content served from another branch: the
+   * compare route's rule, asked by the service before anything is said
+   * about the path there.
    */
-  const requireReadAtCommits = (ctx: ToolContext, workspaceId: string, rel: string, commits: readonly string[], branch: string): Promise<void> =>
-    assertReadableAtCommits(accessControl, workspaceId, ctx.user.email, rel, commits, branch);
+  const requireReadAtCommits = (ctx: ToolContext, workspaceId: string, rel: string, _commits: readonly string[], branch: string): Promise<void> =>
+    assertReadableOnBranch(accessControl, workspaceId, ctx.user.email, rel, branch);
 
-  /** Which of `paths` the caller may read at `origin/<base>` — the change-request reads' rule, `readablePathsAt`. */
+  /** Which of `paths` the caller may read: the change-request reads' rule. */
   const readableAt = async (ctx: ToolContext, workspaceId: string, base: string, paths: string[]): Promise<Set<string>> =>
-    readablePathsAt(accessControl, await workspaceInRepositoryOf(ctx.workspaceService, workspaceId, base), ctx.user.email, base, paths);
+    readablePaths(accessControl, await workspaceInRepositoryOf(ctx.workspaceService, workspaceId, base), ctx.user.email, paths);
 
 
   mount({
@@ -1371,15 +1359,13 @@ export function registerVersionControlTools(
       // Opened to be read: a draft with no checkout is merged into in the repository, with none made.
       const workspaceId = await workspaceToRead(ctx, branch);
       /**
-       * Whether the caller may read `rel` on both sides of this merge — at
-       * the two COMMITS the answer says the merge was of, which is what its
-       * bytes are from, never at a branch ref that may have moved since the
-       * reservation was released — with the deployment's read hook told of
-       * the read, as every history read tells it: a hook that refuses makes
-       * the file one the caller may not read; a hook that fails is not an
-       * answer and propagates.
+       * Whether the caller may read `rel`, by the live rules, which are the
+       * same on both sides of this merge. The deployment's read hook is told
+       * of the read, as every history read tells it: a hook that refuses
+       * makes the file one the caller may not read; a hook that fails is not
+       * an answer and propagates.
        */
-      const mayReadBothSides = async (rel: string, at: { ours: string; theirs: string }): Promise<boolean> => {
+      const mayReadBothSides = async (rel: string): Promise<boolean> => {
         try {
           await notifyAgentRead(agentAccessGate, ctx, branch, `${kbDirName}/${rel}`);
         } catch (err) {
@@ -1387,7 +1373,7 @@ export function registerVersionControlTools(
           if (hasHttpStatus(err)) return false;
           throw err;
         }
-        return readableAtCommits(accessControl, workspaceId, ctx.user.email, rel, [at.ours, at.theirs]);
+        return accessControl.canRead(workspaceId, ctx.user.email, rel);
       };
       // A resolution reads a file on both branches and writes it on the
       // draft, so the deployment's hooks are asked as they are for any read
@@ -1420,7 +1406,7 @@ export function registerVersionControlTools(
       // name is information too: a file the caller may not read on both is
       // left out of `files` and `unresolved` alike and only counted.
       const files = [];
-      for (const f of outcome.files) if (await mayReadBothSides(f.path, outcome)) files.push(f);
+      for (const f of outcome.files) if (await mayReadBothSides(f.path)) files.push(f);
       const shown = new Set(files.map((f) => f.path));
       return {
         ...outcome,

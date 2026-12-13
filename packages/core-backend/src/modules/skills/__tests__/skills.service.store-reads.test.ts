@@ -93,8 +93,8 @@ afterEach(async () => {
 function services(objectsRunner: NodeGitRunner = new NodeGitRunner()) {
   const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, realDisk(), new NodeGitRunner());
   ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(objectsRunner, path.join(root, 'workspaces.repository', 'knowledge-base.git')));
+  // The rules are the same on every branch: the draft is judged by them with no checkout.
   const access = new AccessControlService(ws, KB_DIR, realDisk(), [], new NodeGitRunner());
-  access.readCheckoutlessFromStore();
   const skills = new SkillService(ws, access, testKbContext({ kbDirName: KB_DIR }), realDisk());
   skills.readCheckoutlessFromStore();
   const gitService = realGitService(ws, realVersionControlHooks(), testKbContext({ kbDirName: KB_DIR }));

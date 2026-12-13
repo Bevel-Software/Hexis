@@ -17,8 +17,6 @@ import {
   type TenantConfig,
 } from '../../../index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../../__tests__/pg-scratch.js';
-import { AccessRequestsService } from '../../access/access-requests.service.js';
-import { folderTarget } from '../../access/access-requests.contract.js';
 import { repositoryDirFor } from '../kb-repository.js';
 
 /**
@@ -646,38 +644,6 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
   );
 
   it(
-    'opens an access request on a branch that never gets a checkout: the grant is the person\'s save, then their commit',
-    async () => {
-      const p = await startPlatform();
-      const git = async (...args: string[]) => (await run('git', args, { cwd: p.repository })).stdout.trim();
-      const requests = new AccessRequestsService({
-        versionControl: p.core.versionControlService,
-        workspaceService: p.core.workspaceService,
-        lifecycle: p.core.joinRequestsService,
-        kb: p.core.kb,
-      });
-      const reader = { id: 'reader-1', email: 'reader@example.com', name: 'Reader', role: 'user' } as never as Parameters<typeof requests.open>[0]['user'];
-      const target = folderTarget('KnowledgeBase');
-      const branch = requests.branchFor('reader@example.com', target);
-      const made = vi.spyOn(p.core.workspaceService, 'getOrCreateForBranch');
-
-      const opened = await requests.open({ user: reader, target, itemName: 'KnowledgeBase', level: 'write', note: 'For the handbook.' });
-      const detail = (await p.ok('GET', `/workflow/change-requests/${opened.number}`)) as { state: string; branch: string; touchedNodePaths: string[] };
-      expect([detail.state, detail.branch, detail.touchedNodePaths.map((x) => x.replace(`${KB}/`, ''))]).toEqual(['open', branch, ['KnowledgeBase/access.md']]);
-      // The proposal is on the published branch, committed as the person who asked.
-      expect(await p.published(branch, 'KnowledgeBase/access.md')).toContain('reader@example.com');
-      expect(await git('log', '-1', '--format=%ae', branch)).toBe('reader@example.com');
-      // Asked again, the same request answers.
-      expect((await requests.open({ user: reader, target, itemName: 'KnowledgeBase', level: 'write' })).number).toBe(opened.number);
-
-      expect(made.mock.calls.map(([b]) => b)).not.toContain(branch);
-      expect(await p.checkedOut(branch)).toBe(false);
-      made.mockRestore();
-    },
-    PG_TEST_TIMEOUT,
-  );
-
-  it(
     'deletes a whole folder of a draft with no checkout, and keeps the folder that held it',
     async () => {
       const p = await startPlatform();
@@ -700,7 +666,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
   );
 
   it(
-    'branches a new draft from one with no checkout, edits its rules and unzips into it, all with no checkout made',
+    'branches a new draft from one with no checkout and unzips into it, all with no checkout made',
     async () => {
       const p = await startPlatform();
       const draft = 'admin/more-writers';
@@ -708,17 +674,6 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       const ws = encodeURIComponent(draft);
       const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
       await p.ok('PUT', file('KnowledgeBase/Team/Page.md'), { content: '# Page\n' });
-
-      // An access edit on the draft: the folder's rules file is the person's save.
-      await p.ok('POST', `/workspace/${ws}/access/grant`, {
-        path: 'KnowledgeBase/Team',
-        kind: 'folder',
-        verb: 'read',
-        principal: { kind: 'user', email: 'reader@example.com', displayName: 'Reader' },
-      });
-      const rules = await p.call('GET', file('KnowledgeBase/Team/access.md'));
-      expect(rules.status).toBe(200);
-      expect(rules.body.content).toContain('reader@example.com');
 
       // An archive uploaded and extracted: its files and its empty folder land as saves.
       const zip = new AdmZip();
@@ -737,7 +692,6 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       expect(await p.published(child.name, 'KnowledgeBase/Team/Page.md')).toBe('# Page\n');
       expect(await p.published(child.name, 'KnowledgeBase/Team/inner/a.md')).toBe('# A\n');
       expect(await p.published(child.name, 'KnowledgeBase/Team/empty/.gitkeep')).toBe('');
-      expect(await p.published(draft, 'KnowledgeBase/Team/access.md')).toContain('reader@example.com');
       const authors = (await run('git', ['log', '--format=%ae', `main..${draft}`], { cwd: p.repository })).stdout.trim().split('\n');
       expect(new Set(authors)).toEqual(new Set(['admin@example.com']));
       expect(await p.checkedOut(draft)).toBe(false);

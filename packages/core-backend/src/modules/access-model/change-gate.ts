@@ -13,13 +13,11 @@
  * nearer `deny read` can take the read away while the write stands. The gate
  * makes the one rule hold everywhere: you can only change what you can see.
  *
- * The one exception is a NEW FOLDER directly under one of the three roots
- * (knowledge, skills, plugins — `creatableRootDirNames`). Those roots grant
- * read to nobody by default, and a person's own space or a new plugin or
- * skill has to start somewhere. The new folder carries its creator's own
- * grant in its `access.md` (see `ICreatorAccess`), so what they create there
- * is visible to them from the first byte. A loose FILE directly at a root
- * cannot carry such a grant, so it is not excepted.
+ * The one exception is a new folder at the top of a space. A space's top may
+ * grant read to nobody, and a new folder has to start somewhere. Its creator
+ * gets a read rule on the new folder (see `ICreatorAccess`), so what they
+ * create there is visible to them from the first byte. A loose file directly
+ * at the top of a space is not excepted.
  */
 
 /**
@@ -36,12 +34,10 @@ export type ChangeReadVerdict =
       via:
         /** The caller reads the path (or, for a new path, where it lands). */
         | 'readable'
-        /** A new folder directly under one of the three roots — the exception. */
+        /** A new folder at the top of a space: the exception. */
         | 'new-top-level-folder'
         /** Outside the knowledge-base repository: no read rules apply. */
-        | 'outside-kb'
-        /** An admin on a file directly in the repository root — the rescue path. */
-        | 'admin-rescue';
+        | 'outside-kb';
     }
   | {
       allowed: false;

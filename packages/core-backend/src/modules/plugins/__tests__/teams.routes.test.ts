@@ -67,6 +67,8 @@ interface HarnessOpts {
   admin?: boolean;
   /** The groups the caller is a member of, which is all a non-admin is shown. */
   memberOf?: string[];
+  /** The plugins whose own rules keep them private: read denied to everyone, only people named. */
+  privatePlugins?: string[];
 }
 
 /** The org-wide entry every answer opens with — empty unless `everyone` says otherwise. */
@@ -94,7 +96,8 @@ async function harness(opts: HarnessOpts = {}) {
     visibleGroups: (email: string, groups: readonly string[]) =>
       AccessControlService.prototype.visibleGroups.call(accessControl, email, groups),
   } as unknown as IAccessControl;
-  const index = { catalog: async () => CATALOG, invalidate: () => undefined } as IPluginIndexService;
+  const catalog = CATALOG.map((entry) => ({ ...entry, isPrivate: (opts.privatePlugins ?? []).includes(entry.name) }));
+  const index = { catalog: async () => catalog, invalidate: () => undefined } as IPluginIndexService;
   const skills = { listSkills: async () => SKILLS } as unknown as ISkillService;
   const tools = { listAllSummaries: async () => TOOLS } as unknown as IToolManualService;
 
@@ -150,7 +153,7 @@ describe('GET /api/teams', () => {
   it('opens with Everyone — what the org-wide principal reads, cut to what the caller sees, ahead of every group', async () => {
     const h = await harness({
       groups: ['Sales Team'],
-      caller: ['Plugins/GTM', 'Plugins/Finance/access.md', 'Skills/Sales/outreach/SKILL.md', 'Plugins/GTM/mcp.json'],
+      caller: ['Plugins/GTM', 'Skills/Sales/outreach/SKILL.md', 'Plugins/GTM/mcp.json'],
       everyone: [
         'Plugins/GTM',
         'Plugins/Finance',
@@ -174,8 +177,9 @@ describe('GET /api/teams', () => {
     expect(await (await h.get()).json()).toEqual({ teams: [NOTHING_ORG_WIDE] });
   });
 
-  it('withholds what the caller cannot read, whatever the team can', async () => {
+  it('withholds what the caller cannot read, whatever the team can: a skill, a tool, a private plugin', async () => {
     const h = await harness({
+      privatePlugins: ['finance'],
       caller: ['Plugins/GTM', 'Skills/Sales/outreach/SKILL.md'],
       team: {
         'Sales Team': [
@@ -192,9 +196,21 @@ describe('GET /api/teams', () => {
     });
   });
 
-  it("lists a plugin the caller can only DISCOVER — it is on their index, locked", async () => {
+  it('lists a plugin the caller cannot read when its rules do not keep it private: it is on their index, locked', async () => {
     const h = await harness({
-      caller: ['Plugins/Finance/access.md'],
+      caller: [],
+      team: { 'Sales Team': ['Plugins/Finance', 'Plugins/Finance/books.tool'] },
+    });
+    expect(await (await h.get()).json()).toEqual({
+      // The plugin by name only: nothing it holds is listed.
+      teams: [NOTHING_ORG_WIDE, { name: 'Sales Team', plugins: ['finance'], skills: [], tools: [] }],
+    });
+  });
+
+  it('lists a private plugin for a caller who reads it', async () => {
+    const h = await harness({
+      privatePlugins: ['finance'],
+      caller: ['Plugins/Finance'],
       team: { 'Sales Team': ['Plugins/Finance'] },
     });
     expect(await (await h.get()).json()).toEqual({
@@ -237,15 +253,13 @@ describe('GET /api/teams', () => {
     const [, , probes] = vi.mocked(h.accessControl.canReadBatch).mock.calls[0]!;
     expect(vi.mocked(h.accessControl.canReadAsEveryoneBatch).mock.calls[0]![1]).toBe(probes);
     // Personal folders are not probed at all — not as plugins, not for what
-    // they hold; everything else is, once: every plugin folder and its
-    // access.md, every skill's SKILL.md, every tool's file.
+    // they hold; everything else is, once: every plugin folder, every
+    // skill's SKILL.md, every tool's file.
     expect([...probes].sort()).toEqual(
       [
         'Plugins/GTM',
-        'Plugins/GTM/access.md',
         'Plugins/GTM/mcp.json',
         'Plugins/Finance',
-        'Plugins/Finance/access.md',
         'Plugins/Finance/books.tool',
         'Skills/Sales/outreach/SKILL.md',
         'Skills/Finance/ledger/SKILL.md',

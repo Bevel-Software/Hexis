@@ -15,7 +15,6 @@ import { GitStoreObjects } from '../store-tree.js';
 import { GroupsToPluginsStep } from '../steps/groups-to-plugins.step.js';
 import { PluginManifestsStep } from '../steps/plugin-manifests.step.js';
 import { PluginDisplayNamesStep } from '../steps/plugin-display-names.step.js';
-import { PersonalSpacesStep } from '../steps/personal-spaces.step.js';
 
 /**
  * The startup phase with a draft that has no working copy: the draft is read
@@ -109,7 +108,6 @@ function coreSteps(disk: ReturnType<typeof realDisk> | StartupFs): OnServerStart
     new GroupsToPluginsStep(disk, kbContext),
     new PluginManifestsStep(disk, kbContext),
     new PluginDisplayNamesStep(disk, kbContext),
-    new PersonalSpacesStep(disk, kbContext),
   ];
 }
 

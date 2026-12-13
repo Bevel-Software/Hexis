@@ -44,7 +44,6 @@ const PRE_RENAME_AGENTS_FILE = 'CLAUDE.md';
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the list is a function of the layout to its callers, though no name in it is configurable today
 export function requiredFiles(_layout: Required<KbLayout>): readonly string[] {
   return [
-    'access.md',
     '.bevelignore',
     '.gitignore',
     // The deployment preamble every connected agent is told at session start
@@ -187,8 +186,8 @@ export class TemplateFilesStep implements OnServerStart {
     for (const rel of requiredFiles(layout)) {
       // `lstat`, not `exists`: a DIRECTORY or SYMLINK squatting a required
       // file's name would read as "present", and a skip-if-present check
-      // would then report success over a knowledge base whose root access
-      // policy (say) cannot be read. Fail-closed, same as the reserved-root
+      // would then report success over a knowledge base whose ignore file
+      // (say) cannot be read. Fail-closed, same as the reserved-root
       // squatting check below: this is a state a human must fix.
       const found = await this.disk.lstatOrNull(path.join(repoDir, rel));
       if (found) {

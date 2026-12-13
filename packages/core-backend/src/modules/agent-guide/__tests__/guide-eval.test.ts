@@ -70,7 +70,7 @@ const TASKS: Task[] = [
     facts: [
       ['on a draft, anything you can read, shared but not live until merged', /On your draft you can do anything to what you can read.*nothing is live until the draft is merged/],
       ['on a protected branch, write per file or propose', /On a protected branch, write access is checked per file.*how to propose it instead/],
-      ['a platform file is never deleted', /is deleted by nobody/],
+      ['a platform file is never deleted', /is never moved: .*delete_file refuses it too.*no tool writes, moves or deletes one/],
       ['file_stat says what may be deleted', /file_stat reports `managed`, `movable` and `deletable`/],
       ['what you cannot read you cannot change', /What you cannot read you cannot see or change, on any branch/],
     ],

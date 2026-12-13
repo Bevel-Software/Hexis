@@ -606,39 +606,6 @@ describe('LockingFilesystem — the caller judges under the lock', () => {
     expect(await fs.readFile(path.join(root, 'knowledge-base/b.md'), 'utf-8')).toBe('B');
   });
 
-  it('a write dropped at its lock takes its creator seed with it when no other write wants the seed', async () => {
-    const versionControl = gateRefusing('knowledge-base/KnowledgeBase/Mine/a.md', Object.assign(new Error('no'), { status: 403 }));
-    const fsLayer = new LockingFilesystem(
-      { basePath: root, contained: true },
-      {
-        versionControl,
-        workspaceId: 'ws-feat',
-        branch: 'feat',
-        user: USER,
-        kbDirName: KB,
-        creatorAccess: {
-          planForCreate: async (_ws, _u, p: string) =>
-            p.startsWith('knowledge-base/KnowledgeBase/Mine/')
-              ? { kind: 'seed-access-md', wsRelPath: 'knowledge-base/KnowledgeBase/Mine/access.md', apply: () => 'seed\n' }
-              : null,
-          noteAccessFileWritten: () => {},
-        },
-      },
-    );
-
-    await fsLayer.writeFiles(
-      [{ path: 'knowledge-base/KnowledgeBase/Mine/a.md', content: 'A' }, { path: 'knowledge-base/other.md', content: 'O' }],
-      'batch',
-      [],
-      undefined,
-      () => {},
-    );
-
-    const locked = (versionControl.acquireLock as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[2]);
-    expect(locked).not.toContain('knowledge-base/KnowledgeBase/Mine/access.md');
-    expect(versionControl.commitChanges).toHaveBeenCalledWith('ws-feat', USER, 'batch', ['knowledge-base/other.md']);
-    await expect(fs.access(path.join(root, 'knowledge-base/KnowledgeBase/Mine'))).rejects.toThrow();
-  });
 });
 
 describe('LockingFilesystem.writeFiles — a batch longer than a lease', () => {
@@ -952,152 +919,39 @@ describe('LockingFilesystem.writeFiles — a batch longer than a lease', () => {
     expect((versionControl.heartbeatLock as ReturnType<typeof vi.fn>).mock.calls.length).toBe(heartbeats);
   });
 
-  it('a creator seed whose lock is lost while the commit runs is not rolled back when that commit fails', async () => {
+  it('a lock lost while the batch writes refuses it before the commit: nothing committed, the lost path neither rolled back nor released', async () => {
     const { versionControl, rows, acquire } = leasingVersionControl(0);
     const mine = 'knowledge-base/KnowledgeBase/Mine/a.md';
-    const seedPath = 'knowledge-base/KnowledgeBase/Mine/access.md';
-    const editorsBytes = '---\nread:\n  - Bob <bob@example.com>\n---\n';
     let editorTookIt = false;
-    let begin: () => void = () => {};
-    const committing = new Promise<void>((resolve) => (begin = resolve));
-    (versionControl.commitChanges as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
-      // While the commit runs, the lease on the seed lapses, the person's own
-      // editor takes the path and saves its own rules there.
-      rows.delete(seedPath);
-      vi.setSystemTime(Date.now() + 1_000);
-      editorTookIt = acquire(seedPath, USER).acquired;
-      await fs.writeFile(path.join(root, seedPath), editorsBytes);
-      begin();
-      // Long enough for a renewal to come round and find the other grant.
-      await new Promise((resolve) => setTimeout(resolve, 30_000));
-      throw new Error('commit exploded');
-    });
-    const creatorAccess = {
-      planForCreate: vi.fn(async (_w: string, _u: AuthUser, p: string) =>
-        p === mine
-          ? { kind: 'seed-access-md', wsRelPath: seedPath, apply: () => '---\nread:\n  - Alice <alice@example.com>\n---\n' }
-          : null,
-      ),
-      noteAccessFileWritten: vi.fn(),
-    };
-    const fsLayer = new LockingFilesystem(
-      { basePath: root, contained: true },
-      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, creatorAccess },
-    );
-    const settled = fsLayer
-      .writeFiles([{ path: mine, content: 'A' }], 'batch')
-      .then(() => null, (err: unknown) => err);
-    await committing;
-    await vi.advanceTimersByTimeAsync(30_000);
-
-    const err = await settled;
-    expect(editorTookIt).toBe(true);
-    expect(err).toMatchObject({ message: 'commit exploded' });
-    // The seed was not there before the batch, so rolling it back would have
-    // removed the file. It holds what the editor saved, under the editor's lock.
-    expect(await fs.readFile(path.join(root, seedPath), 'utf-8')).toBe(editorsBytes);
-    expect(releasesOf(versionControl, seedPath)).toEqual([]);
-    expect(rows.get(seedPath)?.holder).toBe(USER);
-    // The path still the batch's own releases as a failed commit releases it.
-    expect(versionControl.releaseLockNoCommit).toHaveBeenCalledWith('ws-feat', 'feat', mine, USER);
-  });
-
-  it('a creator seed whose write fails after its lock is lost is not put back to what it was', async () => {
-    const { versionControl, rows, acquire } = leasingVersionControl(0);
-    const mine = 'knowledge-base/KnowledgeBase/Mine/a.md';
-    const seedPath = 'knowledge-base/KnowledgeBase/Mine/access.md';
-    const editorsBytes = '---\nread:\n  - Bob <bob@example.com>\n---\n';
-    let editorTookIt = false;
-    let begin: () => void = () => {};
-    const seeding = new Promise<void>((resolve) => (begin = resolve));
     const original = LocalFilesystem.prototype.writeFile;
     const spy = vi
       .spyOn(LocalFilesystem.prototype, 'writeFile')
       .mockImplementation(async function (this: unknown, p, c, o) {
-        if (p !== seedPath) return original.call(this as LocalFilesystem, p, c, o);
-        // While the seed write runs, its lease lapses, the person's own editor
-        // takes the path and saves its own rules there. Then the write dies.
-        rows.delete(seedPath);
-        vi.setSystemTime(Date.now() + 1_000);
-        editorTookIt = acquire(seedPath, USER).acquired;
-        await fs.writeFile(path.join(root, seedPath), editorsBytes);
-        begin();
-        // Long enough for a renewal to come round and find the other grant.
-        await new Promise((resolve) => setTimeout(resolve, 30_000));
-        throw new Error('disk exploded mid-write');
+        await original.call(this as LocalFilesystem, p, c, o);
+        if (p !== mine) return;
+        // After this write landed and before the commit: time passes, the
+        // lease on `mine` lapses, and the person's editor takes the path.
+        vi.setSystemTime(Date.now() + 15_000);
+        rows.delete(mine);
+        editorTookIt = acquire(mine, USER).acquired;
       });
-    const creatorAccess = {
-      planForCreate: vi.fn(async (_w: string, _u: AuthUser, p: string) =>
-        p === mine
-          ? { kind: 'seed-access-md', wsRelPath: seedPath, apply: () => '---\nread:\n  - Alice <alice@example.com>\n---\n' }
-          : null,
-      ),
-      noteAccessFileWritten: vi.fn(),
-    };
     const fsLayer = new LockingFilesystem(
       { basePath: root, contained: true },
-      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, creatorAccess },
+      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB },
     );
     let err: unknown;
     try {
+      const { check, judging } = slowCheck(50_000);
       const settled = fsLayer
-        .writeFiles([{ path: mine, content: 'A' }], 'batch')
+        .writeFiles([{ path: B, content: 'B' }, { path: mine, content: 'A' }], 'batch', [], check)
         .then(() => null, (e: unknown) => e);
-      await seeding;
-      await vi.advanceTimersByTimeAsync(30_000);
+      await judging;
+      await vi.advanceTimersByTimeAsync(50_000);
       err = await settled;
     } finally {
       spy.mockRestore();
     }
 
-    expect(editorTookIt).toBe(true);
-    // The batch is refused for the lock it lost, with nothing committed.
-    expect(err).toMatchObject({ path: seedPath });
-    expect(versionControl.commitChanges).not.toHaveBeenCalled();
-    // The seed was not there before the batch, so putting it back would have
-    // removed the file. It holds what the editor saved, under the editor's lock.
-    expect(await fs.readFile(path.join(root, seedPath), 'utf-8')).toBe(editorsBytes);
-    expect(releasesOf(versionControl, seedPath)).toEqual([]);
-    expect(rows.get(seedPath)?.holder).toBe(USER);
-  });
-
-  it('a lock lost while the batch writes refuses it before the commit: nothing committed, the lost path neither rolled back nor released', async () => {
-    const { versionControl, rows, acquire } = leasingVersionControl(0);
-    const mine = 'knowledge-base/KnowledgeBase/Mine/a.md';
-    const seedPath = 'knowledge-base/KnowledgeBase/Mine/access.md';
-    let editorTookIt = false;
-    const creatorAccess = {
-      planForCreate: vi.fn(async (_w: string, _u: AuthUser, p: string) =>
-        p === mine
-          ? {
-              kind: 'seed-access-md',
-              wsRelPath: seedPath,
-              // Runs after the caller's writes landed and before the commit:
-              // time passes there, the lease on `mine` lapses, and the
-              // person's editor takes the path.
-              apply: () => {
-                vi.setSystemTime(Date.now() + 15_000);
-                rows.delete(mine);
-                editorTookIt = acquire(mine, USER).acquired;
-                return '---\nread:\n  - Alice <alice@example.com>\n---\n';
-              },
-            }
-          : null,
-      ),
-      noteAccessFileWritten: vi.fn(),
-    };
-    const fsLayer = new LockingFilesystem(
-      { basePath: root, contained: true },
-      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, creatorAccess },
-    );
-    const { check, judging } = slowCheck(50_000);
-    const settled = fsLayer
-      .writeFiles([{ path: mine, content: 'A' }, { path: B, content: 'B' }], 'batch', [], check)
-      .then(() => null, (err: unknown) => err);
-    await judging;
-    await vi.advanceTimersByTimeAsync(50_000);
-
-    const err = await settled;
     expect(editorTookIt).toBe(true);
     expect(err).toBeInstanceOf(PathHeldError);
     expect(err).toMatchObject({ path: mine, holderName: null, status: 409, payload: { kind: 'path-held', path: mine } });
@@ -1106,11 +960,8 @@ describe('LockingFilesystem.writeFiles — a batch longer than a lease', () => {
     expect(releasesOf(versionControl, mine)).toEqual([]);
     expect(rows.get(mine)?.holder).toBe(USER);
     expect(await fs.readFile(path.join(root, mine), 'utf-8')).toBe('A');
-    // The others release as a failed commit releases them: the dirtied path
-    // with the discard, the seed rolled back and given back untouched.
+    // The other releases as a failed commit releases it: the dirtied path with the discard.
     expect(versionControl.releaseLockNoCommit).toHaveBeenCalledWith('ws-feat', 'feat', B, USER);
-    expect(versionControl.releaseLockUntouched).toHaveBeenCalledWith('ws-feat', 'feat', seedPath, USER);
-    await expect(fs.access(path.join(root, seedPath))).rejects.toThrow();
   });
 });
 
@@ -1125,204 +976,45 @@ describe('LockingFilesystem — creator read grants on creation', () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
-  function makeCreatorAccess() {
-    return {
-      planForCreate: vi.fn().mockResolvedValue(null),
-      noteAccessFileWritten: vi.fn(),
-    };
-  }
-
-  it('writeFile asks the planner about the new file and lands the content untouched', async () => {
+  it('asks for the creator\'s read rule before a writeFile, a mkdir and each write of a batch, and lands the content untouched', async () => {
     const versionControl = makeVersionControl();
-    const creatorAccess = makeCreatorAccess();
+    const creatorAccess = { grantForCreate: vi.fn().mockResolvedValue(undefined) };
     const fsLayer = new LockingFilesystem(
       { basePath: root, contained: true },
       { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, creatorAccess },
     );
     await fsLayer.writeFile('knowledge-base/KnowledgeBase/new.md', '# New\n');
-    expect(creatorAccess.planForCreate).toHaveBeenCalledWith(
-      'ws-feat',
-      USER,
-      'knowledge-base/KnowledgeBase/new.md',
-      'file',
-    );
-    // No plan kind rewrites file content any more: the one grant that exists
-    // is seeded into a new root folder's access.md, never into the file.
-    expect(await fs.readFile(path.join(root, 'knowledge-base/KnowledgeBase/new.md'), 'utf-8')).toBe('# New\n');
-  });
-
-  it('writeFile seeds a subtree access.md (own lock cycle) before the file itself', async () => {
-    const versionControl = makeVersionControl();
-    const creatorAccess = makeCreatorAccess();
-    creatorAccess.planForCreate.mockImplementation(async (_w, _u, p: string) =>
-      p === 'knowledge-base/KnowledgeBase/Mine/doc.md'
-        ? {
-            kind: 'seed-access-md',
-            wsRelPath: 'knowledge-base/KnowledgeBase/Mine/access.md',
-            apply: (current: string) =>
-              current + '---\nread:\n  - Alice <alice@example.com>\n---\n',
-          }
-        : null,
-    );
-    const fsLayer = new LockingFilesystem(
-      { basePath: root, contained: true },
-      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, creatorAccess },
-    );
-    await fsLayer.writeFile('knowledge-base/KnowledgeBase/Mine/doc.md', 'body');
-    const locked = (versionControl.acquireLock as ReturnType<typeof vi.fn>).mock.calls.map(
-      (c) => c[2],
-    );
-    expect(locked).toEqual(['knowledge-base/KnowledgeBase/Mine/access.md', 'knowledge-base/KnowledgeBase/Mine/doc.md']);
-    expect(
-      await fs.readFile(path.join(root, 'knowledge-base/KnowledgeBase/Mine/access.md'), 'utf-8'),
-    ).toContain('Alice <alice@example.com>');
-    // The file content is untouched — the grant lives in the seeded access.md.
-    expect(await fs.readFile(path.join(root, 'knowledge-base/KnowledgeBase/Mine/doc.md'), 'utf-8')).toBe('body');
-    expect(creatorAccess.noteAccessFileWritten).toHaveBeenCalledWith('ws-feat');
-  });
-
-  it('mkdir seeds the new folder access.md and then skips the .gitkeep (dir not empty)', async () => {
-    const versionControl = makeVersionControl();
-    const creatorAccess = makeCreatorAccess();
-    creatorAccess.planForCreate.mockImplementation(async (_w, _u, p: string, kind: string) =>
-      kind === 'dir'
-        ? {
-            kind: 'seed-access-md',
-            wsRelPath: `${p}/access.md`,
-            apply: () => '---\nread:\n  - Alice <alice@example.com>\n---\n',
-          }
-        : null,
-    );
-    const fsLayer = new LockingFilesystem(
-      { basePath: root, contained: true },
-      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, creatorAccess },
-    );
     await fsLayer.mkdir('knowledge-base/KnowledgeBase/Projects');
-    expect(
-      await fs.readFile(path.join(root, 'knowledge-base/KnowledgeBase/Projects/access.md'), 'utf-8'),
-    ).toContain('Alice <alice@example.com>');
-    await expect(
-      fs.access(path.join(root, 'knowledge-base/KnowledgeBase/Projects/.gitkeep')),
-    ).rejects.toBeDefined();
-  });
-
-  it('writeFiles folds seeds into the same atomic batch, deduped across files', async () => {
-    const versionControl = makeVersionControl();
-    const creatorAccess = makeCreatorAccess();
-    creatorAccess.planForCreate.mockResolvedValue({
-      kind: 'seed-access-md',
-      wsRelPath: 'knowledge-base/KnowledgeBase/Mine/access.md',
-      apply: () => '---\nread:\n  - Alice <alice@example.com>\n---\n',
-    });
-    const fsLayer = new LockingFilesystem(
-      { basePath: root, contained: true },
-      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, creatorAccess },
-    );
-    await fsLayer.writeFiles(
-      [
-        { path: 'knowledge-base/KnowledgeBase/Mine/a.md', content: 'A' },
-        { path: 'knowledge-base/KnowledgeBase/Mine/b.md', content: 'B' },
-      ],
-      'batch',
-    );
-    // One seed for the shared new folder, committed with the batch.
-    expect(
-      await fs.readFile(path.join(root, 'knowledge-base/KnowledgeBase/Mine/access.md'), 'utf-8'),
-    ).toContain('Alice <alice@example.com>');
-    expect(versionControl.commitChanges).toHaveBeenCalledTimes(1);
-    const locked = (versionControl.acquireLock as ReturnType<typeof vi.fn>).mock.calls.map(
-      (c) => c[2],
-    );
-    expect(locked).toEqual([
-      'knowledge-base/KnowledgeBase/Mine/a.md',
-      'knowledge-base/KnowledgeBase/Mine/b.md',
-      'knowledge-base/KnowledgeBase/Mine/access.md',
+    await fsLayer.writeFiles([{ path: 'knowledge-base/KnowledgeBase/Mine/a.md', content: 'A' }], 'batch');
+    expect(creatorAccess.grantForCreate.mock.calls).toEqual([
+      ['ws-feat', USER, 'knowledge-base/KnowledgeBase/new.md', 'file'],
+      ['ws-feat', USER, 'knowledge-base/KnowledgeBase/Projects', 'dir'],
+      // The folder's placeholder is a write of its own.
+      ['ws-feat', USER, 'knowledge-base/KnowledgeBase/Projects/.gitkeep', 'file'],
+      ['ws-feat', USER, 'knowledge-base/KnowledgeBase/Mine/a.md', 'file'],
     ]);
-    expect(creatorAccess.noteAccessFileWritten).toHaveBeenCalledWith('ws-feat');
-  });
-
-  it('a NO-OP seed stays OUT of the commit scope (its dirty bytes must never ride this batch)', async () => {
-    // The seed's access.md already carries the grant — apply() returns the
-    // current bytes unchanged. The lock is still taken (and released), but the
-    // path must NOT be passed to commitChanges: on the shared workspace it may
-    // be dirty from ANOTHER save whose commit is still queued, and scoping the
-    // batch to a merely-locked path would sweep those bytes in under this
-    // batch's author/summary.
-    await fs.mkdir(path.join(root, 'knowledge-base/KnowledgeBase/Mine'), { recursive: true });
-    const seedContent = '---\nread:\n  - Alice <alice@example.com>\n---\n';
-    await fs.writeFile(path.join(root, 'knowledge-base/KnowledgeBase/Mine/access.md'), seedContent);
-    const versionControl = makeVersionControl();
-    const creatorAccess = makeCreatorAccess();
-    creatorAccess.planForCreate.mockResolvedValue({
-      kind: 'seed-access-md',
-      wsRelPath: 'knowledge-base/KnowledgeBase/Mine/access.md',
-      apply: (current: string) => current, // grant already present → no-op
-    });
-    const fsLayer = new LockingFilesystem(
-      { basePath: root, contained: true },
-      {
-        versionControl,
-        workspaceId: 'ws-feat',
-        branch: 'feat',
-        user: USER, kbDirName: KB,
-        creatorAccess,
-      },
-    );
-    await fsLayer.writeFiles([{ path: 'knowledge-base/KnowledgeBase/Mine/doc.md', content: 'body' }], 'batch');
-
-    // The seed's lock cycle still ran (acquired + released)...
+    expect(await fs.readFile(path.join(root, 'knowledge-base/KnowledgeBase/new.md'), 'utf-8')).toBe('# New\n');
+    // No file carries a rule: nothing but the content and the placeholder was written.
     const locked = (versionControl.acquireLock as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[2]);
-    expect(locked).toContain('knowledge-base/KnowledgeBase/Mine/access.md');
-    // ...but the commit is scoped to the caller's path only.
-    const commitPaths = (versionControl.commitChanges as ReturnType<typeof vi.fn>).mock.calls[0][3];
-    expect(commitPaths).toEqual(['knowledge-base/KnowledgeBase/Mine/doc.md']);
-    // The seeded file is untouched.
-    expect(await fs.readFile(path.join(root, 'knowledge-base/KnowledgeBase/Mine/access.md'), 'utf-8')).toBe(
-      seedContent,
-    );
+    expect(locked).toEqual([
+      'knowledge-base/KnowledgeBase/new.md',
+      'knowledge-base/KnowledgeBase/Projects/.gitkeep',
+      'knowledge-base/KnowledgeBase/Mine/a.md',
+    ]);
   });
 
-  it('a NO-OP seed lock releases UNTOUCHED — a prior save\'s queued bytes must survive as-is', async () => {
-    // The prior-save-pending scenario: a previous save on the access.md
-    // released its lock via releaseLock, so its bytes are DIRTY on the shared
-    // workspace with the commit still queued. This batch then takes the seed
-    // lock, finds the grant already present (apply() no-ops), and commits
-    // only its own paths. Releasing the seed lock with NO-COMMIT semantics
-    // would git-discard the path back to HEAD — silently destroying the prior
-    // save. Releasing it with COMMIT-ON-RELEASE would be almost as bad: the
-    // enqueue refreshes the existing pending row's author to THIS user and
-    // resets its retry ladder — the prior save's bytes would publish under
-    // the wrong name. The seed lock must release UNTOUCHED (drop the lock
-    // row, leave disk and queue exactly as they are).
-    await fs.mkdir(path.join(root, 'knowledge-base/KnowledgeBase/Mine'), { recursive: true });
-    const priorSave = '---\nread:\n  - Alice <alice@example.com>\n---\nprior queued bytes\n';
-    await fs.writeFile(path.join(root, 'knowledge-base/KnowledgeBase/Mine/access.md'), priorSave);
+  it('a creator\'s read rule that cannot be written fails the creation before any lock or byte', async () => {
     const versionControl = makeVersionControl();
-    const creatorAccess = makeCreatorAccess();
-    creatorAccess.planForCreate.mockResolvedValue({
-      kind: 'seed-access-md',
-      wsRelPath: 'knowledge-base/KnowledgeBase/Mine/access.md',
-      apply: (current: string) => current, // grant already present → no-op
-    });
+    const failure = new Error('the rules could not be saved');
+    const creatorAccess = { grantForCreate: vi.fn().mockRejectedValue(failure) };
     const fsLayer = new LockingFilesystem(
       { basePath: root, contained: true },
       { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, creatorAccess },
     );
-    await fsLayer.writeFiles([{ path: 'knowledge-base/KnowledgeBase/Mine/doc.md', content: 'body' }], 'batch');
-
-    // The batch's OWN committed path releases no-commit (clean — discard no-ops)...
-    expect(versionControl.releaseLockNoCommit).toHaveBeenCalledWith(
-      'ws-feat', 'feat', 'knowledge-base/KnowledgeBase/Mine/doc.md', USER,
-    );
-    // ...but the merely-locked seed path releases UNTOUCHED — never the
-    // enqueue, never the discard.
-    expect(versionControl.releaseLockUntouched).toHaveBeenCalledWith(
-      'ws-feat', 'feat', 'knowledge-base/KnowledgeBase/Mine/access.md', USER,
-    );
-    expect(versionControl.releaseLock).not.toHaveBeenCalled();
-    expect(versionControl.releaseLockNoCommit).not.toHaveBeenCalledWith(
-      'ws-feat', 'feat', 'knowledge-base/KnowledgeBase/Mine/access.md', USER,
-    );
+    await expect(fsLayer.writeFile('knowledge-base/KnowledgeBase/Mine/doc.md', 'body')).rejects.toBe(failure);
+    await expect(fsLayer.writeFiles([{ path: 'knowledge-base/KnowledgeBase/Mine/a.md', content: 'A' }], 'batch')).rejects.toBe(failure);
+    expect(versionControl.acquireLock).not.toHaveBeenCalled();
+    await expect(fs.access(path.join(root, 'knowledge-base/KnowledgeBase/Mine'))).rejects.toThrow();
   });
 
   it('locks acquired before an acquire CONTENTION release UNTOUCHED (nothing written yet)', async () => {
@@ -1351,31 +1043,52 @@ describe('LockingFilesystem — creator read grants on creation', () => {
     expect(versionControl.releaseLockNoCommit).not.toHaveBeenCalled();
   }, 10_000);
 
-  it('gives back every caller lock it holds, untouched, when taking a creator seed\'s lock throws', async () => {
+  it('a folder\'s delete says so on each lock, and no other batch does', async () => {
+    await fs.mkdir(path.join(root, 'knowledge-base/Archive'), { recursive: true });
+    await fs.writeFile(path.join(root, 'knowledge-base/Archive/a.md'), 'a');
+    await fs.writeFile(path.join(root, 'knowledge-base/Archive/access.md'), 'rules');
+    await fs.writeFile(path.join(root, 'knowledge-base/c.md'), 'c');
     const versionControl = makeVersionControl();
-    const failure = new Error('Lock contention race on "knowledge-base/KnowledgeBase/Mine/access.md" — please retry.');
-    (versionControl.acquireLock as ReturnType<typeof vi.fn>).mockImplementation(async (_w, _b, p: string) => {
-      if (p.endsWith('/access.md')) throw failure;
-      return { acquired: true, lock: { holderUserId: 'user-1', holderName: 'Alice' } };
-    });
-    const creatorAccess = makeCreatorAccess();
-    creatorAccess.planForCreate.mockResolvedValue({
-      kind: 'seed-access-md',
-      wsRelPath: 'knowledge-base/KnowledgeBase/Mine/access.md',
-      apply: () => '---\nread:\n  - Alice <alice@example.com>\n---\n',
-    });
     const fsLayer = new LockingFilesystem(
       { basePath: root, contained: true },
-      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, creatorAccess },
+      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB },
     );
+    await fsLayer.writeFiles([], 'Delete Archive', ['knowledge-base/Archive/a.md', 'knowledge-base/Archive/access.md'], undefined, undefined, true);
+    expect((versionControl.acquireLock as ReturnType<typeof vi.fn>).mock.calls).toEqual([
+      ['ws-feat', 'feat', 'knowledge-base/Archive/a.md', USER, { withFolder: true }],
+      ['ws-feat', 'feat', 'knowledge-base/Archive/access.md', USER, { withFolder: true }],
+    ]);
+    (versionControl.acquireLock as ReturnType<typeof vi.fn>).mockClear();
+    await fsLayer.writeFiles([{ path: 'knowledge-base/b.md', content: 'b' }], 'batch', ['knowledge-base/c.md']);
+    expect((versionControl.acquireLock as ReturnType<typeof vi.fn>).mock.calls).toEqual([
+      ['ws-feat', 'feat', 'knowledge-base/b.md', USER],
+      ['ws-feat', 'feat', 'knowledge-base/c.md', USER],
+    ]);
+  });
 
-    await expect(
-      fsLayer.writeFiles([{ path: 'knowledge-base/KnowledgeBase/Mine/a.md', content: 'a' }], 'batch'),
-    ).rejects.toBe(failure);
-
-    expect(versionControl.releaseLockUntouched).toHaveBeenCalledWith('ws-feat', 'feat', 'knowledge-base/KnowledgeBase/Mine/a.md', USER);
-    expect(versionControl.commitChanges).not.toHaveBeenCalled();
-    await expect(fs.access(path.join(root, 'knowledge-base/KnowledgeBase/Mine'))).rejects.toThrow();
+  it('a folder\'s move says so on the lock of each file it takes along, at both ends, and a file\'s move does not', async () => {
+    await fs.mkdir(path.join(root, 'knowledge-base/Team'), { recursive: true });
+    await fs.writeFile(path.join(root, 'knowledge-base/Team/access.md'), 'rules');
+    await fs.writeFile(path.join(root, 'knowledge-base/note.md'), 'n');
+    const versionControl = makeVersionControl();
+    const fsLayer = new LockingFilesystem(
+      { basePath: root, contained: true },
+      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB },
+    );
+    await fsLayer.moveWithEdits('knowledge-base/Team', 'knowledge-base/Crew', [], 'Move Team');
+    expect((versionControl.acquireLock as ReturnType<typeof vi.fn>).mock.calls).toEqual([
+      ['ws-feat', 'feat', 'knowledge-base/Crew', USER],
+      ['ws-feat', 'feat', 'knowledge-base/Crew/access.md', USER, { withFolder: true }],
+      ['ws-feat', 'feat', 'knowledge-base/Team', USER],
+      ['ws-feat', 'feat', 'knowledge-base/Team/access.md', USER, { withFolder: true }],
+    ]);
+    expect(await fs.readFile(path.join(root, 'knowledge-base/Crew/access.md'), 'utf-8')).toBe('rules');
+    (versionControl.acquireLock as ReturnType<typeof vi.fn>).mockClear();
+    await fsLayer.moveWithEdits('knowledge-base/note.md', 'knowledge-base/Crew/note.md', [], 'Move note');
+    expect((versionControl.acquireLock as ReturnType<typeof vi.fn>).mock.calls).toEqual([
+      ['ws-feat', 'feat', 'knowledge-base/Crew/note.md', USER],
+      ['ws-feat', 'feat', 'knowledge-base/note.md', USER],
+    ]);
   });
 
   it('a DELETE batch whose later lock is contended deletes nothing — a folder never half-disappears', async () => {
@@ -1403,204 +1116,6 @@ describe('LockingFilesystem — creator read grants on creation', () => {
     expect(versionControl.commitChanges).not.toHaveBeenCalled();
   }, 10_000);
 
-  it('a seed write that dies MID-WRITE restores the pre-image and releases UNTOUCHED', async () => {
-    // The partial-write hazard: super.writeFile throws after touching disk,
-    // leaving bytes that are neither the old content nor the new. The seed
-    // loop read the pre-image under this very lock, so it can put it back —
-    // after which the path is byte-identical to before the batch and must
-    // release untouched (a prior save's queued bytes, if any, survive).
-    await fs.mkdir(path.join(root, 'knowledge-base/KnowledgeBase/Mine'), { recursive: true });
-    const priorBytes = 'prior queued bytes\n';
-    const seedPath = 'knowledge-base/KnowledgeBase/Mine/access.md';
-    await fs.writeFile(path.join(root, seedPath), priorBytes);
-    const versionControl = makeVersionControl();
-    const creatorAccess = makeCreatorAccess();
-    creatorAccess.planForCreate.mockResolvedValue({
-      kind: 'seed-access-md',
-      wsRelPath: seedPath,
-      apply: (current: string) => current + 'read: Alice\n',
-    });
-    const fsLayer = new LockingFilesystem(
-      { basePath: root, contained: true },
-      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, creatorAccess },
-    );
-    // Fail the SEED write once (simulating a mid-write death that left
-    // partial bytes); every other write — including the restore — passes
-    // through to the real filesystem.
-    const original = LocalFilesystem.prototype.writeFile;
-    let failedOnce = false;
-    const spy = vi
-      .spyOn(LocalFilesystem.prototype, 'writeFile')
-      .mockImplementation(async function (this: unknown, p, c, o) {
-        if (p === seedPath && !failedOnce) {
-          failedOnce = true;
-          await original.call(this as LocalFilesystem, p, 'PARTIAL');
-          throw new Error('disk exploded mid-write');
-        }
-        return original.call(this as LocalFilesystem, p, c, o);
-      });
-    try {
-      await fsLayer.writeFiles([{ path: 'knowledge-base/KnowledgeBase/Mine/doc.md', content: 'body' }], 'batch');
-    } finally {
-      spy.mockRestore();
-    }
-    // Pre-image restored — the partial bytes did not outlive the batch.
-    expect(await fs.readFile(path.join(root, seedPath), 'utf-8')).toBe(priorBytes);
-    // The failed seed stays OUT of the commit scope and releases untouched.
-    const commitPaths = (versionControl.commitChanges as ReturnType<typeof vi.fn>).mock.calls[0][3];
-    expect(commitPaths).toEqual(['knowledge-base/KnowledgeBase/Mine/doc.md']);
-    expect(versionControl.releaseLockUntouched).toHaveBeenCalledWith('ws-feat', 'feat', seedPath, USER);
-    expect(versionControl.releaseLockNoCommit).not.toHaveBeenCalledWith(
-      'ws-feat', 'feat', seedPath, USER,
-    );
-    expect(versionControl.releaseLock).not.toHaveBeenCalled();
-  });
-
-  it('a LANDED seed rolls back to its pre-image when the batch commit fails — grant bytes must not outlive the batch uncommitted', async () => {
-    // The gap this pins: the seed write SUCCEEDED (path in `touched`) but
-    // `commitChanges` then failed, so nothing of the batch was committed.
-    // Releasing the seed untouched would leave its uncommitted grant bytes
-    // on disk as if they were real; discarding to HEAD would destroy a prior
-    // save's queued bytes. The right restore is the pre-image read under the
-    // seed's own lock.
-    await fs.mkdir(path.join(root, 'knowledge-base/KnowledgeBase/Mine'), { recursive: true });
-    const priorBytes = 'prior queued bytes\n';
-    const seedPath = 'knowledge-base/KnowledgeBase/Mine/access.md';
-    await fs.writeFile(path.join(root, seedPath), priorBytes);
-    const versionControl = makeVersionControl();
-    (versionControl.commitChanges as ReturnType<typeof vi.fn>).mockRejectedValue(
-      new Error('commit exploded'),
-    );
-    const creatorAccess = makeCreatorAccess();
-    creatorAccess.planForCreate.mockResolvedValue({
-      kind: 'seed-access-md',
-      wsRelPath: seedPath,
-      apply: (current: string) => current + 'read: Alice\n',
-    });
-    const fsLayer = new LockingFilesystem(
-      { basePath: root, contained: true },
-      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, creatorAccess },
-    );
-    await expect(
-      fsLayer.writeFiles([{ path: 'knowledge-base/KnowledgeBase/Mine/doc.md', content: 'body' }], 'batch'),
-    ).rejects.toThrow('commit exploded');
-    // The landed grant was rolled back to the pre-image, byte-identical…
-    expect(await fs.readFile(path.join(root, seedPath), 'utf-8')).toBe(priorBytes);
-    // …and the seed releases UNTOUCHED (the prior queued bytes are not this
-    // batch's to discard), while the caller's own write releases via discard.
-    expect(versionControl.releaseLockUntouched).toHaveBeenCalledWith('ws-feat', 'feat', seedPath, USER);
-    expect(versionControl.releaseLockNoCommit).toHaveBeenCalledWith(
-      'ws-feat', 'feat', 'knowledge-base/KnowledgeBase/Mine/doc.md', USER,
-    );
-    expect(versionControl.releaseLockNoCommit).not.toHaveBeenCalledWith(
-      'ws-feat', 'feat', seedPath, USER,
-    );
-  });
-
-  it('a seed whose write AND restore both fail releases with DISCARD — partial bytes must never land', async () => {
-    // The double-failure residual: the seed write died mid-write and even the
-    // pre-image restore failed, so the path holds known-partial bytes. The
-    // release must reset it to HEAD (releaseLockNoCommit) — never enqueue the
-    // corrupt bytes as a commit, never leave them for the next acquirer.
-    await fs.mkdir(path.join(root, 'knowledge-base/KnowledgeBase/Mine'), { recursive: true });
-    const seedPath = 'knowledge-base/KnowledgeBase/Mine/access.md';
-    await fs.writeFile(path.join(root, seedPath), 'prior\n');
-    const versionControl = makeVersionControl();
-    const creatorAccess = makeCreatorAccess();
-    creatorAccess.planForCreate.mockResolvedValue({
-      kind: 'seed-access-md',
-      wsRelPath: seedPath,
-      apply: (current: string) => current + 'read: Alice\n',
-    });
-    const fsLayer = new LockingFilesystem(
-      { basePath: root, contained: true },
-      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, creatorAccess },
-    );
-    const original = LocalFilesystem.prototype.writeFile;
-    const spy = vi
-      .spyOn(LocalFilesystem.prototype, 'writeFile')
-      .mockImplementation(async function (this: unknown, p, c, o) {
-        if (p === seedPath) throw new Error('disk exploded'); // seed write AND restore
-        return original.call(this as LocalFilesystem, p, c, o);
-      });
-    try {
-      await fsLayer.writeFiles([{ path: 'knowledge-base/KnowledgeBase/Mine/doc.md', content: 'body' }], 'batch');
-    } finally {
-      spy.mockRestore();
-    }
-    // The unrecoverable seed path releases via the discard, everything else
-    // untouched-or-no-commit as usual; the batch itself still succeeds.
-    expect(versionControl.releaseLockNoCommit).toHaveBeenCalledWith('ws-feat', 'feat', seedPath, USER);
-    expect(versionControl.releaseLockUntouched).not.toHaveBeenCalledWith(
-      'ws-feat', 'feat', seedPath, USER,
-    );
-    expect(versionControl.releaseLock).not.toHaveBeenCalled();
-    const commitPaths = (versionControl.commitChanges as ReturnType<typeof vi.fn>).mock.calls[0][3];
-    expect(commitPaths).toEqual(['knowledge-base/KnowledgeBase/Mine/doc.md']);
-  });
-
-  it('push-retry unwind: committed paths re-arm via releaseLock, a merely-locked seed stays untouched', async () => {
-    // PushNeedsAgentResolutionError with a no-op seed in the batch: the
-    // committed caller path must release commit-on-release (that enqueued row
-    // IS the push-retry vehicle), while the seed that never wrote must NOT be
-    // swept into the same enqueue — its path may carry a prior save's queued
-    // row that a fresh enqueue would re-attribute and reset.
-    await fs.mkdir(path.join(root, 'knowledge-base/KnowledgeBase/Mine'), { recursive: true });
-    const seedPath = 'knowledge-base/KnowledgeBase/Mine/access.md';
-    await fs.writeFile(path.join(root, seedPath), 'grant already present\n');
-    const versionControl = makeVersionControl();
-    (versionControl.commitChanges as ReturnType<typeof vi.fn>).mockRejectedValue(
-      new PushNeedsAgentResolutionError('feat', '(batch)', 'non-fast-forward', 'rebase failed'),
-    );
-    const creatorAccess = makeCreatorAccess();
-    creatorAccess.planForCreate.mockResolvedValue({
-      kind: 'seed-access-md',
-      wsRelPath: seedPath,
-      apply: (current: string) => current, // no-op — merely locked
-    });
-    const fsLayer = new LockingFilesystem(
-      { basePath: root, contained: true },
-      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, creatorAccess },
-    );
-    await expect(
-      fsLayer.writeFiles([{ path: 'knowledge-base/KnowledgeBase/Mine/doc.md', content: 'body' }], 'batch'),
-    ).rejects.toBeInstanceOf(PushNeedsAgentResolutionError);
-    expect(versionControl.releaseLock).toHaveBeenCalledWith(
-      'ws-feat', 'feat', 'knowledge-base/KnowledgeBase/Mine/doc.md', USER,
-    );
-    expect(versionControl.releaseLockUntouched).toHaveBeenCalledWith('ws-feat', 'feat', seedPath, USER);
-    expect(versionControl.releaseLock).not.toHaveBeenCalledWith('ws-feat', 'feat', seedPath, USER);
-    expect(versionControl.releaseLockNoCommit).not.toHaveBeenCalled();
-  });
-
-  it('a LANDED seed rides the commit scope with the caller paths', async () => {
-    const versionControl = makeVersionControl();
-    const creatorAccess = makeCreatorAccess();
-    creatorAccess.planForCreate.mockResolvedValue({
-      kind: 'seed-access-md',
-      wsRelPath: 'knowledge-base/KnowledgeBase/Mine/access.md',
-      apply: () => '---\nread:\n  - Alice <alice@example.com>\n---\n',
-    });
-    const fsLayer = new LockingFilesystem(
-      { basePath: root, contained: true },
-      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, creatorAccess },
-    );
-    await fsLayer.writeFiles([{ path: 'knowledge-base/KnowledgeBase/Mine/doc.md', content: 'body' }], 'batch');
-    const commitPaths = (versionControl.commitChanges as ReturnType<typeof vi.fn>).mock.calls[0][3];
-    expect(commitPaths).toEqual(['knowledge-base/KnowledgeBase/Mine/doc.md', 'knowledge-base/KnowledgeBase/Mine/access.md']);
-  });
-
-  it('a planner failure never blocks the write', async () => {
-    const versionControl = makeVersionControl();
-    const creatorAccess = makeCreatorAccess();
-    creatorAccess.planForCreate.mockRejectedValue(new Error('planner down'));
-    const fsLayer = new LockingFilesystem(
-      { basePath: root, contained: true },
-      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, creatorAccess },
-    );
-    await fsLayer.writeFile('knowledge-base/KnowledgeBase/new.md', 'x');
-    expect(await fs.readFile(path.join(root, 'knowledge-base/KnowledgeBase/new.md'), 'utf-8')).toBe('x');
-  });
 });
 
 describe('LockingFilesystem refuses to create anything outside the repository folder', () => {

@@ -3,16 +3,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AuthUser } from '@bevel-software/platform-shared';
-import { realDisk } from '../../../__tests__/real-disk.js';
+import { FixtureAccessControlService } from '../../../__tests__/real-access.js';
 import { seededRolesGroups, type RolesGroupsSeed } from '../../../__tests__/roles-groups.js';
 import type { MemoryRolesGroupsStore, RolesGroups } from '../../roles-groups/index.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
-import { AccessControlService } from '../access-control.service.js';
 import { GroupsAdminError, GroupsAdminService } from '../groups-admin.service.js';
 
 /**
- * The Groups service over the deployment's roles and groups (in memory here)
- * and a repository on disk, which a rename rewrites the rule files of.
+ * The Groups service over the deployment's roles and groups and the access
+ * rules (both in memory here). The rules are stated as the files of a
+ * fixture repository and brought in once.
  */
 
 const KB = 'knowledge-base';
@@ -30,10 +30,8 @@ describe('GroupsAdminService', () => {
   let repo: string;
   let rolesGroups: RolesGroups;
   let store: MemoryRolesGroupsStore;
-  let access: AccessControlService;
+  let access: FixtureAccessControlService;
   let service: GroupsAdminService;
-  let commits: string[];
-  let failCommit: boolean;
 
   const write = async (rel: string, text: string) => {
     await fs.mkdir(path.dirname(path.join(repo, rel)), { recursive: true });
@@ -50,21 +48,15 @@ describe('GroupsAdminService', () => {
       writeFile: async (_id: string, wsRel: string, content: string) => fs.writeFile(path.join(root, wsRel), content),
       deleteFile: async (_id: string, wsRel: string) => fs.rm(path.join(root, wsRel)),
     };
-    const versionControl = {
-      commitChanges: async (_ws: string, _actor: AuthUser, summary: string) => {
-        if (failCommit) throw new Error('the commit failed');
-        commits.push(summary);
-      },
-    };
-    access = new AccessControlService(workspace as never, KB, realDisk(), rolesGroups);
-    service = new GroupsAdminService(rolesGroups, workspace as never, versionControl as never, access, realDisk(), KB, () => BRANCH);
+    // The rules are read from the fixture's files at the first question, so a case writes its files first.
+    access = new FixtureAccessControlService(workspace as never, KB, undefined, { rolesGroups });
+    access.readsRolesFrom(WS);
+    service = new GroupsAdminService(rolesGroups, access, access.fixture.live);
   };
 
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-groups-admin-'));
     repo = path.join(root, KB);
-    commits = [];
-    failCommit = false;
     await write('access.md', '---\n---\nread:\n  - everyone\nwrite:\n  - Admin\n');
     await build();
   });
@@ -91,23 +83,22 @@ describe('GroupsAdminService', () => {
       expect(await group('gtm team')).toMatchObject({
         displayName: 'GTM Team',
         members: ['gil@x.io', 'tam@x.io'],
-        referencedBy: [{ path: 'Knowledge/Sales/access.md', verb: 'read' }],
-        bareNameResolvesToRole: [],
+        ruleCount: 1,
         assignedToRoles: ['leads'],
       });
       // A bare name is the group's while no role has it.
-      expect((await group('design'))!.referencedBy).toEqual([{ path: 'Knowledge/Sales/access.md', verb: 'read' }]);
+      expect((await group('design'))!.ruleCount).toBe(1);
       expect(await service.getMode()).toBe('manual');
       expect(await service.listActiveGroupNames()).toEqual(['GTM Team', 'Design']);
       expect(await service.listManualGroupNames()).toEqual(['GTM Team', 'Design']);
     });
 
-    it('says which rules spell a group bare while a role has the name: they grant the role', async () => {
+    it('counts for a group the rules that name the group: a bare name a role has is the role\'s', async () => {
       await build({ roles: { Admin: ['ada@x.io'], Sales: [] }, groups: {}, syncedGroups: { Sales: ['sy@x.io'] } });
       await write('Knowledge/access.md', '---\n---\nread:\n  - Sales\n  - group/Sales\n');
       const sales = (await service.getRoster(ADMIN.email)).groups[0];
-      expect(sales.bareNameResolvesToRole).toEqual([{ path: 'Knowledge/access.md', verb: 'read' }]);
-      expect(sales.referencedBy).toEqual([{ path: 'Knowledge/access.md', verb: 'read' }]);
+      expect(sales.ruleCount).toBe(1);
+      expect(await access.canRead(WS, 'sy@x.io', 'Knowledge/Page.md')).toBe(true);
     });
 
     it('lists the directory\'s groups, sorted, and not the manual ones, once groups come from the directory', async () => {
@@ -148,14 +139,14 @@ describe('GroupsAdminService', () => {
       expect(await refusal(service.addMember(ADMIN, 'ghosts', 'dee@x.io'))).toMatchObject({ status: 404 });
     });
 
-    it('deletes a group and takes it off every role, and leaves the rules that name it', async () => {
-      await write('Knowledge/access.md', '---\n---\nread:\n  - group/GTM Team\n');
+    it('deletes a group and takes it off every role, and its members lose what its rules gave', async () => {
+      await write('Knowledge/access.md', '---\n---\nread:\n  - deny everyone\n  - group/GTM Team\n');
+      expect(await access.canRead(WS, 'gil@x.io', 'Knowledge/Page.md')).toBe(true);
       await service.deleteGroup(ADMIN, 'gtm team');
       const snapshot = await rolesGroups.current();
       expect(snapshot.groups.map((g) => g.name)).toEqual(['Design']);
       expect(snapshot.roles.find((r) => r.name === 'Leads')).toMatchObject({ members: ['lee@x.io'], groups: [] });
-      expect(await read('Knowledge/access.md')).toContain('group/GTM Team');
-      expect(commits).toEqual([]);
+      expect(await access.canRead(WS, 'gil@x.io', 'Knowledge/Page.md')).toBe(false);
       expect(await refusal(service.deleteGroup(ADMIN, 'gtm team'))).toMatchObject({ status: 404 });
     });
 
@@ -179,11 +170,13 @@ describe('GroupsAdminService', () => {
       await write('Knowledge/Note.md', '---\nread:\n  - group/gtm team\n---\n# Note\n');
     });
 
-    it('rewrites every rule that names the group in one commit, then renames it and the role assignments', async () => {
+    it('renames the group and the role assignments, and its rules stay with it', async () => {
+      expect(await access.canRead(WS, 'gil@x.io', 'Knowledge/Note.md')).toBe(true);
+      const before = (await group('gtm team'))!.ruleCount;
+      expect(before).toBeGreaterThan(0);
       await service.renameGroup(ADMIN, 'gtm team', 'Go To Market');
-      expect(commits).toEqual(['Rename group gtm team → Go To Market']);
-      expect(await read('Knowledge/access.md')).toBe('---\n---\nread:\n  - group/Go To Market\n  - group/Go To Market\nwrite:\n  - Leads\n');
-      expect(await read('Knowledge/Note.md')).toBe('---\nread:\n  - group/Go To Market\n---\n# Note\n');
+      expect((await group('go to market'))!.ruleCount).toBe(before);
+      expect((await access.fixture.live.ruleCounts()).filter((c) => c.kind === 'group').map((c) => c.name)).toEqual(['Go To Market']);
       const snapshot = await rolesGroups.current();
       // The node keeps its id: the group's address does not move with its name.
       expect(snapshot.groups[0]).toMatchObject({ id: 'gtm-team', name: 'Go To Market', members: ['gil@x.io', 'tam@x.io'] });
@@ -191,39 +184,18 @@ describe('GroupsAdminService', () => {
       expect(await access.canRead(WS, 'gil@x.io', 'Knowledge/Note.md')).toBe(true);
     });
 
-    it('changes only the spelling, and no file, when the canonical name stays', async () => {
+    it('changes only the spelling when the canonical name stays', async () => {
       await service.renameGroup(ADMIN, 'gtm team', 'Gtm  Team');
-      expect(commits).toEqual([]);
       expect((await rolesGroups.current()).groups[0].name).toBe('Gtm  Team');
+      expect(await access.canRead(WS, 'gil@x.io', 'Knowledge/Note.md')).toBe(true);
     });
 
-    it('refuses, before any file is touched, a name that is taken or that no group may have', async () => {
+    it('refuses a name that is taken or that no group may have', async () => {
       expect((await refusal(service.renameGroup(ADMIN, 'gtm team', 'Design'))).message).toMatch(/already exists/);
       expect((await refusal(service.renameGroup(ADMIN, 'gtm team', 'Sales'))).message).toMatch(/is a role name/);
       expect((await refusal(service.renameGroup(ADMIN, 'gtm team', 'group/x'))).message).toMatch(/reserved/);
       expect(await refusal(service.renameGroup(ADMIN, 'ghosts', 'Spirits'))).toMatchObject({ status: 404 });
-      expect(commits).toEqual([]);
-      expect(await read('Knowledge/access.md')).toContain('group/GTM Team');
-    });
-
-    it('leaves the files and the group as they were when the commit fails', async () => {
-      failCommit = true;
-      await expect(service.renameGroup(ADMIN, 'gtm team', 'Go To Market')).rejects.toThrow();
-      expect(await read('Knowledge/access.md')).toContain('group/GTM Team');
-      expect(await read('Knowledge/Note.md')).toContain('group/gtm team');
       expect((await rolesGroups.current()).groups[0].name).toBe('GTM Team');
-    });
-
-    it('is finished by running it again when the commit landed and the rename of the group did not', async () => {
-      // The state a failure between the two leaves: the rules name the new group, the group has its old name.
-      await write('Knowledge/access.md', '---\n---\nwrite:\n  - group/Go To Market\n');
-      await write('Knowledge/Note.md', '# Note\n');
-      // Until then the rules name a group that is not there, and grant nothing.
-      expect(await access.canWrite(WS, 'gil@x.io', 'Knowledge/Page.md')).toBe(false);
-      await service.renameGroup(ADMIN, 'gtm team', 'Go To Market');
-      expect(commits).toEqual([]);
-      expect((await rolesGroups.current()).groups[0].name).toBe('Go To Market');
-      expect(await access.canWrite(WS, 'gil@x.io', 'Knowledge/Page.md')).toBe(true);
     });
   });
 

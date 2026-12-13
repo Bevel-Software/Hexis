@@ -20,7 +20,12 @@ import { ToolDescriptionNotes } from '../agent-access.gate.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
 import type { WorkspaceService } from '../workspace.service.js';
-import { personalAccessMd } from '../../plugins/index.js';
+
+/** The rules of one person's private folder, as the fixture's files state them. */
+const personalRules = (creator: { name: string; email: string }): string => {
+  const who = `${creator.name} <${creator.email}>`;
+  return `---\nread:\n  - deny everyone\n  - ${who}\n---\nread:\n  - deny everyone\n  - ${who}\nwrite:\n  - ${who}\nowner:\n  - ${who}\n`;
+};
 
 /**
  * The agent tools that only read (read_file, list_files, file_stat), on a
@@ -49,14 +54,15 @@ const MAIN: Record<string, string> = {
   'roles.yaml': 'roles:\n  Admin:\n    - admin@x.io\n  Member:\n    - mem@x.io\n',
   'access.md': '---\nread:\n  - everyone\nwrite:\n  - Admin\n---\n',
   'KnowledgeBase/Guide.md': '# Guide\n',
+  // The rules are those of the main branch: a draft has none of its own.
+  'KnowledgeBase/Closed/access.md': '---\nread:\n  - deny everyone\n  - Admin\n---\n',
+  'KnowledgeBase/Closed/Secret.md': '# secret\n',
+  'KnowledgeBase/Own.md': '---\nread:\n  - deny everyone\n---\n# own\n',
 };
 const DRAFT_FILES: Record<string, string> = {
   'KnowledgeBase/Team/Notes.md': '---\ntitle: Notes\n---\n# Notes\n\nsome words\n',
   'KnowledgeBase/Team/data.csv': 'a,b\n1,2\n',
   'KnowledgeBase/Team/.gitkeep': '',
-  'KnowledgeBase/Closed/access.md': '---\nread:\n  - deny everyone\n  - Admin\n---\n',
-  'KnowledgeBase/Closed/Secret.md': '# secret\n',
-  'KnowledgeBase/Own.md': '---\nread:\n  - deny everyone\n---\n# own\n',
 };
 const BINARY = Buffer.from([0, 1, 2, 255, 254, 10, 13, 0]);
 
@@ -121,7 +127,6 @@ async function start(
   write?: { saves: DraftSaveSink & DraftSaveRows; versionControl: unknown },
 ): Promise<string> {
   const accessControl = new AccessControlService(service, KB_DIR, realDisk(), [], new NodeGitRunner());
-  accessControl.readCheckoutlessFromStore();
   extractor = new WorkerDocumentExtractor();
   const resolve = createToolContextResolver({
     authService: { getUserById: async () => caller } as never,
@@ -129,7 +134,7 @@ async function start(
     versionControlService: (write?.versionControl ?? {}) as never,
     events: {} as never,
     kbDirName: KB_DIR,
-    creatorAccess: {} as never,
+    creatorAccess: { grantForCreate: async () => {} },
     ...(write && {
       draftWrites: {
         writerFor: async (workspaceId: string, lock: never) => {
@@ -392,7 +397,7 @@ describe('list_files in a folder closed to the caller', () => {
     'KnowledgeBase/Board/Projects/Other/x.md': 'closed\n',
     'KnowledgeBase/Board/Projects/Shared/access.md': '---\nread:\n  - Member\n---\n',
     'KnowledgeBase/Board/Projects/Shared/agenda.md': 'shared\n',
-    [`${PERSONAL}/access.md`]: personalAccessMd({ name: 'Ali Vega', email: 'ali@x.io' }),
+    [`${PERSONAL}/access.md`]: personalRules({ name: 'Ali Vega', email: 'ali@x.io' }),
     [`${PERSONAL}/diary.md`]: 'private\n',
     [`${PERSONAL}/Project Notes/Deep/plan.md`]: 'a private plan\n',
     [`${PERSONAL}/Empty/.gitkeep`]: '',
@@ -403,7 +408,8 @@ describe('list_files in a folder closed to the caller', () => {
     await writeAll(seed, CLOSED);
     await git(seed, ['add', '-A']);
     await git(seed, ['commit', '-qm', 'closed folders']);
-    await git(seed, ['push', '-q', 'origin', DRAFT]);
+    // On the main branch too: the rules are the main branch's, on every branch.
+    await git(seed, ['push', '-q', 'origin', DRAFT, `${DRAFT}:main`]);
     return start(workspaces());
   }
   const list = async (base: string, at: string) => {

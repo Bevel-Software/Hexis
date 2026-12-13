@@ -13,7 +13,7 @@ import { sql } from 'drizzle-orm';
 import { DEFAULT_DB_SCHEMA, assertSearchPath } from '../modules/database/connection.js';
 import { DEFAULT_SECRETS_SCOPE } from '../modules/secrets-vault/secrets-variable-loader.js';
 import { KbContext } from '../shared/kb-context.js';
-import { branchForWorkspaceId, gitBranchOf, repositoryKeyOfBranch, workspaceIdForBranch } from '../shared/workspace-id.js';
+import { branchForWorkspaceId, gitBranchOf, repositoryKeyOfBranch, repositoryKeyOfWorkspaceId, workspaceIdForBranch } from '../shared/workspace-id.js';
 import { fileBodyReader } from '../modules/code-mode/index.js';
 import { getDb, type Database } from '../modules/database/connection.js';
 import { runCoreMigrations } from '../modules/database/migrate.js';
@@ -36,9 +36,11 @@ import {
   SpacesService,
   ensureManagedSpaceRepository,
   type SpaceSummary,
+  type SpaceView,
 } from '../modules/spaces/index.js';
 import { AddressableKinds, DbNodeStore, DbNodeVersionStore, type INodeStore } from '../modules/nodes/index.js';
-import { DbPrincipalStore } from '../modules/access-index/index.js';
+import { DbAccessRequestStore, DbAccessRules, DbPrincipalStore, FOLDER_KIND, type IAccessRules } from '../modules/access-index/index.js';
+import { importAccessRules } from '../modules/access/access-import.js';
 import { principalNodeKinds } from '../modules/access/principal-node-kinds.js';
 import { NodeProjection, NodesFollow, projectedSpaces } from '../modules/node-projection/index.js';
 import { repositoryConnectionCheck } from '../modules/settings/connection-check.js';
@@ -59,7 +61,6 @@ import { StoreLockingFilesystem } from '../modules/workspace/store-locking-files
 import { GroupsToPluginsStep } from '../modules/workspace/startup/steps/groups-to-plugins.step.js';
 import { PluginDisplayNamesStep } from '../modules/workspace/startup/steps/plugin-display-names.step.js';
 import { PluginManifestsStep } from '../modules/workspace/startup/steps/plugin-manifests.step.js';
-import { PersonalSpacesStep } from '../modules/workspace/startup/steps/personal-spaces.step.js';
 import { PersonalPluginsLayoutStep } from '../modules/workspace/startup/steps/personal-plugins-layout.step.js';
 import { TemplateFilesStep } from '../modules/workspace/startup/steps/template-files.step.js';
 import { RolesGroupsImportStep } from '../modules/workspace/startup/steps/roles-groups-import.step.js';
@@ -131,14 +132,14 @@ import { AccountErasureService } from '../modules/auth/account-erasure.service.j
 import { OidcAuthProvider, oidcSettingsFrom } from '../modules/auth/oidc-auth-provider.js';
 import { authCookieSecure, createAuthMiddleware, readAuthCookie } from '../modules/auth/auth.middleware.js';
 import { AccessControlService } from '../modules/access/access-control.service.js';
-import { OwnEntriesMemo, OWN_ENTRIES_LIMITS } from '../modules/access/own-entries-memo.js';
-import { TreeIndexer } from '../modules/access/tree-index.js';
 import { AccessMutationService } from '../modules/access/access-mutation.service.js';
+import { AccessRequestsService } from '../modules/access/access-requests.service.js';
+import { AccessImporter } from '../modules/access/access-importer.js';
 import { CreatorAccessService } from '../modules/access/creator-access.js';
 import { ChangeReadGate } from '../modules/access/change-read-gate.js';
 import { GroupsAdminService } from '../modules/access/groups-admin.service.js';
 import { UserAccessRemovalService } from '../modules/access/user-access-removal.service.js';
-import { DbRolesGroupsStore, RolesGroups, type IRolesGroups } from '../modules/roles-groups/index.js';
+import { DbRolesGroupsStore, GROUP_KIND, ROLE_KIND, RolesGroups, type IRolesGroups } from '../modules/roles-groups/index.js';
 // The implementations, from their files: the module entries offer them as
 // types only, so nothing that imports an entry loads a service.
 import { SkillService } from '../modules/skills/skills.service.js';
@@ -151,12 +152,8 @@ import { createInlineManualReader, createManualListReader, type ManualListReader
 import { createExternalManualReader, createInternalManualReader } from '../modules/tool-registry/index.js';
 import {
   PluginIndexService,
-  pluginFolderBelowRoot,
   PluginProvisionService,
-  JoinRequestsService,
-  PluginJoinRequestJobs,
-  JoinRequestNotReadyError,
-  DbJoinRequestStore,
+  seedFolderRules,
   PluginLinkIndex,
   PluginLinksService,
   PluginRenameService,
@@ -257,7 +254,6 @@ import { UpdateCheckService } from '../modules/update-check/update-check.service
 import { resolveAppVersion } from '../version.js';
 import { noopRecoveryAgent, type CorePorts } from './core-ports.js';
 import { registerCatalogCacheInvalidation } from './catalog-cache-invalidation.js';
-import { registerAccessChangeReports } from './access-change-reports.js';
 import { createCatalogRevisionReader, type CatalogRevisionReader } from './catalog-revision.js';
 import { createWorkerState, type WorkerState } from './worker-state.js';
 import { LOCKS } from '../contracts/locks.js';
@@ -417,14 +413,12 @@ export interface CoreServices {
    * may fill it from, and the record of what was chosen. See modules/onboarding.
    */
   starterPackService: StarterPackService;
-  joinRequestsService: JoinRequestsService;
-  /**
-   * Records a join request and finishes it in the background. Its `sweep()`
-   * runs once at boot — see `createCoreServer`, after the knowledge-base
-   * startup phase — so a request recorded before a restart is completed or
-   * marked failed after it rather than lost.
-   */
-  pluginJoinRequestJobs: PluginJoinRequestJobs;
+  /** The access rules: rows that say who may do what on which node, and the record of every change. */
+  accessRules: IAccessRules;
+  /** Grant, revoke and restrict: the write side of the Share dialog and of every module that changes a rule. */
+  accessMutation: AccessMutationService;
+  /** Requests for access (the Manage access dialog's, a skill's, a plugin's): rows, answered by whoever may change the rules. */
+  accessRequests: AccessRequestsService;
   /** Which plugins hold which skills (inline or linked) — see `PluginLinkIndex`. */
   pluginLinkIndex: PluginLinkIndex;
   /**
@@ -1191,7 +1185,12 @@ async function buildCoreServices(
   // reads them for every repository and branch.
   const nodeStore = new DbNodeStore(db);
   // The same save writes the index of them in `principals` and `principal_members`.
-  const rolesGroups = new RolesGroups(new DbRolesGroupsStore(db, nodeStore, new DbNodeVersionStore(db), new DbPrincipalStore(db)), state.signal);
+  const principalStore = new DbPrincipalStore(db);
+  const rolesGroupsStore = new DbRolesGroupsStore(db, nodeStore, new DbNodeVersionStore(db), principalStore);
+  const rolesGroups = new RolesGroups(rolesGroupsStore, state.signal);
+  // The access rules: rows that say who may do what on which node.
+  const accessRules = new DbAccessRules(db, nodeStore, principalStore);
+  const accessRequestStore = new DbAccessRequestStore(db);
   // The KB startup phase: every seeding, scaffolding and migration concern,
   // run through one runner at the deployment's quiet moments (boot + setup
   // completion) instead of lazily on branch loads. Root folders this
@@ -1232,7 +1231,6 @@ async function buildCoreServices(
     new PersonalPluginsLayoutStep(startupFs, kb, async (userId) =>
       isUuid(userId) ? ((await authService.getUserById(userId))?.email ?? null) : null,
     ),
-    new PersonalSpacesStep(startupFs, kb),
     new TemplateFilesStep(disk, kb, extraDirs),
     ...(ports.kbStartupSteps ?? []),
   ];
@@ -1309,10 +1307,9 @@ async function buildCoreServices(
     // branch reset to the remote, a step's commit on any branch, a clone set
     // aside), and it can run on a server that is already answering (a boot
     // that could not reach the remote asks again; a setup save runs it).
-    // Every access model is dropped on every server-worker, and built again
-    // at the next question. Reaches FORWARD to `accessControl`, like
-    // `onCloneCreated` above.
-    onCheckoutsTouched: () => accessControl.invalidateAll(),
+    // The nodes follow the default branches, and the access model follows
+    // the nodes: nothing of access is read from a checkout.
+    onCheckoutsTouched: () => undefined,
   });
   // A repository added while the server runs is made, and its default branch
   // given a working copy, when this worker reads the table again. Not waited
@@ -1392,37 +1389,34 @@ async function buildCoreServices(
   // current by the bot service built below (once the distribution's
   // directory can be), so the two share this one book.
   const botAddresses = new BotAddressBook();
-  const accessControl = new AccessControlService(
-    workspaceService,
-    kbDirName,
-    disk,
-    rolesGroups,
-    [config.adminEmail],
-    gitRunner,
-    kb,
-    {},
-    // What the at-ref models keep of their commits' trees, shared across them,
-    // and the per-workspace memo of what files declare for themselves, on the
-    // deployment's bounds and the same clock as the service (`Date.now`).
-    // One of each per graph: a host that runs a graph per tenant holds them
-    // per active tenant, each within the bounds, and drops them with the graph.
-    new TreeIndexer(),
-    new OwnEntriesMemo(Date.now, OWN_ENTRIES_LIMITS),
-    // So a change reported to this server-worker's branch models is applied by the others.
-    state.signal,
-    botAddresses,
-  );
-  // And checked where it is read: at its commit, with no checkout made to check it.
-  accessControl.readCheckoutlessFromStore();
-  // Creator read-grant on creation: read is default-deny and the roots grant
-  // it to nobody, so every surface that starts a new folder at a root (human
-  // routes, agent tools, upload apply) consults this planner to keep the new
-  // folder visible to its creator.
-  const creatorAccess = new CreatorAccessService(workspaceService, accessControl, kb, disk);
-  // Read-before-write: the gate every lock acquire asks, on every branch —
-  // nothing is created, changed or removed where its author cannot read,
-  // except that new folder at a root (see `access-model/change-gate.ts`).
-  const changeGate = new ChangeReadGate(workspaceService, accessControl, kb, disk);
+  // The spaces are read once the directory below is built; nothing asks before.
+  const liveSpaces = (): readonly SpaceView[] => spaceDirectory.spaces();
+  const accessControl = new AccessControlService({
+    rules: accessRules,
+    principals: rolesGroups,
+    spaces: liveSpaces,
+    deploymentOwners: [config.adminEmail],
+    // So a change of the rules made through one server-worker reaches the others.
+    signal: state.signal,
+    bots: botAddresses,
+  });
+  // The write side: the Share dialog's grants, revokes and restrictions, and
+  // every other module that changes a rule.
+  const accessMutation = new AccessMutationService({ rules: accessRules, accessControl, spaces: liveSpaces, principals: rolesGroups });
+  // Requests for access, of every kind: rows, answered by whoever may change the rules.
+  const accessRequests = new AccessRequestsService({ store: accessRequestStore, rules: accessRules, accessControl, spaces: liveSpaces });
+  /** Whether something is at a path of a workspace's repository, a draft's saves included. */
+  const existsInWorkspace = async (workspaceId: string, repoRel: string): Promise<boolean> => {
+    const place = await workspaceService.readPlaceOf(workspaceId);
+    return (await (place.store?.files ?? disk).lstatOrNull(path.join(place.repoDir, repoRel))) !== null;
+  };
+  // The creator's read rule: read is default deny, so whoever starts a new
+  // folder at the top of a space they cannot read gets a read rule on it.
+  const creatorAccess = new CreatorAccessService(accessRules, accessControl, liveSpaces, kbDirName, existsInWorkspace);
+  // Read-before-write: the gate every lock acquire asks, on every branch.
+  // Nothing is created, changed or removed where its author cannot read,
+  // except that new folder (see `access-model/change-gate.ts`).
+  const changeGate = new ChangeReadGate(workspaceService, accessControl, kbDirName, disk, liveSpaces);
 
   // Per-run write restriction (by file extension). Shared by the workspace tool
   // surface (which enforces it) and the routine runner (which sets it for
@@ -1671,57 +1665,13 @@ async function buildCoreServices(
   // switching it off there applies without a restart.
   versionControlService.leftoverCleanupEnabled = () => retireMergedBranchesOn(settings.resolve('retireMergedBranches'));
 
-  // Join requests: derived entirely from two copies of a plugin's `access.md`
-  // (the request's branch vs the default branch), so it holds no state — it
-  // only needs to read files at refs and to close a request whose proposals
-  // have all landed.
-  const joinRequestsService = new JoinRequestsService(
-    workspaceService,
-    versionControlService,
-    kb,
-    // Read-only: the one question a request asks of the resolver is whether
-    // the person it names already holds what it proposes.
-    accessControl,
-  );
-  // The OTHER half of a join request: the row the subscribe endpoint writes
-  // before it answers, and the branch/clone/commit/push/change-request work
-  // that runs against it afterwards. The row is what lets the click be
-  // answered in a database round-trip instead of a clone, and what survives a
-  // restart with the request still owed.
-  const pluginJoinRequestJobs = new PluginJoinRequestJobs(new DbJoinRequestStore(db), {
-    versionControl: versionControlService,
-    workspaceService,
-    kb,
-    // A record keys on the plugin's primary FOLDER below the root, which the
-    // catalog is the only thing that can turn back into a path and a name
-    // people read. Null once nothing answers to the key — a deleted plugin,
-    // a moved folder — which the job records as a failure the requester sees.
-    //
-    // An EMPTY catalog is not that. Discovery degrades to empty whenever it
-    // cannot read the knowledge base — a boot that has not finished cloning,
-    // a remote that blipped — and answering "null" then would tell everyone
-    // with a request outstanding that their plugin is gone, permanently, for
-    // a fault that healed in seconds. A request is only refused when the
-    // catalog has something to say and this key is absent from it; when it
-    // has nothing to say at all, the failure is raised as a transient one, so
-    // the row stays `pending` for the next sweep to retry.
-    target: async (pluginKey) => {
-      const catalog = await pluginIndexService.catalog();
-      if (catalog.length === 0) {
-        throw new JoinRequestNotReadyError('the plugin catalog is not available yet');
-      }
-      const entry = catalog.find((g) => pluginFolderBelowRoot(g.folders[0]) === pluginKey);
-      return entry ? { folder: entry.folders[0], displayName: entry.displayName } : null;
-    },
-    requester: (email) => authService.getUserByEmail(email),
-  });
   // Links land as ordinary default-branch commits and change what the plugin
   // index counts, so a link drops that cache too.
   const pluginLinksService = new PluginLinksService(
     workspaceService,
     versionControlService,
     accessControl,
-    new AccessMutationService(workspaceService, accessControl, kb.kbDirName),
+    accessMutation,
     skillService,
     pluginLinkIndex,
     kb,
@@ -1729,14 +1679,15 @@ async function buildCoreServices(
     () => pluginIndexService.invalidate(),
     state.locks,
   );
-  // A rename rewrites grants across the knowledge base in one batch commit,
-  // then drops every cache that keyed on the old identity.
+  // A rename writes the manifest and gives the plugin's permission groups
+  // the new name, then drops every cache that keyed on the old identity.
   const pluginRenameService = new PluginRenameService(
     workspaceService,
     versionControlService,
     accessControl,
+    accessRules,
+    liveSpaces,
     pluginSource,
-    disk,
     kb,
     eventBus,
     () => {
@@ -1864,11 +1815,27 @@ async function buildCoreServices(
     seal: sealRepositoryToken,
     addressProblem: spaceAddressProblem,
     checkConnection: checkSpaceConnection,
-    ensureManagedRepository: (key, defaultBranch, createdBy) =>
-      ensureManagedSpaceRepository(gitRunner, managedSpaceRepositoryDir(key), defaultBranch, createdBy, {
+    ensureManagedRepository: (key, defaultBranch) =>
+      ensureManagedSpaceRepository(gitRunner, managedSpaceRepositoryDir(key), defaultBranch, {
         name: BOT_NAME,
         email: BOT_EMAIL,
       }),
+    // The person who makes a space owns its top, from the transaction that makes it.
+    grantOwner: async (spaceId, creator, tx) => {
+      await accessRules.write(
+        { userId: creator.userId },
+        (writer) =>
+          writer.edit({
+            target: { spaceId, path: '' },
+            principal: { kind: 'person', email: creator.email, displayName: creator.email.split('@')[0] },
+            next: () => [{ verb: 'owner', deny: false }],
+            action: 'create',
+            verb: 'owner',
+          }),
+        tx,
+      );
+    },
+    ownerGranted: (spaceId) => accessControl.rulesChanged([spaceId]),
     openNewRepositories: openNewSpaceRepositories,
     connectedToken: spaceConnectedToken,
     sourceChange: spaceSourceChange,
@@ -1903,7 +1870,38 @@ async function buildCoreServices(
     setNodesCommit: (spaceId, commit, tx) => spaceStore.setNodesCommit(spaceId, commit, tx),
     nodes: nodeStore,
     transact: (fn) => db.transaction((tx) => fn(tx)),
+    foldersWithRules: async (spaceId) =>
+      new Set((await accessRules.snapshot()).rules.filter((rule) => rule.node.spaceId === spaceId && rule.node.kind === FOLDER_KIND).map((rule) => rule.node.id)),
   });
+  // The rules a space's files carry are brought into the database once, when
+  // its nodes are first there. Each role and group is tied to its node first,
+  // so that a rule names the principal that follows a rename.
+  const accessImporter = new AccessImporter({
+    rules: accessRules,
+    principals: rolesGroups,
+    nodes: nodeStore,
+    spaces: async () => {
+      const [records, repositories] = await Promise.all([spaceStore.list(), repositoryStore.list()]);
+      const keys = new Map(repositories.map((repository) => [repository.id, repository.key]));
+      return records.flatMap((space) => {
+        const repositoryKey = space.repositoryId ? keys.get(space.repositoryId) : undefined;
+        return repositoryKey === undefined ? [] : [{ ...space, repositoryKey }];
+      });
+    },
+    markImported: (spaceId, tx) => spaceStore.markAccessImported(spaceId, tx),
+    git: gitRunner,
+    repositoryDir: (key) => repositoryDirOf(kbRepository.dir, key),
+    rulesChanged: (nodeIds) => accessControl.rulesChanged(nodeIds),
+    kindsOfRolesFile: [ROLE_KIND, GROUP_KIND],
+  });
+  let principalsTied: Promise<void> | null = null;
+  /** What follows every read of a repository into the nodes: paths may lead to other rules now. */
+  const afterProjection = async <T extends ReadonlyArray<{ read: string }>>(outcomes: T): Promise<T> => {
+    if (outcomes.some((outcome) => outcome.read !== 'none')) accessControl.nodesChanged();
+    await (principalsTied ??= rolesGroupsStore.rebuildIndex());
+    await accessImporter.importPending();
+    return outcomes;
+  };
   // ── Change requests mirrored as pull requests ─────────────────────────
   // A repository that says so (`cr_mirror`) has one pull request on its git
   // host per change request. Opened through the change-request hook, kept in
@@ -1937,7 +1935,7 @@ async function buildCoreServices(
     repositories: repositoryStore,
     spaces: spacesService,
     syncBranch: async (branch) => (await kbSyncService.sync({ branches: [branch], by: 'spaces' })).results.find((r) => r.branch === branch),
-    project: (key) => nodeProjection.projectRepository(key),
+    project: (key) => nodeProjection.projectRepository(key).then(afterProjection),
     mirrorChangeRequests: (repository) => changeRequestMirror.exchange(repository),
   });
   const spacesLog = logger('spaces');
@@ -1945,8 +1943,8 @@ async function buildCoreServices(
   // this graph stops. A repository that is new here is put on this disk
   // first (the runner takes callers in turn).
   const nodesFollow = new NodesFollow({
-    projectRepository: (key) => nodeProjection.projectRepository(key),
-    projectAll: () => nodeProjection.projectAll(),
+    projectRepository: (key) => nodeProjection.projectRepository(key).then(afterProjection),
+    projectAll: () => nodeProjection.projectAll().then(afterProjection),
     beforeAll: () => kbStartupRunner.prepareOtherRepositories({ onlyNew: true }),
   });
   const releasedPlaces = new ReleasedPlaces(kb, spaceDirectory);
@@ -2024,6 +2022,8 @@ async function buildCoreServices(
     workspaceService,
     versionControlService,
     accessControl,
+    accessRules,
+    liveSpaces,
     kb,
     eventBus,
     pluginSource,
@@ -2069,8 +2069,6 @@ async function buildCoreServices(
     catalogs: [toolManualService, skillService, pluginIndexService, pluginLinkIndex],
     spaces: spaceDirectory,
   });
-  // Every branch's access model follows each write's bytes as they land, path by path.
-  registerAccessChangeReports({ eventBus, kb, accessControl });
 
   // Admin = the access model's one answer (`isAdmin`): a member of the Admin
   // role, or the deployment owner.
@@ -2094,6 +2092,21 @@ async function buildCoreServices(
     adminAccess,
     settings,
     accessControl,
+    seedPluginRules: async (workspaceId, user, folder, plugin, shippedAccess) => {
+      const space = spaceDirectory.spaceHolding(repositoryKeyOfWorkspaceId(workspaceId), folder);
+      if (!space) return;
+      const at = { spaceId: space.id, path: space.folder === '' ? folder : folder.slice(space.folder.length + 1) };
+      const seeded = await accessRules.write({ userId: user.id }, (writer) => seedFolderRules(writer, at, user, { plugin, isPrivate: false }));
+      // The rules the pack ships are brought in as any rules kept in files are.
+      const shipped =
+        shippedAccess === null
+          ? { nodeIds: [] }
+          : await importAccessRules(accessRules, await rolesGroups.current(), {
+              spaceId: space.id,
+              files: [{ path: `${at.path}/access.md`, text: shippedAccess }],
+            });
+      accessControl.rulesChanged([...seeded.nodeIds, ...shipped.nodeIds]);
+    },
     disk,
     pluginSource,
     pluginLocks: pluginProvisionService,
@@ -2507,7 +2520,6 @@ async function buildCoreServices(
             store: draftStoreOf(branchForWorkspaceId(workspaceId)),
             saves: draftSaves,
             read: place.read,
-            pluginsDir: kb.layout.pluginsDir,
             review: draftReview,
             by,
           })
@@ -2771,7 +2783,7 @@ async function buildCoreServices(
   // And searched there: the default branch's folder, with the files the draft reads differently kept beside the repository, outside the workspaces root.
   workspaceService.searchDraftsIn(new DraftSearchFolders(path.join(config.backupsRoot, '.draft-search')));
   // A person's writes to a draft with no checkout (the app's routes) are saves too, as the agent's are.
-  workspaceService.writeDraftsToStoreWith({ store: draftStoreOf, saves: draftSaves, pluginsDir: kb.layout.pluginsDir, review: draftReview });
+  workspaceService.writeDraftsToStoreWith({ store: draftStoreOf, saves: draftSaves, review: draftReview });
   workspaceService.bundleSavesBeforeCheckoutWith(async (workspaceId, branch) => {
     // A checkout reads no save: every one becomes a commit now (`settle`).
     await draftBundler.bundle(workspaceId, branch, { settle: true });
@@ -2862,35 +2874,16 @@ async function buildCoreServices(
   // Groups — the "who you are" principal sets. Making and changing manual
   // groups, the refusals in directory mode, and the switch to directory
   // groups the directory connect flow drives.
-  const groupsAdminService = new GroupsAdminService(
-    rolesGroups,
-    workspaceService,
-    versionControlService,
-    accessControl,
-    disk,
-    kbDirName,
-    () => kb.defaultBranch,
-    eventBus,
-  );
+  const groupsAdminService = new GroupsAdminService(rolesGroups, accessControl, accessRules);
   // The nodes that are in no space and are addressed `Nodes/<Kind>/<id>`:
   // roles and groups are the first two kinds. An agent reads and writes
   // them with the file tools (`workspace/node-address-tools.ts`).
   const nodeKinds = new AddressableKinds();
   for (const kind of principalNodeKinds({ rolesGroups, accessControl, groups: groupsAdminService })) nodeKinds.register(kind);
   // Account deletion's optional half: the erased address out of every access
-  // rule (one commit on the default branch) and out of roles and groups.
-  // The deployment owner is never removed this way.
-  const userAccessRemovalService = new UserAccessRemovalService(
-    rolesGroups,
-    workspaceService,
-    versionControlService,
-    accessControl,
-    disk,
-    kbDirName,
-    () => kb.defaultBranch,
-    eventBus,
-    [config.adminEmail],
-  );
+  // rule and out of roles and groups. The deployment owner is never removed
+  // this way.
+  const userAccessRemovalService = new UserAccessRemovalService(rolesGroups, accessRules, accessControl, liveSpaces, [config.adminEmail]);
 
   // THE LAST THING STARTED, once everything above is built: the lease loop
   // is the one piece of this function that keeps running on its own, and a
@@ -2973,8 +2966,9 @@ async function buildCoreServices(
     pluginIndexService,
     pluginProvisionService,
     starterPackService,
-    joinRequestsService,
-    pluginJoinRequestJobs,
+    accessRules,
+    accessMutation,
+    accessRequests,
     pluginLinkIndex,
     botService,
     pluginLinksService,

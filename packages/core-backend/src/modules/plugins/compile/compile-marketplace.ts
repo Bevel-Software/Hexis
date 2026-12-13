@@ -175,7 +175,7 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
   const byName = new Map(plugins.map((p) => [p.name, p]));
   for (const [name, links] of [...membership.byPlugin.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     const plugin = byName.get(name);
-    if (!plugin || plugin.personal || !plugin.exists) continue;
+    if (!plugin || plugin.personal) continue;
     // The plugin itself is its manifest, whichever file discovery read it
     // from: a caller who may not read it sees nothing of the plugin, not its
     // name, its servers or its files. The skills it links are not withheld

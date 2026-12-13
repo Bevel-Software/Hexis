@@ -5,7 +5,6 @@ import path from 'node:path';
 import os from 'node:os';
 import { GitService } from '../git.service.js';
 import { PullRebaseConflictError } from '../../../../shared/domain-errors.js';
-import type { IAccessControl } from '../../../access/index.js';
 import { runGit, gitOut, stubVersionControlHooks, stubWorkspaceService } from './git-test-helpers.js';
 
 /** See git.service.createBranch.test.ts — same prod-mirroring layout. */
@@ -334,10 +333,9 @@ describe('GitService.pull', () => {
     expect(onDisk.replace(/\r/g, '')).toBe('local version\n');
   });
 
-  // The branch's access model follows the head by what it is told. This pull
-  // lands (the head is at origin's commit) and still fails: the edit it set
-  // aside does not go back on. The model must hear of it all the same.
-  it("tells the branch's access model when the pull lands and putting the set-aside edit back fails", async () => {
+  // This pull lands (the head is at origin's commit) and still fails: the
+  // edit it set aside does not go back on.
+  it('lands the pull and reports the conflict when putting the set-aside edit back fails', async () => {
     const { upstream, repo } = await seedWorkspace(root, workspaceId);
     await fs.writeFile(path.join(repo, 'rules.md'), 'base\n');
     await runGit(repo, ['add', '.']);
@@ -353,23 +351,14 @@ describe('GitService.pull', () => {
     // In the tree and in no commit.
     await fs.writeFile(path.join(repo, 'rules.md'), 'local edit\n');
 
-    const dropped: string[] = [];
-    const accessControl = {
-      invalidate: (ws: string) => dropped.push(ws),
-      headMoved: () => undefined,
-      filesChanged: () => undefined,
-    } as unknown as IAccessControl;
     const svc = new GitService(
       stubWorkspaceService({ [workspaceId]: path.join(root, workspaceId) }),
       stubVersionControlHooks(),
       testKbContext(),
-      undefined,
-      accessControl,
     );
 
     await expect(svc.pull(workspaceId)).rejects.toBeInstanceOf(PullRebaseConflictError);
     expect(await gitOut(repo, ['rev-parse', 'HEAD'])).toBe(published);
-    expect(dropped).toEqual([workspaceId]);
   });
 
   // hasUnpushedCommits backs the worker's no-op arm (see runPendingCommit).

@@ -6,8 +6,8 @@ import os from 'node:os';
 import express from 'express';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 
-import { AccessControlService } from '../access-control.service.js';
-import { NodeFs } from '../../kb-fs/node-fs.js';
+import { accessOverMemory } from '../../../__tests__/real-access.js';
+import type { AccessMutationService } from '../access-mutation.service.js';
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
 import type { AuthService } from '../../auth/auth.service.js';
 import type { VersionControlService } from '../../version-control/version-control.service.js';
@@ -54,7 +54,7 @@ async function makeHarness(
   // The real resolver: the admins read is its own membership answer. Nobody
   // signed in here is an Admin, so nobody may read the roster either.
   const deploymentAdmins = opts.deploymentAdmins ?? ['Owner@Acme.com'];
-  const accessControl = new AccessControlService(workspaceService, KB, new NodeFs(), rolesGroups, deploymentAdmins);
+  const { access: accessControl, rules } = accessOverMemory(rolesGroups, { deploymentOwners: deploymentAdmins });
   const authService = { getUserById: vi.fn(async () => MEMBER) } as unknown as AuthService;
   const db = usersDbDouble(
     opts.accounts ?? [
@@ -76,14 +76,13 @@ async function makeHarness(
     '/api',
     createAccessRoutes(
       accessControl,
-      workspaceService,
+      {} as unknown as AccessMutationService,
+      rules,
       authService,
       authService,
-      {} as unknown as VersionControlService,
       { emit: vi.fn() } as unknown as VersionControlEventBus,
       db,
       testKbContext({ kbDirName: KB }),
-      new NodeFs(),
       rolesGroups,
       deploymentAdmins,
     ),

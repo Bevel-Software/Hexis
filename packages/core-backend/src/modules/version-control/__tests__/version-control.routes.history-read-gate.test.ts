@@ -25,7 +25,6 @@ const allow = (p: string) => !p.includes('Secret');
 interface Harness {
   server: Server;
   canRead: ReturnType<typeof vi.fn>;
-  canReadAtRef: ReturnType<typeof vi.fn>;
   versionControl: {
     listChangesForFile: ReturnType<typeof vi.fn>;
     compareFile: ReturnType<typeof vi.fn>;
@@ -37,8 +36,7 @@ interface Harness {
 
 async function makeHarness(): Promise<Harness> {
   const canRead = vi.fn(async (_w: string, _e: string, p: string) => allow(p));
-  const canReadAtRef = vi.fn(async (_w: string, _r: string, _e: string, p: string) => allow(p));
-  const accessControl = { canRead, canReadAtRef } as unknown as IAccessControl;
+  const accessControl = { canRead } as unknown as IAccessControl;
   const versionControl = {
     listChangesForFile: vi.fn(async () => []),
     compareFile: vi.fn(async (_w: string, _p: string, from: string, to: string, authorize?: (s: { from: string[]; to: string[] }) => Promise<void>) => {
@@ -73,7 +71,7 @@ async function makeHarness(): Promise<Harness> {
     const s = app.listen(0, () => resolve(s));
   });
   const addr = server.address() as AddressInfo;
-  return { server, canRead, canReadAtRef, versionControl, baseUrl: `http://127.0.0.1:${addr.port}` };
+  return { server, canRead, versionControl, baseUrl: `http://127.0.0.1:${addr.port}` };
 }
 
 function close(s: Server): Promise<void> {
@@ -116,32 +114,6 @@ describe('history routes enforce the read model', () => {
       expect(res.status).toBe(400);
     }
     expect(h.versionControl.listChangesForFile).not.toHaveBeenCalled();
-  });
-
-  it('compare-file authorizes at the two commits the diff was served from, never at a ref', async () => {
-    // The diff is made first, pinned to the commit each side was read at,
-    // and authorized at those before any of it is answered: a branch ref a
-    // fetch moves meanwhile cannot have swapped in content the verdict never
-    // saw.
-    h = await makeHarness();
-    const res = await get(`/compare-file?from=a&to=b&path=${OPEN}`);
-    expect(res.status).toBe(200);
-    const refs = h.canReadAtRef.mock.calls.map((c) => c[1]).sort();
-    expect(refs).toEqual(['other-sha-of-b', 'sha-of-a', 'sha-of-b']);
-
-    // Any commit a side resolves to denying the read refuses the diff — the
-    // served one or the other (a grant at the served commit never outruns a
-    // denial at the branch's other tip) — disclosing none of it.
-    for (const denying of ['sha-of-a', 'sha-of-b', 'other-sha-of-b']) {
-      h.canReadAtRef.mockImplementation(async (_w: string, ref: string) => (ref === denying ? false : true));
-      const denied = await get(`/compare-file?from=a&to=b&path=${OPEN}`);
-      expect(denied.status, denying).toBe(403);
-      expect(await denied.json()).not.toHaveProperty('diff');
-    }
-
-    // A commit whose rules cannot be read grants nothing: refused.
-    h.canReadAtRef.mockImplementation(async (_w: string, ref: string) => (ref === 'sha-of-b' ? null : true));
-    expect((await get(`/compare-file?from=a&to=b&path=${OPEN}`)).status).toBe(403);
   });
 
   it.each([

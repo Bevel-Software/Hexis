@@ -184,7 +184,11 @@ describe.skipIf(!PG_ADMIN_URL)('drafts, change requests and merges in a second r
       };
 
       // A save on its default branch reaches its remote, and not the first repository's.
-      await eventually('the second repository open on this server', async () => (await read(DOCS_MAIN, 'access.md')) !== null);
+      // A new space starts empty: its repository is open once a file that is not there is answered as not found.
+      await eventually(
+        'the second repository open on this server',
+        async () => ((await p.call('GET', file(DOCS_MAIN, 'Welcome.md'))).status === 404 ? true : null),
+      );
       await p.ok('PUT', file(DOCS_MAIN, 'Welcome.md'), { content: '# Welcome\n' });
       expect(await eventually('the save on the remote of the second repository', () => fileOf(docs, 'main', 'Welcome.md'))).toBe('# Welcome\n');
       expect(await fileOf(p.first, 'main', 'Welcome.md')).toBeNull();

@@ -94,13 +94,14 @@ beforeEach(async () => {
     'KnowledgeBase/Both.md': 'both, the original needle\n',
     'KnowledgeBase/Dropped.md': 'needle in a file the draft removes\n',
     'KnowledgeBase/Gone.md': 'needle in a file main removes\n',
+    // The rules are those of the main branch: a draft has none of its own.
+    'KnowledgeBase/Closed/access.md': '---\nread:\n  - deny everyone\n  - Admin\n---\n',
   });
   await git(seed, ['branch', DRAFT]);
   await commit(DRAFT, {
     'KnowledgeBase/Both.md': 'both, by the draft: needle-d\n',
     'KnowledgeBase/Team/Notes.md': '# Notes\n\nthe needle of the notes\n',
     'KnowledgeBase/Team/blob.bin': Buffer.from([0, 1, 2, 255, 254, 10, 13, 0]),
-    'KnowledgeBase/Closed/access.md': '---\nread:\n  - deny everyone\n  - Admin\n---\n',
     'KnowledgeBase/Closed/Secret.md': 'a needle nobody but an admin reads\n',
     'KnowledgeBase/Dropped.md': null,
   });
@@ -158,7 +159,6 @@ function workspaces(floating = true): WorkspaceService {
 
 async function start(service: WorkspaceService): Promise<string> {
   const accessControl = new AccessControlService(service, KB_DIR, realDisk(), [], new NodeGitRunner());
-  accessControl.readCheckoutlessFromStore();
   extractor = new WorkerDocumentExtractor();
   matcher = new RipgrepPatternMatcher();
   const resolve = createToolContextResolver({

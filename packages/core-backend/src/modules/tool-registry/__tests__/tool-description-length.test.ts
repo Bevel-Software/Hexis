@@ -276,7 +276,11 @@ describe('the shared rules describe the tools they name', () => {
     const { anyDepth, rootOnly } = platformFilesByDepth(testKbContext().layout);
     // The split is the half of the rule a list of names leaves out, and
     // `isPlatformFile` is the predicate the prose has to match.
-    expect(rule.body).toContain(`${anyDepth.map((n) => `\`${n}\``).join(' or ')} in any folder`);
+    // `access.md` is said apart, with its own sentence: no tool writes, moves or deletes one.
+    const listed = anyDepth.filter((n) => n !== 'access.md');
+    expect(listed).toEqual(['.bevelignore']);
+    expect(rule.body).toContain(`${listed.map((n) => `\`${n}\``).join(' or ')} in any folder`);
+    expect(rule.body).toContain('An `access.md` is written by Hexis: no tool writes, moves or deletes one');
     // No platform file counts at the repository root only, now that roles are not a file.
     expect(rootOnly).toEqual([]);
     for (const name of anyDepth) expect(isPlatformFile(`Deep/Folder/${name}`, testKbContext().layout), name).toBe(true);

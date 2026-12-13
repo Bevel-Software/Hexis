@@ -50,9 +50,7 @@ export function createGroupsAdminRoutes(deps: {
   // role assignments).
   router.get('/admin/groups', requireAdmin, async (req, res) => {
     try {
-      // A read needs no commit attribution: the roster is filtered for the
-      // email `requireAdmin` just checked, with no second user lookup to fail.
-      res.json(await groupsAdmin.getRoster(req.userEmail!));
+      res.json(await groupsAdmin.getRoster());
     } catch (err) {
       sendError(res, err);
     }

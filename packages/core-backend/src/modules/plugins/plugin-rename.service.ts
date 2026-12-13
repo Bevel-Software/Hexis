@@ -1,4 +1,3 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   PERSONAL_DIR,
@@ -11,14 +10,10 @@ import {
 } from '@bevel-software/platform-shared';
 import type { AuthUser } from '@bevel-software/platform-shared';
 import { PushNeedsAgentResolutionError } from '../../shared/domain-errors.js';
-import type { ITreeWalker, WalkListener } from '../../shared/fs.contract.js';
-import type { IAccessControl } from '../access/index.js';
-import {
-  PLUGIN_TOKEN_PREFIX,
-  canonicalPluginToken,
-  hasAccessFrontmatterExtension,
-  parsePluginPrincipalKey,
-} from '../access-model/index.js';
+import { repositoryKeyOfWorkspaceId } from '../../shared/workspace-id.js';
+import { mayChangeRules, type IAccessControl } from '../access/index.js';
+import type { IAccessRules } from '../access-index/index.js';
+import { spaceHolding, type SpaceView } from '../spaces/index.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import type { PluginSource } from './discovery/plugin-source.js';
@@ -42,8 +37,6 @@ export interface RenameCommitDriver {
 export interface RenameResult {
   name: string;
   displayName: string;
-  /** Repo-relative files whose grants were rewritten, for the response and the log. */
-  rewritten: string[];
 }
 
 /**
@@ -51,16 +44,12 @@ export interface RenameResult {
  *
  * The identifier (the manifest's `name`) IS the plugin: the marketplace
  * publishes it, the URLs key on it, and every grant of `plugin/<name>/<verb>`
- * spells it. Changing it is therefore a rename of a PRINCIPAL, and a
- * principal that is renamed in one file and not another is two principals,
- * one of which nobody is a member of. So the rename is one commit: the
- * manifest, plus every access entry in the knowledge base that names the old
- * identifier, rewritten to the new one. Membership does not change — the
- * same people hold the same verbs through the new spelling — but the caller
- * still needs write on each file the commit touches: the protected-branch
- * gate checks every path, and a rename that lands in some files and is
- * refused in others is the split it exists to prevent. The refusal names the
- * files, so the manager can ask their editors or an admin.
+ * spells it. Changing it is therefore a rename of a principal. The plugin's
+ * three permission groups stand for its folder and take the new name, so
+ * every rule that names one keeps naming it and no file but the manifest
+ * changes. Membership does not change: the same people hold the same verbs
+ * under the new name. When the manifest cannot be written or committed, the
+ * groups take the old name back.
  *
  * The display name is free text with no consequences: the manifest changes,
  * nothing else does.
@@ -69,9 +58,10 @@ export class PluginRenameService {
   constructor(
     private readonly workspaceService: WorkspaceService,
     private readonly commits: RenameCommitDriver,
-    private readonly accessControl: IAccessControl,
+    private readonly accessControl: Pick<IAccessControl, 'canWrite' | 'canRead' | 'isAdmin' | 'rulesChanged'>,
+    private readonly rules: Pick<IAccessRules, 'write'>,
+    private readonly spaces: () => readonly SpaceView[],
     private readonly source: PluginSource,
-    private readonly disk: ITreeWalker,
     private readonly kb: KbContext,
     private readonly events?: {
       emit(event: { kind: 'fs-tree-changed'; workspaceId: string; branch: string }): void;
@@ -104,28 +94,19 @@ export class PluginRenameService {
   ): Promise<RenameResult> {
     const wsId = this.kb.defaultWorkspaceId();
     const kbRoot = path.join(await this.workspaceService.getWorkspacePath(wsId), this.kbDirName);
-    // ONE walk of the checkout for everything the rename needs to know:
-    // the plugins (discovery's listener) and every file that can carry a
-    // grant (this one's), seeing one set of holes. Listing is all that
-    // happens here — no file is read, nothing is decided — so it can run
+    // The plugins there are. Listing is all that happens here, so it can run
     // before authorization without telling anyone anything.
-    const grantFiles: string[] = [];
-    const grantListener: WalkListener = {
-      onFile(dir, name) {
-        if (hasAccessFrontmatterExtension(name)) grantFiles.push(dir ? `${dir}/${name}` : name);
-      },
-    };
-    const { discovery, holes } = this.source.walkWith
-      ? await this.source.walkWith(kbRoot, [grantListener])
-      : { discovery: await this.source.discover(kbRoot), holes: (await this.disk.walkKb(kbRoot, [grantListener])).holes };
+    const discovery = await this.source.discover(kbRoot);
     const { plugins } = discovery;
-    const unreadable = [...new Set([...discovery.unreadable, ...holes])];
+    const unreadable = [...new Set(discovery.unreadable)];
     // Three phases: READ everything, DECIDE, then WRITE. Nothing about the
     // tree — not even that part of it could not be read — reaches a caller
     // before they are known to manage the plugin they name.
-    const plugin = plugins.find((p) => p.name === current.trim() && !p.personal && p.exists);
+    const plugin = plugins.find((p) => p.name === current.trim() && !p.personal);
     // Fail closed, like every plugin surface: unknown and not-yours answer alike.
-    if (!plugin || !(await this.accessControl.canWrite(wsId, user.email, `${plugin.folder}/access.md`))) {
+    const manages =
+      plugin !== undefined && (await mayChangeRules(this.accessControl, wsId, user.email, plugin.folder));
+    if (!plugin || !manages) {
       throw new PluginRenameError('Unknown plugin', 404, { kind: 'unknown-plugin' });
     }
     if (!plugin.linksAreManaged) {
@@ -195,40 +176,10 @@ export class PluginRenameService {
     ];
 
     if (identifierChanges) {
-      // Every access entry in the knowledge base that names the old
-      // principal — in a folder's access.md or in the own frontmatter of any
-      // file kind the resolver reads grants from (`.md`, `.tool`, whatever
-      // an overlay registered). The files came from the walk above, whose
-      // holes have already refused: a folder that could not be listed would
-      // leave the old spelling live in it, and a principal renamed in some
-      // files and not others is two principals. A file the walk listed but
-      // that cannot be opened is the same hole: every such file is
-      // collected, then refused together.
-      const unopened: string[] = [];
-      for (const rel of grantFiles) {
-        const abs = path.join(kbRoot, rel);
-        let before: string;
-        try {
-          before = await fs.readFile(abs, 'utf-8');
-        } catch {
-          unopened.push(rel);
-          continue;
-        }
-        const after = renamePluginPrincipalInText(before, plugin.name, nextName);
-        if (after !== before) writes.push({ rel: `${this.kbDirName}/${rel}`, text: after, before });
-      }
-      this.assertComplete(unopened);
-      const denied: string[] = [];
-      for (const w of writes.slice(1)) {
-        const repoRel = w.rel.slice(this.kbDirName.length + 1);
-        if (!(await this.accessControl.canWrite(wsId, user.email, repoRel))) denied.push(repoRel);
-      }
-      if (denied.length > 0) {
-        throw new PluginRenameError(
-          `Renaming ${plugin.name} would rewrite grants in files you can't edit: ${denied.join(', ')}. Ask their editors, or an admin.`,
-          409,
-          { kind: 'needs-write', files: denied },
-        );
+      // The plugin's three permission groups take the new name. Every rule
+      // that names one keeps naming it: a rule points at the principal.
+      if (!(await this.renamePrincipals(user, wsId, plugin.folder, nextName))) {
+        throw new PluginRenameError(`A plugin named "${nextName}" already exists.`, 409, { kind: 'name-taken' });
       }
     }
 
@@ -259,9 +210,8 @@ export class PluginRenameService {
         for (const w of writes) {
           if (w.before !== null) await this.workspaceService.writeFile(wsId, w.rel, w.before).catch(() => undefined);
         }
-        // Bytes taken back are a change like any other: a model built while
-        // the renamed grants were on disk reads them again.
-        this.accessControl.filesChanged(wsId, writes.map((w) => w.rel.slice(this.kbDirName.length + 1)));
+        // The manifest keeps the old name, so the permission groups do too.
+        if (identifierChanges) await this.renamePrincipals(user, wsId, plugin.folder, plugin.name).catch(() => undefined);
       }
       throw err;
     }
@@ -271,8 +221,17 @@ export class PluginRenameService {
     return {
       name: nextName,
       displayName: pluginDisplayNameOf(manifest),
-      rewritten: writes.slice(1).map((w) => w.rel.slice(this.kbDirName.length + 1)),
     };
+  }
+
+  /** Give the permission groups of the plugin at `folder` the name `plugin`. False when another folder is that plugin. */
+  private async renamePrincipals(user: AuthUser, wsId: string, folder: string, plugin: string): Promise<boolean> {
+    const space = spaceHolding(this.spaces(), repositoryKeyOfWorkspaceId(wsId), folder);
+    if (!space) return true;
+    const at = { spaceId: space.id, path: space.folder === '' ? folder : folder.slice(space.folder.length + 1) };
+    const { value, nodeIds } = await this.rules.write({ userId: user.id }, (writer) => writer.setPlugin(at, plugin));
+    this.accessControl.rulesChanged(nodeIds);
+    return value;
   }
 }
 
@@ -289,25 +248,4 @@ function noteChangedFor(
 ): void {
   events?.emit({ kind: 'fs-tree-changed', workspaceId: wsId, branch });
   onChanged?.();
-}
-
-/**
- * Every access entry line naming `plugin/<old>/<verb>` — in ANY spelling the
- * parser accepts — rewritten to `plugin/<next>/<verb>`, the rest of the
- * line (indent, `- `, a `deny` prefix, the line ending) kept. Lines that are
- * not such an entry are untouched, so the file's own formatting survives.
- */
-export function renamePluginPrincipalInText(text: string, oldName: string, nextName: string): string {
-  const oldSlug = pluginManifestName(oldName);
-  return text
-    .split('\n')
-    .map((line) => {
-      const m = /^(\s*-\s+(?:deny\s+)?)(\S.*?)(\s*)$/i.exec(line);
-      if (!m) return line;
-      const key = canonicalPluginToken(m[2]!);
-      const parsed = key === null ? null : parsePluginPrincipalKey(key);
-      if (!parsed || parsed.slug !== oldSlug) return line;
-      return `${m[1]}${PLUGIN_TOKEN_PREFIX}${nextName}/${parsed.verb}${m[3]}`;
-    })
-    .join('\n');
 }

@@ -26,8 +26,8 @@ import { mergeCommitMessageNames } from './merge-commit.js';
 import type { FetchOptions, WorkspaceService } from '../../workspace/index.js';
 import type { VersionControlHooks, CommitValidationContext } from '../version-control-hooks.js';
 import { SourceHeadMovedError } from '../source-head-moved-error.js';
-import { frontmatterHead, frontmatterHeadOfBytes, type IAccessControl } from '../../access/index.js';
-import { AccessDeniedError, PushAccessRefusedError, fencedHead } from '../../access-model/index.js';
+import type { IAccessControl } from '../../access/index.js';
+import { AccessDeniedError, PushAccessRefusedError } from '../../access-model/index.js';
 import { canonicalEmail } from '../../../shared/email-identity.js';
 import { madeByTrailer, withMadeBy } from '../made-by.js';
 import { MirrorDoesNotHoldError, type DraftMirror } from '../draft-mirror.js';
@@ -466,9 +466,6 @@ export class GitService implements IGitService {
   }
 
   private landed(workspaceId: string, branch: string, user: AuthUser, repoRelativePaths: readonly string[]): void {
-    // The branch's access model applies what the commit changed, on every
-    // server-worker, before anything hears of the commit.
-    this.accessControl?.filesChanged(workspaceId, repoRelativePaths);
     this.hooks.commitLanded({
       workspaceId,
       branch,
@@ -597,39 +594,27 @@ export class GitService implements IGitService {
    * answers it from the branch's rules as they stand now, which every write
    * that went through the platform's own gate has reached: a write is
    * judged before its bytes land, on the rules as they were, so a user
-   * cannot grant themselves access by saving an `access.md`.
-   * The push gate does not come through here: it asks at the published
-   * commit by its id (`assertUnpushedCommitsMayLand`), so local rebases or
-   * commit-tree manipulation cannot slip changes past it.
-   *
-   * A ref that does not resolve has no answer (`canWriteBatchAtRef` returns
-   * null), and no answer allows nothing: every path is refused.
+   * The rules are the same on every branch, so no branch is named.
    *
    * `accessControl` is optional on the constructor so existing tests that
    * don't exercise these paths can keep their stub WorkspaceService — when
    * it's null we skip the check entirely (legacy behaviour, only the
    * branch-name guards remain). Production wires it up via composition root.
    */
-  private async assertCanWriteAtRef(
+  private async assertCanWrite(
     workspaceId: string,
-    ref: string,
     userEmail: string,
     paths: string[],
   ): Promise<void> {
     if (!this.accessControl || paths.length === 0) return;
-    const result = await this.accessControl.canWriteBatchAtRef(
-      workspaceId,
-      ref,
-      userEmail,
-      paths,
-    );
+    const result = await this.accessControl.canWriteBatch(workspaceId, userEmail, paths);
     for (const p of paths) {
-      if (!result?.get(p)) {
-        const eligible = await this.accessControl.eligibleWritersAtRef(workspaceId, ref, p);
+      if (!result.get(p)) {
+        const eligible = await this.accessControl.eligibleWriters(workspaceId, p);
         throw new AccessDeniedError({
           path: p,
-          eligibleRoles: eligible?.roles ?? [],
-          eligibleUsers: eligible?.users ?? [],
+          eligibleRoles: eligible.roles,
+          eligibleUsers: eligible.users,
         });
       }
     }
@@ -1293,7 +1278,7 @@ export class GitService implements IGitService {
         // state. Reading from the working tree would let the user broaden
         // their own access by editing access.md alongside the change they're
         // trying to push through.
-        await this.assertCanWriteAtRef(workspaceId, 'HEAD', user.email, touched);
+        await this.assertCanWrite(workspaceId, user.email, touched);
       }
 
       // Validation is **advisory**, not a gate. We still run the registered
@@ -1443,7 +1428,7 @@ export class GitService implements IGitService {
         return null;
       }
       // Read now, while HEAD still holds the bytes this commit replaces.
-      const contentEdit = await this.contentEditOf(cwd, scoped, repoRelativePath);
+      const contentEdit = this.contentEditOf(scoped);
 
       // **No access check at commit time.** Per the "disk is the source of
       // truth" rule, by the time content is on disk it must not be rejected.
@@ -1525,31 +1510,15 @@ export class GitService implements IGitService {
    * turned into another kind of entry (`T`). Anything else, or more than one
    * line, answers `undefined`.
    *
-   * The file's leading `---` block on disk is compared with the one at HEAD,
-   * each read as the access gate reads a file's own entries (its start, up to
-   * the frontmatter's end). That is for every kind of file: the gate enforces
-   * a `.txt` or `.csv` that opens with one too. A comparison that fails
-   * counts as changed.
+   * A file's content decides nobody's access, so `frontmatterChanged` is
+   * always false.
    */
-  private async contentEditOf(
-    cwd: string,
-    porcelain: string,
-    repoRelativePath: string,
-  ): Promise<{ frontmatterChanged: boolean } | undefined> {
+  private contentEditOf(porcelain: string): { frontmatterChanged: boolean } | undefined {
     const lines = porcelain.split('\n').filter((l) => l.trim());
     if (lines.length !== 1) return undefined;
     const code = lines[0]!.slice(0, 2);
     if (!/^(?: M|M |MM)$/.test(code)) return undefined;
-    try {
-      const [before, after] = await Promise.all([
-        this.blobAtRef(cwd, 'HEAD', repoRelativePath),
-        frontmatterHead(path.join(cwd, repoRelativePath)),
-      ]);
-      if (!before) return { frontmatterChanged: true };
-      return { frontmatterChanged: fencedHead(frontmatterHeadOfBytes(before.bytes)) !== fencedHead(after) };
-    } catch {
-      return { frontmatterChanged: true };
-    }
+    return { frontmatterChanged: false };
   }
 
   /**
@@ -1617,7 +1586,7 @@ export class GitService implements IGitService {
       // lock-acquire / upload-mint, but this primitive is generic). Gate every
       // touched path against the access tree at HEAD, like `commit()`.
       if (this.kb.isProtectedBranch(branch)) {
-        await this.assertCanWriteAtRef(workspaceId, 'HEAD', user.email, touched);
+        await this.assertCanWrite(workspaceId, user.email, touched);
       }
 
       // Scoped → stage the batch (a brand-new file must be `add`ed before a
@@ -2373,8 +2342,6 @@ export class GitService implements IGitService {
       log.error(`a merge in ${cwd} could not be undone; the checkout is left mid-merge:`, { detail });
       const lead = after === undefined ? 'the merge could not be undone' : `${after instanceof Error ? after.message : String(after)}; and the merge could not be undone`;
       throw new Error(`${lead}: ${detail}`, { cause: after ?? abortErr });
-    } finally {
-      this.accessControl?.invalidate(workspaceId);
     }
   }
 
@@ -2678,7 +2645,7 @@ export class GitService implements IGitService {
         // from whatever the clone held (that merge's bytes were reported when
         // they landed in the tree, below), so the target's access model holds
         // the tree this merge is built on.
-        await this.resetHardReported(baseWorkspaceId, cwd, `origin/${targetBranch}`);
+        await this.resetHard(cwd, `origin/${targetBranch}`);
         // The source commit this attempt merges, read once from the ref the
         // fetch above just wrote and named by its id from here on. The ref
         // itself can move again under this reservation: `resolvePrShas`
@@ -2719,8 +2686,6 @@ export class GitService implements IGitService {
         } catch (err) {
           const paths = await this.conflictedPaths(cwd);
           await this.git(cwd, ['merge', '--abort']).catch(() => undefined);
-          // The merge's bytes come off the disk unreported: see `abortMerge`.
-          this.accessControl?.invalidate(baseWorkspaceId);
           if (paths.length > 0) return { kind: 'conflicts' as const, paths };
           // Not a conflict — surface the underlying git error so the real cause
           // (e.g. missing identity, unrelated histories) is diagnosable.
@@ -2764,7 +2729,6 @@ export class GitService implements IGitService {
         // tree as it is; the reset of a later attempt or a later pull reports
         // their removal like any other move.
         const mergedPaths = staged.split('\0').filter(Boolean);
-        this.accessControl?.filesChanged(baseWorkspaceId, mergedPaths);
 
         await this.git(cwd, [
           'commit',
@@ -2943,14 +2907,12 @@ export class GitService implements IGitService {
   }
 
   /**
-   * The paths of `paths` that `email` may not write at `ref`, in the order
-   * given. Every one when the ref does not resolve: no answer allows
-   * nothing, as `assertCanWriteAtRef` reads it.
+   * The paths of `paths` that `email` may not write, in the order given.
    */
-  private async unwritableAtRef(workspaceId: string, ref: string, email: string, paths: string[]): Promise<string[]> {
+  private async unwritable(workspaceId: string, email: string, paths: string[]): Promise<string[]> {
     if (!this.accessControl || paths.length === 0) return [];
-    const result = await this.accessControl.canWriteBatchAtRef(workspaceId, ref, email, paths);
-    return result ? paths.filter((p) => !result.get(p)) : paths;
+    const result = await this.accessControl.canWriteBatch(workspaceId, email, paths);
+    return paths.filter((p) => !result.get(p));
   }
 
   /**
@@ -3020,20 +2982,19 @@ export class GitService implements IGitService {
       judged.set(key, entry);
     }
     for (const [key, { email, paths }] of judged) {
-      let refusedPaths = await this.unwritableAtRef(workspaceId, ref, email, [...paths]);
+      let refusedPaths = await this.unwritable(workspaceId, email, [...paths]);
       // What a colleague may not write, the pusher may still carry when they
       // may write it themselves.
-      if (key !== pusher) refusedPaths = await this.unwritableAtRef(workspaceId, ref, user.email, refusedPaths);
+      if (key !== pusher) refusedPaths = await this.unwritable(workspaceId, user.email, refusedPaths);
       if (refusedPaths.length === 0) continue;
       const refused = refusedPaths[0];
-      const eligible = await this.accessControl.eligibleWritersAtRef(workspaceId, ref, refused);
+      const eligible = await this.accessControl.eligibleWriters(workspaceId, refused);
       // Named only to a pusher who may read it: the commit may be someone
-      // else's, on a file the pusher cannot see. Null (no rules at the
-      // ref) reads as deny, as every caller of the at-ref reads treats it.
-      const readable = (await this.accessControl.canReadAtRef(workspaceId, ref, user.email, refused)) === true;
+      // else's, on a file the pusher cannot see.
+      const readable = await this.accessControl.canRead(workspaceId, user.email, refused);
       throw new PushAccessRefusedError(
         branch,
-        { path: refused, eligibleRoles: eligible?.roles ?? [], eligibleUsers: eligible?.users ?? [] },
+        { path: refused, eligibleRoles: eligible.roles, eligibleUsers: eligible.users },
         readable,
       );
     }
@@ -3269,15 +3230,8 @@ export class GitService implements IGitService {
     before: string | null,
     opts: { preserveMerges?: boolean } = {},
   ): Promise<string | null> {
-    try {
-      await this.rebaseOnto(cwd, branch, remoteRef, opts);
-    } catch (err) {
-      this.accessControl?.invalidate(workspaceId);
-      throw err;
-    }
-    const after = await this.revParseOrNull(cwd, 'HEAD');
-    if (after !== null) this.accessControl?.headMoved(workspaceId, before, after);
-    return after;
+    await this.rebaseOnto(cwd, branch, remoteRef, opts);
+    return this.revParseOrNull(cwd, 'HEAD');
   }
 
   /** {@link rebaseOntoRemote}'s git work, unreported. */
@@ -3700,13 +3654,8 @@ export class GitService implements IGitService {
    * of the head. Every hard reset that moves a workspace's head goes through
    * here. Caller holds the mutex.
    */
-  private async resetHardReported(workspaceId: string, cwd: string, ref: string): Promise<void> {
-    const headBefore = await this.revParseOrNull(cwd, 'HEAD');
-    const { stdout: dirty } = headBefore === null ? { stdout: '' } : await this.git(cwd, ['diff', '--name-only', '--no-renames', '-z', 'HEAD']);
+  private async resetHard(cwd: string, ref: string): Promise<void> {
     await this.git(cwd, ['reset', '--hard', ref]);
-    const headAfter = await this.revParseOrNull(cwd, 'HEAD');
-    this.accessControl?.filesChanged(workspaceId, dirty.split('\0').filter(Boolean));
-    if (headAfter !== null) this.accessControl?.headMoved(workspaceId, headBefore, headAfter);
   }
 
   async resolveForkBase(workspaceId: string, branch: string): Promise<string | null> {

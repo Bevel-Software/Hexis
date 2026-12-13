@@ -24,6 +24,8 @@ export interface SpaceRecord {
   readonly formerNames: readonly string[];
   /** The commit of the repository's default branch the space's nodes reflect; null before the first projection. */
   readonly nodesCommit: string | null;
+  /** When the access rules its files carried were brought into the database; null before that. */
+  readonly accessImportedAt: Date | null;
   readonly createdAt: Date;
   readonly createdBy: string | null;
   readonly deletedAt: Date | null;
@@ -95,4 +97,6 @@ export interface ISpaceStore {
   purge(id: string, tx?: DbExecutor): Promise<boolean>;
   /** Record the commit the space's nodes now reflect; null makes the next projection read the whole folder. */
   setNodesCommit(id: string, commit: string | null, tx?: DbExecutor): Promise<void>;
+  /** Say that the access rules the space's files carried are in the database now. They are not read from the files again. */
+  markAccessImported(id: string, tx?: DbExecutor): Promise<void>;
 }

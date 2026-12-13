@@ -627,13 +627,7 @@ export class PullRequestService implements IPullRequestService {
       Array.from(pathsByRef.entries()).map(async ([ref, paths]) => {
         const at = await workspaceOf(ref);
         if (at === null) return;
-        const map = await this.accessControl.canWriteBatchAtRef(
-          at,
-          ref,
-          normalized,
-          Array.from(paths),
-        );
-        if (map) writeByRef.set(ref, map);
+        writeByRef.set(ref, await this.accessControl.canWriteBatch(at, normalized, Array.from(paths)));
       }),
     );
 
@@ -942,7 +936,6 @@ export class PullRequestService implements IPullRequestService {
         viewerWritesAllFiles = await writesEveryChangedPath(
           this.accessControl,
           workspaceId,
-          `origin/${summary.base}`,
           opts.viewerEmail,
           files,
         );
@@ -986,16 +979,6 @@ export class PullRequestService implements IPullRequestService {
     const detail: PullRequestDetail = {
       ...summary,
       body: row.body,
-      // Only a request the access-request flow opened has a level; the note
-      // rides with it and never stands alone.
-      ...(row.accessRequestLevel
-        ? {
-            accessRequest: {
-              level: row.accessRequestLevel as 'write' | 'owner',
-              ...(row.accessRequestNote ? { note: row.accessRequestNote } : {}),
-            },
-          }
-        : {}),
       headSha,
       baseSha,
       files,
@@ -1080,17 +1063,16 @@ export class PullRequestService implements IPullRequestService {
 }
 
 /**
- * Does `email` hold write, at `ref`, on every path a request changes: each
+ * Does `email` hold write, by the live rules, on every path a request changes: each
  * file's path and, for a moved file, the previous path it takes the file out
  * of? The grant to close or edit a request that its author and an admin do
  * not need. `changeRequestDecisionGrant` enforces it and the `viewerCanCancel`
  * / `viewerCanEdit` hints report it, both through this one function. No
- * files, or an access tree that cannot be read, grants nothing.
+ * files grants nothing.
  */
 export async function writesEveryChangedPath(
-  access: Pick<IAccessControl, 'canWriteBatchAtRef'>,
+  access: Pick<IAccessControl, 'canWriteBatch'>,
   workspaceId: string,
-  ref: string,
   email: string,
   files: readonly Pick<PullRequestFile, 'path' | 'previousPath'>[],
 ): Promise<boolean> {
@@ -1100,8 +1082,8 @@ export async function writesEveryChangedPath(
     ),
   ];
   if (paths.length === 0) return false;
-  const writeMap = await access.canWriteBatchAtRef(workspaceId, ref, email, paths);
-  return !!writeMap && paths.every((p) => writeMap.get(p) === true);
+  const writeMap = await access.canWriteBatch(workspaceId, email, paths);
+  return paths.every((p) => writeMap.get(p) === true);
 }
 
 /**

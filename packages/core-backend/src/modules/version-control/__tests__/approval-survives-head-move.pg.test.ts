@@ -97,6 +97,13 @@ async function startPlatform() {
   await core.rolesGroups.edit({ id: null }, (draft) => void draft.roles.push({ name: 'Admin', members: ['admin@example.com'], groups: [] }));
   const app = await createCoreServer(core, {}, { boot: false });
   server.on('request', app);
+  // Nor is a space made or read: they are here, as a start does it. The rules
+  // the seed's `access.md` files state come in with the first read of a space,
+  // and it is those rules that name who approves a file.
+  await core.workspaceService.getOrCreateForBranch('main');
+  await core.spaces.service.seedFirstSpaces();
+  const [space] = await core.spaces.service.list();
+  await core.spaces.sync.syncSpace(space!.id);
 
   const login = await fetch(`${baseUrl}/api/auth/login`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },

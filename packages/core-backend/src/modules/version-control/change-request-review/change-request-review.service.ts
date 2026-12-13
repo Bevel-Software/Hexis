@@ -358,25 +358,10 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
   ): Promise<FileApprovalState[]> {
     assertValidPrNumber(prNumber);
 
-    // Eligible approvers are resolved against `origin/<baseBranch>` — the
-    // PR's target. Reading from the PR head would let the PR author grant
-    // themselves approval rights via access.md edits in their own branch;
-    // reading from the source's working tree would let any user with edit
-    // access to access.md there do the same. Both are privilege-escalation
-    // paths. Both gates below (`eligibleWritersForPathsAtRef` and
-    // `canWriteBatchAtRef`) ask at `origin/<baseBranch>`. When that ref
-    // resolves in this clone, it is answered from the TARGET branch's live
-    // model: its rule files as saved on the target, a save whose push is
-    // still being retried included. Every such save passed the target's own
-    // write gate on the rules as they were, so it cannot grant its author
-    // anything, and a grant or a revoke an owner saved there applies to
-    // approvals at once (the ticket asks the gates to answer from the branch
-    // as it is now). When the ref does not resolve here, it is read at its
-    // commit, after a fetch.
-    //
-    // Without a workspace we can't do the git-show lookup, so return
-    // entries with empty eligibility and let the caller decide.
-    const baseRef = `origin/${baseBranch}`;
+    // Eligible approvers come from the access rules, which no draft can
+    // change: a grant or a revoke applies to approvals at once. The
+    // workspace names the repository; without one the entries have empty
+    // eligibility and the caller decides.
     // A moved file is asked about at both ends: where it lands and where it
     // leaves (see `mayApproveFile`). One batch for all of them.
     const paths = [
@@ -389,44 +374,30 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     ];
     let eligibilityByPath: Map<string, PathEligibility> = new Map();
     // Viewer-can-approve runs the same gate the Approve route applies, but
-    // batched per PR. Default is false — both when the access tree can't be
-    // resolved (no workspace, fetch failure, a base that does not resolve) and when
-    // the caller is unauthenticated. The frontend can still surface the
-    // eligible roles/users list; it just won't render an Approve button.
+    // batched per PR. Default is false, both when the rules cannot be read
+    // (no workspace) and when the caller is unauthenticated. The frontend
+    // can still surface the eligible roles/users list; it just won't render
+    // an Approve button.
     let viewerCanApproveByPath: Map<string, boolean> = new Map();
     let eligibilityResolved = false;
     if (workspaceId) {
-      await this.workspaceService.ensureRemotesFetched(workspaceId).catch(() => undefined);
       try {
-        const resolved = await this.accessControl.eligibleWritersForPathsAtRef(
-          workspaceId,
-          baseRef,
-          paths,
-        );
-        if (resolved) {
-          eligibilityByPath = resolved;
-          eligibilityResolved = true;
-        }
+        eligibilityByPath = await this.accessControl.eligibleWritersForPaths(workspaceId, paths);
+        eligibilityResolved = true;
       } catch (err) {
-        // An unreadable tree is not "no eligible writers": that answer would
-        // drop every file out of the merge gate. Fail closed instead.
+        // Rules that cannot be read are not "no eligible writers": that answer
+        // would drop every file out of the merge gate. Fail closed instead.
         if (err instanceof AccessUnreadableError) throw err;
-        log.warn(`eligibleWritersForPathsAtRef failed for PR #${prNumber} (base=${baseBranch}):`, { err });
+        log.warn(`the eligible writers could not be read for PR #${prNumber} (base=${baseBranch}):`, { err });
       }
 
       if (viewerEmail) {
         try {
-          const batch = await this.accessControl.canWriteBatchAtRef(
-            workspaceId,
-            baseRef,
-            viewerEmail,
-            paths,
-          );
-          if (batch) viewerCanApproveByPath = batch;
+          viewerCanApproveByPath = await this.accessControl.canWriteBatch(workspaceId, viewerEmail, paths);
         } catch (err) {
           if (err instanceof AccessUnreadableError) throw err;
           // The viewer is not named: log lines carry no email addresses.
-          log.warn(`canWriteBatchAtRef failed for PR #${prNumber} (for the viewer):`, { err });
+          log.warn(`the viewer's write access could not be read for PR #${prNumber}:`, { err });
         }
       }
     }
@@ -438,9 +409,9 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
       .from(prFileApprovals)
       .where(eq(prFileApprovals.prNumber, prNumber));
 
-    // A bot's approval is judged by the resolver itself, on the same base ref:
-    // the eligible lists name people, and a bot is usually granted through
-    // `everyone` or `Agents`, which name nobody. Unresolved means not counted.
+    // A bot's approval is judged by the resolver itself: the eligible lists
+    // name people, and a bot is usually granted through `everyone` or
+    // `Agents`, which name nobody. Unresolved means not counted.
     const botCanWriteByPath = new Map<string, Map<string, boolean>>();
     if (workspaceId) {
       const botApprovers = new Set(
@@ -451,11 +422,10 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
       );
       for (const email of botApprovers) {
         try {
-          const batch = await this.accessControl.canWriteBatchAtRef(workspaceId, baseRef, email, paths);
-          if (batch) botCanWriteByPath.set(email, batch);
+          botCanWriteByPath.set(email, await this.accessControl.canWriteBatch(workspaceId, email, paths));
         } catch (err) {
           if (err instanceof AccessUnreadableError) throw err;
-          log.warn(`canWriteBatchAtRef failed for PR #${prNumber} (for a bot's approval):`, { err });
+          log.warn(`a bot's write access could not be read for PR #${prNumber}:`, { err });
         }
       }
     }
@@ -556,18 +526,10 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     }
     const sourcePath = sourceOf(file);
 
-    // Resolve eligibility against `origin/<baseBranch>` — the canonical
-    // access tree for the PR's target. Reading from the PR head or the
-    // working tree would let users grant themselves approval rights via
-    // local edits to access.md. Fetch remotes first so the ref resolves
-    // on a clone that hasn't seen recent base updates.
-    await this.workspaceService.ensureRemotesFetched(workspaceId).catch(() => undefined);
-    const baseRef = `origin/${baseBranch}`;
     const [canApprove, canApproveSource] = await Promise.all([
-      this.accessControl.canWriteAtRef(workspaceId, baseRef, user.email, path),
-      sourcePath ? this.accessControl.canWriteAtRef(workspaceId, baseRef, user.email, sourcePath) : null,
+      this.accessControl.canWrite(workspaceId, user.email, path),
+      sourcePath ? this.accessControl.canWrite(workspaceId, user.email, sourcePath) : null,
     ]);
-    if (canApprove === null && canApproveSource === null) throw new ApprovalAuthError('no-eligible-approvers');
     const allowed = mayApproveFile({
       writesDestination: canApprove === true,
       source: sourcePath
@@ -580,7 +542,7 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
             // one counting for the destination alone.
             settled:
               canApprove === true && canApproveSource !== true
-                ? await this.sourceSettled(prNumber, path, sourcePath, headSha, workspaceId, baseRef)
+                ? await this.sourceSettled(prNumber, path, sourcePath, headSha, workspaceId)
                 : false,
           }
         : null,
@@ -647,7 +609,7 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
   /**
    * Is the source side of a moved file settled: nobody could approve its
    * previous path, or one of that path's eligible writers has approved the
-   * file at `headSha`? An access tree that cannot be resolved settles nothing.
+   * file at `headSha`?
    */
   private async sourceSettled(
     prNumber: number,
@@ -655,10 +617,8 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     sourcePath: string,
     headSha: string,
     workspaceId: string,
-    baseRef: string,
   ): Promise<boolean> {
-    const resolved = await this.accessControl.eligibleWritersForPathsAtRef(workspaceId, baseRef, [sourcePath]);
-    if (!resolved) return false;
+    const resolved = await this.accessControl.eligibleWritersForPaths(workspaceId, [sourcePath]);
     const source = resolved.get(sourcePath) ?? NO_ELIGIBILITY;
     if (!hasApprovers(source)) return true;
     const rows = await this.db
@@ -670,7 +630,7 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     for (const r of rows) {
       const approver = r.approverEmail.toLowerCase();
       if (r.headSha !== headSha || !this.accessControl.isBot(approver) || botWritesSource.has(approver)) continue;
-      botWritesSource.set(approver, (await this.accessControl.canWriteAtRef(workspaceId, baseRef, approver, sourcePath)) === true);
+      botWritesSource.set(approver, await this.accessControl.canWrite(workspaceId, approver, sourcePath));
     }
     return approvedByEligible(source, rows, headSha, (approver) =>
       this.accessControl.isBot(approver) ? botWritesSource.get(approver) === true : null,

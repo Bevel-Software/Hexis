@@ -373,8 +373,8 @@ describe('ChangeRequestReviewService.approveFile: written under the same lock', 
     new ChangeRequestReviewService(
       h.db,
       {
-        canWriteAtRef: async () => true,
-        eligibleWritersForPathsAtRef: async (_ws: string, _ref: string, paths: string[]) =>
+        canWrite: async () => true,
+        eligibleWritersForPaths: async (_ws: string, paths: string[]) =>
           new Map(
             paths.map((p) => [
               p,
@@ -386,7 +386,7 @@ describe('ChangeRequestReviewService.approveFile: written under the same lock', 
               },
             ]),
           ),
-        canWriteBatchAtRef: async () => null,
+        canWriteBatch: async () => new Map(),
         isBot: () => false,
       } as unknown as IAccessControl,
       { ensureRemotesFetched: vi.fn(async () => undefined) } as unknown as WorkspaceService,
@@ -475,7 +475,7 @@ describe('a carried approval still counts at the new head', () => {
   });
 
   const access = {
-    eligibleWritersForPathsAtRef: async (_ws: string, _ref: string, paths: string[]) =>
+    eligibleWritersForPaths: async (_ws: string, paths: string[]) =>
       new Map(
         paths.map((p) => [
           p,
@@ -487,7 +487,7 @@ describe('a carried approval still counts at the new head', () => {
           },
         ]),
       ),
-    canWriteBatchAtRef: async () => null,
+    canWriteBatch: async () => new Map(),
     isBot: () => false,
   } as unknown as IAccessControl;
 

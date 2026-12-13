@@ -41,8 +41,7 @@ interface Harness {
   readFileMock: ReturnType<typeof vi.fn>;
   moveEntryMock: ReturnType<typeof vi.fn>;
   assertContentMatchesMock: ReturnType<typeof vi.fn>;
-  planForCreate: ReturnType<typeof vi.fn>;
-  seedWrites: string[];
+  grantForCreate: ReturnType<typeof vi.fn>;
   lockedPaths: string[];
   /** Paths released with a discard (reset to HEAD) after a failed op. */
   discardedPaths: string[];
@@ -60,15 +59,9 @@ async function makeHarness(opts: { canRead?: boolean; skillSaveCheck?: SkillSave
   const lockedPaths: string[] = [];
   const discardedPaths: string[] = [];
   const untouchedPaths: string[] = [];
-  const seedWrites: string[] = [];
   const order: string[] = [];
   const readFileMock = vi.fn(async () => 'CONTENT');
-  const writeFileMock = vi.fn(async (_id: string, p: string) => {
-    if (p.endsWith('/access.md')) {
-      seedWrites.push(p);
-      order.push('seed');
-      return;
-    }
+  const writeFileMock = vi.fn(async () => {
     order.push('write');
   });
   // Stands in for the real precondition check: same 409, same "an absent file
@@ -112,14 +105,10 @@ async function makeHarness(opts: { canRead?: boolean; skillSaveCheck?: SkillSave
     moveEntry: moveEntryMock,
   } as unknown as WorkspaceService;
 
-  const planForCreate = vi.fn(async () => {
-    order.push('plan');
-    return null;
+  const grantForCreate = vi.fn(async () => {
+    order.push('grant');
   });
-  const stubCreatorAccess = {
-    planForCreate,
-    noteAccessFileWritten: () => {},
-  } as unknown as ICreatorAccess;
+  const stubCreatorAccess: ICreatorAccess = { grantForCreate };
 
   const versionControlService = {
     getLock: vi.fn(async () => null),
@@ -177,8 +166,7 @@ async function makeHarness(opts: { canRead?: boolean; skillSaveCheck?: SkillSave
     readFileMock,
     moveEntryMock,
     assertContentMatchesMock,
-    planForCreate,
-    seedWrites,
+    grantForCreate,
     lockedPaths,
     discardedPaths,
     untouchedPaths,
@@ -281,9 +269,8 @@ describe('PUT /workspace/:id/file — ifMatch', () => {
       author: expect.objectContaining({ email: USER.email }),
     });
     expect(h.lockedPaths).toEqual([FILE]);
-    // The plan still runs on a save that is going ahead: once to learn which
-    // files the save touches, once inside their turns as the one acted on.
-    expect(h.planForCreate).toHaveBeenCalledTimes(2);
+    // The creator's read rule is still asked for on a save that is going ahead.
+    expect(h.grantForCreate).toHaveBeenCalledTimes(1);
   });
 
   it('leaves the precondition unset when the caller sends none', async () => {
@@ -392,84 +379,29 @@ describe('PUT /workspace/:id/file — ifMatch', () => {
     expect(h.writeFileMock).not.toHaveBeenCalled();
   });
 
-  it('runs the precondition, the plan and the write inside ONE turn for the path', async () => {
+  it('runs the precondition, the creator\'s read rule and the write inside ONE turn for the path', async () => {
     // The decision spans three steps, so nothing may touch the file between
-    // the check and the write: a save landing in the middle would leave a
-    // committed access grant behind for a write about to be refused.
+    // the check and the write: a save landing in the middle would leave an
+    // access rule behind for a write about to be refused.
     h = await makeHarness();
-    h.planForCreate.mockImplementation(async () => {
-      h!.order.push('plan');
-      return { kind: 'seed-access-md', wsRelPath: `${KB}/access.md`, apply: () => 'seed' } as never;
-    });
 
     const res = await put(h, { content: 'After.', ifMatch: 'CONTENT' });
 
     expect(res.status).toBe(200);
-    // The first `plan` is the look that says which files the save touches. It
-    // writes nothing; the plan acted on is the one inside the turn.
-    expect(h.order).toEqual(['plan', 'turn:enter', 'precondition', 'plan', 'seed', 'write', 'turn:exit']);
-    // Both files' turns in ONE step: the grant's file is never asked for
-    // while the saved file's turn is held.
-    expect(h.turnsTaken).toEqual([[FILE, `${KB}/access.md`]]);
-  });
-
-  it('takes the turn of the saved file alone when the save seeds no grant', async () => {
-    h = await makeHarness();
-
-    const res = await put(h, { content: 'After.' });
-
-    expect(res.status).toBe(200);
+    expect(h.order).toEqual(['turn:enter', 'precondition', 'grant', 'write', 'turn:exit']);
     expect(h.turnsTaken).toEqual([[FILE]]);
   });
 
-  it('goes ahead without a grant when another save started the folder between the look and the turns', async () => {
-    // Two people saving into one new folder at once: the second finds the
-    // folder there. It holds more turns than it needs, which is harmless.
+  it('checks the precondition BEFORE the creator\'s read rule, so a refusal leaves no access rule', async () => {
+    // A precondition that failed after the rule was written would leave an
+    // access rule behind for a save that never landed.
     h = await makeHarness();
-    h.planForCreate
-      .mockResolvedValueOnce({ kind: 'seed-access-md', wsRelPath: `${KB}/access.md`, apply: () => 'seed' } as never)
-      .mockResolvedValueOnce(null);
-
-    const res = await put(h, { content: 'After.' });
-
-    expect(res.status).toBe(200);
-    expect(h.seedWrites).toEqual([]);
-    expect(h.writeFileMock).toHaveBeenCalledTimes(1);
-  });
-
-  it('refuses, writing nothing, when the grant moved to another file between the look and the turns', async () => {
-    // The turn held is for the access.md the look named. A grant that now
-    // belongs elsewhere would be written to a file nobody reserved.
-    h = await makeHarness();
-    h.planForCreate
-      .mockResolvedValueOnce({ kind: 'seed-access-md', wsRelPath: `${KB}/access.md`, apply: () => 'seed' } as never)
-      .mockResolvedValueOnce({ kind: 'seed-access-md', wsRelPath: `${KB}/Other/access.md`, apply: () => 'seed' } as never);
-
-    const res = await put(h, { content: 'After.' });
-
-    expect(res.status).toBe(409);
-    expect(((await res.json()) as { error: string }).error).toContain('Save again');
-    expect(h.seedWrites).toEqual([]);
-    expect(h.writeFileMock).not.toHaveBeenCalled();
-  });
-
-  it('checks the precondition BEFORE the creator-access plan, so a refusal seeds no access grant', async () => {
-    // The seed commits under its own lock. A precondition that failed after it
-    // would leave an authorization grant behind for a save that never landed.
-    h = await makeHarness();
-    h.planForCreate.mockResolvedValue({
-      kind: 'seed-access-md',
-      wsRelPath: `${KB}/access.md`,
-      apply: () => 'seed',
-    } as never);
 
     const res = await put(h, { content: 'After.', ifMatch: 'Stale.' });
 
     expect(res.status).toBe(409);
     expect(h.assertContentMatchesMock).toHaveBeenCalledWith(WS, FILE, 'Stale.');
-    // Only the look ran (it writes nothing); the plan that is acted on did not.
-    expect(h.planForCreate).toHaveBeenCalledTimes(1);
-    expect(h.seedWrites).toEqual([]);
+    expect(h.grantForCreate).not.toHaveBeenCalled();
     expect(h.writeFileMock).not.toHaveBeenCalled();
     expect(h.lockedPaths).toEqual([]);
   });

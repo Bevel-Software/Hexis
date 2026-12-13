@@ -88,7 +88,7 @@ describe('PUT /workspace/:id/file — what its events say about the tree', () =>
         { emit: (e: { kind: string }) => void emitted.push(e) } as unknown as VersionControlEventBus,
         { canRead: async () => true, canReadBatch: async (_w: string, _e: string, ps: string[]) => new Map(ps.map((p) => [p, true])) } as unknown as IAccessControl,
         testKbContext({ kbDirName: KB }),
-        { planForCreate: async () => null, noteAccessFileWritten: () => {} } as unknown as ICreatorAccess,
+        { grantForCreate: async () => {} } satisfies ICreatorAccess,
         { isAdmin: async () => true } as unknown as IAdminAccessService,
         realDisk(),
         undefined,
@@ -143,26 +143,10 @@ describe('PUT /workspace/:id/file — what its events say about the tree', () =>
     expect(treeEvents()).toEqual([expect.objectContaining({ listingUnchanged: true })]);
   });
 
-  it('a save of the body of a file of another kind with its own access entries says the listing is unchanged', async () => {
-    await save('Data/notes.txt', '---\nread: [Sales]\n---\nA note, longer\n');
-    expect(treeEvents()).toEqual([expect.objectContaining({ listingUnchanged: true })]);
-  });
-
-  // The access gate reads a file's own entries whatever its kind: a .txt whose `---` block
-  // changes may now be hidden from someone who could read it, so the tree must be asked for.
-  it('a save that changed the own access entries of a file of another kind says nothing', async () => {
+  // Access is not in a file's content, so a `---` block that changes is an edit like any other.
+  it('a save that changed the `---` block of an existing file says the listing is unchanged', async () => {
     await save('Data/notes.txt', '---\nread: [Finance]\n---\nA note\n');
-    expectOneUnmarked();
-  });
-
-  it('a save that added access entries to a file of another kind that had none says nothing', async () => {
-    await save('Data/table.csv', '---\nread: [Finance]\n---\na,b\n');
-    expectOneUnmarked();
-  });
-
-  it('a save that removed the access entries of a file of another kind says nothing', async () => {
-    await save('Data/notes.txt', 'A note\n');
-    expectOneUnmarked();
+    expect(treeEvents()).toEqual([expect.objectContaining({ listingUnchanged: true })]);
   });
 
   it('a new file says nothing, so the tree is asked for', async () => {
@@ -170,30 +154,18 @@ describe('PUT /workspace/:id/file — what its events say about the tree', () =>
     expectOneUnmarked();
   });
 
-  it('a save that changed the page\'s own access entries says nothing', async () => {
-    await save('Data/page.md', PAGE.replace('[Sales]', '[Sales, Finance]'));
+  // A `.bevelignore` takes paths out of every listing by its content.
+  it('a save of an existing .bevelignore says nothing', async () => {
+    await fs.writeFile(path.join(root, KB, 'Data', '.bevelignore'), '*.tmp\n');
+    await save('Data/.bevelignore', '*.csv\n');
     expectOneUnmarked();
   });
 
-  it('a save that changed an entry behind a padded fence says nothing', async () => {
-    const padded = '--- \nread: [Sales]\n--- \n\n# Name\nA page\n';
-    await fs.writeFile(path.join(root, KB, 'Data', 'page.md'), padded);
-    await save('Data/page.md', padded.replace('[Sales]', '[Finance]'));
-    expectOneUnmarked();
-  });
-
-  it('a save of an access.md says nothing', async () => {
-    await save('Data/access.md', 'read: [Finance]\n');
-    expectOneUnmarked();
-  });
-
-  // What the page was before is read once the path's lock is this request's.
-  // Here another holder's save lands while this request waits for the lock:
-  // it opens the page, and this save closes it again, which changes who may
-  // read it. Compared with the page as it was before that save, the two
-  // would look the same.
-  const OPENED = '# Name\nA page\n';
-  const anotherHoldersSave = () => fs.writeFile(path.join(root, KB, 'Data', 'page.md'), OPENED);
+  // What was at the path before is read once the path's lock is this request's.
+  // Here another holder's save creates the file while this request waits for
+  // the lock, so this save edits a file that is there. Read before the lock,
+  // the path would look empty and the save would look like a new file.
+  const anotherHoldersSave = () => fs.writeFile(path.join(root, KB, 'Data', 'fresh.md'), '# Name\nFresh\n');
 
   it('a save that waited for the lock is compared with what the previous holder saved', async () => {
     vi.mocked(versionControlService.acquireLock).mockImplementationOnce(async () => {
@@ -201,8 +173,8 @@ describe('PUT /workspace/:id/file — what its events say about the tree', () =>
       await anotherHoldersSave();
       return { acquired: true, lock: { holderUserId: USER.id, holderName: 'Alice' } } as Awaited<ReturnType<IVersionControlService['acquireLock']>>;
     });
-    await save('Data/page.md', PAGE);
-    expectOneUnmarked();
+    await save('Data/fresh.md', '# Name\nFresher\n');
+    expect(treeEvents()).toEqual([expect.objectContaining({ listingUnchanged: true })]);
   });
 
   it('an editor that took the lock after another holder\'s save is compared with that save', async () => {
@@ -212,10 +184,10 @@ describe('PUT /workspace/:id/file — what its events say about the tree', () =>
       await anotherHoldersSave();
       return { holderUserId: USER.id } as Awaited<ReturnType<IVersionControlService['getLock']>>;
     });
-    await save('Data/page.md', PAGE);
+    await save('Data/fresh.md', '# Name\nFresher\n');
     expect(emitted.map((e) => [e.kind, e.listingUnchanged])).toEqual([
-      ['file-changed', undefined],
-      ['fs-tree-changed', undefined],
+      ['file-changed', true],
+      ['fs-tree-changed', true],
     ]);
   });
 

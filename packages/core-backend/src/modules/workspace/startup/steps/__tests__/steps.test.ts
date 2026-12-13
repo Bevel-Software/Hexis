@@ -10,7 +10,6 @@ import type { OnServerStart, ServerStartContext, StepResult } from '../../on-ser
 import { GroupsToPluginsStep } from '../groups-to-plugins.step.js';
 import { PluginDisplayNamesStep } from '../plugin-display-names.step.js';
 import { PluginManifestsStep } from '../plugin-manifests.step.js';
-import { PersonalSpacesStep } from '../personal-spaces.step.js';
 import { PersonalPluginsLayoutStep, claimedBy } from '../personal-plugins-layout.step.js';
 import { RolesGroupsImportStep } from '../roles-groups-import.step.js';
 import { seededRolesGroups } from '../../../../../__tests__/roles-groups.js';
@@ -180,9 +179,11 @@ describe('TemplateFilesStep', () => {
 
     for (const b of PROTECTED) {
       const dir = await checkout(b);
-      for (const rel of ['access.md', '.bevelignore', '.gitignore', 'mcp-description.md']) {
+      for (const rel of ['.bevelignore', '.gitignore', 'mcp-description.md']) {
         expect(await exists(dir, rel), `${b}: ${rel}`).toBe(true);
       }
+      // No rules file is written: the access rules are not kept in files.
+      expect(await exists(dir, 'access.md'), `${b}: access.md`).toBe(false);
       // The packaged template cannot ship a literal .gitignore (npm strips
       // them); the step must have read gitignore.template and written the
       // real name.
@@ -622,11 +623,11 @@ describe('TemplateFilesStep', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('no "mcp-description.md"'));
   });
 
-  it('gives the stand-in to that file only: a custom template missing access.md still fails loudly', async () => {
+  it('gives the stand-in to that file only: a custom template missing .bevelignore still fails loudly', async () => {
     const stricter = path.join(root, 'custom-template-broken');
     await fs.mkdir(stricter, { recursive: true });
     const scaffold = await fullScaffold();
-    delete scaffold['access.md'];
+    delete scaffold['.bevelignore'];
     await seedUpstream(scaffold);
     await expect(makeRunner([new TemplateFilesStep(realDisk(), kbContext)], stricter).runAll()).rejects.toThrow(/ENOENT/);
   });
@@ -1252,111 +1253,6 @@ describe('PluginDisplayNamesStep', () => {
   });
 });
 
-describe('PersonalSpacesStep', () => {
-  // A personal folder as the previous template seeded it: the owner's grants
-  // and nothing else — private only while nothing above grants read.
-  const LEGACY_PERSONAL =
-    '---\nread:\n  - Ali Vega <ali@x.io>\nwrite:\n  - Ali Vega <ali@x.io>\nowner:\n  - Ali Vega <ali@x.io>\n---\nread: []\n';
-
-  it("adds `deny everyone` to every personal space's read rules on every branch, keeping the rest, once", async () => {
-    const scaffold = await fullScaffold();
-    const seed = await seedUpstream({
-      ...scaffold,
-      'Plugins/personal-u1/plugin.json': '{"name":"personal-u1"}',
-      'Plugins/personal-u1/access.md': LEGACY_PERSONAL,
-      // A space someone already closed (its folder rules stay; only the
-      // file's own block, which said nothing, gets the same statement), one
-      // its owner opened on purpose (a denial beside that grant would be
-      // overruled and read as a contradiction — and the file stays open
-      // with the folder), and a shared plugin: untouched.
-      'Plugins/personal-u2/access.md': '---\nread: []\n---\nread:\n  - deny everyone\n  - Bo <bo@x.io>\n',
-      'Plugins/personal-u3/access.md': '---\nread: []\n---\nread:\n  - everyone\nowner:\n  - Cy <cy@x.io>\n',
-      // Entries that say nothing about READ — a denial under write — leave the
-      // space open to an inherited `read: everyone`, so it is closed like any
-      // other.
-      'Plugins/personal-u4/access.md': '---\nread: []\n---\nwrite:\n  - deny everyone\nowner:\n  - Di <di@x.io>\n',
-      // The old seed's frontmatter grants are carried into the body ONLY where
-      // the body has no word on that person: a denial someone wrote there
-      // stands, and is not overridden by the older grant.
-      'Plugins/personal-u5/access.md': '---\nread:\n  - Ed <ed@x.io>\nowner:\n  - Ed <ed@x.io>\n---\nread:\n  - deny Ed <ed@x.io>\n',
-      // A folder whose read denial is overruled by `write: everyone` (a
-      // same-scope grant wins, and write folds into read) is OPEN: the file
-      // stays open with it, and nothing is written.
-      'Plugins/personal-u6/access.md': '---\nread: []\n---\nread:\n  - deny everyone\nwrite:\n  - everyone\nowner:\n  - Fy <fy@x.io>\n',
-      // `download: everyone` is a deliberate opening now that download folds
-      // into read: the space is already settled OPEN, so nothing is written —
-      // the same treatment `write: everyone` gets above.
-      'Plugins/personal-u7/access.md': '---\nread: []\n---\ndownload:\n  - everyone\nowner:\n  - Gi <gi@x.io>\n',
-      'Plugins/GTM/plugin.json': '{"name":"gtm"}',
-      'Plugins/GTM/access.md': '---\nread:\n  - everyone\n---\nread:\n  - Ali Vega <ali@x.io>\n',
-    });
-    // A draft carrying a personal space too: the step visits every branch,
-    // not only the protected ones.
-    await git(seed, ['checkout', '-b', 'ali/draft']);
-    await git(seed, ['push', 'origin', 'ali/draft']);
-
-    await makeRunner([new PersonalSpacesStep(realDisk(), kbContext)]).runAll();
-
-    for (const branch of [...PROTECTED, 'ali/draft']) {
-      const dir = await checkout(branch);
-      const closed = norm(await fs.readFile(path.join(dir, 'Plugins/personal-u1/access.md'), 'utf8'));
-      // The body — which governs the folder — now denies everyone (Admin
-      // included: nobody is named) and carries the owner's grants so they
-      // can still read, write and own their space; the old seed's
-      // frontmatter grants stay, joined by the same denial, so the file says
-      // of itself what the folder says.
-      expect(closed).toBe(
-        '---\nread:\n  - Ali Vega <ali@x.io>\n  - deny everyone\nwrite:\n  - Ali Vega <ali@x.io>\nowner:\n  - Ali Vega <ali@x.io>\n---\n' +
-          'read:\n  - Ali Vega <ali@x.io>\n  - deny everyone\n\nwrite:\n  - Ali Vega <ali@x.io>\nowner:\n  - Ali Vega <ali@x.io>',
-      );
-      // Already closed: the folder rules are untouched, the empty file block
-      // now states the same — the denial, then the people the folder admits.
-      expect(norm(await fs.readFile(path.join(dir, 'Plugins/personal-u2/access.md'), 'utf8'))).toBe(
-        '---\nread:\n  - deny everyone\n  - Bo <bo@x.io>\n---\nread:\n  - deny everyone\n  - Bo <bo@x.io>\n',
-      );
-      expect(norm(await fs.readFile(path.join(dir, 'Plugins/personal-u3/access.md'), 'utf8'))).toBe(
-        '---\nread: []\n---\nread:\n  - everyone\nowner:\n  - Cy <cy@x.io>\n',
-      );
-      const u4 = norm(await fs.readFile(path.join(dir, 'Plugins/personal-u4/access.md'), 'utf8'));
-      expect(u4.slice(0, u4.indexOf('\n---\n', 4))).toBe('---\nread:\n  - deny everyone\n  - Di <di@x.io>');
-      expect(u4.trimEnd().endsWith('\nread:\n  - deny everyone')).toBe(true);
-      expect(u4).toContain('write:\n  - deny everyone');
-      expect(u4).toContain('owner:\n  - Di <di@x.io>');
-      const u5 = norm(await fs.readFile(path.join(dir, 'Plugins/personal-u5/access.md'), 'utf8'));
-      const u5Body = u5.slice(u5.indexOf('\n---\n', 4) + 5);
-      // Ed's read denial stands — the frontmatter's read grant is NOT carried
-      // beside it — while the owner grant, which the body said nothing about, is.
-      expect(u5Body.match(/read:\n((?:  - [^\n]*\n)*)/)![1]).toBe('  - deny Ed <ed@x.io>\n  - deny everyone\n');
-      expect(u5Body).toMatch(/owner:\n  - Ed <ed@x.io>/);
-      // The file block keeps Ed's grant as written and gains the denial.
-      expect(u5.slice(0, u5.indexOf('\n---\n', 4))).toBe('---\nread:\n  - Ed <ed@x.io>\n  - deny everyone\nowner:\n  - Ed <ed@x.io>');
-      expect(norm(await fs.readFile(path.join(dir, 'Plugins/personal-u6/access.md'), 'utf8'))).toBe(
-        '---\nread: []\n---\nread:\n  - deny everyone\nwrite:\n  - everyone\nowner:\n  - Fy <fy@x.io>\n',
-      );
-      // Untouched: `download: everyone` settles read as GRANTED (download folds
-      // into read), so the step reads the space as opened on purpose.
-      expect(norm(await fs.readFile(path.join(dir, 'Plugins/personal-u7/access.md'), 'utf8'))).toBe(
-        '---\nread: []\n---\ndownload:\n  - everyone\nowner:\n  - Gi <gi@x.io>\n',
-      );
-      expect(norm(await fs.readFile(path.join(dir, 'Plugins/GTM/access.md'), 'utf8'))).toBe(
-        '---\nread:\n  - everyone\n---\nread:\n  - Ali Vega <ali@x.io>\n',
-      );
-    }
-    const dir = await checkout(DEFAULT_BRANCH);
-    const log = (await git(dir, ['log', '-1', '--format=%B'])).trim();
-    expect(log).toContain('Keep 4 personal spaces private');
-    expect(log).toContain('Plugins/personal-u1/access.md: read denies everyone');
-    expect(log).toContain('Plugins/personal-u2/access.md: read denies everyone');
-    expect(log).toContain('Plugins/personal-u4/access.md: read denies everyone');
-    expect(log).toContain('Plugins/personal-u5/access.md: read denies everyone');
-
-    // Idempotent: the next boot finds every space already closed.
-    await makeRunner([new PersonalSpacesStep(realDisk(), kbContext)]).runAll();
-    const again = await checkout(DEFAULT_BRANCH);
-    expect((await git(again, ['rev-list', '--count', 'HEAD'])).trim()).toBe('2');
-  });
-});
-
 describe('PersonalPluginsLayoutStep', () => {
   // A personal plugin as the old layout made it: its manifest (identifier and
   // the name its owner gave it), its rules, a skill.
@@ -1421,23 +1317,6 @@ describe('PersonalPluginsLayoutStep', () => {
     expect(partialReason(warn)).toMatch(/Plugins\/personal-u1 \(Plugins\/personal is already a plugin or a folder of other content \(it holds access\.md\)\)/);
   });
 
-  it('then the step that closes personal folders leaves the subfolders of a plugin named personal as they are', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const OPEN = '---\nread:\n  - everyone\n---\nread:\n  - everyone\n';
-    await seedUpstream({
-      ...(await fullScaffold()),
-      'Plugins/personal/plugin.json': '{"name":"personal-tools"}',
-      'Plugins/personal/access.md': '---\nread:\n  - everyone\n---\n',
-      'Plugins/personal/skills/access.md': OPEN,
-    });
-    await makeRunner([
-      new PersonalPluginsLayoutStep(realDisk(), kbContext, lookup),
-      new PersonalSpacesStep(realDisk(), kbContext),
-    ]).runAll();
-    const dir = await checkout(DEFAULT_BRANCH);
-    expect(await fs.readFile(path.join(dir, 'Plugins/personal/skills/access.md'), 'utf8')).toBe(OPEN);
-  });
-
   it('reads Plugins/personal as claimed only by a file the walk does not skip', () => {
     const file = (name: string) => ({ name, isDirectory: () => false });
     const folder = (name: string) => ({ name, isDirectory: () => true });
@@ -1495,35 +1374,6 @@ describe('PersonalPluginsLayoutStep', () => {
     expect(partialReason(warn)).not.toMatch(/personal-u5 \(its plugin\.json does not name it/);
   });
 
-  it('then the step that closes personal folders keeps them closed under both roots', async () => {
-    const LEGACY = '---\nread:\n  - Ali <ali@x.io>\nowner:\n  - Ali <ali@x.io>\n---\nread: []\n';
-    await seedUpstream({
-      ...(await fullScaffold()),
-      'Plugins/personal-u1/plugin.json': '{"name":"personal-u1"}',
-      'Plugins/personal-u1/access.md': LEGACY,
-      // The seeded shape, its folder's denial since removed by hand.
-      'KnowledgeBase/personal/ali-u1/access.md': '---\nread:\n  - deny everyone\n  - Ali <ali@x.io>\n---\nread:\n  - Ali <ali@x.io>\n',
-      // Folders the knowledge base already kept there, one under rules of its
-      // own: not personal spaces, and left exactly as they are.
-      'KnowledgeBase/personal/team/notes.md': 'notes\n',
-      'KnowledgeBase/personal/shared/access.md': '---\nread:\n  - everyone\n---\nwrite:\n  - Admin\n',
-    });
-    await makeRunner([
-      new PersonalPluginsLayoutStep(realDisk(), kbContext, lookup),
-      new PersonalSpacesStep(realDisk(), kbContext),
-    ]).runAll();
-    const dir = await checkout(DEFAULT_BRANCH);
-    expect(norm(await fs.readFile(path.join(dir, 'Plugins/personal/ali.vega-u1/access.md'), 'utf8'))).toMatch(
-      /---\nread:\n {2}- Ali <ali@x.io>\n {2}- deny everyone\n/,
-    );
-    const knowledge = norm(await fs.readFile(path.join(dir, 'KnowledgeBase/personal/ali-u1/access.md'), 'utf8'));
-    expect(knowledge.slice(knowledge.indexOf('\n---\n', 4) + 5)).toMatch(/read:\n {2}- Ali <ali@x.io>\n {2}- deny everyone/);
-    expect(await fs.readFile(path.join(dir, 'KnowledgeBase/personal/shared/access.md'), 'utf8')).toBe(
-      '---\nread:\n  - everyone\n---\nwrite:\n  - Admin\n',
-    );
-    expect(await fs.readFile(path.join(dir, 'KnowledgeBase/personal/team/notes.md'), 'utf8')).toBe('notes\n');
-    expect(await exists(dir, 'KnowledgeBase/personal/team/access.md')).toBe(false);
-  });
 });
 
 describe('GroupsToPluginsStep', () => {

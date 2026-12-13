@@ -15,8 +15,9 @@ import { RoutineWritePolicyService } from '../../workspace/routine-write-policy.
 import { VersionControlHooks } from '../../version-control/version-control-hooks.js';
 import { ToolDescriptionNotes } from '../../workspace/agent-access.gate.js';
 import { DocExtractService, WorkerDocumentExtractor } from '../../workspace/index.js';
-import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
-import { NodeFs } from '../../kb-fs/node-fs.js';
+import { accessOverMemory } from '../../../__tests__/real-access.js';
+import { rolesGroupsOf } from '../../../__tests__/roles-groups.js';
+import { importAccessRules } from '../../access/access-import.js';
 import { branchRefFor, workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { BranchNotFoundError } from '../../../shared/domain-errors.js';
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
@@ -42,8 +43,6 @@ const ENG = 'eng@x.io';
 
 const TREES: Record<string, Record<string, string>> = {
   [MAIN]: {
-    'roles.yaml': `roles:\n  Admin:\n    - ${ADMIN}\n  Engineer:\n    - ${ENG}\n`,
-    'access.md': '---\n---\nread:\n  - everyone\nwrite:\n  - Admin\n',
     'KnowledgeBase/Welcome.md': '# Welcome\n',
   },
   [HANDBOOK]: {
@@ -51,6 +50,15 @@ const TREES: Record<string, Record<string, string>> = {
     'Guide.md': '# Guide\n',
     'Policies/Leave.md': '# Leave\n',
   },
+};
+
+/** What each space holds, by space id and path inside the space. An `access.md` states the rules of its folder. */
+const SPACE_FILES: Record<string, Record<string, string>> = {
+  'space-KnowledgeBase': {
+    'access.md': '---\n---\nread:\n  - everyone\nwrite:\n  - Admin\n',
+    'Welcome.md': TREES[MAIN]!['KnowledgeBase/Welcome.md']!,
+  },
+  'space-Handbook': TREES[HANDBOOK]!,
 };
 
 let root = '';
@@ -86,13 +94,27 @@ beforeAll(async () => {
     },
     readFile: async (id: string, rel: string) => readFile(join(root, id, rel), 'utf-8'),
   } as unknown as WorkspaceService;
-  const access = new AccessControlService(workspaceService, KB, new NodeFs(), [], undefined, kb);
   const directory = new SpaceDirectory({
     spaces: { list: async () => [space('KnowledgeBase', 'primary', 'KnowledgeBase'), space('Handbook', 'handbook', '')] },
     repositories: { list: async () => [repository('primary'), repository('handbook')] },
     defaults: kb,
   } as never);
   await directory.load();
+  // The rules of each space, stated as text and brought in as rows.
+  const rolesGroups = await rolesGroupsOf({ roles: { Admin: [ADMIN], Engineer: [ENG] } });
+  const { access, rules } = accessOverMemory(rolesGroups, { spaces: directory.spaces() });
+  for (const [spaceId, files] of Object.entries(SPACE_FILES)) {
+    rules.addSpace(spaceId, spaceId);
+    for (const file of Object.keys(files)) {
+      const parts = file.split('/');
+      for (let i = 1; i < parts.length; i++) rules.putNode(spaceId, parts.slice(0, i).join('/'), 'folder');
+      rules.putNode(spaceId, file, 'file');
+    }
+    await importAccessRules(rules, await rolesGroups.current(), {
+      spaceId,
+      files: Object.entries(files).map(([path, text]) => ({ path, text })),
+    });
+  }
 
   const resolve = async (auth: ToolAuth, signal: AbortSignal, sessionId?: string): Promise<ToolContext> => ({
     user: { id: caller, email: caller, name: caller },
@@ -193,7 +215,7 @@ describe('agent tools over a space in its own repository', () => {
     expect(names(forStranger.body)).not.toContain('Handbook');
   });
 
-  it("judges a read by the space's own access.md and the first repository's roles", async () => {
+  it("judges a read by the space's own rules and the deployment's roles", async () => {
     const res = await call('read_file', { branch: MAIN, path: `${KB}/Handbook/Guide.md` }, 'stranger@x.io');
     expect(res.status).toBe(403);
   });

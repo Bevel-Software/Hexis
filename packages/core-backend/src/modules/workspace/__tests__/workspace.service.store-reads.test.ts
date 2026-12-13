@@ -194,7 +194,7 @@ describe('the workspace service reads a draft with no checkout from the reposito
   }, 120_000);
 
   it('makes the saves of a draft its commits before a checkout is made of it, and makes none when that fails', async () => {
-    const rows: Array<{ path: string; blobId: string | null; mode: string | null; saveId: string; touchesAccess: boolean }> = [];
+    const rows: Array<{ path: string; blobId: string | null; mode: string | null; saveId: string }> = [];
     const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), new NodeGitRunner());
     svc.readCheckoutlessFromStore(realDisk(), storeObjects(), { savesOf: async (id) => (id === WS ? rows : []) });
     await svc.listFiles(WS);
@@ -621,7 +621,7 @@ describe("a person's writes to a draft with no checkout", () => {
     await svc.writeFile(WS, 'KnowledgeBase/Guide.md', '# Guide, edited\n', { author: ANN, expectedContent: '# Guide\n' });
     expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide, edited\n');
     expect(await table.savesOf(WS)).toEqual([
-      expect.objectContaining({ path: 'KnowledgeBase/Guide.md', authorEmail: ANN.email, authorName: ANN.name, mode: '100644', touchesAccess: false }),
+      expect.objectContaining({ path: 'KnowledgeBase/Guide.md', authorEmail: ANN.email, authorName: ANN.name, mode: '100644' }),
     ]);
     // Each save says what it was made over: the file as the draft read it then, or nothing for a new file.
     expect((await table.saveAt(WS, 'KnowledgeBase/Guide.md'))!.baseBlobId).toBe(gitBlobSha(Buffer.from('# Guide\n')));
@@ -648,16 +648,6 @@ describe("a person's writes to a draft with no checkout", () => {
     await expect(svc.writeFile(WS, 'KnowledgeBase/Guide.md/below', 'lost', { author: ANN })).rejects.toThrow();
     expect(await saved()).toEqual([]);
     expect(await exists(checkoutDir())).toBe(false);
-  }, 120_000);
-
-  it('says which saves change the access rules', async () => {
-    const { svc, table } = writingService();
-    await svc.writeFile(WS, 'roles.yaml', 'roles:\n  Admin: [ann@example.com]\n', { author: ANN });
-    await svc.writeFile(WS, 'KnowledgeBase/Team/access.md', '---\nread: [everyone]\n---\n', { author: ANN });
-    await svc.writeFile(WS, 'KnowledgeBase/Plain.md', '# Plain\n', { author: ANN });
-    const flags = Object.fromEntries((await table.savesOf(WS)).map((r) => [r.path, r.touchesAccess]));
-    // Roles are not a file: a file of that old name changes no rule.
-    expect(flags).toEqual({ 'roles.yaml': false, 'KnowledgeBase/Team/access.md': true, 'KnowledgeBase/Plain.md': false });
   }, 120_000);
 
   it('deletes a file, every file of a folder, and a link itself, and refuses a path through a link', async () => {

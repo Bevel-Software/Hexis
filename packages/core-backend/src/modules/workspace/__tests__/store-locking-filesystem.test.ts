@@ -161,10 +161,6 @@ describe('the lock-aware filesystem of a draft with no checkout', () => {
     expect(byPath['KnowledgeBase/Team/Alpha.md']).toMatchObject({ blobId: null });
     // The executable stays executable; every save is Ann's.
     expect(byPath['tools/run.sh']).toMatchObject({ mode: '100755', authorEmail: 'ann@x.io', authorName: 'Ann' });
-    // Moving a page whose own frontmatter carries rules touches access at both ends; a plain page does not.
-    expect(byPath['KnowledgeBase/Squad/Alpha.md']!.touchesAccess).toBe(true);
-    expect(byPath['KnowledgeBase/Team/Alpha.md']!.touchesAccess).toBe(true);
-    expect(byPath['KnowledgeBase/Guide.md']!.touchesAccess).toBe(false);
     // Every lock of a change that stands is let go as a person's save to the draft is (`releaseLock`: no
     // commit queued, the bundler commits the saves); a file's tells every open page of it, the delete too.
     // One release per change, in the order the changes were made, so each change's own release is pinned.
@@ -212,11 +208,10 @@ describe('the lock-aware filesystem of a draft with no checkout', () => {
     expect(vc.releaseLock.mock.calls.map((c) => c[2])).toEqual([P('KnowledgeBase/Guide.md')]);
     vc.releaseLock.mockClear();
     // A batch that lands keeps all of it.
-    await fsys.writeFiles([{ path: P('KnowledgeBase/Guide.md'), content: '# v3\n' }, { path: P('access.md'), content: '---\nread:\n  - everyone\n---\n' }], 'batch');
+    await fsys.writeFiles([{ path: P('KnowledgeBase/Guide.md'), content: '# v3\n' }, { path: P('KnowledgeBase/Other.md'), content: '# other\n' }], 'batch');
     expect(await fsys.readFile(P('KnowledgeBase/Guide.md'), { encoding: 'utf-8' })).toBe('# v3\n');
-    expect(table.rows.get(`${WS} access.md`)!.touchesAccess).toBe(true);
     // …and lets each of its files go as a save, so an open page of one hears of it.
-    expect(vc.releaseLock.mock.calls.map((c) => c[2]).sort()).toEqual([P('KnowledgeBase/Guide.md'), P('access.md')].sort());
+    expect(vc.releaseLock.mock.calls.map((c) => c[2]).sort()).toEqual([P('KnowledgeBase/Guide.md'), P('KnowledgeBase/Other.md')].sort());
   }, 120_000);
 
   it('lets a batch’s deleted file go as a save, so a page showing it hears of the delete', async () => {

@@ -3,7 +3,9 @@ import type { AuthUser } from '@bevel-software/platform-shared';
 import { seededRolesGroups, type RolesGroupsSeed } from '../../../__tests__/roles-groups.js';
 import type { MemoryRolesGroupsStore, RolesGroups } from '../../roles-groups/index.js';
 import type { IBotAddresses } from '../../bots/index.js';
-import { AccessControlService } from '../access-control.service.js';
+import type { AccessControlService } from '../access-control.service.js';
+import type { MemoryAccessRules } from '../../access-index/index.js';
+import { accessOverMemory } from '../../../__tests__/real-access.js';
 import { RolesAdminError, RolesAdminService } from '../roles-admin.service.js';
 
 /**
@@ -28,12 +30,13 @@ describe('RolesAdminService', () => {
   let rolesGroups: RolesGroups;
   let store: MemoryRolesGroupsStore;
   let access: AccessControlService;
+  let rules: MemoryAccessRules;
   let svc: RolesAdminService;
 
   const build = async (seed: RolesGroupsSeed = SEED, appRoles: { displayName: string; description: string }[] = []) => {
     ({ rolesGroups, store } = await seededRolesGroups(seed));
-    access = new AccessControlService({} as never, 'kb', {} as never, rolesGroups, [OWNER], undefined, undefined, {}, undefined, undefined, undefined, bots);
-    svc = new RolesAdminService(rolesGroups, {} as never, access, {} as never, 'kb', () => '', undefined, [OWNER, ''], appRoles);
+    ({ access, rules } = accessOverMemory(rolesGroups, { deploymentOwners: [OWNER], bots }));
+    svc = new RolesAdminService(rolesGroups, access, rules, [OWNER, ''], appRoles);
   };
   beforeEach(() => build());
 
@@ -58,7 +61,7 @@ describe('RolesAdminService', () => {
         isAdmin: true,
         fixedMembers: [OWNER],
         fixedMembersNote: 'Owner; cannot be removed here',
-        referencedBy: [],
+        ruleCount: 0,
       });
       expect((await role('admin')).capability).not.toBeNull();
       // A role the platform does not define is a people-set from before the split.
@@ -82,7 +85,7 @@ describe('RolesAdminService', () => {
 
     it('stops the start for an app role whose name no role can have', () => {
       const make = (displayName: string) => () =>
-        new RolesAdminService(rolesGroups, {} as never, access, {} as never, 'kb', () => '', undefined, [], [{ displayName, description: '' }]);
+        new RolesAdminService(rolesGroups, access, rules, [], [{ displayName, description: '' }]);
       expect(make('everyone')).toThrow(/cannot be a role/);
       expect(make('Admin')).toThrow(/already a role/);
       expect(make('  ')).toThrow(/empty name/);

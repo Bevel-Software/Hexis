@@ -5,260 +5,147 @@ import path from 'node:path';
 import os from 'node:os';
 import express from 'express';
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { realDisk } from '../../../__tests__/real-disk.js';
-import { KbPluginSource } from '../discovery/kb-plugin-source.js';
-
-import { DEFAULT_BRANCH, joinBranchFor } from '@bevel-software/platform-shared';
-import type { ChangeRequest, IVersionControlService } from '@bevel-software/platform-shared';
+import { testKbContext } from '../../../__tests__/kb-context.js';
+import { FixtureAccessControlService } from '../../../__tests__/real-access.js';
+import { MemoryAccessRequests } from '../../../__tests__/memory-access-requests.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { AccessRequestsService } from '../../access/access-requests.service.js';
 import type { WorkspaceService } from '../../workspace/index.js';
-import type { IAccessControl } from '../../access/index.js';
 import type { ISkillService, SkillSummary } from '../../skills/index.js';
 import type { IToolManualService, ToolManualSummary } from '../../tool-manuals/index.js';
+import { KbPluginSource } from '../discovery/kb-plugin-source.js';
+import { PluginProvisionError } from '../plugin-provision.service.js';
 import { PluginIndexService } from '../plugins.service.js';
 import { createPluginCreationRoutes, createPluginsRoutes } from '../plugins.routes.js';
-import type { JoinRequestsService } from '../join-requests.service.js';
-import { PluginJoinRequestJobs } from '../join-request-jobs.service.js';
-import { pluginFolderBelowRoot } from '../plugins.service.js';
-import { FakeJoinRequestStore } from './fake-join-request-store.js';
 import type { PluginSummary, IPluginIndexService } from '../plugins.contract.js';
-import { testKbContext } from '../../../__tests__/kb-context.js';
 
 /**
- * HTTP-level contract for the plugin routes: the auth gate, the three-tier
- * enumeration (member / manager / discoverable — all ordinary access
- * verdicts), the fail-closed omission of plugins with no verdict at all, and
- * the join flow that rides on plain change requests.
+ * The plugin routes over HTTP: the sign-in gate, who is shown which plugin
+ * and with which verbs, the owner's delete, and the requests to join, which
+ * are rows and are answered at once.
  *
- * The plugin index is REAL over a temp KB; access control and the version-control service are
- * stubs, because what's under test here is the route's use of them.
+ * The plugin index, the access rules and the requests are the real ones over
+ * a temp knowledge base. The rules are stated as `access.md` files, which
+ * the importer reads once. Provisioning is a stub: the routes are asked what
+ * they hand it and when they refuse to.
  */
 
 const KB = 'knowledge-base';
 const wsId = workspaceIdForBranch(DEFAULT_BRANCH);
-const OLGA = { name: 'Olga Ivanova', email: 'olga@bevel.software' };
+const ADMIN = 'admin@bevel.software';
+const OLGA = 'olga@bevel.software';
 const ALI = 'ali@bevel.software';
-const ALI_USER = { id: 'u-1', email: ALI, name: 'Ali Baba' };
+const BO = 'bo@bevel.software';
+const userOf = (email: string) => ({ id: `u-${email.split('@')[0]}`, email, name: email.split('@')[0]! });
 
 const tmpDirs: string[] = [];
 
+/** The rules of a folder, as an `access.md` states them. */
+const rulesFile = (body: string) => `---\n---\n${body}`;
+const person = (email: string) => `${email.split('@')[0]} <${email}>`;
+/** A plugin Olga runs: she reads, writes and owns it. `more` adds lines. */
+const olgas = (more = '') => rulesFile(`read:\n  - ${person(OLGA)}\nwrite:\n  - ${person(OLGA)}\nowner:\n  - ${person(OLGA)}\n${more}`);
+/** A plugin kept private to Olga: read denied to everyone, nobody else named. */
+const PRIVATE = rulesFile(`read:\n  - deny everyone\n  - ${person(OLGA)}\nwrite:\n  - ${person(OLGA)}\nowner:\n  - ${person(OLGA)}\n`);
+
 interface HarnessOpts {
-  /**
-   * Paths (`Plugins/GTM` for the folder/member verdict, `Plugins/GTM/access.md`
-   * for the discover verdict) the given email may read.
-   */
-  readable?: Record<string, string[]>;
-  /** Paths the given email may write. */
-  writable?: Record<string, string[]>;
-  /** Paths (the FOLDER, e.g. `Plugins/GTM`) the given email OWNS. */
-  owner?: Record<string, string[]>;
-  /** Open CRs `listChangeRequestsAuthoredBy` returns for any caller. */
-  authoredCrs?: ChangeRequest[];
+  /** The rules of each plugin folder, by folder name. Absent: Olga's. */
+  rules?: Record<string, string>;
   /** Override the whole index (used to force the 500 path). */
   index?: IPluginIndexService;
-  email?: string | null;
   skills?: SkillSummary[];
   tools?: ToolManualSummary[];
-  /** More plugins: folder path below `Plugins/` → manifest name. */
-  extraPlugins?: Record<string, string>;
-}
-
-function cr(over: Partial<ChangeRequest>): ChangeRequest {
-  return {
-    number: 7,
-    title: 'Join request: GTM',
-    author: { login: 'svc' },
-    branch: joinBranchFor(ALI, 'GTM'),
-    base: DEFAULT_BRANCH,
-    state: 'open',
-    createdAt: '2026-01-01T00:00:00.000Z',
-    touchedNodePaths: [],
-    review: { state: 'none' },
-    url: 'https://example.com/pr/7',
-    ...over,
-  } as ChangeRequest;
 }
 
 async function makeHarness(opts: HarnessOpts = {}) {
   const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-plugins-routes-'));
   tmpDirs.push(workspaceDir);
   const kbRoot = path.join(workspaceDir, KB);
-  // Both carry the manifest that makes a folder a plugin to discovery, and
-  // the access.md that makes it exist to the index.
-  // Folder, identity, display name. GTM's three spellings are deliberately
-  // all different: nothing here may read the folder for either name, and a
-  // fixture whose displayName echoed its folder could not tell the two apart.
+  // Folder, identity, display name. GTM's three spellings are all different:
+  // nothing here may read the folder for either name.
   const fixtures: [string, string, string][] = [
     ['GTM', 'gtm', 'Google Tag Manager'],
     ['Finance', 'finance', 'Finance'],
-    ...Object.entries(opts.extraPlugins ?? {}).map(
-      ([folder, name]): [string, string, string] => [folder, name, folder],
-    ),
   ];
+  await fs.mkdir(kbRoot, { recursive: true });
+  await fs.writeFile(path.join(kbRoot, 'roles.yaml'), `roles:\n  Admin:\n    - ${ADMIN}\n`);
+  await fs.writeFile(path.join(kbRoot, 'access.md'), rulesFile('write:\n  - Admin\n'));
   for (const [folder, name, displayName] of fixtures) {
     await fs.mkdir(path.join(kbRoot, 'Plugins', folder), { recursive: true });
-    // Both names in the file, as every manifest carries them: the identity
-    // and the spelling people see. Nothing reads the folder for either.
-    await fs.writeFile(
-      path.join(kbRoot, 'Plugins', folder, 'plugin.json'),
-      `{"name":"${name}","displayName":"${displayName}"}`,
-    );
-    await fs.writeFile(
-      path.join(kbRoot, 'Plugins', folder, 'access.md'),
-      '---\nread:\n  - everyone\n---\nread: []\n',
-    );
+    await fs.writeFile(path.join(kbRoot, 'Plugins', folder, 'plugin.json'), `{"name":"${name}","displayName":"${displayName}"}`);
+    await fs.writeFile(path.join(kbRoot, 'Plugins', folder, 'access.md'), opts.rules?.[folder] ?? olgas());
   }
 
   const workspaceService = {
     getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: workspaceIdForBranch(branch) })),
-    // A request branch is opened to be read and saved to: no checkout is asked for.
-    openForReading: vi.fn(async (branch: string) => ({ id: workspaceIdForBranch(branch) })),
     getWorkspacePath: async () => workspaceDir,
-    readFile: vi.fn(async () => '---\nread:\n  - everyone\n---\nread: []\n'),
-    writeFile: vi.fn(async () => undefined),
   } as unknown as WorkspaceService;
-
-  const verdictFor = (table: Record<string, string[]> | undefined, email: string, paths: string[]) =>
-    new Map(paths.map((p) => [p, (table?.[email] ?? []).includes(p)]));
-
-  const accessControl = {
-    canReadBatch: vi.fn(async (_w: string, email: string, paths: string[]) =>
-      verdictFor(opts.readable, email, paths),
-    ),
-    canWriteBatch: vi.fn(async (_w: string, email: string, paths: string[]) =>
-      verdictFor(opts.writable, email, paths),
-    ),
-    canOwnerBatch: vi.fn(async (_w: string, email: string, paths: string[]) =>
-      verdictFor(opts.owner, email, paths),
-    ),
-    canOwner: vi.fn(async (_w: string, email: string, p: string) =>
-      (opts.owner?.[email] ?? []).includes(p),
-    ),
-    eligibleOwners: async () => ({ roles: [], users: [OLGA] }),
-    eligibleWriters: async () => ({ roles: ['Admin'], users: [] }),
-    eligibleReaders: async () => ({ restricted: true, roles: ['GTM Team'], users: [OLGA] }),
-  } as unknown as IAccessControl;
-
-  const versionControl = {
-    listChangeRequestsAuthoredBy: vi.fn(async () => opts.authoredCrs ?? []),
-    listChangeRequests: vi.fn(async () => opts.authoredCrs ?? []),
-    getChangeRequest: vi.fn(
-      async (n: number) => (opts.authoredCrs ?? []).find((c) => c.number === n) ?? null,
-    ),
-    createBranch: vi.fn(async () => ({ name: 'x', isDefault: false, isProtected: false })),
-    listBranches: vi.fn(async () => []),
-    commitChanges: vi.fn(async () => null),
-    openChangeRequest: vi.fn(async () => ({ number: 42 })),
-  } as unknown as IVersionControlService;
-
-  const skillService = { listSkills: async () => opts.skills ?? [] } as unknown as ISkillService;
-  const toolService = {
-    listAllSummaries: async () => opts.tools ?? [],
-  } as unknown as IToolManualService;
-
+  const kb = testKbContext({ kbDirName: KB });
+  const accessControl = new FixtureAccessControlService(workspaceService, KB);
+  const store = new MemoryAccessRequests();
+  const requests = new AccessRequestsService({
+    store,
+    rules: accessControl.fixture.live,
+    accessControl,
+    spaces: () => accessControl.fixture.theSpaces(),
+  });
   const index =
     opts.index ??
     new PluginIndexService(
       workspaceService,
       accessControl,
-      skillService,
-      toolService,
-      testKbContext({ kbDirName: KB }),
-      new KbPluginSource(realDisk(), testKbContext({ kbDirName: KB })),
+      { listSkills: async () => opts.skills ?? [] } as unknown as ISkillService,
+      { listAllSummaries: async () => opts.tools ?? [] } as unknown as IToolManualService,
+      kb,
+      new KbPluginSource(realDisk(), kb),
     );
 
-  const email = opts.email === undefined ? ALI : opts.email;
+  // Who is calling: a header the suite sets, as a session would.
+  const callerOf = (req: express.Request) => {
+    const email = req.header('x-caller');
+    return email ? userOf(email) : null;
+  };
   const app = express();
   app.use(express.json());
   app.use('/api', (req, _res, next) => {
-    if (email) {
-      req.userEmail = email;
-      req.userId = 'u-1';
+    const caller = callerOf(req);
+    if (caller) {
+      req.userEmail = caller.email;
+      req.userId = caller.id;
     }
     next();
   });
-  const joinRequests = {
-    list: vi.fn(async () => []),
-    reconcile: vi.fn(async () => false),
-  } as unknown as JoinRequestsService;
-
-  // The records half is REAL over an in-memory table, because the route's
-  // whole contract now is "write a row, answer, then do the git" — a stub
-  // would assert the route called something, not that the row and the change
-  // request are one-to-one. The git it eventually does is the version-control service stub
-  // above, as it always was.
-  const joinRequestStore = new FakeJoinRequestStore();
-  // The change requests the store can see are the ones the listing is told
-  // about, state and all — so a test that lists a closed request is also
-  // telling the record it names that the request is over.
-  for (const c of opts.authoredCrs ?? []) joinRequestStore.changeRequests.set(c.number, c.state);
-  const joinRequestJobs = new PluginJoinRequestJobs(joinRequestStore, {
-    versionControl,
-    workspaceService,
-    kb: testKbContext({ kbDirName: KB }),
-    target: async (pluginKey) => {
-      const entry = (await index.catalog()).find(
-        (g) => pluginFolderBelowRoot(g.folders[0]) === pluginKey,
-      );
-      return entry ? { folder: entry.folders[0], displayName: entry.displayName } : null;
-    },
-    requester: async (mail) => ({ ...ALI_USER, email: mail }),
-  });
-
-  // Provisioning MECHANISM is exercised by its own service tests; the routes
-  // here only need to prove what they hand it and when they refuse to.
   const provision = {
     createPlugin: vi.fn(async () => ({ folder: 'GTM', created: true })),
     ensurePersonalPlugin: vi.fn(async () => ({ folder: 'personal-u-1', created: false })),
     deletePlugin: vi.fn(async () => undefined),
   };
-
-  // The creation doors are their own router in the server (behind the
-  // key-or-session gate); here they share the fake identity middleware.
-  app.use(
-    '/api',
-    createPluginCreationRoutes(provision as never, async (req) =>
-      req.userEmail ? { ...ALI_USER, email: req.userEmail } : null,
-    ),
-  );
-  app.use(
-    '/api',
-    createPluginsRoutes(
-      index,
-      accessControl,
-      versionControl,
-      joinRequests,
-      joinRequestJobs,
-      provision as never,
-      async (req) => (req.userEmail ? { ...ALI_USER, email: req.userEmail } : null),
-      testKbContext({ kbDirName: KB }),
-    ),
-  );
+  app.use('/api', createPluginCreationRoutes(provision as never, async (req) => callerOf(req)));
+  app.use('/api', createPluginsRoutes(index, accessControl, requests, provision as never, async (req) => callerOf(req), kb));
 
   const server = await new Promise<Server>((resolve) => {
     const s = app.listen(0, () => resolve(s));
   });
-  const addr = server.address() as AddressInfo;
-  return {
-    server,
-    baseUrl: `http://127.0.0.1:${addr.port}`,
-    accessControl,
-    versionControl,
-    workspaceService,
-    joinRequests,
-    joinRequestJobs,
-    joinRequestStore,
-    provision,
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = (as: string | null, method: string, url: string, body?: unknown) =>
+    fetch(`${baseUrl}/api${url}`, {
+      method,
+      headers: { 'content-type': 'application/json', ...(as ? { 'x-caller': as } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  const list = async (as: string) => {
+    const res = await call(as, 'GET', '/plugins');
+    const body = (await res.json()) as { plugins: PluginSummary[] };
+    return { status: res.status, plugins: body.plugins, byName: new Map(body.plugins.map((p) => [p.name, p])) };
   };
+  return { server, call, list, accessControl, store, provision };
 }
 
 function close(s: Server): Promise<void> {
   return new Promise((resolve, reject) => s.close((e) => (e ? reject(e) : resolve())));
 }
-
-const MEMBER_OF_BOTH = {
-  [ALI]: ['Plugins/GTM', 'Plugins/GTM/access.md', 'Plugins/Finance', 'Plugins/Finance/access.md'],
-};
 
 describe('/api/plugins routes', () => {
   let server: Server | null = null;
@@ -268,73 +155,51 @@ describe('/api/plugins routes', () => {
     await Promise.all(tmpDirs.splice(0).map((d) => fs.rm(d, { recursive: true, force: true })));
   });
 
-  const listPlugins = async (baseUrl: string) => {
-    const res = await fetch(`${baseUrl}/api/plugins`);
-    const body = (await res.json()) as { plugins: PluginSummary[] };
-    return { status: res.status, plugins: body.plugins, raw: JSON.stringify(body) };
-  };
-
-  it('401s both endpoints when req.userEmail is absent', async () => {
-    const h = await makeHarness({ email: null });
+  it('401s every endpoint when nobody is signed in', async () => {
+    const h = await makeHarness();
     server = h.server;
     for (const [method, url] of [
-      ['GET', '/api/plugins'],
-      ['POST', '/api/plugins/GTM/join-request'],
-      ['DELETE', '/api/plugins/GTM'],
+      ['GET', '/plugins'],
+      ['POST', '/plugins/gtm/join-request'],
+      ['GET', '/plugins/gtm/join-requests'],
+      ['POST', '/plugins/gtm/join-requests/request-1/approve'],
+      ['DELETE', '/plugins/gtm'],
+      ['POST', '/plugins/personal'],
     ] as const) {
-      const res = await fetch(`${h.baseUrl}${url}`, { method });
-      expect(res.status, `${method} ${url}`).toBe(401);
+      expect((await h.call(null, method, url)).status, `${method} ${url}`).toBe(401);
     }
+    expect(h.provision.ensurePersonalPlugin).not.toHaveBeenCalled();
   });
 
   it('POST /plugins hands the service the name and, when given, the grouping folder to make it in', async () => {
     const h = await makeHarness();
     server = h.server;
-    const post = (body: unknown) =>
-      fetch(`${h.baseUrl}/api/plugins`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-    expect((await post({ name: 'Sales' })).status).toBe(201);
+    expect((await h.call(ALI, 'POST', '/plugins', { name: 'Sales' })).status).toBe(201);
     expect(h.provision.createPlugin).toHaveBeenLastCalledWith(expect.objectContaining({ email: ALI }), 'Sales', undefined);
-    expect((await post({ name: 'Sales', parent: 'Teams/EU' })).status).toBe(201);
+    expect((await h.call(ALI, 'POST', '/plugins', { name: 'Sales', parent: 'Teams/EU' })).status).toBe(201);
     expect(h.provision.createPlugin).toHaveBeenLastCalledWith(expect.anything(), 'Sales', 'Teams/EU');
     // A parent that is not a string is a bad request, not a service error.
-    expect((await post({ name: 'Sales', parent: 7 })).status).toBe(400);
+    expect((await h.call(ALI, 'POST', '/plugins', { name: 'Sales', parent: 7 })).status).toBe(400);
     expect(h.provision.createPlugin).toHaveBeenCalledTimes(2);
   });
 
-  it('POST /plugins/personal ensures the caller’s own space and returns it; no caller, no space', async () => {
+  it("POST /plugins/personal ensures the caller's own space and returns it, and keeps the service's own status", async () => {
     const h = await makeHarness();
     server = h.server;
-    const res = await fetch(`${h.baseUrl}/api/plugins/personal`, { method: 'POST' });
+    const res = await h.call(ALI, 'POST', '/plugins/personal');
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ folder: 'personal-u-1', created: false });
     expect(h.provision.ensurePersonalPlugin).toHaveBeenCalledWith(expect.objectContaining({ email: ALI }));
 
-    const anon = await makeHarness({ email: null });
-    try {
-      expect((await fetch(`${anon.baseUrl}/api/plugins/personal`, { method: 'POST' })).status).toBe(401);
-      expect(anon.provision.ensurePersonalPlugin).not.toHaveBeenCalled();
-    } finally {
-      await close(anon.server);
-    }
-  });
-
-  it("POST /plugins/personal keeps the service's own status — a 503 for incomplete discovery is retryable, not a 500", async () => {
-    const h = await makeHarness();
-    server = h.server;
-    const { PluginProvisionError } = await import('../plugin-provision.service.js');
+    // A 503 for incomplete discovery can be tried again, which a 500 would not say.
     h.provision.ensurePersonalPlugin.mockRejectedValueOnce(new PluginProvisionError('Plugin discovery is incomplete', 503));
-    const res = await fetch(`${h.baseUrl}/api/plugins/personal`, { method: 'POST' });
-    expect(res.status).toBe(503);
-    expect(await res.json()).toEqual({ error: 'Plugin discovery is incomplete' });
+    const refused = await h.call(ALI, 'POST', '/plugins/personal');
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toEqual({ error: 'Plugin discovery is incomplete' });
   });
 
-  it('lists member plugins sorted, counting by pluginOfPath', async () => {
+  it('lists the plugins a member reads, sorted, with the counts of what each holds', async () => {
     const h = await makeHarness({
-      readable: MEMBER_OF_BOTH,
       skills: [{ name: 'outreach', description: '', path: 'Plugins/GTM/outreach' }],
       tools: [
         { slug: 'ledger', name: 'ledger', path: 'Plugins/Finance/ledger.tool', type: 'inline' },
@@ -342,21 +207,20 @@ describe('/api/plugins routes', () => {
       ],
     });
     server = h.server;
-    const { status, plugins } = await listPlugins(h.baseUrl);
+    const { status, plugins } = await h.list(OLGA);
     expect(status).toBe(200);
-    // Named by identity and labelled by display name — both the manifest's.
+    // Named by identity and labelled by display name, both the manifest's.
     expect(plugins.map((g) => [g.name, g.displayName])).toEqual([
       ['finance', 'Finance'],
       ['gtm', 'Google Tag Manager'],
     ]);
-    // `linkedRoots` is part of the summary's contract — the plugin page reads
-    // it to name where a linked card lives. Neither fixture links anything,
-    // and an empty list is what says so; a dropped mapping would be `undefined`.
-    expect(plugins[0]).toMatchObject({ canRead: true, skillCount: 0, toolCount: 1, linkedRoots: [] });
+    // An empty `linkedRoots` says that nothing is linked; a dropped mapping would be `undefined`.
+    expect(plugins[0]).toMatchObject({ canRead: true, canWrite: true, isOwner: true, skillCount: 0, toolCount: 1, linkedRoots: [] });
     expect(plugins[1]).toMatchObject({ canRead: true, skillCount: 1, toolCount: 0, linkedRoots: [] });
+    expect(plugins[1]!.owners.users.map((u) => u.email)).toEqual([OLGA]);
   });
 
-  it("carries the index's broken-link count into the summary — the server's, not the caller's slice", async () => {
+  it("carries the index's broken-link count, linked roots and warnings into the summary", async () => {
     const entry = {
       name: 'gtm',
       displayName: 'GTM',
@@ -372,518 +236,204 @@ describe('/api/plugins routes', () => {
       isPrivate: false,
       warnings: ['mcpProfile "global" named but no registry could be read'],
     };
-    const h = await makeHarness({
-      readable: MEMBER_OF_BOTH,
-      index: { catalog: async () => [entry], invalidate: () => {} } as unknown as IPluginIndexService,
-    });
+    const h = await makeHarness({ index: { catalog: async () => [entry], invalidate: () => {} } as unknown as IPluginIndexService });
     server = h.server;
-    const { plugins } = await listPlugins(h.baseUrl);
+    const { plugins } = await h.list(OLGA);
     expect(plugins).toHaveLength(1);
     expect(plugins[0]).toMatchObject({
       name: 'gtm',
       brokenLinks: 2,
-      // The roots the index scanned reach the page, which needs them to say
-      // where a linked card lives.
       linkedRoots: ['Skills/Testing'],
-      // What discovery left out reaches the summary as the index said it.
       warnings: ['mcpProfile "global" named but no registry could be read'],
     });
   });
 
-  it('a DISCOVERABLE plugin (access.md readable, folder not) lists locked with hasRequested from the join CR', async () => {
+  it('lists a plugin that is not private, locked, for someone who cannot read it', async () => {
+    const h = await makeHarness();
+    server = h.server;
+    const { byName } = await h.list(ALI);
+    expect(byName.get('gtm')).toMatchObject({ canRead: false, canWrite: false, isOwner: false, hasRequested: false, requestId: null });
+    // And it is locked for real: the verdict behind the page is a refusal.
+    expect(await h.accessControl.canRead(wsId, ALI, 'Plugins/GTM/plugin.json')).toBe(false);
+  });
+
+  it('omits a private plugin for everyone who cannot read it, an Admin included: nothing about it leaves the backend', async () => {
+    const h = await makeHarness({ rules: { Finance: PRIVATE } });
+    server = h.server;
+    for (const caller of [ALI, ADMIN]) {
+      const res = await h.call(caller, 'GET', '/plugins');
+      const raw = await res.text();
+      expect(raw, caller).not.toMatch(/finance/i);
+      expect((JSON.parse(raw) as { plugins: PluginSummary[] }).plugins.map((p) => p.name), caller).toEqual(['gtm']);
+    }
+    // Its owner sees it, marked private.
+    expect((await h.list(OLGA)).byName.get('finance')).toMatchObject({ canRead: true, isOwner: true, isPrivate: true });
+    // Asking to join it, answering for it and deleting it answer as for a plugin that is not there.
+    for (const caller of [ALI, ADMIN]) {
+      for (const [method, url] of [
+        ['POST', '/plugins/finance/join-request'],
+        ['DELETE', '/plugins/finance'],
+      ] as const) {
+        const [hidden, unknown] = [await h.call(caller, method, url), await h.call(caller, method, url.replace('finance', 'nope'))];
+        expect(hidden.status, `${caller} ${method} ${url}`).toBe(404);
+        expect(await hidden.json()).toEqual(await unknown.json());
+      }
+      expect(await (await h.call(caller, 'GET', '/plugins/finance/join-requests')).json()).toEqual({ requests: [] });
+    }
+    expect(h.store.rows).toEqual([]);
+    expect(h.provision.deletePlugin).not.toHaveBeenCalled();
+  });
+
+  it('shows the verbs each caller holds: a reader reads, a writer manages, only an owner owns, and an Admin who reads manages', async () => {
     const h = await makeHarness({
-      readable: { [ALI]: ['Plugins/Finance/access.md'] },
-      authoredCrs: [cr({ branch: joinBranchFor(ALI, 'Finance'), number: 9 })],
+      rules: { GTM: olgas().replace(`write:\n  - ${person(OLGA)}\n`, `write:\n  - ${person(OLGA)}\n  - ${person(BO)}\n`) },
     });
     server = h.server;
-    const { plugins } = await listPlugins(h.baseUrl);
-    expect(plugins.map((g) => g.name)).toEqual(['finance']);
-    expect(plugins[0]).toMatchObject({
-      canRead: false,
-      canWrite: false,
-      hasRequested: true,
-      requestNumber: 9,
-    });
+    // Bo writes GTM and does not own it. Olga owns it.
+    expect((await h.list(BO)).byName.get('gtm')).toMatchObject({ canRead: true, canWrite: true, isOwner: false });
+    expect((await h.list(OLGA)).byName.get('gtm')).toMatchObject({ canRead: true, canWrite: true, isOwner: true });
+    // The Admin floor reads and writes a plugin that is not private, and owns nothing.
+    expect((await h.list(ADMIN)).byName.get('gtm')).toMatchObject({ canRead: true, canWrite: true, isOwner: false });
+    expect((await h.list(ALI)).byName.get('gtm')).toMatchObject({ canRead: false, canWrite: false, isOwner: false });
   });
 
-  it('OMITS a plugin with NO verdict at all — nothing about it leaves the backend', async () => {
-    const h = await makeHarness({ readable: { [ALI]: ['Plugins/Finance/access.md'] } });
-    server = h.server;
-    const { plugins, raw } = await listPlugins(h.baseUrl);
-    expect(plugins.map((g) => g.name)).toEqual(['finance']);
-    expect(raw).not.toContain('"name":"gtm"');
-    expect(raw).not.toContain('"GTM"');
-    expect(raw).not.toContain('Plugins/GTM');
-  });
-
-  it("keeps a locked-out folder-writer's plugin listed with canWrite: true (admin-rescue)", async () => {
-    const h = await makeHarness({ writable: { [ALI]: ['Plugins/GTM/access.md'] } });
-    server = h.server;
-    const { plugins } = await listPlugins(h.baseUrl);
-    expect(plugins.map((g) => g.name)).toEqual(['gtm']);
-    expect(plugins[0]).toMatchObject({ canRead: false, canWrite: true });
-  });
-
-  it('a member never reports hasRequested (their stale join CR is ignored)', async () => {
+  it('delete: 404 for unknown and for someone who does not own it, a writer and an Admin included', async () => {
     const h = await makeHarness({
-      readable: { [ALI]: ['Plugins/GTM', 'Plugins/GTM/access.md'] },
-      authoredCrs: [cr({})],
+      rules: { GTM: olgas().replace(`write:\n  - ${person(OLGA)}\n`, `write:\n  - ${person(OLGA)}\n  - ${person(BO)}\n`) },
     });
     server = h.server;
-    const { plugins } = await listPlugins(h.baseUrl);
-    expect(plugins[0]).toMatchObject({ name: 'gtm', canRead: true, hasRequested: false });
-  });
-
-  it('lists the owner verdict per caller — the folder verdict, not the manager one', async () => {
-    const h = await makeHarness({
-      readable: MEMBER_OF_BOTH,
-      owner: { [ALI]: ['Plugins/GTM'] },
-    });
-    server = h.server;
-    const { plugins } = await listPlugins(h.baseUrl);
-    expect(plugins.find((g) => g.name === 'gtm')).toMatchObject({ isOwner: true });
-    expect(plugins.find((g) => g.name === 'finance')).toMatchObject({ isOwner: false });
-  });
-
-  it('delete: 404 for unknown AND for a non-owner — a manager included (identical, fail-closed)', async () => {
-    // A MANAGER (write on the access.md) and a MEMBER, but not an owner:
-    // deletion is the owner's verb, and the refusal must not confirm the
-    // plugin exists.
-    const h = await makeHarness({
-      readable: MEMBER_OF_BOTH,
-      writable: { [ALI]: ['Plugins/GTM/access.md'] },
-    });
-    server = h.server;
-    for (const name of ['Nope', 'gtm']) {
-      const res = await fetch(`${h.baseUrl}/api/plugins/${name}`, { method: 'DELETE' });
-      expect(res.status, name).toBe(404);
+    for (const [caller, name] of [
+      [OLGA, 'Nope'],
+      [BO, 'gtm'],
+      [ADMIN, 'gtm'],
+      [ALI, 'gtm'],
+    ] as const) {
+      const res = await h.call(caller, 'DELETE', `/plugins/${name}`);
+      expect(res.status, `${caller} ${name}`).toBe(404);
       expect(await res.json()).toEqual({ error: 'Unknown plugin', kind: 'unknown-plugin' });
     }
     expect(h.provision.deletePlugin).not.toHaveBeenCalled();
   });
 
-  it('delete: an OWNER deletes through the provision door — found by identity, deleted by folder', async () => {
-    const h = await makeHarness({ owner: { [ALI]: ['Plugins/GTM'] } });
+  it('delete: an owner deletes through the provision door, found by identity and deleted by folder', async () => {
+    const h = await makeHarness();
     server = h.server;
-    const res = await fetch(`${h.baseUrl}/api/plugins/gtm`, { method: 'DELETE' });
+    const res = await h.call(OLGA, 'DELETE', '/plugins/gtm');
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
-    // Provisioning owns folders, so it is handed the folder, not the name.
-    expect(h.provision.deletePlugin).toHaveBeenCalledWith(
-      expect.objectContaining({ email: ALI }),
-      'GTM',
-    );
+    expect(h.provision.deletePlugin).toHaveBeenCalledWith(expect.objectContaining({ email: OLGA }), 'GTM');
   });
 
-  it("delete: passes a provision refusal through with the service's own status and words", async () => {
-    const h = await makeHarness({ owner: { [ALI]: ['Plugins/GTM'] } });
-    const { PluginProvisionError } = await import('../plugin-provision.service.js');
+  it("delete: passes a provision refusal through with the service's own status and words, and 500s with its own when the mechanism fails", async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const h = await makeHarness();
+    server = h.server;
     h.provision.deletePlugin.mockRejectedValueOnce(new PluginProvisionError('Unknown plugin', 404));
-    server = h.server;
-    const res = await fetch(`${h.baseUrl}/api/plugins/gtm`, { method: 'DELETE' });
-    expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Unknown plugin' });
-  });
-
-  it('delete: 500s with its own words when the mechanism fails', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const h = await makeHarness({ owner: { [ALI]: ['Plugins/GTM'] } });
+    const refused = await h.call(OLGA, 'DELETE', '/plugins/gtm');
+    expect(refused.status).toBe(404);
+    expect(await refused.json()).toEqual({ error: 'Unknown plugin' });
     h.provision.deletePlugin.mockRejectedValueOnce(new Error('push refused'));
-    server = h.server;
-    const res = await fetch(`${h.baseUrl}/api/plugins/gtm`, { method: 'DELETE' });
-    expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Failed to delete the plugin' });
+    const failed = await h.call(OLGA, 'DELETE', '/plugins/gtm');
+    expect(failed.status).toBe(500);
+    expect(await failed.json()).toEqual({ error: 'Failed to delete the plugin' });
     error.mockRestore();
   });
 
-  it('join-request: 404 for unknown AND for undiscoverable (identical, fail-closed)', async () => {
-    const h = await makeHarness({});
+  it('join-request: 404 for a plugin that is not there, 409 for someone who reads it already', async () => {
+    const h = await makeHarness();
     server = h.server;
-    for (const name of ['Nope', 'gtm']) {
-      const res = await fetch(`${h.baseUrl}/api/plugins/${name}/join-request`, { method: 'POST' });
-      expect(res.status, name).toBe(404);
-      expect(await res.json()).toEqual({ error: 'Unknown plugin', kind: 'unknown-plugin' });
-    }
+    const unknown = await h.call(ALI, 'POST', '/plugins/nope/join-request');
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toEqual({ error: 'Unknown plugin', kind: 'unknown-plugin' });
+    const member = await h.call(OLGA, 'POST', '/plugins/gtm/join-request');
+    expect(member.status).toBe(409);
+    expect(await member.json()).toMatchObject({ kind: 'already-readable' });
+    expect(h.store.rows).toEqual([]);
   });
 
-  it('join-request: 409 when the caller can already read the folder', async () => {
-    const h = await makeHarness({ readable: MEMBER_OF_BOTH });
+  it('join-request: records the ask as one row, shows it as requested, and gives no access yet', async () => {
+    const h = await makeHarness();
     server = h.server;
-    const res = await fetch(`${h.baseUrl}/api/plugins/finance/join-request`, { method: 'POST' });
-    expect(res.status).toBe(409);
-    expect((await res.json()).kind).toBe('already-readable');
-  });
-
-  it('join-request: records the ask and answers BEFORE any git has run', async () => {
-    const h = await makeHarness({ readable: { [ALI]: ['Plugins/Finance/access.md'] } });
-    server = h.server;
-    // The one thing the endpoint may not do any more is wait for a clone. A
-    // a version-control service that never settles stands in for one: the answer must arrive
-    // anyway, and say the request is recorded and not yet carried.
-    (h.versionControl.createBranch as ReturnType<typeof vi.fn>).mockReturnValue(new Promise(() => {}));
-
-    const res = await fetch(`${h.baseUrl}/api/plugins/finance/join-request`, { method: 'POST' });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, state: 'pending', number: null });
-    expect(h.joinRequestStore.all()).toMatchObject([
-      { requesterEmail: ALI, pluginKey: 'Finance', status: 'pending', changeRequestNumber: null },
-    ]);
-    expect(h.versionControl.openChangeRequest).not.toHaveBeenCalled();
-  });
-
-  it('join-request: the recorded request is REPORTED as requested before its CR exists', async () => {
-    const h = await makeHarness({ readable: { [ALI]: ['Plugins/Finance/access.md'] } });
-    server = h.server;
-    (h.versionControl.createBranch as ReturnType<typeof vi.fn>).mockReturnValue(new Promise(() => {}));
-    await fetch(`${h.baseUrl}/api/plugins/finance/join-request`, { method: 'POST' });
-
-    // A reload one second after the click. No change request exists — the
-    // record is the only thing that can answer, and it does.
-    const { plugins } = await listPlugins(h.baseUrl);
-    expect(plugins[0]).toMatchObject({
-      name: 'finance',
-      hasRequested: true,
-      requestNumber: null,
-      requestFailure: null,
-    });
-  });
-
-  it('join-request: branch + splice + commit + CR, on the deterministic join branch — after the answer', async () => {
-    const h = await makeHarness({ readable: { [ALI]: ['Plugins/Finance/access.md'] } });
-    server = h.server;
-    const res = await fetch(`${h.baseUrl}/api/plugins/finance/join-request`, { method: 'POST' });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, state: 'pending', number: null });
-    await h.joinRequestJobs.drain();
-
-    // The branch is cut from the FOLDER name, as every join branch before the
-    // manifest became the identity was — so none of them is orphaned.
-    const branch = joinBranchFor(ALI, 'Finance');
-    expect(h.versionControl.createBranch).toHaveBeenCalledWith(wsId, branch, DEFAULT_BRANCH);
-    // Opened to be read and saved to: a checkout of the join branch is never asked for.
-    expect(h.workspaceService.openForReading).toHaveBeenCalledWith(branch);
-    expect(h.workspaceService.getOrCreateForBranch).not.toHaveBeenCalledWith(branch);
-    // The write went to the plugin's access.md and added the caller to the
-    // BODY's read list (folder rules), leaving the discovery frontmatter alone.
-    const write = (h.workspaceService.writeFile as ReturnType<typeof vi.fn>).mock.calls[0];
-    expect(write[1]).toBe(`${KB}/Plugins/Finance/access.md`);
-    expect(write[2]).toContain('Ali Baba <ali@bevel.software>');
-    expect((write[2] as string).indexOf('everyone')).toBeLessThan(
-      (write[2] as string).indexOf('Ali Baba'),
-    );
-    expect(h.versionControl.commitChanges).toHaveBeenCalled();
-    expect(h.versionControl.openChangeRequest).toHaveBeenCalledWith(
-      workspaceIdForBranch(branch),
-      expect.objectContaining({ email: ALI }),
-      expect.objectContaining({
-        sourceBranch: branch,
-        targetBranch: DEFAULT_BRANCH,
-        title: 'Join request: Finance',
-      }),
-    );
-    // And the record now names the change request that carries it.
-    expect(h.joinRequestStore.all()).toMatchObject([{ status: 'opened', changeRequestNumber: 42 }]);
-  });
-
-  it('keys a join request by the folder PATH below the root — two folders sharing a basename never share a branch', async () => {
-    const h = await makeHarness({
-      extraPlugins: { 'teams/GTM': 'team-gtm' },
-      readable: { [ALI]: ['Plugins/teams/GTM/access.md'] },
-    });
-    server = h.server;
-    const res = await fetch(`${h.baseUrl}/api/plugins/team-gtm/join-request`, { method: 'POST' });
-    expect(res.status).toBe(200);
-    await h.joinRequestJobs.drain();
-    const branch = joinBranchFor(ALI, 'teams/GTM');
-    expect(branch).not.toBe(joinBranchFor(ALI, 'GTM'));
-    expect(h.versionControl.createBranch).toHaveBeenCalledWith(wsId, branch, DEFAULT_BRANCH);
-  });
-
-  it('join-request adopts an existing open join CR instead of opening a second one', async () => {
-    const h = await makeHarness({
-      readable: { [ALI]: ['Plugins/Finance/access.md'] },
-      authoredCrs: [cr({ branch: joinBranchFor(ALI, 'Finance'), number: 9 })],
-    });
-    server = h.server;
-    const res = await fetch(`${h.baseUrl}/api/plugins/finance/join-request`, { method: 'POST' });
-    expect(res.status).toBe(200);
-    await h.joinRequestJobs.drain();
-    expect(h.versionControl.createBranch).not.toHaveBeenCalled();
-    expect(h.versionControl.openChangeRequest).not.toHaveBeenCalled();
-    // The record ends up pointing at the request that was already there.
-    expect(h.joinRequestStore.all()).toMatchObject([{ status: 'opened', changeRequestNumber: 9 }]);
-  });
-
-  it('join-request: two clicks leave ONE record and open ONE change request', async () => {
-    const h = await makeHarness({ readable: { [ALI]: ['Plugins/Finance/access.md'] } });
-    server = h.server;
-    // Two tabs, at the same moment. Neither has seen the other's answer.
-    const [first, second] = await Promise.all([
-      fetch(`${h.baseUrl}/api/plugins/finance/join-request`, { method: 'POST' }),
-      fetch(`${h.baseUrl}/api/plugins/finance/join-request`, { method: 'POST' }),
-    ]);
+    const first = await h.call(ALI, 'POST', '/plugins/gtm/join-request');
     expect(first.status).toBe(200);
-    expect(second.status).toBe(200);
-    // BOTH bodies, not just the statuses: the contract the concurrent path
-    // advertises is that each tab is told the ask is recorded. Pinning only
-    // the status would let this answer regress to a different shape — a
-    // dropped `state`, a stale `number` — with the test still green.
-    //
-    // Either state is correct for a tab here, and which one is a race: the
-    // git work is instant against these stubs, so the second answer can be
-    // written after the first click's job has already opened the request. What
-    // must hold for both is that the ask is recorded and the shape is the
-    // shape — never a refusal, never a second request's number.
-    for (const answer of [await first.json(), await second.json()]) {
-      expect(answer).toEqual(
-        answer.state === 'opened'
-          ? { ok: true, state: 'opened', number: 42 }
-          : { ok: true, state: 'pending', number: null },
-      );
+    const asked = (await first.json()) as { ok: boolean; state: string; id: string };
+    expect(asked).toEqual({ ok: true, state: 'pending', id: expect.any(String) });
+    // Two clicks leave one request.
+    expect(((await (await h.call(ALI, 'POST', '/plugins/gtm/join-request')).json()) as { id: string }).id).toBe(asked.id);
+    expect(h.store.rows).toHaveLength(1);
+    expect(h.store.rows[0]).toMatchObject({ requesterEmail: ALI, verb: 'read', status: 'pending' });
+
+    expect((await h.list(ALI)).byName.get('gtm')).toMatchObject({ canRead: false, hasRequested: true, requestId: asked.id });
+    // Somebody else's request is not Bo's, and the other plugin is not asked for.
+    expect((await h.list(BO)).byName.get('gtm')).toMatchObject({ hasRequested: false, requestId: null });
+    expect((await h.list(ALI)).byName.get('finance')).toMatchObject({ hasRequested: false });
+    expect(await h.accessControl.canRead(wsId, ALI, 'Plugins/GTM')).toBe(false);
+  });
+
+  it('join-requests: whoever manages the plugin gets the list; anyone else gets none, without being told why', async () => {
+    const h = await makeHarness();
+    server = h.server;
+    const { id } = (await (await h.call(ALI, 'POST', '/plugins/gtm/join-request')).json()) as { id: string };
+    const listed = (await (await h.call(OLGA, 'GET', '/plugins/gtm/join-requests')).json()) as { requests: Record<string, unknown>[] };
+    expect(listed.requests).toEqual([expect.objectContaining({ id, requesterEmail: ALI, requesterName: 'ali', verb: 'read' })]);
+    // An Admin reads this plugin, so may answer for it too.
+    expect(((await (await h.call(ADMIN, 'GET', '/plugins/gtm/join-requests')).json()) as { requests: unknown[] }).requests).toHaveLength(1);
+    for (const [caller, name] of [
+      [ALI, 'gtm'],
+      [BO, 'gtm'],
+      [OLGA, 'nope'],
+    ] as const) {
+      const res = await h.call(caller, 'GET', `/plugins/${name}/join-requests`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ requests: [] });
     }
-    await h.joinRequestJobs.drain();
-
-    expect(h.joinRequestStore.all()).toHaveLength(1);
-    expect(h.versionControl.openChangeRequest).toHaveBeenCalledTimes(1);
   });
 
-  it('join-request: a failure is recorded, and the listing hands the plugin back with the reason', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const h = await makeHarness({ readable: { [ALI]: ['Plugins/Finance/access.md'] } });
-    (h.versionControl.openChangeRequest as ReturnType<typeof vi.fn>).mockRejectedValue(
-      new Error('the remote refused the push'),
-    );
+  it('approve: only whoever manages the plugin may, and the requester reads it at once', async () => {
+    const h = await makeHarness();
     server = h.server;
-    const res = await fetch(`${h.baseUrl}/api/plugins/finance/join-request`, { method: 'POST' });
-    // The answer was still instant and still said the ask was recorded — the
-    // failure is a fact about what happened next.
-    expect(await res.json()).toEqual({ ok: true, state: 'pending', number: null });
-    await h.joinRequestJobs.drain();
+    const { id } = (await (await h.call(ALI, 'POST', '/plugins/gtm/join-request')).json()) as { id: string };
 
-    expect(h.joinRequestStore.all()).toMatchObject([
-      { status: 'failed', failureReason: 'the remote refused the push' },
-    ]);
-    const { plugins } = await listPlugins(h.baseUrl);
-    expect(plugins[0]).toMatchObject({
-      name: 'finance',
-      hasRequested: false,
-      requestFailure: 'the remote refused the push',
-    });
-    error.mockRestore();
+    // The requester, a stranger, and a request that is not this plugin's: each a 404 that changes nothing.
+    for (const [caller, url] of [
+      [ALI, `/plugins/gtm/join-requests/${id}/approve`],
+      [BO, `/plugins/gtm/join-requests/${id}/approve`],
+      [OLGA, `/plugins/finance/join-requests/${id}/approve`],
+      [OLGA, '/plugins/gtm/join-requests/request-99/approve'],
+    ] as const) {
+      const res = await h.call(caller, 'POST', url);
+      expect(res.status, `${caller} ${url}`).toBe(404);
+      expect(await res.json()).toEqual({ error: 'Not found' });
+    }
+    expect(await h.accessControl.canRead(wsId, ALI, 'Plugins/GTM')).toBe(false);
+    expect(await h.accessControl.canRead(wsId, ALI, 'Plugins/Finance')).toBe(false);
+
+    const approved = await h.call(OLGA, 'POST', `/plugins/gtm/join-requests/${id}/approve`);
+    expect(approved.status).toBe(200);
+    expect(await approved.json()).toEqual({ ok: true, state: 'approved' });
+    // Read, and no more than read, on that plugin alone.
+    expect(await h.accessControl.canRead(wsId, ALI, 'Plugins/GTM/plugin.json')).toBe(true);
+    expect(await h.accessControl.canWrite(wsId, ALI, 'Plugins/GTM/plugin.json')).toBe(false);
+    expect(await h.accessControl.canRead(wsId, ALI, 'Plugins/Finance')).toBe(false);
+    expect((await h.list(ALI)).byName.get('gtm')).toMatchObject({ canRead: true, canWrite: false, hasRequested: false });
+    // Answered once: a second answer finds nothing pending.
+    expect((await h.call(OLGA, 'POST', `/plugins/gtm/join-requests/${id}/approve`)).status).toBe(404);
+    expect(((await (await h.call(OLGA, 'GET', '/plugins/gtm/join-requests')).json()) as { requests: unknown[] }).requests).toEqual([]);
   });
 
-  it('join-request: a click after a failure RETRIES the recorded request rather than recording a second', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const h = await makeHarness({ readable: { [ALI]: ['Plugins/Finance/access.md'] } });
-    (h.versionControl.openChangeRequest as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-      new Error('the remote refused the push'),
-    );
+  it('decline: gives no access, hands the button back, and the next ask is a new request', async () => {
+    const h = await makeHarness();
     server = h.server;
-    await fetch(`${h.baseUrl}/api/plugins/finance/join-request`, { method: 'POST' });
-    await h.joinRequestJobs.drain();
-    const [failed] = h.joinRequestStore.all();
+    const { id } = (await (await h.call(ALI, 'POST', '/plugins/gtm/join-request')).json()) as { id: string };
+    const declined = await h.call(OLGA, 'POST', `/plugins/gtm/join-requests/${id}/decline`);
+    expect(declined.status).toBe(200);
+    expect(await declined.json()).toEqual({ ok: true, state: 'declined' });
+    expect(await h.accessControl.canRead(wsId, ALI, 'Plugins/GTM')).toBe(false);
+    expect((await h.list(ALI)).byName.get('gtm')).toMatchObject({ canRead: false, hasRequested: false, requestId: null });
 
-    await fetch(`${h.baseUrl}/api/plugins/finance/join-request`, { method: 'POST' });
-    await h.joinRequestJobs.drain();
-
-    const rows = h.joinRequestStore.all();
-    expect(rows).toHaveLength(1);
-    expect(rows[0].id).toBe(failed.id);
-    expect(rows[0]).toMatchObject({ status: 'opened', changeRequestNumber: 42, failureReason: null });
-    expect(h.versionControl.openChangeRequest).toHaveBeenCalledTimes(2);
-    error.mockRestore();
-  });
-
-  it('a request recorded before a restart is picked up by the sweep', async () => {
-    const h = await makeHarness({ readable: { [ALI]: ['Plugins/Finance/access.md'] } });
-    server = h.server;
-    // The row a dead process left behind: recorded, never carried.
-    h.joinRequestStore.seed({
-      requesterEmail: ALI,
-      requesterName: 'Ali Baba',
-      pluginKey: 'Finance',
-      status: 'pending',
-      failureReason: null,
-      changeRequestNumber: null,
-      claimedAt: null,
-    });
-
-    await h.joinRequestJobs.sweep();
-    await h.joinRequestJobs.drain();
-
-    expect(h.versionControl.openChangeRequest).toHaveBeenCalledTimes(1);
-    expect(h.joinRequestStore.all()).toMatchObject([{ status: 'opened', changeRequestNumber: 42 }]);
-  });
-
-  it('degrades to the change requests alone when the recorded requests cannot be read', async () => {
-    const h = await makeHarness({
-      readable: { [ALI]: ['Plugins/Finance/access.md'] },
-      authoredCrs: [cr({ branch: joinBranchFor(ALI, 'Finance'), number: 9 })],
-    });
-    vi.spyOn(h.joinRequestStore, 'forRequester').mockRejectedValueOnce(new Error('db down'));
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    server = h.server;
-    const { status, plugins } = await listPlugins(h.baseUrl);
-    expect(status).toBe(200);
-    expect(plugins[0]).toMatchObject({ hasRequested: true, requestNumber: 9 });
-    warn.mockRestore();
-  });
-
-  it('a declined request is over: the listing hands the button back, and the next click asks again on the same record', async () => {
-    // Before the record existed, "requested" came from the open change request
-    // alone, so a decline handed the button back. The record must not change
-    // that: an `opened` row whose request is closed is an answered ask. And
-    // the answer has to come from the request's ROW — the authored listing
-    // is open-only, so it never lists a closed request; a fixture that put
-    // the closed request in the listing would pass a check that reads the
-    // wrong source. The listing here is empty, as it is in production.
-    const h = await makeHarness({ readable: { [ALI]: ['Plugins/Finance/access.md'] } });
-    server = h.server;
-    h.joinRequestStore.changeRequests.set(9, 'closed');
-    const answered = h.joinRequestStore.seed({
-      requesterEmail: ALI,
-      requesterName: 'Ali Baba',
-      pluginKey: 'Finance',
-      status: 'opened',
-      failureReason: null,
-      changeRequestNumber: 9,
-      claimedAt: null,
-    });
-
-    const { plugins } = await listPlugins(h.baseUrl);
-    expect(plugins[0]).toMatchObject({
-      name: 'finance',
-      hasRequested: false,
-      requestNumber: null,
-      requestFailure: null,
-    });
-
-    const res = await fetch(`${h.baseUrl}/api/plugins/finance/join-request`, { method: 'POST' });
-    expect(await res.json()).toEqual({ ok: true, state: 'pending', number: null });
-    await h.joinRequestJobs.drain();
-
-    const rows = h.joinRequestStore.all();
-    expect(rows).toHaveLength(1);
-    expect(rows[0].id).toBe(answered.id);
-    expect(rows[0]).toMatchObject({ status: 'opened', changeRequestNumber: 42 });
-    expect(h.versionControl.openChangeRequest).toHaveBeenCalledTimes(1);
-  });
-
-  it('an opened record whose request is still open counts, before the open listing knows it', async () => {
-    // Marked seconds ago, the open listing cached without it: the request's
-    // row says it is open, and that is what decides — not the listing, which
-    // would otherwise flicker the card to a button right after a request
-    // landed.
-    const h = await makeHarness({ readable: { [ALI]: ['Plugins/Finance/access.md'] } });
-    server = h.server;
-    h.joinRequestStore.changeRequests.set(9, 'open');
-    h.joinRequestStore.seed({
-      requesterEmail: ALI,
-      requesterName: 'Ali Baba',
-      pluginKey: 'Finance',
-      status: 'opened',
-      failureReason: null,
-      changeRequestNumber: 9,
-      claimedAt: null,
-    });
-    const { plugins } = await listPlugins(h.baseUrl);
-    expect(plugins[0]).toMatchObject({ name: 'finance', hasRequested: true, requestNumber: 9 });
-  });
-
-  it('keeps an opened record standing when its request\'s state cannot be read', async () => {
-    // The third read the index makes, and the one whose failure must lean
-    // the other way: a request that may well still be open must not be
-    // handed back as a button, so an unreadable state is the benefit of the
-    // doubt — the person sees the card, not an invitation to ask twice.
-    const h = await makeHarness({ readable: { [ALI]: ['Plugins/Finance/access.md'] } });
-    server = h.server;
-    h.joinRequestStore.seed({
-      requesterEmail: ALI,
-      requesterName: 'Ali Baba',
-      pluginKey: 'Finance',
-      status: 'opened',
-      failureReason: null,
-      changeRequestNumber: 9,
-      claimedAt: null,
-    });
-    vi.spyOn(h.joinRequestStore, 'changeRequestStates').mockRejectedValueOnce(new Error('db down'));
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { status, plugins } = await listPlugins(h.baseUrl);
-    expect(status).toBe(200);
-    expect(plugins[0]).toMatchObject({ name: 'finance', hasRequested: true, requestNumber: 9 });
-    warn.mockRestore();
-  });
-
-  it('degrades hasRequested to false when the CR lookup throws', async () => {
-    const h = await makeHarness({ readable: { [ALI]: ['Plugins/Finance/access.md'] } });
-    (h.versionControl.listChangeRequestsAuthoredBy as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-      new Error('gh down'),
-    );
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    server = h.server;
-    const { status, plugins } = await listPlugins(h.baseUrl);
-    expect(status).toBe(200);
-    expect(plugins[0]).toMatchObject({ hasRequested: false });
-    warn.mockRestore();
-  });
-
-  it('join-requests: a MANAGER gets the service\'s list for the plugin', async () => {
-    const h = await makeHarness({ writable: { [ALI]: ['Plugins/GTM/access.md'] } });
-    server = h.server;
-    const res = await fetch(`${h.baseUrl}/api/plugins/gtm/join-requests`);
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ requests: [] });
-    expect(h.joinRequests.list).toHaveBeenCalledWith(
-      'GTM',
-      { path: 'Plugins/GTM', kind: 'folder' },
-      expect.anything(),
-      expect.objectContaining({ email: ALI }),
-    );
-  });
-
-  it('join-requests: a NON-manager gets [] rather than a 403, and the service is never asked', async () => {
-    // The frontend asks unconditionally; "am I a manager here" stays a
-    // question only the server answers.
-    const h = await makeHarness({ readable: MEMBER_OF_BOTH });
-    server = h.server;
-    const res = await fetch(`${h.baseUrl}/api/plugins/gtm/join-requests`);
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ requests: [] });
-    expect(h.joinRequests.list).not.toHaveBeenCalled();
-  });
-
-  it('reconcile: 404 for a non-manager — indistinguishable from a missing request', async () => {
-    const h = await makeHarness({ readable: MEMBER_OF_BOTH, authoredCrs: [cr({ number: 7 })] });
-    server = h.server;
-    const denied = await fetch(`${h.baseUrl}/api/plugins/gtm/join-requests/7/reconcile`, {
-      method: 'POST',
-    });
-    expect(denied.status).toBe(404);
-    expect(h.joinRequests.reconcile).not.toHaveBeenCalled();
-  });
-
-  it('reconcile: 404 for a manager when the change request does not exist', async () => {
-    const h = await makeHarness({ writable: { [ALI]: ['Plugins/GTM/access.md'] } });
-    server = h.server;
-    const missing = await fetch(`${h.baseUrl}/api/plugins/gtm/join-requests/999/reconcile`, {
-      method: 'POST',
-    });
-    expect(missing.status).toBe(404);
-    expect(h.joinRequests.reconcile).not.toHaveBeenCalled();
-  });
-
-  it('reconcile: a manager settles an open request through the service', async () => {
-    const h = await makeHarness({
-      writable: { [ALI]: ['Plugins/GTM/access.md'] },
-      authoredCrs: [cr({ number: 7 })],
-    });
-    (h.joinRequests.reconcile as ReturnType<typeof vi.fn>).mockResolvedValue(true);
-    server = h.server;
-    const res = await fetch(`${h.baseUrl}/api/plugins/gtm/join-requests/7/reconcile`, {
-      method: 'POST',
-    });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ closed: true });
+    const again = (await (await h.call(ALI, 'POST', '/plugins/gtm/join-request')).json()) as { id: string };
+    expect(again.id).not.toBe(id);
+    expect((await h.list(ALI)).byName.get('gtm')).toMatchObject({ hasRequested: true, requestId: again.id });
   });
 
   it('500s with { error: "Failed to list plugins" } when the index throws', async () => {
@@ -897,7 +447,7 @@ describe('/api/plugins routes', () => {
       },
     });
     server = h.server;
-    const res = await fetch(`${h.baseUrl}/api/plugins`);
+    const res = await h.call(OLGA, 'GET', '/plugins');
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: 'Failed to list plugins' });
     error.mockRestore();

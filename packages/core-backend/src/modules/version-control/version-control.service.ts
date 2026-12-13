@@ -64,14 +64,13 @@ import type {
 import {
   isFolderPlaceholder,
   folderPlaceholderPath,
-  isPlatformRestoreShape,
   CHANGE_REQUEST_DESCRIPTION_MAX,
   CHANGE_REQUEST_TITLE_MAX,
   ownDraftPrefixFor,
 } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../shared/kb-context.js';
 import { ownershipOf, type ChangeRequestOwnership, type EligibleHoldersAtRef } from './change-request-ownership.js';
-import { readableAtCommits, ReadOnBranchDeniedError } from './read-on-branch.js';
+import { ReadOnBranchDeniedError } from './read-on-branch.js';
 import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../database/index.js';
 import { changeRequests, pgErrorCode } from '../database/index.js';
@@ -93,7 +92,7 @@ import {
   type ChangeRequestPerson,
   type IChangeRequestHooks,
 } from './change-request-hooks.js';
-import { WorkspaceMutex, assertValidBranchName } from '../kb-fs/index.js';
+import { AccessFileNotEditedError, WorkspaceMutex, assertValidBranchName, isAccessFile } from '../kb-fs/index.js';
 import type { IKeyedLock, JobDeclaration } from '../../contracts/state/index.js';
 import { LOCKS } from '../../contracts/locks.js';
 import { canonicalEmail, hashEmail } from '../../shared/email-identity.js';
@@ -1740,68 +1739,14 @@ export class VersionControlService implements IVersionControlService {
   }
 
   /**
-   * Resolve write permission for `targetPath` against the access tree at
-   * `HEAD` of `branch`. Throws `AccessDeniedError` on denial with the
-   * eligible-writers payload attached.
-   *
-   * Always reads at-ref, never at the working tree, so a user can't broaden
-   * their own access by editing an `access.md` in the same session.
-   *
-   * Resolves to `'restore'` when the write passed ONLY as a platform-file
-   * restore — the caller then knows the destination denies this admin, and
-   * the read gate that follows stands aside for the same rescue.
+   * Refuse when `userEmail` may not write `targetPath`. Throws
+   * `AccessDeniedError` with who may write it.
    */
-  private async assertCanWriteAtPath(
-    workspaceId: string,
-    branch: string,
-    userEmail: string,
-    targetPath: string,
-    /**
-     * The caller says this write is an admin putting a misplaced platform file
-     * back, and names where the file is coming from. Checked in both halves,
-     * never taken on trust — see `acquireLock`'s `opts`.
-     */
-    platformRestore?: { source: string },
-  ): Promise<'granted' | 'restore'> {
-    // The lock route passes workspace-relative paths
-    // (`knowledge-base/GTM/.../Foo.md`), but the access model is keyed by
-    // *repo-relative* paths — `git ls-tree` runs inside the inner repo dir,
-    // so its access.md entries are at `GTM/.../access.md`, not
-    // `knowledge-base/GTM/.../access.md`. Without stripping the kbDirName
-    // prefix here, the chain walk only ever matches root access.md, which
-    // typically only grants Admin → non-admins get 403'd on files their
-    // role's nested access.md actually permits. Mirrors the frontend's
-    // `useFileAccess` prefix-strip on the way INTO the API.
-    const toRepoRelative = (p: string): string =>
-      p.startsWith(`${this.kbDirName}/`) ? p.slice(this.kbDirName.length + 1) : p;
-    const repoRelative = toRepoRelative(targetPath);
-    const result = await this.accessControl.canWriteBatchAtRef(
-      workspaceId,
-      `HEAD`,
-      userEmail,
-      [repoRelative],
-    );
-    // No answer (the ref did not resolve) grants nothing.
-    if (result?.get(repoRelative)) return 'granted';
-    // The one write allowed past a destination that denies it: an admin
-    // putting a platform file back where the platform reads it. The access
-    // module decides who — a repository whose root `access.md` is the file
-    // that went missing denies everyone, including the admin who would
-    // restore it — and the shape check decides WHICH MOVE may even ask.
-    //
-    // Both are asked here rather than trusted from the route, because
-    // `canRestorePlatformFile` answers only on where the write LANDS: on its
-    // own it would approve carrying the root's own `access.md` into a folder
-    // that has none, which is the loss this feature exists to prevent, spelled
-    // as its own rescue. The source is part of the claim precisely so no
-    // future caller can make that claim by passing a flag.
-    if (
-      typeof platformRestore?.source === 'string' &&
-      isPlatformRestoreShape(toRepoRelative(platformRestore.source), repoRelative, this.kb.layout) &&
-      (await this.accessControl.canRestorePlatformFile(workspaceId, userEmail, repoRelative))
-    ) {
-      return 'restore';
-    }
+  private async assertCanWriteAtPath(workspaceId: string, userEmail: string, targetPath: string): Promise<void> {
+    // The lock route passes workspace paths (`knowledge-base/GTM/Foo.md`);
+    // the rules are asked by the path from the repository's root.
+    const repoRelative = targetPath.startsWith(`${this.kbDirName}/`) ? targetPath.slice(this.kbDirName.length + 1) : targetPath;
+    if (await this.accessControl.canWrite(workspaceId, userEmail, repoRelative)) return;
     // A caller who may not read the path is told that, and not who may write
     // it. A lock is always taken on a file, so the path is asked about as one.
     throw await unwritableRefusal(
@@ -1831,9 +1776,15 @@ export class VersionControlService implements IVersionControlService {
     branch: string,
     rawPath: string,
     user: AuthUser,
-    opts?: { coordination?: boolean; platformRestore?: { source: string } },
+    opts?: { coordination?: boolean; withFolder?: boolean },
   ): Promise<AcquireLockResult> {
     const targetPath = canonicalFileIdentity(rawPath);
+    // An `access.md` is written by Hexis from the access rules. A person or an
+    // agent does not write, move or delete one, on any branch. It goes only
+    // with its whole folder (`withFolder`): a folder's delete or move.
+    if (!opts?.coordination && !opts?.withFolder && isAccessFile(targetPath)) {
+      throw new AccessFileNotEditedError(targetPath);
+    }
     // **Permission check at lock acquisition, not at commit time.** Under the
     // "disk is the source of truth" rule, once a write has landed on disk we
     // must never reject the commit that publishes it — otherwise we'd be
@@ -1843,22 +1794,16 @@ export class VersionControlService implements IVersionControlService {
     // the lock and the editor never opens. Once the lock is in hand, the
     // commit + push pipeline does not re-check (see `commitFile`).
     //
-    // **Write gate — protected branches only** (mirrors the legacy commit-time
-    // gate). On feature/draft branches anyone can write; canonical state
-    // changes go through change-request approval, which is where the real
-    // security boundary lives. Checking at HEAD (not at the working tree) so a
-    // user can't grant themselves access by editing an `access.md` in the
-    // same session.
+    // **Write gate — protected branches only.** On a draft anyone can write;
+    // a change to the main branch goes through change-request approval,
+    // which is where the boundary is.
     //
     // **Read gate — every branch.** Nothing is created, changed or removed
     // where its author cannot read, drafts included: a proposal that lands in
     // a folder its author cannot see would vanish from them the moment it was
-    // added, and a write grant only implies read — a nearer `deny read` can
-    // take the read away while the write stands. The one exception, a new
-    // folder directly under one of the three roots, and the reasons are in
-    // `access-model/change-gate.ts`. A write that passed only as a
-    // platform-file restore is not asked: that rescue exists exactly for a
-    // destination whose rules deny the admin making it.
+    // added, and a write grant only implies read: a nearer `deny read` can
+    // take the read away while the write stands. The one exception is in
+    // `access-model/change-gate.ts`.
     //
     // **Coordination acquires skip both gates** (see the interface doc): the
     // caller wants only mutual exclusion with the path's writer, and will
@@ -1869,21 +1814,8 @@ export class VersionControlService implements IVersionControlService {
     // and `commitFileWhileLocked` / `releaseLock` refuse to treat a
     // coordination hold as write possession (see those methods).
     if (!opts?.coordination) {
-      let via: 'granted' | 'restore' = 'granted';
-      if (this.kb.isProtectedBranch(branch)) {
-        // `assertCanWriteAtPath` throws AccessDeniedError on denial, with the
-        // eligible-writers payload so the frontend can render a useful refusal.
-        via = await this.assertCanWriteAtPath(
-          workspaceId,
-          branch,
-          user.email,
-          targetPath,
-          opts?.platformRestore,
-        );
-      }
-      if (via !== 'restore') {
-        await this.changeGate.assertMayChange(workspaceId, user.email, targetPath, 'file');
-      }
+      if (this.kb.isProtectedBranch(branch)) await this.assertCanWriteAtPath(workspaceId, user.email, targetPath);
+      await this.changeGate.assertMayChange(workspaceId, user.email, targetPath, 'file');
     }
     const result = await this.fileLocks.acquire(workspaceId, branch, targetPath, user, opts);
     if (result.acquired) {
@@ -2145,12 +2077,6 @@ export class VersionControlService implements IVersionControlService {
         authorName: user.name,
         ...(user.madeBy ? { madeBy: user.madeBy } : {}),
       });
-      // The bytes are in the checkout and their commit is only queued: the
-      // branch's access model applies them now, before this write answers,
-      // and not when the worker's commit lands. (The `file-changed` event
-      // below waits for that commit: it carries the commit's id.)
-      const kbPrefix = `${this.kbDirName}/`;
-      if (targetPath.startsWith(kbPrefix)) this.accessControl.filesChanged(workspaceId, [targetPath.slice(kbPrefix.length)]);
     }
     await this.fileLocks.release(workspaceId, branch, targetPath, user);
     lockLog.info(
@@ -2287,7 +2213,7 @@ export class VersionControlService implements IVersionControlService {
    */
   private listingMark(change: Change, targetPath: string): { listingUnchanged?: true } {
     const repoRelative = toKbRelative(targetPath, this.kbDirName) ?? targetPath;
-    return listingUnchangedBy(change.contentEdit, repoRelative, this.kb.layout.pluginsDir) ? { listingUnchanged: true } : {};
+    return listingUnchangedBy(change.contentEdit, repoRelative) ? { listingUnchanged: true } : {};
   }
 
   /**
@@ -3033,7 +2959,6 @@ export class VersionControlService implements IVersionControlService {
     const eligible = await this.holdersAtTarget('write', workspaceId, input.targetBranch, touchedPaths);
     const owners = await this.holdersAtTarget('owner', workspaceId, input.targetBranch, touchedPaths);
     const ownership = ownershipOf(touchedPaths, owners, input.targetBranch);
-    const note = input.accessRequest?.note?.trim();
 
     let prNumber: number;
     try {
@@ -3051,8 +2976,6 @@ export class VersionControlService implements IVersionControlService {
             authorName: user.name,
             // A bot opening it: the person behind the bot is in its history too.
             ...madeByColumns(user.madeBy),
-            accessRequestLevel: input.accessRequest?.level ?? null,
-            accessRequestNote: note ? note : null,
           })
           .returning({ number: changeRequests.number })
       );
@@ -3659,13 +3582,7 @@ export class VersionControlService implements IVersionControlService {
       throw new VersionControlDomainError('That file is not part of this change request.', 422);
     }
 
-    const canDecline = await this.accessControl.canWriteAtRef(
-      ws.id,
-      `origin/${baseBranch}`,
-      user.email,
-      repoRelPath,
-    );
-    if (canDecline !== true) {
+    if (!(await this.accessControl.canWrite(ws.id, user.email, repoRelPath))) {
       throw new VersionControlDomainError(
         'Only someone who may write this file can decline it.',
         403,
@@ -3815,13 +3732,8 @@ export class VersionControlService implements IVersionControlService {
     let admin: Promise<boolean> | null = null;
     const isAdmin = (): Promise<boolean> => (admin ??= this.accessControl.isAdmin(user.email));
     const writerOfAll = async (base: string, paths: string[]): Promise<boolean> => {
-      const answers = await this.accessControl.canWriteBatchAtRef(
-        await baseWorkspace(base),
-        `origin/${base}`,
-        user.email,
-        paths,
-      );
-      return answers !== null && paths.every((p) => answers.get(p) === true);
+      const answers = await this.accessControl.canWriteBatch(await baseWorkspace(base), user.email, paths);
+      return paths.every((p) => answers.get(p) === true);
     };
 
     return Promise.all(
@@ -4256,7 +4168,6 @@ export class VersionControlService implements IVersionControlService {
     const writesAll = await writesEveryChangedPath(
       this.accessControl,
       workspaceId,
-      `origin/${baseBranch}`,
       user.email,
       detail?.files ?? [],
     );
@@ -5564,16 +5475,10 @@ export class VersionControlService implements IVersionControlService {
           // rename, since the old name is a file this merge deletes.
           authorize: this.kb.isProtectedBranch(targetBranch)
             ? async (target) => {
-                const { sha, changedPaths } = target;
+                const { changedPaths } = target;
                 if (changedPaths.length === 0) return;
-                const allowed = await this.accessControl.canWriteBatchAtRef(
-                  targetWorkspaceId,
-                  sha,
-                  user.email,
-                  changedPaths,
-                );
-                // No answer (the target tip did not resolve) allows nothing.
-                const denied = allowed ? changedPaths.filter((p) => !allowed.get(p)) : changedPaths;
+                const allowed = await this.accessControl.canWriteBatch(targetWorkspaceId, user.email, changedPaths);
+                const denied = changedPaths.filter((p) => !allowed.get(p));
                 if (denied.length === 0) return;
                 throw new VersionControlDomainError(
                   `"${targetBranch}" is protected and you cannot commit directly to it: ` +
@@ -5819,10 +5724,10 @@ export class VersionControlService implements IVersionControlService {
     email: string,
     target: { sha: string; changedPaths: string[]; workspaceId: string },
   ): Promise<void> {
-    const { sha, changedPaths, workspaceId } = target;
+    const { changedPaths, workspaceId } = target;
     if (changedPaths.length === 0) return;
-    const allowed = await this.accessControl.canWriteBatchAtRef(workspaceId, sha, email, changedPaths);
-    const denied = allowed ? changedPaths.filter((p) => !allowed.get(p)) : changedPaths;
+    const allowed = await this.accessControl.canWriteBatch(workspaceId, email, changedPaths);
+    const denied = changedPaths.filter((p) => !allowed.get(p));
     if (denied.length === 0) return;
     throw new VersionControlDomainError(
       `A bot merges a change request only where it may write every file it changes: ` +
@@ -5864,24 +5769,21 @@ export class VersionControlService implements IVersionControlService {
 
   /**
    * The holders of `verb` per changed path — the eligible approvers
-   * (`write`) or the owners — per the access tree on `origin/<targetBranch>`,
-   * the same tree the approval gate uses server-side, so what the listeners
-   * are told matches who can actually approve at merge time. Null when there
-   * are no touched paths, they could not be listed, or the tree cannot be
-   * resolved: telling nobody is not a reason to abort the open.
+   * (`write`) or the owners, by the rules the approval gate uses. Null when
+   * there are no touched paths, they could not be listed, or the rules
+   * could not be read: telling nobody is not a reason to abort the open.
    */
   private async holdersAtTarget(
     verb: 'write' | 'owner',
     workspaceId: string,
-    targetBranch: string,
+    _targetBranch: string,
     paths: string[] | null,
   ): Promise<EligibleHoldersAtRef> {
     if (!paths?.length) return null;
-    const ref = `origin/${targetBranch}`;
     try {
       return verb === 'write'
-        ? await this.accessControl.eligibleWritersForPathsAtRef(workspaceId, ref, paths)
-        : await this.accessControl.eligibleOwnersForPathsAtRef(workspaceId, ref, paths);
+        ? await this.accessControl.eligibleWritersForPaths(workspaceId, paths)
+        : await this.accessControl.eligibleOwnersForPaths(workspaceId, paths);
     } catch (err) {
       const message = redactTokens(err instanceof Error ? err.message : String(err), this.git.tokens);
       log.warn(`the ${verb} holders of a change request's paths could not be resolved:`, { message });
@@ -5979,13 +5881,10 @@ export class VersionControlService implements IVersionControlService {
         // of, and may change it on the draft by the one rule every draft
         // write takes — the change gate `acquireLock` asks, not a write
         // permission a draft never requires.
-        authorizeResolutions: async ({ ours, theirs }) => {
+        authorizeResolutions: async () => {
           for (const r of resolutions) {
             const rel = r.path.startsWith(`${this.kbDirName}/`) ? r.path.slice(this.kbDirName.length + 1) : r.path;
-            // At the two COMMITS the merge is of — pinned by the merge itself,
-            // never at a ref a concurrent fetch can move between this verdict
-            // and the merge — by the one rule the tool shows a conflict by.
-            if (!(await readableAtCommits(this.accessControl, workspaceId, user.email, rel, [ours, theirs]))) {
+            if (!(await this.accessControl.canRead(workspaceId, user.email, rel))) {
               throw new ReadOnBranchDeniedError(rel, from);
             }
             // The gate takes the WORKSPACE path, as `acquireLock` hands it

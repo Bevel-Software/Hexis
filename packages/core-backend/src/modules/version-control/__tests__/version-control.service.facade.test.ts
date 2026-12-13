@@ -155,7 +155,6 @@ function makeAccessControl(): IAccessControl {
     canRead: vi.fn().mockResolvedValue(true),
     canReadBatch: vi.fn().mockResolvedValue(new Map()),
     eligibleReaders: vi.fn().mockResolvedValue({ restricted: false, roles: [], users: [] }),
-    canReadAtRef: vi.fn().mockResolvedValue(null),
     canDownload: vi.fn().mockResolvedValue(false),
     canOwner: vi.fn().mockResolvedValue(false),
     eligibleOwners: vi.fn().mockResolvedValue({ roles: [], users: [] }),
@@ -164,16 +163,11 @@ function makeAccessControl(): IAccessControl {
     eligibleWriterEmails: vi.fn().mockResolvedValue(new Map()),
     eligibleOwnerEmails: vi.fn().mockResolvedValue(new Map()),
     grantSources: vi.fn().mockResolvedValue({}),
-    invalidate: vi.fn(),
     findEmailByHash: vi.fn().mockResolvedValue(null),
-    kbPrincipals: vi.fn().mockResolvedValue({ plugins: [], people: [] }),
-    validateRolesYaml: vi.fn().mockReturnValue({ ok: true }),
-    canWriteAtRef: vi.fn().mockResolvedValue(null),
-    canWriteBatchAtRef: vi.fn().mockResolvedValue(null),
-    eligibleWritersAtRef: vi.fn().mockResolvedValue(null),
-    eligibleWritersForPathsAtRef: vi.fn().mockResolvedValue(null),
-    eligibleOwnersForPathsAtRef: vi.fn().mockResolvedValue(null),
-  };
+    kbPrincipals: vi.fn().mockResolvedValue({ roles: [], groups: [], plugins: [], people: [] }),
+    eligibleWritersForPaths: vi.fn().mockResolvedValue(new Map()),
+    eligibleOwnersForPaths: vi.fn().mockResolvedValue(new Map()),
+  } as unknown as IAccessControl;
 }
 
 /**
@@ -440,7 +434,6 @@ describe('VersionControlService.updateBranch', () => {
   it('authorizes each resolution inside the merge: readable on both branches as fetched, and the draft write rule every save takes', async () => {
     const git = gitThatMerges({ kind: 'merged', sha: 'm', from: 'target-company-state', resolvedPaths: ['A.md'] });
     const access = makeAccessControl();
-    (access.canReadAtRef as ReturnType<typeof vi.fn>).mockResolvedValue(true);
     const gate = openChangeGate();
     const asked: unknown[][] = [];
     gate.assertMayChange = async (...args: unknown[]) => {
@@ -454,21 +447,15 @@ describe('VersionControlService.updateBranch', () => {
     const merge = (git as unknown as { mergeIntoBranch: ReturnType<typeof vi.fn> }).mergeIntoBranch;
     const opts = (merge.mock.calls[0] as unknown[])[4] as { authorizeResolutions: (m: unknown) => Promise<void> };
     await opts.authorizeResolutions({ ours: 'o', theirs: 't' });
-    // Read at the two COMMITS the merge is of — never at a branch ref — then the change gate.
-    expect(access.canReadAtRef).toHaveBeenCalledWith('ada%2Fdraft', 'o', 'ada@x.io', 'A.md');
-    expect(access.canReadAtRef).toHaveBeenCalledWith('ada%2Fdraft', 't', 'ada@x.io', 'A.md');
-    expect((access.canReadAtRef as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[1])).not.toContain('origin/target-company-state');
+    // Read by the live rules, which are the same on both branches, then the change gate.
+    expect(access.canRead).toHaveBeenCalledWith('ada%2Fdraft', 'ada@x.io', 'A.md');
     // The gate takes the workspace path, as every save hands it one — a
     // repository-relative path would read as outside the knowledge base.
     expect(asked).toEqual([['ada%2Fdraft', 'ada@x.io', 'knowledge-base/A.md', 'file'], ['ada%2Fdraft', 'ada@x.io', 'knowledge-base/B.md', 'file']]);
 
-    // Not readable at the draft's commit: refused before the change gate is asked.
-    (access.canReadAtRef as ReturnType<typeof vi.fn>).mockImplementation(async (_ws: string, ref: string) => ref !== 'o');
+    // Not readable: refused before the change gate is asked.
+    (access.canRead as ReturnType<typeof vi.fn>).mockResolvedValue(false);
     asked.length = 0;
-    await expect(opts.authorizeResolutions({ ours: 'o', theirs: 't' })).rejects.toBeInstanceOf(ReadOnBranchDeniedError);
-    expect(asked).toEqual([]);
-    // A commit whose rules cannot be read grants nothing.
-    (access.canReadAtRef as ReturnType<typeof vi.fn>).mockImplementation(async (_ws: string, ref: string) => (ref === 't' ? null : true));
     await expect(opts.authorizeResolutions({ ours: 'o', theirs: 't' })).rejects.toBeInstanceOf(ReadOnBranchDeniedError);
     expect(asked).toEqual([]);
   });
@@ -597,7 +584,7 @@ describe('VersionControlService — change request delegation + cache invalidati
     (changeRequestReview.cancelPr as ReturnType<typeof vi.fn>).mockResolvedValue({ prNumber: 9, cancelledAt: 't' });
     // A caller holding no grant: not the author, not an admin, no files to own.
     const access = makeAccessControl();
-    (access.canWriteAtRef as ReturnType<typeof vi.fn>).mockResolvedValue(false);
+    (access.canWrite as ReturnType<typeof vi.fn>).mockResolvedValue(false);
 
     const svc = new VersionControlService(makeDb(), makeGit(), prs, changeRequestReview, makeWorkspaceService(), access, makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
     const user = makeUser();
@@ -615,8 +602,8 @@ describe('VersionControlService — change request delegation + cache invalidati
     const changeRequestReview = makeChangeRequestReview();
     (changeRequestReview.cancelPr as ReturnType<typeof vi.fn>).mockResolvedValue({ prNumber: 9, cancelledAt: 't' });
     const access = makeAccessControl();
-    (access.canWriteAtRef as ReturnType<typeof vi.fn>).mockResolvedValue(false);
-    (access.canWriteBatchAtRef as ReturnType<typeof vi.fn>).mockResolvedValue(
+    (access.canWrite as ReturnType<typeof vi.fn>).mockResolvedValue(false);
+    (access.canWriteBatch as ReturnType<typeof vi.fn>).mockResolvedValue(
       new Map([['a.md', true], ['b.md', true]]),
     );
     const workspaceService = makeWorkspaceService();
@@ -625,7 +612,7 @@ describe('VersionControlService — change request delegation + cache invalidati
     const user = makeUser();
     await svc.rejectChangeRequest(9, user, 'open', 'someone-else', 'main', 'w1');
     expect(workspaceService.ensureRemotesFetched).toHaveBeenCalledWith('w1', { strict: true, force: true });
-    expect(access.canWriteBatchAtRef).toHaveBeenCalledWith('w1', 'origin/main', user.email, ['a.md', 'b.md']);
+    expect(access.canWriteBatch).toHaveBeenCalledWith('w1', user.email, ['a.md', 'b.md']);
     expect(changeRequestReview.cancelPr).toHaveBeenCalledWith(9, user, 'open', hashEmail(user.email), 'main', 'w1');
   });
 
@@ -882,7 +869,7 @@ describe('VersionControlService — revertChangeRequestFile / closeEmptyChangeRe
 
   function makeHarness(opts: {
     git?: GitService;
-    canWriteAtRef?: boolean | null;
+    canWrite?: boolean | null;
     prState?: string;
     updateRows?: unknown[];
     events?: VersionControlEventBus;
@@ -894,8 +881,8 @@ describe('VersionControlService — revertChangeRequestFile / closeEmptyChangeRe
       state: opts.prState ?? 'open',
     });
     const access = makeAccessControl();
-    (access.canWriteAtRef as ReturnType<typeof vi.fn>).mockResolvedValue(
-      opts.canWriteAtRef ?? true,
+    (access.canWrite as ReturnType<typeof vi.fn>).mockResolvedValue(
+      opts.canWrite ?? true,
     );
     const fileLocks = makeFileLockService();
     // The chainable stub answers SELECTs with [] (no open request rows) and
@@ -942,7 +929,7 @@ describe('VersionControlService — revertChangeRequestFile / closeEmptyChangeRe
   });
 
   it('refuses a caller who could not approve the file — same permission, both verbs', async () => {
-    const { svc, git } = makeHarness({ canWriteAtRef: false });
+    const { svc, git } = makeHarness({ canWrite: false });
     await expect(svc.revertChangeRequestFile(7, makeUser(), 'Docs/a.md')).rejects.toMatchObject({
       status: 403,
     });
@@ -1602,7 +1589,7 @@ describe('VersionControlService.mergeBranch — an agent merges branches, never 
       },
     );
     const access = makeAccessControl();
-    (access.canWriteBatchAtRef as ReturnType<typeof vi.fn>).mockResolvedValue(opts.canWrite === undefined ? null : opts.canWrite);
+    (access.canWriteBatch as ReturnType<typeof vi.fn>).mockResolvedValue(opts.canWrite ?? new Map());
     const workspaceService = makeWorkspaceService();
     const pending = opts.pending ?? makePendingCommits();
     const svc = new VersionControlService(makeDb([OPEN_REQUEST]), git, makePrs(), makeChangeRequestReview(), workspaceService, access, makeFileLockService(), pending, testKbContext(), openChangeGate());
@@ -1641,7 +1628,7 @@ describe('VersionControlService.mergeBranch — an agent merges branches, never 
     expect(merge).toHaveBeenCalledTimes(1);
     // An unprotected target needs no direct-write check — so no hook at all.
     expect(merge.mock.calls[0][5]).toMatchObject({ authorize: undefined });
-    expect(access.canWriteBatchAtRef).not.toHaveBeenCalled();
+    expect(access.canWriteBatch).not.toHaveBeenCalled();
   });
 
   it('refuses a protected target when the caller could not commit the changed files directly', async () => {
@@ -1651,8 +1638,8 @@ describe('VersionControlService.mergeBranch — an agent merges branches, never 
     expect(err).toMatchObject({ status: 403, payload: { kind: 'protected-merge-target', deniedPaths: ['Team/Process.md'] } });
     // A rename's old path is a file the merge deletes, so it is in the check.
     expect(git.changedPathsForPr).toHaveBeenCalledWith(PROTECTED, PROTECTED, 'alice/other', { forAccessCheck: true });
-    // Decided at the tip the merge is built on, never the workspace HEAD.
-    expect(access.canWriteBatchAtRef).toHaveBeenCalledWith(PROTECTED, TARGET_TIP, 'alice@example.com', ['Team/Process.md']);
+    // Decided by the live rules, for the caller.
+    expect(access.canWriteBatch).toHaveBeenCalledWith(PROTECTED, 'alice@example.com', ['Team/Process.md']);
     // The refusal is the HOOK's, raised inside the merge — not a caller-side
     // pre-check that ran before it. That is what this level can see: the merge
     // was entered, and it was handed an `authorize` to refuse with.
@@ -1673,7 +1660,7 @@ describe('VersionControlService.mergeBranch — an agent merges branches, never 
     (git.changedPathsForPr as ReturnType<typeof vi.fn>).mockResolvedValue(['Team/Process.md', 'roles.yaml']);
     expect(await svc.mergeBranch(makeUser(), 'alice/other', PROTECTED)).toEqual({ kind: 'merged', sha: 'merge-sha' });
     expect(merge).toHaveBeenCalledTimes(1);
-    expect(access.canWriteBatchAtRef).toHaveBeenCalledWith(PROTECTED, TARGET_TIP, 'alice@example.com', ['Team/Process.md', 'roles.yaml']);
+    expect(access.canWriteBatch).toHaveBeenCalledWith(PROTECTED, 'alice@example.com', ['Team/Process.md', 'roles.yaml']);
   });
 
   it('merges into a protected target when the caller could commit every changed file directly', async () => {
@@ -1789,29 +1776,14 @@ describe('VersionControlService.openChangeRequest — when the repository host r
     const h = makeOpenHarness(vi.fn().mockResolvedValue(undefined));
     await h.svc.openChangeRequest('ali%2Fx', makeUser(), { ...INPUT, description: '  Why this.  ' });
     expect(h.values).toHaveBeenLastCalledWith(
-      expect.objectContaining({ body: 'Why this.', accessRequestLevel: null, accessRequestNote: null }),
+      expect.objectContaining({ body: 'Why this.' }),
     );
     // Nothing of Hexis's own is appended: the stored body is exactly the description.
-    expect((h.values.mock.calls[0] as [Record<string, unknown>])[0].body).not.toContain('Affected owners');
-
-    await h.svc.openChangeRequest('ali%2Fx', makeUser(), {
-      ...INPUT,
-      description: 'Rita asked for **Owner** on Research.',
-      accessRequest: { level: 'owner', note: '  I maintain these pages now  ' },
-    });
-    expect(h.values).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        body: 'Rita asked for **Owner** on Research.',
-        accessRequestLevel: 'owner',
-        accessRequestNote: 'I maintain these pages now',
-      }),
-    );
-
-    // A level with a blank note stores no note.
-    await h.svc.openChangeRequest('ali%2Fx', makeUser(), { ...INPUT, accessRequest: { level: 'write', note: '   ' } });
-    expect(h.values).toHaveBeenLastCalledWith(
-      expect.objectContaining({ body: '', accessRequestLevel: 'write', accessRequestNote: null }),
-    );
+    const stored = (h.values.mock.calls[0] as [Record<string, unknown>])[0];
+    expect(stored.body).not.toContain('Affected owners');
+    // A change request carries no access request: access is asked for and answered as rows.
+    expect(stored).not.toHaveProperty('accessRequestLevel');
+    expect(stored).not.toHaveProperty('accessRequestNote');
   });
 
   it('creates the request, then answers 409 with the saved-locally sentence and raises the banner', async () => {
@@ -2050,8 +2022,8 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
     const workspaces = makeWorkspaceService();
     (workspaces.getWorkspacePath as ReturnType<typeof vi.fn>).mockResolvedValue(opts.workspace ?? workspace);
     const access = makeAccessControl();
-    (access.eligibleWritersForPathsAtRef as ReturnType<typeof vi.fn>).mockResolvedValue(opts.eligible ?? null);
-    (access.eligibleOwnersForPathsAtRef as ReturnType<typeof vi.fn>).mockResolvedValue(opts.owners ?? null);
+    (access.eligibleWritersForPaths as ReturnType<typeof vi.fn>).mockResolvedValue(opts.eligible ?? new Map());
+    (access.eligibleOwnersForPaths as ReturnType<typeof vi.fn>).mockResolvedValue(opts.owners ?? new Map());
     const values = vi.fn(() => ({ returning: vi.fn(async () => [{ number: 12 }]) }));
     const db = { insert: vi.fn(() => ({ values })) } as unknown as Database;
     const run = vi.fn<(event: ChangeRequestOpenedEvent) => Promise<string[]>>(async () => ['email']);
@@ -2112,7 +2084,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
     expect(h.accounts!.findActiveAccountsByEmail.mock.calls[0]![0]).toEqual(['dana@acme.test', 'lena@acme.test']);
     // The eligibility was asked for the paths the request changes — the
     // `git diff` against the target's published ref, as in production.
-    const eligibleFor = h.access.eligibleWritersForPathsAtRef as ReturnType<typeof vi.fn>;
+    const eligibleFor = h.access.eligibleWritersForPaths as ReturnType<typeof vi.fn>;
     expect(eligibleFor).toHaveBeenCalledTimes(1);
     expect(eligibleFor.mock.calls[0]!.slice(-1)[0]).toEqual([...PATHS].sort()); // as `git diff --name-only` orders them
     // The row landed before anyone was told, and the answer says who was.
@@ -2243,9 +2215,9 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
       expect(answer).not.toHaveProperty('unownedPaths');
       expect(answer).not.toHaveProperty('unownedPathsTotal');
       expect(answer).not.toHaveProperty('ownersNote');
-      // The owners were resolved at the target's published ref, for the changed paths.
-      const ownersFor = h.access.eligibleOwnersForPathsAtRef as ReturnType<typeof vi.fn>;
-      expect(ownersFor.mock.calls[0]!.slice(1)).toEqual(['origin/main', [LEGAL, SALES]]);
+      // The owners were resolved by the live rules, for the changed paths.
+      const ownersFor = h.access.eligibleOwnersForPaths as ReturnType<typeof vi.fn>;
+      expect(ownersFor.mock.calls[0]!.slice(1)).toEqual([[LEGAL, SALES]]);
       // Approvers and owners are read as accounts in one read.
       expect(h.accounts!.findActiveAccountsByEmail).toHaveBeenCalledTimes(1);
     });
@@ -2335,24 +2307,11 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
       expect(answer).not.toHaveProperty('unownedPaths');
     });
 
-    it('an access tree that cannot be resolved: no owners, no unowned paths, and the answer says the owners could not be resolved', async () => {
-      const h = makeNotifyHarness({ eligible: writers, owners: null });
-      const answer = await h.svc.openChangeRequest('ali%2Fx', user, INPUT);
-      const [event] = h.run.mock.calls[0]!;
-      expect(event.owners).toEqual([]);
-      expect(event.unresolvedOwners).toBe(0);
-      expect(event.approvers).toEqual([{ id: 'u-lena', email: 'Lena@acme.test', name: 'Lena' }]);
-      expect(answer).not.toHaveProperty('unownedPaths');
-      expect(answer).not.toHaveProperty('unownedPathsTotal');
-      expect(answer.ownersNote).toContain('could not be resolved');
-      expect(answer.ownersNote).not.toContain('no owner');
-    });
-
     it('a resolution that throws is answered as unresolved, never as unowned, and the open goes on', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       try {
         const h = makeNotifyHarness({ eligible: writers });
-        (h.access.eligibleOwnersForPathsAtRef as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('cat-file died'));
+        (h.access.eligibleOwnersForPaths as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('cat-file died'));
         const answer = await h.svc.openChangeRequest('ali%2Fx', user, INPUT);
         expect(h.run.mock.calls[0]![0].owners).toEqual([]);
         expect(answer).not.toHaveProperty('unownedPaths');
@@ -2374,7 +2333,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
         const [event] = h.run.mock.calls[0]!;
         expect(event.owners).toEqual([]);
         expect(event.unresolvedOwners).toBe(0);
-        expect(h.access.eligibleOwnersForPathsAtRef).not.toHaveBeenCalled();
+        expect(h.access.eligibleOwnersForPaths).not.toHaveBeenCalled();
         expect(answer).not.toHaveProperty('unownedPaths');
         expect(answer.ownersNote).toContain('could not be resolved');
       } finally {
@@ -2389,8 +2348,8 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
         workspace: oddWorkspace,
       });
       const answer = await h.svc.openChangeRequest('ali%2Fx', user, INPUT);
-      const ownersFor = h.access.eligibleOwnersForPathsAtRef as ReturnType<typeof vi.fn>;
-      expect(ownersFor.mock.calls[0]![2]).toEqual([ODD]);
+      const ownersFor = h.access.eligibleOwnersForPaths as ReturnType<typeof vi.fn>;
+      expect(ownersFor.mock.calls[0]![1]).toEqual([ODD]);
       expect(h.run.mock.calls[0]![0].owners).toEqual([{ id: 'u-dana', email: 'dana@acme.test', name: 'Dana' }]);
       expect(answer).not.toHaveProperty('unownedPaths');
     });

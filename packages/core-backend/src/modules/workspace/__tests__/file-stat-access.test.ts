@@ -154,7 +154,7 @@ describe('file_stat access', () => {
     const { access } = await stat('admin@x.io', `${KB}/Home.md`);
     expect(access.self.write).toEqual({
       allowed: true,
-      source: { kind: 'frontmatter', path: `${KB}/Home.md`, inherited: false },
+      source: { kind: 'file', path: `${KB}/Home.md`, inherited: false },
       via: 'admin-floor',
       principal: 'Admin',
     });
@@ -182,7 +182,7 @@ describe('file_stat access', () => {
     const { access } = await stat('felix@x.io', DEAL);
     expect(access!.self.download).toEqual({
       allowed: true,
-      source: { kind: 'frontmatter', path: DEAL, inherited: false },
+      source: { kind: 'file', path: DEAL, inherited: false },
       via: 'person',
       principal: 'felix@x.io',
     });
@@ -190,7 +190,7 @@ describe('file_stat access', () => {
     // ahead of `everyone` at the repository root.
     expect(access!.self.read).toMatchObject({
       allowed: true,
-      source: { kind: 'frontmatter', path: DEAL, inherited: false },
+      source: { kind: 'file', path: DEAL, inherited: false },
       via: 'person',
     });
     // Someone the file names nothing for reads through `everyone` at the root.
@@ -273,7 +273,7 @@ describe('file_stat access', () => {
     expect(find('owner', 'olive@x.io')).toMatchObject({ kind: 'person', sources: [{ ...KNOWLEDGE_FOLDER, inherited: true }] });
     expect(find('download', 'felix@x.io')).toMatchObject({
       kind: 'person',
-      sources: [{ kind: 'frontmatter', path: DEAL, inherited: false }],
+      sources: [{ kind: 'file', path: DEAL, inherited: false }],
     });
     // A denied person is not on the write roster.
     expect(find('write', 'dana@x.io')).toBeUndefined();

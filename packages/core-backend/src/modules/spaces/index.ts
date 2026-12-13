@@ -30,7 +30,7 @@ export {
 export { createSpacesRoutes, type SpacesRoutesDeps } from './spaces.routes.js';
 export { createNodeIdRoutes, type NodeIdRoutesDeps } from './node-id.routes.js';
 export { SPACE_SYNC_EVERY_MS, SpaceSync, type SpaceSyncDeps } from './space-sync.js';
-export { ensureManagedSpaceRepository, firstAccessMdOf, type ManagedSpaceAuthor } from './managed-space-repository.js';
+export { ensureManagedSpaceRepository, type ManagedSpaceAuthor } from './managed-space-repository.js';
 // Changing where an existing space keeps its content, and what becomes of a removed space and its repository.
 export { SpaceSourceChange, type SpaceSourceChangeDeps, type SpaceSourceRequest } from './space-source-change.js';
 export { SPACE_BIN_EVERY_MS, SPACE_BIN_KEEPS_MS, SpaceBin, type SpaceBinDeps } from './space-bin.js';

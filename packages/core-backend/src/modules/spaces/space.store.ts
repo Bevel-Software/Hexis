@@ -197,6 +197,10 @@ export class DbSpaceStore implements ISpaceStore {
   async setNodesCommit(id: string, commit: string | null, tx?: DbExecutor): Promise<void> {
     await (tx ?? this.db).update(spaces).set({ nodesCommit: commit }).where(eq(spaces.id, id));
   }
+
+  async markAccessImported(id: string, tx?: DbExecutor): Promise<void> {
+    await (tx ?? this.db).update(spaces).set({ accessImportedAt: new Date() }).where(eq(spaces.id, id));
+  }
 }
 
 function refuseIf(problem: string | null, kind: string): void {
@@ -230,6 +234,7 @@ function toRecord(row: typeof spaces.$inferSelect): SpaceRecord {
     folder: row.folder,
     formerNames: row.formerNames,
     nodesCommit: row.nodesCommit,
+    accessImportedAt: row.accessImportedAt,
     createdAt: row.createdAt,
     createdBy: row.createdBy,
     deletedAt: row.deletedAt,

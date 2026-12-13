@@ -54,13 +54,14 @@ async function eventually<T>(what: string, check: () => Promise<T | null | undef
   }
 }
 
-async function startPlatform() {
+async function startPlatform(seeded: Record<string, string> = {}) {
   const root = await mkdtemp(join(tmpdir(), 'spaces-whole-'));
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const seed = join(root, 'seed');
   await cp(defaultKbTemplateDir(), seed, { recursive: true });
   await writeFile(join(seed, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
   await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '# Guide\n');
+  for (const [file, text] of Object.entries(seeded)) await writeFile(join(seed, file), text);
   const identity = ['-c', 'user.name=Test', '-c', 'user.email=admin@example.com'];
   await run('git', ['init', '-q', '-b', 'main'], { cwd: seed });
   await run('git', ['add', '.'], { cwd: seed });
@@ -171,8 +172,11 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
       const space = made.body.space as Space;
       expect(space).toMatchObject({ source: 'hexis', repositoryKey: 'team-handbook', defaultBranch: '~team-handbook~main', folder: '' });
       const kept = join(p.backupsRoot, 'managed-repositories', 'team-handbook', 'knowledge-base.git');
-      // The person who made it owns it.
-      expect(await p.committed(kept, 'access.md')).toContain('<admin@example.com>');
+      // The person who made it owns it: a rule on the space, and no file.
+      expect((await p.core.accessRules.snapshot()).rules.filter((rule) => rule.node.id === space.id)).toMatchObject([
+        { verb: 'owner', deny: false, principal: { kind: 'person', email: 'admin@example.com' } },
+      ]);
+      expect(await p.committed(kept, 'access.md')).toBeNull();
 
       // It is listed, and at the repository root for an agent, once its repository is open on this server.
       expect(((await p.call('GET', '/spaces')).body.spaces as Space[]).map((s) => s.name)).toContain('Team Handbook');
@@ -190,7 +194,7 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
       expect(read.body.content).toBe('# Welcome\n');
       const listed = await p.tool('list_files', { branch: 'main', path: `${KB}/Team Handbook` });
       expect(listed.body.path).toBe(`${KB}/Team Handbook`);
-      expect((listed.body.entries as Array<{ name: string }>).map((e) => e.name).sort()).toEqual(['Welcome.md', 'access.md']);
+      expect((listed.body.entries as Array<{ name: string }>).map((e) => e.name)).toEqual(['Welcome.md']);
 
       // The change lands in the space's repository, and not in the first.
       expect(await eventually('the commit in the space repository', () => p.committed(kept, 'Welcome.md'))).toBe('# Welcome\n');
@@ -289,7 +293,7 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
         const res = await p.tool('list_files', { branch: 'main', path: `${KB}/Team Handbook` });
         return res.status === 200 ? (res.body.entries as Array<{ name: string }>) : null;
       });
-      expect(listed.map((entry) => entry.name)).toEqual(['access.md']);
+      expect(listed.map((entry) => entry.name)).toEqual([]);
       const rewritten = await p.tool('write_file', { branch: 'main', path, content: '# Welcome back\n' });
       expect(rewritten.status, JSON.stringify(rewritten.body)).toBe(200);
       const keptAgain = join(p.backupsRoot, 'managed-repositories', 'team-handbook-2', 'knowledge-base.git');
@@ -356,6 +360,69 @@ describe.skipIf(!PG_ADMIN_URL)('roles and groups through the whole server', () =
 
       // The file the roles came from is left as it was, and is an ordinary file now.
       expect(await p.committed(p.repository, 'roles.yaml')).toBe('roles:\n  Admin:\n    - admin@example.com\n');
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'brings the rules of a space in from its access.md files once, and from then on keeps them in the database',
+    async () => {
+      const FAY = 'fay@example.com';
+      const ZED = 'zed@example.com';
+      const p = await startPlatform({
+        'groups.yaml': `groups:\n  Field Team:\n    - ${FAY}\n`,
+        'KnowledgeBase/access.md': '---\n---\nread:\n  - group/Field Team\nwrite:\n  - Admin\n',
+      });
+      const knowledge = ((await p.call('GET', '/spaces')).body.spaces as Space[]).find((s) => s.name === 'KnowledgeBase')!;
+      const guide = 'KnowledgeBase/Guide.md';
+      const access = p.core.accessControl;
+      const rulesOfSpace = async () => (await p.core.accessRules.snapshot()).rules.filter((rule) => rule.node.id === knowledge.id);
+      const imports = async () => (await p.core.accessRules.changes({ nodeId: knowledge.id, limit: 500 })).filter((c) => c.action === 'import').length;
+
+      // Imported: the file's rules are rows on the space, and they decide.
+      await eventually('the rules of the space', async () => (await rulesOfSpace()).length > 0);
+      expect(await access.canRead('main', FAY, guide)).toBe(true);
+      expect(await access.canRead('main', ZED, guide)).toBe(false);
+      const imported = await imports();
+      expect(imported).toBeGreaterThan(0);
+
+      // A grant through the route applies at once and is recorded.
+      const nodes = new DbNodeStore(p.core.db);
+      const page = await eventually('the node of the page', () => nodes.byPath(knowledge.id, 'Guide.md'));
+      const granted = await p.call('POST', '/workspace/main/access/grant', {
+        path: `${KB}/${guide}`, kind: 'file', verb: 'read', principal: { kind: 'user', email: ZED, displayName: 'Zed' },
+      });
+      expect(granted.status, JSON.stringify(granted.body)).toBe(200);
+      expect(await access.canRead('main', ZED, guide)).toBe(true);
+      const record = await p.call('GET', `/access/changes?node=${page.id}`);
+      expect(record.status).toBe(200);
+      expect(record.body.changes).toMatchObject([{ action: 'grant', verb: 'read', principalEmail: ZED, before: [], after: ['read'] }]);
+
+      // A group that is renamed keeps its rules.
+      const renamed = await p.call('PATCH', '/admin/groups/field%20team', { newDisplayName: 'Field Crew' });
+      expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+      expect(await access.canRead('main', FAY, guide)).toBe(true);
+      expect((await p.core.accessRules.ruleCounts()).filter((c) => c.kind === 'group')).toEqual([{ kind: 'group', name: 'Field Crew', rules: 1 }]);
+
+      // An access.md committed afterwards changes nothing: the space is not imported again.
+      const before = await rulesOfSpace();
+      await run('git', ['clone', '-q', p.repository, 'later'], { cwd: join(p.repository, '..') });
+      const later = join(p.repository, '..', 'later');
+      await writeFile(join(later, 'KnowledgeBase/access.md'), '---\n---\nread:\n  - everyone\n');
+      await writeFile(join(later, 'KnowledgeBase/Later.md'), '# Later\n');
+      await run('git', ['add', '.'], { cwd: later });
+      await run('git', ['-c', 'user.name=Test', '-c', 'user.email=admin@example.com', 'commit', '-qm', 'Open the space in its file'], { cwd: later });
+      await run('git', ['push', '-q', 'origin', 'HEAD:main'], { cwd: later });
+      // The server exchanges with the remote; the nodes then hold the new file's text.
+      await eventually('the committed access.md in the nodes', async () => {
+        await p.call('POST', `/spaces/${knowledge.id}/sync`);
+        return (await nodes.byPath(knowledge.id, 'access.md'))?.content?.includes('everyone');
+      });
+      expect((await nodes.byPath(knowledge.id, 'Later.md'))?.content).toBe('# Later\n');
+      expect(await rulesOfSpace()).toEqual(before);
+      expect(await imports()).toBe(imported);
+      expect(await access.canRead('main', 'stranger@example.com', guide)).toBe(false);
+      expect(await access.canRead('main', FAY, guide)).toBe(true);
     },
     PG_TEST_TIMEOUT,
   );

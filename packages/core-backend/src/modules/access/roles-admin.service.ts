@@ -13,28 +13,23 @@
  * Admin role must keep at least one direct email member, so no edit can
  * leave the deployment with an admin that depends on a directory), it
  * applies at once on every repository and branch, and a version of each
- * changed role is kept. Reference scanning is the SHARED `KbReferenceScanner`
- * (cached, so roster mutations don't rerun the full sweep the GET pays for).
+ * changed role is kept.
  */
 
-import { workspaceIdForBranch } from '../../shared/workspace-id.js';
-import type { VersionControlEventBus } from '../version-control/index.js';
-import type { AuthUser, IWorkspaceService } from '@bevel-software/platform-shared';
+import type { AuthUser } from '@bevel-software/platform-shared';
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
-import type { ITreeWalker } from '../../shared/fs.contract.js';
+import { KIND_NODE_KIND, SPACE_KIND, distinctWords, type IAccessRules, type RuleNode, type RuleTarget } from '../access-index/index.js';
 import type { IAccessControl } from './access-control.interface.js';
 import {
   ADMIN_CANONICAL,
   EMAIL_REGEX,
   GROUP_REF_PREFIX,
-  ROLE_TOKEN_PREFIX,
   canonicalRoleName,
   canonicalEmail,
   groupNameProblem,
 } from '../access-model/index.js';
 import { activeGroups, type DraftRole, type IRolesGroups, type RolesGroupsDraft } from '../roles-groups/index.js';
 import { assertAppRoles, capabilityRoleFor, capabilityRoles, isLegacyPeopleSetRole, type AppRole } from './capability-registry.js';
-import { KbReferenceScanner, readableReferences } from './reference-scan.js';
 
 /** A mutation that cannot proceed (invariant violation, not found). */
 export class RolesAdminError extends VersionControlDomainError {
@@ -88,20 +83,11 @@ export interface RoleRosterEntry {
    * convert-to-group action.
    */
   capability: { description: string; groupAssignable: boolean } | null;
-  /**
-   * Every access rule referencing this ROLE: folder `access.md` AND node
-   * frontmatter. `role/<name>` and BARE-token hits both count: a bare name
-   * is always the role when the role exists, even when a group shares the
-   * name (that group is `group/<name>`). Sound: this is the SAME scan the
-   * group rename uses. Only files the roster's viewer can read are listed
-   * (see `getRoster`).
-   */
-  referencedBy: { path: string; verb: string }[];
+  /** How many access rules name this role. */
+  ruleCount: number;
 }
 
 export class RolesAdminService {
-  /** Shared cached reference scanner — see module doc. */
-  private readonly references: KbReferenceScanner;
   /**
    * `deploymentAdmins` canonicalised and de-duplicated, blanks dropped — the
    * composition root passes `[config.adminEmail]` unconditionally, so an
@@ -121,25 +107,9 @@ export class RolesAdminService {
 
   constructor(
     private readonly rolesGroups: IRolesGroups,
-    private readonly workspaceService: IWorkspaceService,
     private readonly accessControl: IAccessControl,
-    /** The composition root's walk — the one the resolver finds access rules with. */
-    disk: ITreeWalker,
-    kbDirName: string,
-    /**
-     * The branch whose access rules the roster's `referencedBy` is scanned
-     * on, read through a thunk rather than taken by value. `DEFAULT_BRANCH`
-     * is an ES module live binding that stays empty until
-     * `configureBranchModel()` runs at boot; a service constructed before
-     * that would freeze the empty string.
-     */
-    private readonly defaultBranchOf: () => string,
-    /**
-     * Keeps the roster's `referencedBy` fresh: a grant or revoke on any
-     * `access.md` happens outside this service, and the scanner drops its
-     * cache on those writes' events. Optional so a suite can leave it out.
-     */
-    eventBus?: VersionControlEventBus,
+    /** The access rules, for how many name each role. */
+    private readonly rules: Pick<IAccessRules, 'ruleCounts' | 'snapshot' | 'write'>,
     /**
      * This deployment's configured admins (`ADMIN_EMAIL`): the same list the
      * resolver treats as `deploymentOwners`. It is what the Admin role
@@ -155,7 +125,6 @@ export class RolesAdminService {
   ) {
     // The app's roles enter core here: a name no role can have stops the start.
     assertAppRoles(appRoles);
-    this.references = new KbReferenceScanner(workspaceService, disk, kbDirName, eventBus);
     this.fixedAdminEmails = [
       ...new Set(deploymentAdmins.filter(Boolean).map((e) => canonicalEmail(e)).filter(Boolean)),
     ];
@@ -173,29 +142,12 @@ export class RolesAdminService {
 
   // ---- Read -------------------------------------------------------------
 
-  /**
-   * The roster: every role with members + references. `viewerEmail` is who
-   * the roster is for: `referencedBy` names only the files that viewer can
-   * read and omits the rest entirely, without a count. Being an Admin is not
-   * read access to every file, and a path, or even a count of rules in
-   * unreadable content, is itself a disclosure.
-   */
-  async getRoster(viewerEmail: string): Promise<RoleRosterEntry[]> {
+  /** The roster: every role with its members and how many access rules name it. */
+  async getRoster(): Promise<RoleRosterEntry[]> {
     const { roles } = await this.rolesGroups.current();
-    const defaultBranch = this.defaultBranchOf();
-    // The references are scanned on the first repository's default branch.
-    // A deployment with none yet has no rule that could name a role.
-    let workspaceId: string | null = null;
-    let referencesByToken = new Map<string, { path: string; verb: string }[]>();
-    if (defaultBranch) {
-      await this.workspaceService.getOrCreateForBranch(defaultBranch);
-      workspaceId = workspaceIdForBranch(defaultBranch);
-      // ONE sound scan of every candidate file (folder access.md + node
-      // frontmatter), cached in the shared scanner and indexed by canonical
-      // entry token. A `role/<name>` hit and a BARE hit are both the role's:
-      // bare names resolve role-first, so a same-named group is only ever
-      // `group/<name>` (the groups roster's mirror image).
-      referencesByToken = await this.references.scan(workspaceId);
+    const ruleCounts = new Map<string, number>();
+    for (const counted of await this.rules.ruleCounts()) {
+      if (counted.kind === 'role') ruleCounts.set(canonicalRoleName(counted.name), counted.rules);
     }
     // One entry per role, however it is known: a role with a node, or a role
     // the deployment defines that has no node yet (no members).
@@ -218,10 +170,7 @@ export class RolesAdminService {
         capability: registryEntry
           ? { description: registryEntry.description, groupAssignable: registryEntry.groupAssignable }
           : null,
-        referencedBy: [
-          ...(referencesByToken.get(canonical) ?? []),
-          ...(referencesByToken.get(`${ROLE_TOKEN_PREFIX}${canonical}`) ?? []),
-        ],
+        ruleCount: ruleCounts.get(canonical) ?? 0,
       };
     };
     const out = roles.map((role) => entryFor(role.name, role.members, role.groups));
@@ -229,13 +178,6 @@ export class RolesAdminService {
     // ones with no node yet come after the others.
     for (const role of capabilityRoles(this.appRoles)) {
       if (!out.some((r) => r.canonical === role.canonical)) out.push(entryFor(role.displayName, [], []));
-    }
-    const paths = [...new Set(out.flatMap((r) => r.referencedBy.map((ref) => ref.path)))];
-    if (workspaceId !== null && paths.length > 0) {
-      const readable = await this.accessControl.canReadBatch(workspaceId, viewerEmail, paths);
-      for (const r of out) {
-        r.referencedBy = readableReferences(r.referencedBy, readable);
-      }
     }
     return out;
   }
@@ -303,7 +245,7 @@ export class RolesAdminService {
       });
     };
     await (opts?.aroundWrite ? opts.aroundWrite(write) : write());
-    return this.getRoster(actor.email);
+    return this.getRoster();
   }
 
   /**
@@ -376,7 +318,7 @@ export class RolesAdminService {
       }
       role.members = role.members.filter((m) => m !== target);
     });
-    return this.getRoster(actor.email);
+    return this.getRoster();
   }
 
   /**
@@ -400,7 +342,7 @@ export class RolesAdminService {
       const role = this.declaredRole(draft, canonical);
       if (!role.groups.includes(group)) role.groups.push(group);
     });
-    return this.getRoster(actor.email);
+    return this.getRoster();
   }
 
   async unassignGroup(actor: AuthUser, canonical: string, groupName: string): Promise<RoleRosterEntry[]> {
@@ -411,15 +353,15 @@ export class RolesAdminService {
       if (!role) throw new RolesAdminError(`role not found: ${canonical}`, 404);
       role.groups = role.groups.filter((g) => g !== group);
     });
-    return this.getRoster(actor.email);
+    return this.getRoster();
   }
 
   /**
    * Convert a LEGACY people-set role into a manual group: the migration the
    * roles/groups split defines. "Product" was never a capability, it was a
-   * team. One edit: the role goes and a group of the same name and members
-   * appears, so grant references keep working untouched (the NAME does not
-   * change, and a bare name that is no role means the group).
+   * team. The role goes and a group of the same name and members appears.
+   * The rules that named the role are then written for the group, so the
+   * same people keep the same access.
    *
    * Refusals: capability roles (they ARE roles, Admin included), roles
    * assigned to groups (unwind those first: a group containing a group is
@@ -430,6 +372,11 @@ export class RolesAdminService {
     if (!isLegacyPeopleSetRole(canonical, this.appRoles)) {
       throw new RolesAdminError(`'${canonical}' is a capability role — it cannot become a group`, 422);
     }
+    // The rules that name the role go with it. They are read first and written for the group afterwards.
+    const held = (await this.rules.snapshot()).rules.filter(
+      (rule) => rule.principal.kind === 'role' && rule.principal.name !== null && canonicalRoleName(rule.principal.name) === canonical,
+    );
+    let groupName = '';
     await this.rolesGroups.edit(actor, (draft) => {
       if (draft.groupsSource === 'directory') {
         throw new RolesAdminError(
@@ -453,8 +400,29 @@ export class RolesAdminService {
       }
       draft.roles = draft.roles.filter((r) => r !== role);
       draft.groups.push({ name: role.name, members: [...role.members], synced: false });
+      groupName = role.name;
     });
-    return this.getRoster(actor.email);
+    if (held.length > 0) {
+      const targetOf = (node: RuleNode): RuleTarget =>
+        node.kind === KIND_NODE_KIND
+          ? { kind: node.name }
+          : node.kind === SPACE_KIND
+            ? { spaceId: node.id, path: '' }
+            : { spaceId: node.spaceId ?? '', path: node.path ?? '' };
+      const { nodeIds } = await this.rules.write({ userId: actor.id }, async (writer) => {
+        for (const rule of held) {
+          await writer.edit({
+            target: targetOf(rule.node),
+            principal: { kind: 'group', name: groupName },
+            next: (now) => distinctWords([...now, { verb: rule.verb, deny: rule.deny }]),
+            action: 'convert',
+            verb: rule.verb,
+          });
+        }
+      });
+      this.accessControl.rulesChanged(nodeIds);
+    }
+    return this.getRoster();
   }
 }
 

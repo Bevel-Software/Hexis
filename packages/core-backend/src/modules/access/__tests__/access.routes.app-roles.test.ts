@@ -5,7 +5,8 @@ import path from 'node:path';
 import os from 'node:os';
 import express from 'express';
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { AccessControlService } from '../access-control.service.js';
+import { accessOverMemory } from '../../../__tests__/real-access.js';
+import type { AccessMutationService } from '../access-mutation.service.js';
 import type { WorkspaceService } from '../../workspace/index.js';
 import type { AuthService } from '../../auth/index.js';
 import type { VersionControlEventBus, VersionControlService } from '../../version-control/index.js';
@@ -45,7 +46,7 @@ async function serve(appRoles: { displayName: string; description: string }[]): 
     getWorkspacePath: vi.fn(async () => workspaceDir),
     readFile: vi.fn(async (_id: string, wsRel: string) => fs.readFile(path.join(workspaceDir, wsRel), 'utf-8')),
   } as unknown as WorkspaceService;
-  const accessControl = new AccessControlService(workspaceService, KB, realDisk(), rolesGroups, []);
+  const { access: accessControl, rules } = accessOverMemory(rolesGroups);
   const authService = { getUserById: vi.fn(async () => ADMIN) } as unknown as AuthService;
   const app = express();
   app.use(express.json());
@@ -57,14 +58,13 @@ async function serve(appRoles: { displayName: string; description: string }[]): 
     '/api',
     createAccessRoutes(
       accessControl,
-      workspaceService,
+      {} as unknown as AccessMutationService,
+      rules,
       authService,
       authService,
-      {} as unknown as VersionControlService,
       { emit: vi.fn() } as unknown as VersionControlEventBus,
       usersDbDouble([ADMIN]),
       testKbContext({ kbDirName: KB }),
-      realDisk(),
       rolesGroups,
       [],
       appRoles,

@@ -130,10 +130,17 @@ export interface SpacesServiceDeps {
   checkConnection: (connection: { url: string; token: string; username: string }) => Promise<SpaceConnectionCheck>;
   /**
    * Make the repository Hexis keeps under this key, with this default branch
-   * and a first commit that makes the person at `creatorEmail` the owner of
-   * what it holds. Does nothing when it is there.
+   * and a first commit. Does nothing when it is there.
    */
-  ensureManagedRepository: (repositoryKey: string, defaultBranch: string, creatorEmail: string | null) => Promise<void>;
+  ensureManagedRepository: (repositoryKey: string, defaultBranch: string) => Promise<void>;
+  /**
+   * Make the person who made a space kept by Hexis the owner of its top, in
+   * the transaction that makes the space. Absent: the space starts open to
+   * Admin only.
+   */
+  grantOwner?: (spaceId: string, creator: { userId: string | null; email: string }, tx: DbExecutor) => Promise<void>;
+  /** Say, once the space is saved, that its rules changed. */
+  ownerGranted?: (spaceId: string) => void;
   /** Open on this server every repository that is new to it. Absent: they are opened by whoever reads the directory. */
   openNewRepositories?: () => Promise<unknown>;
   /**
@@ -344,17 +351,23 @@ export class SpacesService {
   private async createKeptByHexis(request: CreateSpaceRequest): Promise<SpaceRecord> {
     const key = await this.freeRepositoryKey(request.name);
     // The folder first: a row with no repository behind it would fail every read. A folder with no row is found again by its key.
-    await this.deps.ensureManagedRepository(key, MANAGED_DEFAULT_BRANCH, request.creatorEmail ?? null);
-    return this.deps.transact(async (tx) => {
+    await this.deps.ensureManagedRepository(key, MANAGED_DEFAULT_BRANCH);
+    const email = request.creatorEmail?.trim().toLowerCase() ?? '';
+    const record = await this.deps.transact(async (tx) => {
       const repository = await this.deps.repositories.create(
         { key, source: 'managed', defaultBranch: MANAGED_DEFAULT_BRANCH, syncDirection: 'hexis', createdBy: request.createdBy ?? null },
         tx,
       );
-      return this.deps.spaces.create(
+      const space = await this.deps.spaces.create(
         { app: request.app, name: request.name, repositoryId: repository.id, folder: '', createdBy: request.createdBy ?? null },
         tx,
       );
+      // A space nobody but Admin can see cannot be used by the person who made it.
+      if (email) await this.deps.grantOwner?.(space.id, { userId: request.createdBy ?? null, email }, tx);
+      return space;
     });
+    if (email) this.deps.ownerGranted?.(record.id);
+    return record;
   }
 
   private async createMirror(request: CreateSpaceRequest, mirror: NonNullable<CreateSpaceRequest['mirror']>): Promise<SpaceRecord> {

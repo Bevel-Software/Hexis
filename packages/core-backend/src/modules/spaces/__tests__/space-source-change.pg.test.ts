@@ -133,8 +133,8 @@ describe.skipIf(!PG_ADMIN_URL)('where a space keeps its content, and removing on
       seal,
       addressProblem: () => null,
       checkConnection,
-      ensureManagedRepository: (key, defaultBranch, creatorEmail) =>
-        ensureManagedSpaceRepository(runner, managedDir(key), defaultBranch, creatorEmail, { name: 'Hexis', email: 'hexis@example.com' }),
+      ensureManagedRepository: (key, defaultBranch) =>
+        ensureManagedSpaceRepository(runner, managedDir(key), defaultBranch, { name: 'Hexis', email: 'hexis@example.com' }),
       sourceChange,
       bin,
       first: {

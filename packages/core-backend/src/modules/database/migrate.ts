@@ -301,7 +301,6 @@ const PII_BACKFILL_TABLES: PiiBackfillTable[] = [
   { table: 'change_requests', key: ['id'], encrypted: ['author_email', 'author_name', 'title', 'body', 'apply_failure_reason', 'apply_failed_by_name'], bidx: { source: 'author_email', column: 'author_email_bidx' } },
   { table: 'pending_commits', key: ['id'], encrypted: ['author_email', 'author_name', 'last_error'], bidx: { source: 'author_email', column: 'author_email_bidx' } },
   { table: 'file_locks', key: ['workspace_id', 'branch', 'path'], encrypted: ['holder_name'] },
-  { table: 'plugin_join_requests', key: ['id'], encrypted: ['requester_email', 'requester_name', 'failure_reason'], bidx: { source: 'requester_email', column: 'requester_email_bidx' } },
 ];
 
 const ident = (name: string) => sql.raw(`"${name}"`);
@@ -580,11 +579,6 @@ async function resolveBidxCollisions(tx: Executor): Promise<void> {
       AND a."approver_email_bidx" = b."approver_email_bidx" AND a."head_sha" = b."head_sha"
       AND (a."approved_at" > b."approved_at" OR (a."approved_at" = b."approved_at" AND a."id" > b."id"))
   `));
-  await tx.execute(sql.raw(`
-    DELETE FROM "plugin_join_requests" a USING "plugin_join_requests" b
-    WHERE a."plugin_key" = b."plugin_key" AND a."requester_email_bidx" = b."requester_email_bidx"
-      AND (a."created_at" > b."created_at" OR (a."created_at" = b."created_at" AND a."id" > b."id"))
-  `));
   const dupes = await tx.execute(sql.raw(`
     SELECT array_agg("id") AS ids FROM "users" GROUP BY "email_bidx" HAVING count(*) > 1
   `));
@@ -608,9 +602,6 @@ const PII_FINALIZE_STATEMENTS = [
   'ALTER TABLE "pr_merge_log" ALTER COLUMN "triggered_by_email_bidx" SET NOT NULL',
   'ALTER TABLE "change_requests" ALTER COLUMN "author_email_bidx" SET NOT NULL',
   'ALTER TABLE "pending_commits" ALTER COLUMN "author_email_bidx" SET NOT NULL',
-  'ALTER TABLE "plugin_join_requests" ALTER COLUMN "requester_email_bidx" SET NOT NULL',
-  'CREATE UNIQUE INDEX IF NOT EXISTS "plugin_join_requests_requester_bidx_plugin_unq" ON "plugin_join_requests" ("requester_email_bidx","plugin_key")',
-  'DROP INDEX IF EXISTS "plugin_join_requests_requester_plugin_unq"',
 ];
 
 /** Core's own personal data: the tables above, and what migration 0016 deferred. */

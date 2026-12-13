@@ -37,7 +37,6 @@ const TABLES = [
   'change_requests',
   'pending_commits',
   'file_locks',
-  'plugin_join_requests',
 ] as const;
 
 type Row = Record<string, unknown>;
@@ -106,9 +105,6 @@ async function plantLegacyRows(q: Query): Promise<void> {
   await q(`insert into pr_file_approvals (pr_number, path, approver_email, approver_name, head_sha, approved_at)
     values (1, 'a.md', 'ada@example.com', 'Ada', 'abc', now() - interval '2 hours'),
            (1, 'a.md', 'ADA@example.com', 'Ada later', 'abc', now() - interval '1 hour')`);
-  await q(`insert into plugin_join_requests (requester_email, requester_name, plugin_key, failure_reason, created_at)
-    values ('ada@example.com', 'Ada', 'gtm', 'git refused Ada', now() - interval '2 hours'),
-           ('Ada@example.com', 'Ada later', 'gtm', null, now() - interval '1 hour')`);
 }
 
 /** Every row of every table the backfill touches, as stored. */
@@ -312,11 +308,6 @@ describe.skipIf(!ADMIN_URL)('personal data, on a real Postgres', () => {
         expect(approvals).toHaveLength(1);
         expect(opened(approvals[0]!.approver_name)).toBe('Ada');
         expect(approvals[0]!.approver_email_bidx).toBe(keys.index('ada@example.com'));
-        const requests = await q(`select * from plugin_join_requests`);
-        expect(requests).toHaveLength(1);
-        expect(opened(requests[0]!.requester_name)).toBe('Ada');
-        expect(opened(requests[0]!.failure_reason)).toBe('git refused Ada');
-        expect(requests[0]!.requester_email_bidx).toBe(keys.index('ada@example.com'));
 
         // Nothing a dump would show names anyone.
         expect(await everythingReadable(q)).not.toMatch(/example\.com|Ada|Bo /);
@@ -329,12 +320,10 @@ describe.skipIf(!ADMIN_URL)('personal data, on a real Postgres', () => {
           expect.arrayContaining([
             'users_email_bidx_unq',
             'pr_file_approvals_bidx_unq',
-            'plugin_join_requests_requester_bidx_plugin_unq',
           ]),
         );
         expect(indexes).not.toContain('users_email_unique');
         expect(indexes).not.toContain('pr_file_approvals_unq');
-        expect(indexes).not.toContain('plugin_join_requests_requester_plugin_unq');
         await expect(
           q(`insert into users (email, email_bidx, name) values ('x', '${keys.index('ADA@example.com')}', 'x')`),
         ).rejects.toThrow();

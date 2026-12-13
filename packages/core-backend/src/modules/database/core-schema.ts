@@ -557,14 +557,6 @@ export const draftSaves = pgTable('draft_saves', {
   savedAt: timestamp('saved_at').defaultNow().notNull(),
   /** New with every save of the row, so a bundle removes only the saves it made a commit of. */
   saveId: uuid('save_id').defaultRandom().notNull(),
-  /**
-   * Whether the save changed the access rules: a rules file (`access.md`,
-   * a plugin manifest), or a file whose own
-   * frontmatter carries rules before or after the save. While a draft holds
-   * one, its access is read from its files with the saves, never from its
-   * commit alone.
-   */
-  touchesAccess: boolean('touches_access').notNull().default(false),
 }, (t) => ({
   pk: primaryKey({ columns: [t.workspaceId, t.path] }),
   // The bundler's question: which drafts have saves older than the window.
@@ -958,106 +950,6 @@ export const githubFacadeCodes = pgTable('github_facade_codes', {
 });
 
 /**
- * Join requests as the platform RECORDS them, distinct from the change
- * request that eventually carries one.
- *
- * A join request used to be nothing but a change request: the endpoint did
- * the branch, the clone, the grant commit, the push and the change request
- * before it answered, so the row and the answer were the same event. The
- * first request from a person is a full clone, which is many seconds on a
- * real repository, and the click looked like a freeze. The record is what
- * lets the click be answered first: the route writes a row and returns, and
- * the git work runs after, against the row.
- *
- * Which makes the row the durable statement "this person asked", and the
- * only one — the change request is a CONSEQUENCE of it, recorded back here
- * as `change_request_number` once it exists. That is the whole reason this
- * is a table and not a queue in memory: a process that dies between the
- * answer and the push must leave the ask behind, and the boot sweep re-runs
- * every row still `pending`.
- *
- *   pending   asked, and the git work has not finished (or has not started)
- *   opened    the change request exists; its number is here
- *   failed    the git work refused, and `failure_reason` says what it said
- *
- * `(requester_email, plugin_key)` is UNIQUE, which is what makes two tabs and
- * two clicks one request: the second ask upserts the same row. A `failed` row
- * is revived to `pending` by the next ask rather than replaced, so a retry
- * continues the recorded request instead of opening a second one.
- *
- * `plugin_key` is the plugin's primary FOLDER below the plugins root — the
- * same key the join BRANCH is cut from, so a record and its branch cannot
- * drift, and renaming the plugin's identity (which moves no folder) orphans
- * no record.
- */
-export const pluginJoinRequests = pgTable('plugin_join_requests', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  requesterEmail: encryptedText('requester_email').notNull(), // lowercased at insert
-  /** Blind index of `requester_email` — the uniqueness key, the by-requester read and the erasure delete. */
-  requesterEmailBidx: blindIndexText('requester_email_bidx').notNull(),
-  /** Denormalised for the commit/change-request authorship, like `file_locks.holder_name`. */
-  requesterName: encryptedText('requester_name').notNull(),
-  pluginKey: text('plugin_key').notNull(),
-  status: text('status').notNull().default('pending'),
-  /** What the git work said when it refused — shown to the requester verbatim. Encrypted: git quotes identities. */
-  failureReason: encryptedText('failure_reason'),
-  changeRequestNumber: integer('change_request_number'),
-  /**
-   * When a process took this row's git work, and the whole of the mutual
-   * exclusion over it.
-   *
-   * A redeploy runs two processes for as long as the changeover takes, and
-   * both sweep. Their single-flight maps are per-process, so without this
-   * they would clone, commit and push the same branch against the same shared
-   * workspace at the same time. Claiming is one conditional UPDATE — the row
-   * is taken only if nobody holds it — so the loser simply does not run.
-   *
-   * A CLAIM EXPIRES, because a process can die holding one and the request
-   * would otherwise be owed forever. The window has to exceed the longest
-   * honest attempt, which is a first-ever request's full clone; past it, the
-   * next sweep or click takes the row over. A row that was never claimed at
-   * all — recorded a moment before the process died — is claimable at once,
-   * which is the common restart case.
-   */
-  claimedAt: timestamp('claimed_at'),
-  /**
-   * WHICH claim `claimed_at` is the liveness of — a fencing token, fresh on
-   * every claim.
-   *
-   * A timestamp alone says a row is held; it cannot say by whom. So a worker
-   * that misses the stale window — a long GC pause, a host that froze, a
-   * network partition that outlived three beats — carries on believing it
-   * holds the row that somebody else has since taken, and its `markOpened`
-   * or `markFailed`, addressed by id alone, lands on the NEW attempt: the
-   * second worker's run is settled by the first worker's outcome, or a row
-   * mid-flight is stamped `failed` under it. Two change requests for one
-   * request is the same race a step earlier.
-   *
-   * Every write that decides or holds the row therefore names the token it
-   * believes it holds, and matches nothing if the token has moved on. A
-   * superseded worker's writes become no-ops rather than corruption, and it
-   * learns it was superseded from its next beat returning false — which is
-   * also how it learns the row was DELETED out from under it, the shape
-   * account erasure takes.
-   */
-  claimToken: uuid('claim_token'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull(),
-}, (t) => ({
-  // One request per person per plugin — the DB's rule, not a caller's. Also
-  // the index the plugin listing's by-requester read is served from.
-  // Via the blind index, because the encrypted email is randomized.
-  requesterPluginUnq: uniqueIndex('plugin_join_requests_requester_bidx_plugin_unq')
-    .on(t.requesterEmailBidx, t.pluginKey),
-  // The boot sweep: every row still `pending`, without a full scan.
-  byStatus: index('plugin_join_requests_by_status').on(t.status),
-  statusCheck: check(
-    'plugin_join_requests_status',
-    sql`${t.status} IN ('pending', 'opened', 'failed')`,
-  ),
-}));
-
-/**
  * Links an account from an outside system — today an Atlassian (Forge)
  * account id — to a Hexis user, so an embed minted for that account resolves
  * to a person whose read and write access the view obeys.
@@ -1105,28 +997,6 @@ export const dataMigrations = pgTable('data_migrations', {
   appliedAt: timestamp('applied_at').defaultNow().notNull(),
   /** What the pass did, for an operator reading the ledger: rows moved, say. */
   note: text('note'),
-});
-
-/**
- * Where the access service's head maps start from after a restart: the last
- * commit a map was made of, and the files of that commit that declare access
- * of their own, each with the id of the file version that declares it. With
- * it a start reads those few versions and what changed since, where it would
- * otherwise read every file version of the knowledge base once.
- *
- * It holds paths and object ids, and no rule: the rules are read from git
- * again. One row per deployment (`key` is fixed). `version` is written as
- * the saving build's reading of the files and git sha (`DbHeadSeedStore`);
- * a row whose `version` is not this build's is not read, because which
- * versions declare something is the saving build's reading of them.
- */
-export const accessHeadSeeds = pgTable('access_head_seeds', {
-  key: text('key').primaryKey(),
-  version: text('version').notNull(),
-  commit: text('commit').notNull(),
-  /** `[path, object id]` for every file of `commit` that declares access of its own. */
-  declaring: jsonb('declaring').notNull().$type<Array<[string, string]>>(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
 /**
@@ -1313,6 +1183,9 @@ export const spaces = pgTable('spaces', {
   // The commit of the repository's default branch the space's nodes were
   // last made equal to. Null: never, so the next projection reads the whole folder.
   nodesCommit: text('nodes_commit'),
+  // When the rules files the space's repository held were brought in as
+  // rows. Null: never, so the import runs once the space's nodes are there.
+  accessImportedAt: timestamp('access_imported_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   createdBy: uuid('created_by').references(() => users.id),
   deletedAt: timestamp('deleted_at'),
@@ -1443,13 +1316,18 @@ export const changeQueueItems = pgTable('change_queue_items', {
 
 /**
  * Everyone and everything an access rule can name: a person (by address), a
- * group, a role, an agent, a plugin, and the two words `everyone` and
- * `agents`. Part of the access index, which is written from the rules files
- * and answers listing questions; the access engine's verdict stays the truth.
+ * group, a role, an agent, one of a plugin's three permission groups, and
+ * the two words `everyone` and `agents`.
  *
  * A person is keyed by the blind index of their address, as every table that
- * keys by an address is, and has no name here. Everything else is keyed by
- * (kind, name). `user_id` links a person to their account once they have one.
+ * keys by an address is, and may carry the name they were granted under.
+ * Everything else is keyed by (kind, name). A plugin's permission group is
+ * named `<plugin id>/<read|write|owner>`.
+ *
+ * `node_id` is the node a principal stands for: the role's or the group's
+ * node, or the plugin's folder. It is how the principal is found, so a
+ * rename changes `name` and keeps the row, its members and the rules that
+ * name it. `user_id` links a person to their account once they have one.
  */
 export const principals = pgTable('principals', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -1458,12 +1336,16 @@ export const principals = pgTable('principals', {
   email: encryptedText('email'), // lowercased at insert
   /** Blind index of `email`: the uniqueness key, the lookup and the erasure delete. */
   emailBidx: blindIndexText('email_bidx'),
+  /** The name a person was granted under, shown beside the address. */
+  displayName: encryptedText('display_name'),
   userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+  nodeId: uuid('node_id').references(() => nodes.id, { onDelete: 'cascade' }),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 }, (t) => ({
   kindNameUnq: uniqueIndex('principals_kind_name_unq').on(t.kind, t.name).where(sql`${t.name} IS NOT NULL`),
   // Via the blind index, because the encrypted email is randomized.
   personUnq: uniqueIndex('principals_person_bidx_unq').on(t.emailBidx).where(sql`${t.kind} = 'person'`),
+  byNode: index('principals_by_node').on(t.nodeId),
   kindCheck: check(
     'principals_kind',
     sql`${t.kind} IN ('person', 'group', 'role', 'agent', 'plugin', 'everyone', 'agents')`,
@@ -1475,10 +1357,10 @@ export const principals = pgTable('principals', {
 }));
 
 /**
- * The access index: one row per (node, principal, verb) a rules file states.
- * `node_id` is the folder or file the rule is on, `source_node_id` the rules
- * file it was written from, so a changed rules file replaces exactly its own
- * rows. `deny` marks a rule that takes the verb away.
+ * The access rules: one row says a principal may, or with `deny` may not, do
+ * `verb` on a node. The node is a folder, a file, a space's own node (the
+ * rules of the space's root) or the node of a kind (`Nodes/<Kind>`). These
+ * rows are the truth: a rule applies at once, on every branch.
  */
 export const accessGrants = pgTable('access_grants', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -1486,11 +1368,72 @@ export const accessGrants = pgTable('access_grants', {
   principalId: uuid('principal_id').notNull().references(() => principals.id, { onDelete: 'cascade' }),
   verb: text('verb').notNull(),
   deny: boolean('deny').notNull().default(false),
-  sourceNodeId: uuid('source_node_id').references(() => nodes.id, { onDelete: 'cascade' }),
 }, (t) => ({
   unq: uniqueIndex('access_grants_unq').on(t.nodeId, t.principalId, t.verb, t.deny),
   byPrincipal: index('access_grants_by_principal').on(t.principalId),
   verbCheck: check('access_grants_verb', sql`${t.verb} IN ('read', 'write', 'download', 'owner')`),
+}));
+
+/**
+ * The record of every change to the access rules: who changed what, and the
+ * node's rules for that principal before and after. Written in the
+ * transaction that changes the rows. A record outlives its node and its
+ * principal, so it names them by value and references neither.
+ *
+ * `before` and `after` are the rules as words: `read`, `deny write`.
+ */
+export const accessChanges = pgTable('access_changes', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  at: timestamp('at').defaultNow().notNull(),
+  actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+  /** The bot that acted, when the change was made as one. Encrypted: it is an address. */
+  actorBot: encryptedText('actor_bot'),
+  /** Null for a change that is about a principal and no one node: a rename, an erasure. */
+  nodeId: uuid('node_id'),
+  /** Where the node was when the change was made, for a reader of the record. */
+  nodeLabel: text('node_label'),
+  principalId: uuid('principal_id'),
+  principalKind: text('principal_kind').notNull(),
+  principalName: text('principal_name'),
+  principalEmail: encryptedText('principal_email'),
+  /** Blind index of `principal_email`: the erasure lookup. */
+  principalEmailBidx: blindIndexText('principal_email_bidx'),
+  action: text('action').notNull(),
+  verb: text('verb'),
+  before: jsonb('before').notNull().$type<string[]>(),
+  after: jsonb('after').notNull().$type<string[]>(),
+}, (t) => ({
+  byNode: index('access_changes_by_node').on(t.nodeId, t.at),
+  byAt: index('access_changes_by_at').on(t.at),
+}));
+
+/**
+ * A request for access: a person asks for a verb on a node. Whoever may
+ * change the node's rules answers it, and approving writes the rule. One
+ * pending request per person, node and verb.
+ */
+export const accessRequests = pgTable('access_requests', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  requesterEmail: encryptedText('requester_email').notNull(), // lowercased at insert
+  /** Blind index of `requester_email`: the uniqueness key, the by-requester read and the erasure delete. */
+  requesterEmailBidx: blindIndexText('requester_email_bidx').notNull(),
+  requesterName: encryptedText('requester_name').notNull(),
+  nodeId: uuid('node_id').notNull().references(() => nodes.id, { onDelete: 'cascade' }),
+  verb: text('verb').notNull(),
+  /** What the requester wrote to whoever answers. */
+  note: encryptedText('note'),
+  status: text('status').notNull().default('pending'),
+  decidedBy: uuid('decided_by').references(() => users.id, { onDelete: 'set null' }),
+  decidedAt: timestamp('decided_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (t) => ({
+  // Via the blind index, because the encrypted email is randomized.
+  pendingUnq: uniqueIndex('access_requests_pending_unq')
+    .on(t.requesterEmailBidx, t.nodeId, t.verb)
+    .where(sql`${t.status} = 'pending'`),
+  byNode: index('access_requests_by_node').on(t.nodeId, t.status),
+  verbCheck: check('access_requests_verb', sql`${t.verb} IN ('read', 'write', 'download', 'owner')`),
+  statusCheck: check('access_requests_status', sql`${t.status} IN ('pending', 'approved', 'declined')`),
 }));
 
 /**

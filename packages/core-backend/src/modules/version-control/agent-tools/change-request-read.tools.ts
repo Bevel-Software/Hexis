@@ -10,7 +10,7 @@ import { ToolError, type ToolContext, type ToolHandler, toolDef } from '../../to
 import type { ToolHandlerFactory } from '../../tool-helpers/index.js';
 import type { KbContext } from '../../../shared/kb-context.js';
 import type { IAccessControl } from '../../access/index.js';
-import { readablePathsAt, workspaceInRepositoryOf } from '../read-on-branch.js';
+import { readablePaths as readablePathsIn, workspaceInRepositoryOf } from '../read-on-branch.js';
 import {
   PER_PAGE_DEFAULT,
   PER_PAGE_MAX,
@@ -53,8 +53,7 @@ import {
  *
  * The app's own change-request routes serve the whole list and the whole
  * detail to any signed-in viewer; only the file CONTENT routes gate per path
- * (`canReadAtRef` at `origin/<base>`, with an unresolvable verdict as a
- * denial). These tools apply that same content gate to the whole payload,
+ * (`canRead`, by the live rules). These tools apply that same content gate to the whole payload,
  * because an agent's answer is the content: a file list, an approval
  * and a gate warning all name paths, and an agent hands what it reads to
  * whoever it is talking to.
@@ -100,7 +99,7 @@ export function registerChangeRequestReadTools(
   router: Router,
   toolAuth: RequestHandler,
   toolHandler: ToolHandlerFactory,
-  accessControl: Pick<IAccessControl, 'canReadBatchAtRef'>,
+  accessControl: Pick<IAccessControl, 'canReadBatch'>,
   kb: Pick<KbContext, 'defaultWorkspaceId'>,
 ): void {
   /**
@@ -591,21 +590,17 @@ export interface ScopedDetail {
  * names a request `get_change_request` answers as not found.
  */
 export function changeRequestScope(
-  accessControl: Pick<IAccessControl, 'canReadBatchAtRef'>,
+  accessControl: Pick<IAccessControl, 'canReadBatch'>,
   kb: Pick<KbContext, 'defaultWorkspaceId'>,
 ) {
-  /**
-   * A clone to resolve access verdicts in. All clones track the same origin and
-   * every verdict here is read at `origin/<base>`, so any existing one answers
-   * identically — reusing one avoids cloning a branch just to read a ref.
-   */
+  /** A workspace to ask verdicts in. Any existing one answers alike. */
   const repoGlobalWorkspaceId = async (ctx: ToolContext): Promise<string> =>
     (await ctx.workspaceService.findAnyWorkspaceId()) ?? kb.defaultWorkspaceId();
 
-  /** What the caller MAY read of `paths` at `origin/<base>` — the one rule, `readablePathsAt`. */
+  /** What the caller may read of `paths`. */
   const readablePaths = async (ctx: ToolContext, workspaceId: string, base: string, paths: string[]): Promise<Set<string>> =>
     // Asked in the base's own repository, whichever workspace the caller resolved.
-    readablePathsAt(accessControl, await workspaceInRepositoryOf(ctx.workspaceService, workspaceId, base), ctx.user.email, base, paths);
+    readablePathsIn(accessControl, await workspaceInRepositoryOf(ctx.workspaceService, workspaceId, base), ctx.user.email, paths);
 
   const scopedDetail = async (
     ctx: ToolContext,

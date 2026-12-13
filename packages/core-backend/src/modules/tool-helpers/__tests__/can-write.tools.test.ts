@@ -286,10 +286,10 @@ describe('list_skills carries canWrite, judged on SKILL.md by the default branch
     for (const s of await skills.listSkills(ENG)) expect(s).not.toHaveProperty('canWrite');
   });
 
-  it('makes one batched write check per call, against the default branch at its HEAD', async () => {
+  it('makes one batched write check per call, against the default branch', async () => {
     await call<Listed>('list_skills', { branch: DRAFT });
     expect(writeChecks).toEqual([
-      expect.objectContaining({ method: 'canWriteBatchAtRef', workspaceId: workspaceIdForBranch(MAIN), ref: 'HEAD' }),
+      expect.objectContaining({ method: 'canWriteBatch', workspaceId: workspaceIdForBranch(MAIN) }),
     ]);
   });
 });
@@ -324,7 +324,7 @@ describe('get_skill carries canWrite for the whole skill', () => {
       expect(draft.skill.files.some((f) => f.endsWith('reference.md'))).toBe(false);
       expect(draft.skill.canWrite).toBe(false);
       expect((await call<Got>('get_skill', { name: 'deck', branch: MAIN }, ENG)).skill.canWrite).toBe(false);
-      expect(writeChecks.filter((c) => c.method === 'canWriteBatchAtRef')).toHaveLength(2);
+      expect(writeChecks.filter((c) => c.method === 'canWriteBatch')).toHaveLength(2);
     } finally {
       await writeFile(onDraft, MAIN_TREE['Plugins/Shared/deck/reference.md']);
     }
@@ -353,14 +353,12 @@ describe('get_skill carries canWrite for the whole skill', () => {
     expect((await call<Got>('get_skill', { name: 'shared-draft', branch: DRAFT }, ENG)).skill.canWrite).toBe(true);
   });
 
-  it('lists the files and judges them at ONE commit, the one HEAD named when asked', async () => {
+  it('lists the files at ONE commit, the one HEAD named when asked', async () => {
     listedAt = [];
-    writeChecks = [];
     expect((await call<Got>('get_skill', { name: 'notes' }, ENG)).skill.canWrite).toBe(true);
     const head = (await git(join(wsDir(MAIN), KB), 'rev-parse', 'HEAD')).trim();
     // Not "HEAD", which a commit landing in between would move: the commit itself.
     expect(listedAt).toEqual([head]);
-    expect(writeChecks.map((c) => c.ref)).toEqual([head]);
   });
 
   it('a folder of the skill\'s name holding other tracked files on the default branch is not the skill', async () => {
@@ -526,25 +524,16 @@ describe('defaultBranchWriteVerdicts fails closed', () => {
 
   it('a check that throws is false for every path', async () => {
     const verdicts = await defaultBranchWriteVerdicts(
-      { accessControl: { canWriteBatchAtRef: async () => Promise.reject(new Error('no clone')) }, defaultWorkspaceId: () => 'ws' },
+      { accessControl: { canWriteBatch: async () => Promise.reject(new Error('no rules')) }, defaultWorkspaceId: () => 'ws' },
       ctx,
       ['a.md', 'b.md'],
     );
     expect([...verdicts]).toEqual([['a.md', false], ['b.md', false]]);
   });
 
-  it('no rules at HEAD yet (null) is the gate\'s bootstrap: true for every path, as the direct write is allowed', async () => {
-    const verdicts = await defaultBranchWriteVerdicts(
-      { accessControl: { canWriteBatchAtRef: async () => null }, defaultWorkspaceId: () => 'ws' },
-      ctx,
-      ['a.md', 'b.md'],
-    );
-    expect([...verdicts]).toEqual([['a.md', true], ['b.md', true]]);
-  });
-
   it('a path the answer leaves out is false', async () => {
     const verdicts = await defaultBranchWriteVerdicts(
-      { accessControl: { canWriteBatchAtRef: async () => new Map([['a.md', true]]) }, defaultWorkspaceId: () => 'ws' },
+      { accessControl: { canWriteBatch: async () => new Map([['a.md', true]]) }, defaultWorkspaceId: () => 'ws' },
       ctx,
       ['a.md', 'b.md'],
     );

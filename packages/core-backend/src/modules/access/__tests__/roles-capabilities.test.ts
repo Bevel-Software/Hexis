@@ -8,7 +8,7 @@ import os from 'node:os';
 import type { AuthUser } from '@bevel-software/platform-shared';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import type { RolesGroups } from '../../roles-groups/index.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService } from '../../../__tests__/real-access.js';
 import { RolesAdminService } from '../roles-admin.service.js';
 
 /**
@@ -27,7 +27,7 @@ describe('RolesAdminService — capabilities, and the rules that name a role', (
   let root: string;
   let repo: string;
   let rolesGroups: RolesGroups;
-  let access: AccessControlService;
+  let access: FixtureAccessControlService;
   let service: RolesAdminService;
 
   beforeEach(async () => {
@@ -45,8 +45,9 @@ describe('RolesAdminService — capabilities, and the rules that name a role', (
       getOrCreateForBranch: async () => ({}),
       readFile: async (_id: string, wsRel: string) => fs.readFile(path.join(root, wsRel), 'utf-8'),
     };
-    access = new AccessControlService(workspace as never, KB, realDisk(), rolesGroups);
-    service = new RolesAdminService(rolesGroups, workspace as never, access, realDisk(), KB, () => BRANCH);
+    access = new FixtureAccessControlService(workspace as never, KB, undefined, { rolesGroups });
+    access.readsRolesFrom(WS);
+    service = new RolesAdminService(rolesGroups, access, access.fixture.live);
   });
 
   afterEach(async () => {
@@ -58,7 +59,7 @@ describe('RolesAdminService — capabilities, and the rules that name a role', (
     const admin = roster.find((r) => r.canonical === 'admin')!;
     expect(admin.capability).toMatchObject({ groupAssignable: true });
     expect(admin.capability?.description).toContain('configuration');
-    expect(admin.referencedBy).toEqual([{ path: 'access.md', verb: 'write' }]);
+    expect(admin.ruleCount).toBe(1);
 
     const creator = roster.find((r) => r.canonical === 'plugin creator')!;
     expect(creator.members).toEqual(['jane@x.io']); // the group is listed apart
@@ -67,11 +68,10 @@ describe('RolesAdminService — capabilities, and the rules that name a role', (
 
     const product = roster.find((r) => r.canonical === 'product')!;
     expect(product.capability).toBeNull(); // a people-set from before roles were capabilities
-    expect(product.referencedBy).toEqual([{ path: 'access.md', verb: 'read' }]);
+    expect(product.ruleCount).toBe(1);
   });
 
-  it('a role turned into a group keeps its grants: the rules name it as before, and no file is touched', async () => {
-    const rules = await fs.readFile(path.join(repo, 'access.md'), 'utf-8');
+  it('a role turned into a group keeps its grants: its rules name the group afterwards', async () => {
     expect(await access.canRead(WS, 'felix@x.io', 'Knowledge/Plan.md')).toBe(true);
 
     const roster = await service.convertRoleToGroup(ADMIN, 'product');
@@ -79,8 +79,8 @@ describe('RolesAdminService — capabilities, and the rules that name a role', (
     const snapshot = await rolesGroups.current();
     expect(snapshot.groups.find((g) => g.name === 'Product')).toMatchObject({ members: ['felix@x.io', 'sara@x.io'], synced: false });
 
-    // The bare name in the rules now means the group, with the same people in it.
-    expect(await fs.readFile(path.join(repo, 'access.md'), 'utf-8')).toBe(rules);
+    // The rule that named the role names the group now, with the same people in it.
+    expect((await access.fixture.live.ruleCounts()).find((c) => c.name === 'Product')).toMatchObject({ kind: 'group', rules: 1 });
     expect(await access.canRead(WS, 'felix@x.io', 'Knowledge/Plan.md')).toBe(true);
     expect(await access.canRead(WS, 'jane@x.io', 'Knowledge/Plan.md')).toBe(false);
   });

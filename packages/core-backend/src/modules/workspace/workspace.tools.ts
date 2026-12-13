@@ -31,7 +31,7 @@ import {
   normalizePathArgs,
   normalizeWorkspacePath,
 } from '../kb-fs/index.js';
-import { GitGuardedFilesystem, MoveLockedError, MoveRacedError, type LockingFilesystem } from '../kb-fs/index.js';
+import { ACCESS_FILE_REFUSAL, AccessFileNotEditedError, GitGuardedFilesystem, MoveLockedError, MoveRacedError, isAccessFile, type LockingFilesystem } from '../kb-fs/index.js';
 import { assertNoGitInternalsSegment, assertNotGitInternals, hasGitInternalsSegment } from '../../shared/git-internals.js';
 import { toKbRelative, resolveReadableMap, AccessDeniedError, unwritableRefusal } from '../access-model/index.js';
 import type { ISessionSink } from './session-sink.js';
@@ -39,8 +39,9 @@ import { isAbsence, type EntryStat, type ITreeWalker } from '../../shared/fs.con
 import { StoreLockingFilesystem } from './store-locking-filesystem.js';
 import { StoreReadFilesystem } from './store-read-filesystem.js';
 import { DraftSearch, type DraftSearchPlace } from './draft-search.js';
+import { ruledMoveInDraft } from './ruled-move.js';
 import type { AccessDecisionSource, AccessTargetKind, IAccessControl } from '../access/index.js';
-import { accessRoster, resolveAccessView, accessMdPathForFolder, fileCarriesAccessRules, governingFolderOf } from '../access/index.js';
+import { accessRoster, resolveAccessView } from '../access/index.js';
 import type { DocExtractService } from './file-readers/doc-extract.service.js';
 import { displayPath, type FileKind, type FileReader, type FileReaderRegistry, type ReadOrigin, type ReadResult } from './file-readers/file-reader.js';
 import { fileTypeOf, needsContent } from './file-readers/content-mode.js';
@@ -57,8 +58,6 @@ import {
   platformFileRefusal,
   platformFilesByDepth,
   platformFolderRefusal,
-  isRepositoryOwnFile,
-  repositoryOwnFileDeleteRefusal,
   entryExistsMessage,
   PERSONAL_DIR,
   type ExistingEntryKind,
@@ -716,7 +715,7 @@ function refuseEntry(entry: Record<string, unknown>, err: unknown): void {
     entry.message = err.message;
     return;
   }
-  if (err instanceof GitInternalsError || err instanceof VersionControlValidationError) {
+  if (err instanceof GitInternalsError || err instanceof VersionControlValidationError || err instanceof AccessFileNotEditedError) {
     entry.error = (err.payload as { kind?: string } | undefined)?.kind ?? 'refused';
     entry.message = err.message;
     return;
@@ -1180,9 +1179,8 @@ export interface WorkspaceToolsPorts {
 /**
  * The paths among `paths` that `email` may NOT write on `branch`, judged
  * exactly as the lock gate judges them (`VersionControlService.acquireLock`):
- * on a protected branch only, against the access tree at HEAD, with no rules
- * at HEAD meaning allow. Empty on a draft branch — changes there reach a
- * protected branch only through a change request.
+ * on a protected branch only. Empty on a draft branch: changes there reach
+ * a protected branch only through a change request.
  */
 async function writeBlockedAtHead(
   accessControl: IAccessControl,
@@ -1198,13 +1196,7 @@ async function writeBlockedAtHead(
     if (rel !== null) byRel.set(rel, p);
   }
   if (byRel.size === 0) return [];
-  const verdicts = await accessControl.canWriteBatchAtRef(
-    workspaceIdForBranch(branch),
-    'HEAD',
-    email,
-    [...byRel.keys()],
-  );
-  if (!verdicts) return [];
+  const verdicts = await accessControl.canWriteBatch(workspaceIdForBranch(branch), email, [...byRel.keys()]);
   return [...byRel].filter(([rel]) => verdicts.get(rel) !== true).map(([, p]) => p);
 }
 
@@ -1252,12 +1244,13 @@ const isCallerRefusal = (err: unknown): err is Error & { status: number } =>
  *
  *  - the path rules: inside the repository, never the git folder in any
  *    spelling, never the checkout's own name at the repository root;
- *  - the platform's rule files. A
- *    folder's rules (`access.md` and `.bevelignore`, at any depth) land in
- *    the same commit as the files beside them, when the person may write
- *    them, and when one will not land, for any reason, nothing in the archive
- *    lands: files never arrive without the restriction they came with. A
- *    plugin's manifest (`plugin.json`) is content and lands like any file;
+ *  - the platform's rule files. A `.bevelignore`, at any depth, lands in the
+ *    same commit as the files beside it, when the person may write it. When
+ *    a rule file will not land, for any reason, nothing in the archive
+ *    lands: files never arrive without the rules they came with. An
+ *    `access.md` never lands, because the lock refuses it: it is skipped
+ *    with that reason and the rest lands. A plugin's manifest (`plugin.json`)
+ *    is content and lands like any file;
  *  - the write rule and read-before-write. A file's are the lock's own: the
  *    landing takes each file's lock, `acquireLock` asks them, and a refusal
  *    there comes back through `refusedAtLock`, so a gate the lock asks is
@@ -1279,11 +1272,13 @@ export function archiveEntryJudge(
 ): ArchiveEntryJudge {
   const { accessControl, kb, changeGate } = gates;
   /**
-   * Whether an entry is a rule file, which lands with the files or none do.
-   * An entry whose name gives it no place is judged by its last segment,
-   * which names a folder's rules at any depth.
+   * Whether an entry is a rule file (`.bevelignore`): when one
+   * does not land, nothing lands. An entry whose name gives it no place is
+   * judged by its last segment, which names a rule file at any depth.
    */
   const isRuleFile = (wsPath: string | null, entryName: string): boolean => {
+    // An `access.md` is left out and said, like any entry that cannot land.
+    if (isAccessFile(wsPath ?? entryName)) return false;
     if (wsPath === null) {
       const name = entryName.replace(/\/+$/, '').split('/').pop() ?? '';
       return platformFilesByDepth(kb.layout).anyDepth.includes(name);
@@ -1338,7 +1333,8 @@ export function archiveEntryJudge(
     },
     refusedAtLock: (wsPath, err) => {
       // The gate's refusal of this path: its own, and the entry's reason.
-      if (err instanceof AccessDeniedError) return;
+      // The lock's refusal of an `access.md` is that entry's reason too.
+      if (err instanceof AccessDeniedError || err instanceof AccessFileNotEditedError) return;
       // Any other refusal is the lock service's answer about the whole batch
       // (the branch is being deleted, a race to retry).
       if (isCallerRefusal(err)) throw err;
@@ -1350,7 +1346,7 @@ export function archiveEntryJudge(
       const reason = (why instanceof Error ? why.message : String(why)).replace(/\.\s*$/, '');
       return new ArchiveRefusedError(
         at,
-        `"${displayPath(at)}" could not land: ${reason}. An archive's access rules land with its files or not at all, ` +
+        `"${displayPath(at)}" could not land: ${reason}. An archive's rule files land with its files or not at all, ` +
           'so nothing in it was landed.',
         isCallerRefusal(why) ? why.status : 422,
       );
@@ -1542,10 +1538,8 @@ export function registerWorkspaceTools(
   /**
    * What `file_stat` adds to its `access` verdicts when asked to explain them:
    * `why` each verdict holds, from the resolver the gates use, and — only for
-   * someone who may write the path's access rules, the same gate the Manage
-   * access dialog's grant route applies — the roster that dialog lists. A file
-   * that cannot carry rules of its own is governed by its folder's
-   * `access.md`, so that is the file the gate asks about.
+   * someone who may change the path's access rules, the same gate the Manage
+   * access dialog's grant route applies — the roster that dialog lists.
    */
   const explainAccessAt = async (branch: string, ctx: ToolContext, p: string, kind: AccessTargetKind) => {
     const norm = p.replace(/^\/+/, '').replace(/\/+$/, '');
@@ -1560,17 +1554,11 @@ export function registerWorkspaceTools(
     const why = Object.fromEntries(
       Object.entries(explained).map(([verb, { source, via, principal }]) => [verb, { source: sourceToWs(source), via, principal }]),
     );
-    const rulesPath =
-      kind === 'folder'
-        ? accessMdPathForFolder(rel)
-        : fileCarriesAccessRules(rel)
-          ? rel
-          : accessMdPathForFolder(governingFolderOf(rel));
-    if (!(await accessControl.canWrite(workspaceId, email, rulesPath))) {
+    if (!(await accessControl.canWrite(workspaceId, email, rel)) && !(await accessControl.isAdmin(email))) {
       return {
         why,
         roster: null,
-        rosterReason: `You cannot change who has access here (no write on ${toWs(rulesPath)}), so only your own access is shown.`,
+        rosterReason: `You cannot change who has access here (no write on ${toWs(rel)}), so only your own access is shown.`,
       };
     }
     const roster = accessRoster(await resolveAccessView(accessControl, workspaceId, rel, email, kind), kind, rel);
@@ -1694,11 +1682,11 @@ export function registerWorkspaceTools(
    * move's or copy's preview.
    *
    * `accessAt(dest)` is the wrong answer to that question for a folder: the
-   * destination on disk has neither the folder nor the `access.md` files it
-   * carries, so it describes the destination's PARENT. A rename of a folder
-   * that names the caller owner in its own `access.md` therefore warned
-   * about losing owner access the move was about to hand straight back, and
-   * a warning that is wrong is a warning people learn to click through.
+   * destination has neither the folder nor the rules that go with it, so it
+   * describes the destination's PARENT. A rename of a folder whose own rules
+   * name the caller owner therefore warned about losing owner access the
+   * move was about to hand straight back, and a warning that is wrong is a
+   * warning people learn to click through.
    *
    * Preview only, like everything else in this section: it answers what the
    * caller WILL have, never whether they may do it. The write verdicts that
@@ -1927,6 +1915,7 @@ export function registerWorkspaceTools(
     const norm = path.replace(/^\.?\/+/, '').replace(/\/+$/, '');
     if (isGitMetadata(norm)) return `"${norm}" is git metadata and cannot be moved or deleted.`;
     if (kind === 'file') {
+      if (isAccessFile(norm)) return ACCESS_FILE_REFUSAL;
       const rel = toKbRelative(norm, kbDirName);
       return rel !== null && isPlatformFile(rel, kb.layout) ? platformFileRefusal(rel) : undefined;
     }
@@ -1937,20 +1926,18 @@ export function registerWorkspaceTools(
 
   /**
    * Why `delete_file` may not delete the FILE at `path` whoever asks, or
-   * undefined when the caller's write access decides. Narrower than
-   * {@link managedReason}: a nested `access.md` never moves, but whoever may
-   * write it may delete it — as in the app — and its folder then follows its
-   * parent's rules. The root's `access.md` is deleted by
-   * nobody. Judged on the on-disk spelling, as `managedReason` is.
+   * undefined when the caller's write access decides. Git metadata and an
+   * `access.md` are refused as a move of them is. Any other platform file is
+   * refused with a sentence about deleting. Judged on the on-disk spelling,
+   * as `managedReason` is.
    */
   const fileDeleteRefusal = (path: string): string | undefined => {
     const norm = path.replace(/^\.?\/+/, '').replace(/\/+$/, '');
-    if (isGitMetadata(norm)) return managedReason(norm, 'file');
+    if (isGitMetadata(norm) || isAccessFile(norm)) return managedReason(norm, 'file');
     const rel = toKbRelative(norm, kbDirName);
     if (rel === null || !isPlatformFile(rel, kb.layout)) return undefined;
-    if (isRepositoryOwnFile(rel, kb.layout)) return repositoryOwnFileDeleteRefusal(rel);
     const name = rel.slice(rel.lastIndexOf('/') + 1);
-    return name === 'access.md' ? undefined : `${name} is a platform file and cannot be deleted through the agent tools.`;
+    return `${name} is a platform file and cannot be deleted through the agent tools.`;
   };
 
   /**
@@ -2895,7 +2882,7 @@ export function registerWorkspaceTools(
         listed = filtered.filter((e) => through.has(e.name));
       }
       // One batch for the listing. A folder is judged at its own path, whose
-      // rules (its `access.md` and those above it) are what a file added
+      // rules (its own and those above it) are what a file added
       // directly inside it would get.
       const wsPathOf = (e: DirEntry): string => (dir ? `${dir}/${e.name}` : e.name);
       const verdicts = await canWriteAt(ctx, listed.map(wsPathOf), a.branch as string);
@@ -2926,7 +2913,7 @@ export function registerWorkspaceTools(
         explainAccess: {
           type: 'boolean',
           description:
-            'Also explain `access` (default false): `access.why` says what decided each of your verdicts — the folder rules or file frontmatter and whether that is inherited; `access.roster` lists who holds each verb and where each grant is written, given only when you can manage this path\'s access (otherwise null, with `access.rosterReason`).',
+            'Also explain `access` (default false): `access.why` says what decided each of your verdicts — the rules of a folder or of the file itself, and whether that is inherited; `access.roster` lists who holds each verb and where each grant is written, given only when you can manage this path\'s access (otherwise null, with `access.rosterReason`).',
         },
         sessionId: SESSION_ID_INPUT,
       },
@@ -2954,7 +2941,7 @@ export function registerWorkspaceTools(
             why: {
               type: ['object', 'null'],
               description:
-                'Only with `explainAccess: true`. `why.<verb>` is `{ source, via, principal }`: `source` is `{ kind: folder | frontmatter, path, inherited }` (null when no rule decided it — default-deny, admin rescue, or Admin\'s write at a root with no rules); `via` is `person`, `group`, `role`, `plugin`, `everyone`, `admin-rescue`, `admin-floor` (Admin always keeps write at the repository root) or `default-deny`. Null for a path outside the repository.',
+                'Only with `explainAccess: true`. `why.<verb>` is `{ source, via, principal }`: `source` is `{ kind: folder | file, path, inherited }` (null when no rule decided it: default-deny, or Admin\'s write at the top of a space); `via` is `person`, `group`, `role`, `plugin`, `everyone`, `admin-floor` (Admin always keeps write at the top of a space) or `default-deny`. Null for a path outside the repository.',
             },
             roster: {
               type: ['object', 'null'],
@@ -3072,8 +3059,7 @@ export function registerWorkspaceTools(
       const kind = stat.type === 'directory' ? 'folder' : 'file';
       const onDisk = await onDiskSpelling(root, p);
       const managed = managedReason(onDisk, kind) !== undefined;
-      // A nested `access.md` is managed — it never moves — yet deleted by
-      // whoever may write it, so a FILE's delete is judged on its own rule.
+      // A file's delete has its own sentence for a platform file.
       const undeletable = kind === 'file' ? fileDeleteRefusal(onDisk) !== undefined : managed;
       const verdicts = await accessAt(branch, ctx, p);
       const access =
@@ -3853,13 +3839,12 @@ export function registerWorkspaceTools(
         // (`batchLandingOf`): `writeFiles` takes every path's lock BEFORE
         // touching disk, deletes inside those locks and commits the set as a
         // single change (fail-closed: a refusal commits nothing). A folder
-        // therefore never half-disappears, and its own `access.md` needs no
-        // ordering trick to keep the rest governed on the way — nothing lands
-        // until all of it does. The placeholders go too: this is the one
+        // therefore never half-disappears. Its `access.md` goes with it, which
+        // the last argument says. The placeholders go too: this is the one
         // operation that removes a folder.
         if (files.length > 0) {
           const batch = await batchLandingOf(ctx, branch);
-          await batch.writeFiles([], `Delete ${path} and its ${content.length} file(s)`, files);
+          await batch.writeFiles([], `Delete ${path} and its ${content.length} file(s)`, files, undefined, undefined, true);
         }
         // Git tracks no folders: once the files are gone, the shells left on
         // disk are swept so the folder stops appearing in listings. Only empty
@@ -3944,7 +3929,7 @@ export function registerWorkspaceTools(
         dest: str('Destination path (echoes the input).'),
         kind: str('`file` or `folder`.'),
         descendants: int('Files that move: 1 for a file, the file count under a folder.'),
-        access: { type: 'object', description: 'Your `{ read, write, download, owner }` at the source (`before`) and at the destination once the move has landed (`after`), with every `access.md` inside a moved folder counted at its new place.' },
+        access: { type: 'object', description: 'Your `{ read, write, download, owner }` at the source (`before`) and at the destination once the move has landed (`after`). The access rules of what moves go with it.' },
         accessChanges: { type: 'boolean', description: 'True when any of your verdicts differs between `before` and `after`.' },
         holderChanges: {
           type: 'object',
@@ -4014,8 +3999,8 @@ export function registerWorkspaceTools(
         writePolicy.assertPathWritable(ctx.sessionId, dest + f.slice(src.length));
       }
 
-      // `after` is the destination as it WILL be — with the `access.md` files
-      // under `src` counted where they land. See `accessAfter`.
+      // `after` is the destination as it WILL be, with the rules of what
+      // moves counted where it lands. See `accessAfter`.
       const [before, after] = await Promise.all([
         accessAt(branch, ctx, src),
         accessAfter(branch, ctx, src, dest),
@@ -4035,11 +4020,13 @@ export function registerWorkspaceTools(
       // The placeholder moves with its folder, but it is never content.
       const descendants = srcFiles.filter((f) => !isFolderPlaceholder(f)).length;
       // Neither end may be the platform's own: a move neither takes a platform
-      // item away nor makes one (a note renamed to `access.md` would start
-      // governing its folder). The source end is judged here; the destination
+      // item away nor makes one. The source end is judged here; the destination
       // end waits for the write verdict below, because reading it at all is
       // what the caller has to have earned.
-      const srcManaged = managedReason(await onDiskSpelling(root, src), kind);
+      // In a draft, what has access rules of its own stays where it is too.
+      const srcManaged =
+        managedReason(await onDiskSpelling(root, src), kind) ??
+        (fromRel !== null ? await ruledMoveInDraft(accessControl, kb, workspaceIdForBranch(branch), fromRel) : undefined);
       // A folder move deletes every file under `src` and creates it again under
       // `dest`, so every one of them is judged at both paths — a file its own
       // rules deny you is not carried off because its folder is writable. The
@@ -4069,7 +4056,7 @@ export function registerWorkspaceTools(
         : isGitMetadata(destOnDisk)
           ? destManaged
           : kind === 'file'
-            ? platformFileCreationRefusal(destOnDisk)
+            ? isAccessFile(destOnDisk) ? ACCESS_FILE_REFUSAL : platformFileCreationRefusal(destOnDisk)
             : `"${destOnDisk}" is a platform folder; a move cannot create one.`;
       const managedWhy = srcManaged ?? createsManaged;
       const managed = managedWhy !== undefined;
@@ -4334,7 +4321,7 @@ export function registerWorkspaceTools(
     description:
       'Extract a .zip already in the workspace (defaults to the zip\'s parent). Returns extracted files + skipped entries. Existing files are overwritten. ' +
       'The extracted files are committed and shared as one change, like any write; if someone is editing any of them, nothing is extracted. ' +
-      'An `access.md` or `.bevelignore` in it lands with its files or nothing lands.',
+      'A `.bevelignore` in it lands with its files or nothing lands. An `access.md` in it is skipped and listed in `skipped`: access is changed in the Share dialog.',
     inputs: {
       type: 'object',
       properties: {
@@ -4373,8 +4360,9 @@ export function registerWorkspaceTools(
       await notifyAgentRead(agentAccessGate, ctx, a.branch as string, zipPath);
       const branch = a.branch as string;
       // The landing is the filesystem's batch: every entry's lock, then one
-      // commit of them all as the person, so an `access.md` that came in the
-      // archive and the files beside it enter one commit together.
+      // commit of them all as the person, so a `.bevelignore` that came in
+      // the archive and the files beside it enter one commit together.
+      // An `access.md` in the archive is skipped, with the lock's sentence.
       const landing = await batchLandingOf(ctx, branch);
       // A .zip that is not there is a missing PATH, not an unreadable archive:
       // the service now says so (PathNotFoundError) and the helper turns it
@@ -4417,8 +4405,8 @@ export function registerWorkspaceTools(
    * the mode before), so a path those gates refuse is never answered
    * `symlink`, `exists` or `missing`. A path that fails one
    * is that path's outcome and no more, with one exception the judge decides:
-   * when one of the upload's own access rules (`access.md`, `.bevelignore`)
-   * will not land, nothing lands. What is judged ONCE for the whole call is the destination —
+   * when a `.bevelignore` of the upload will not land, nothing lands. An
+   * `access.md` never lands: it is that path's own refusal. What is judged ONCE for the whole call is the destination —
    * a caller who may not write the folder at all gets one refusal naming the
    * change-request route, rather than the same refusal repeated per entry.
    */
@@ -4673,7 +4661,7 @@ export function registerWorkspaceTools(
         'Returns `{ destination, count, total, files }`: one entry per path, each `{ path, outcome }` — `created` / ' +
         '`replaced` / `updated`, or `refused` with `error` (the code) and `message` (why). `count` is how many of the ' +
         '`total` paths landed; `files` is cut to the first 25 unless you pass `all: true`. ' +
-        'A refused path does not stop the others, except: an `access.md` or `.bevelignore` lands with its files or nothing lands; ' +
+        'A refused path does not stop the others, except: a `.bevelignore` lands with its files or nothing lands, an `access.md` is never landed and is listed as skipped; ' +
         'and if someone is editing any of the paths, nothing lands. ' +
         'The token is single-use, spent by an apply that answers `files` (even with every path refused) or lands a commit, ' +
         'and refused if used twice, expired, or issued to somebody else. `mode` means what it means on `write_file`.',

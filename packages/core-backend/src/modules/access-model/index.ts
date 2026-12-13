@@ -18,14 +18,13 @@ export type { ChangeReadVerdict, ChangeTargetKind, IChangeReadGate } from './cha
 export { unwritableRefusal } from './write-refusal.js';
 export { canReadWorkspacePath } from './kb-read-filter.js';
 // Reached by other modules; exported here so they stop importing the files.
-export { AccessSpliceError, spliceGrant, spliceRevoke, validatePrincipal } from './access-splice.js';
-export type { Principal, TokenMatch } from './access-splice.js';
-export { freshAccessMd } from './access-template.js';
+export { PrincipalError, validatePrincipal } from './principal.js';
+export type { Principal } from './principal.js';
 export { creatorPrincipal } from './creator.js';
-export type { CreationGrantPlan, Creator, ICreatorAccess } from './creator.js';
+export type { Creator, ICreatorAccess } from './creator.js';
 export { scanFrontmatter } from './frontmatter-lines.js';
 export { groupMemberProblem, groupNameProblem, unsafeNameReason } from './group-names.js';
 export type { GroupDefinition, GroupsIndex } from './group-names.js';
 export { resolveReadableMap, toKbRelative } from './kb-read-filter.js';
-export { accessSourceOf, decidesListing, fencedHead, listingUnchangedBy } from './listing-deciders.js';
+export { decidesListing, listingUnchangedBy } from './listing-deciders.js';
 export { synthesizePluginPrincipals } from './plugin-principals.js';

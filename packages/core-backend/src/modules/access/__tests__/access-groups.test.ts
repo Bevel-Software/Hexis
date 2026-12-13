@@ -1,17 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { NodeFs } from '../../kb-fs/node-fs.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
 import { rolesGroupsOf, type RolesGroupsSeed } from '../../../__tests__/roles-groups.js';
 import { RolesGroupsRefusedError, type RolesGroups } from '../../roles-groups/index.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService } from '../../../__tests__/real-access.js';
 
-const execFileAsync = promisify(execFile);
 const KB_DIR = 'knowledge-base';
 
 async function mkTmpRoot(): Promise<string> {
@@ -68,7 +64,7 @@ describe('groups as access principals', () => {
       await writeFile(repo, rel, contents);
     }
     rolesGroups = await rolesGroupsOf(seed);
-    return new AccessControlService(stubWorkspaceService(workspaceId, workspaceDir), KB_DIR, new NodeFs(), rolesGroups);
+    return new FixtureAccessControlService(stubWorkspaceService(workspaceId, workspaceDir), KB_DIR, undefined, { rolesGroups });
   }
 
   it('manual groups: a group grants access when named in access.md', async () => {
@@ -263,30 +259,6 @@ describe('groups as access principals', () => {
     expect(err).toBeInstanceOf(RolesGroupsRefusedError);
     expect((err as RolesGroupsRefusedError).problems.join(' ')).toMatch(/direct email|email address/i);
     expect((await rolesGroups.current()).roles[0].members).toEqual(['admin@x.io']);
-  });
-
-  it('a check at a commit uses the groups as they are today, with the rules of that commit', async () => {
-    const svc = await makeService(
-      { roles: ADMIN_ONLY, groups: { Engineering: ['ada@x.io'] } },
-      { 'access.md': '---\nread:\n  - Engineering\nwrite:\n  - Engineering\n---\n' },
-    );
-    const repo = path.join(root, workspaceId, KB_DIR);
-    const git = (...args: string[]) => execFileAsync('git', ['-C', repo, ...args]);
-    await git('init', '-b', 'main');
-    await git('config', 'user.email', 'test@x.io');
-    await git('config', 'user.name', 'Test');
-    await git('add', '-A');
-    await git('commit', '-m', 'seed');
-
-    // The WORKING TREE then drops the grant: the rules come from the commit, not the tree.
-    await fs.writeFile(path.join(repo, 'access.md'), '---\n---\n');
-    expect(await svc.canWriteAtRef(workspaceId, 'main', 'ada@x.io', 'Knowledge/Doc.md')).toBe(true);
-    expect(await svc.canWriteAtRef(workspaceId, 'main', 'zoe@x.io', 'Knowledge/Doc.md')).toBe(false);
-
-    // The group changes: the same commit now answers with today's members.
-    await rolesGroups.edit({ id: null }, (draft) => void (draft.groups[0].members = ['zoe@x.io']));
-    expect(await svc.canWriteAtRef(workspaceId, 'main', 'ada@x.io', 'Knowledge/Doc.md')).toBe(false);
-    expect(await svc.canWriteAtRef(workspaceId, 'main', 'zoe@x.io', 'Knowledge/Doc.md')).toBe(true);
   });
 
   it('eligible holders keep BOTH kinds when a group and a role share a name', async () => {

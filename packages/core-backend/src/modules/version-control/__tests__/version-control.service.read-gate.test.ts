@@ -43,15 +43,11 @@ function gateThat(verdict: ChangeReadVerdict) {
 function makeService(opts: {
   gate?: IChangeReadGate;
   writable?: boolean;
-  canRestorePlatformFile?: boolean;
 }) {
   const acquire = vi.fn(async () => ({ acquired: true, lock: {} as never }));
   const accessControl = {
-    canWriteBatchAtRef: vi.fn(async (_w: string, _r: string, _e: string, paths: string[]) =>
-      new Map(paths.map((p) => [p, opts.writable ?? true])),
-    ),
-    eligibleWritersAtRef: vi.fn(async () => ({ roles: [], users: [] })),
-    canRestorePlatformFile: vi.fn(async () => opts.canRestorePlatformFile ?? false),
+    canWrite: vi.fn(async () => opts.writable ?? true),
+    eligibleWriters: vi.fn(async () => ({ roles: [], users: [] })),
   } as unknown as IAccessControl;
   const svc = new VersionControlService(
     {} as unknown as Database,
@@ -103,7 +99,7 @@ describe('acquireLock asks the read-before-write gate', () => {
     expect(assertMayChange).toHaveBeenCalledWith(WS, USER.email, PATH, 'file');
     expect(acquire).not.toHaveBeenCalled();
     // The write gate is still protected-branch only.
-    expect(accessControl.canWriteBatchAtRef).not.toHaveBeenCalled();
+    expect(accessControl.canWrite).not.toHaveBeenCalled();
   });
 
   it('on a draft branch an allowed change takes the lock as before', async () => {
@@ -123,7 +119,9 @@ describe('acquireLock asks the read-before-write gate', () => {
       status: 403,
       access: { path: PATH, unreadable: 'KnowledgeBase/Sealed/brief.pdf', eligibleRoles: [], eligibleUsers: [] },
     });
-    expect(accessControl.canWriteBatchAtRef).toHaveBeenCalledOnce();
+    // The write gate asks the live rules, by the path from the repository's root.
+    expect(accessControl.canWrite).toHaveBeenCalledOnce();
+    expect(accessControl.canWrite).toHaveBeenCalledWith(WS, USER.email, 'KnowledgeBase/Sealed/brief.pdf');
     expect(assertMayChange).toHaveBeenCalledOnce();
     expect(acquire).not.toHaveBeenCalled();
   });
@@ -138,7 +136,7 @@ describe('acquireLock asks the read-before-write gate', () => {
     expect((err as Error).message).toContain('Eligible:');
     expect(judge).toHaveBeenCalledOnce();
     expect(judge).toHaveBeenCalledWith(WS, USER.email, PATH, 'file');
-    expect(accessControl.eligibleWritersAtRef).toHaveBeenCalledOnce();
+    expect(accessControl.eligibleWriters).toHaveBeenCalledOnce();
     expect(acquire).not.toHaveBeenCalled();
   });
 
@@ -152,7 +150,7 @@ describe('acquireLock asks the read-before-write gate', () => {
       access: { unreadable: 'KnowledgeBase/Sealed/brief.pdf', eligibleRoles: [], eligibleUsers: [] },
     });
     // The writers a file's own entries name would say it is there.
-    expect(accessControl.eligibleWritersAtRef).not.toHaveBeenCalled();
+    expect(accessControl.eligibleWriters).not.toHaveBeenCalled();
     expect(acquire).not.toHaveBeenCalled();
   });
 
@@ -165,18 +163,6 @@ describe('acquireLock asks the read-before-write gate', () => {
     expect((err as AccessDeniedError).message).toContain('You don\'t have read access to "KnowledgeBase/Sealed/brief.pdf"');
   });
 
-  it('a platform-file restore that the write gate let through is not asked — the rescue is for a denying destination', async () => {
-    const { gate, assertMayChange } = gateThat({ allowed: false, unreadable: '' });
-    const { svc, acquire } = makeService({ gate, writable: false, canRestorePlatformFile: true });
-
-    const result = await svc.acquireLock(WS, PROTECTED, `${KB}/access.md`, USER, {
-      platformRestore: { source: `${KB}/Misplaced/access.md` },
-    });
-    expect(result.acquired).toBe(true);
-    expect(assertMayChange).not.toHaveBeenCalled();
-    expect(acquire).toHaveBeenCalledOnce();
-  });
-
   it('a coordination hold skips both gates: it grants no write and reads nothing', async () => {
     const { gate, assertMayChange } = gateThat({ allowed: false, unreadable: '' });
     const { svc, acquire, accessControl } = makeService({ gate });
@@ -184,7 +170,7 @@ describe('acquireLock asks the read-before-write gate', () => {
     const result = await svc.acquireLock(WS, PROTECTED, `${KB}/synced-groups.yaml`, USER, { coordination: true });
     expect(result.acquired).toBe(true);
     expect(assertMayChange).not.toHaveBeenCalled();
-    expect(accessControl.canWriteBatchAtRef).not.toHaveBeenCalled();
+    expect(accessControl.canWrite).not.toHaveBeenCalled();
     expect(acquire).toHaveBeenCalledOnce();
   });
 
@@ -194,5 +180,75 @@ describe('acquireLock asks the read-before-write gate', () => {
 
     await svc.acquireLock(WS, DRAFT, `./${KB}//KnowledgeBase/Open/a.md`, USER);
     expect(assertMayChange).toHaveBeenCalledWith(WS, USER.email, `${KB}/KnowledgeBase/Open/a.md`, 'file');
+  });
+});
+
+/**
+ * An `access.md` is written by Hexis from the access rules. Every write,
+ * edit, upload, archive entry, copy, move and delete by a person or an agent
+ * takes the file's lock first, so the lock is where all of them are refused.
+ */
+describe('acquireLock refuses an access.md', () => {
+  const SENTENCE = 'access.md is written by Hexis from the access settings and is not edited; change access in the Share dialog.';
+
+  it.each([
+    { where: 'at the repository root, on a protected branch', branch: PROTECTED, path: `${KB}/access.md` },
+    { where: 'in a folder, on a protected branch', branch: PROTECTED, path: `${KB}/KnowledgeBase/Team/access.md` },
+    { where: 'at the repository root, on a draft', branch: DRAFT, path: `${KB}/access.md` },
+    { where: 'in a folder, on a draft', branch: DRAFT, path: `${KB}/KnowledgeBase/Team/access.md` },
+    { where: 'in another spelling of its path', branch: DRAFT, path: `./${KB}//KnowledgeBase/Team/access.md` },
+  ])('$where: one sentence, whoever asks, before either gate and with no lock', async ({ branch, path }) => {
+    // Somebody who may write and read everything: an Admin is refused like anyone.
+    const { gate, assertMayChange } = gateThat({ allowed: true, via: 'readable' });
+    const { svc, acquire, accessControl } = makeService({ gate, writable: true });
+
+    const err = await svc.acquireLock(WS, branch, path, USER).then(() => null, (e: unknown) => e);
+
+    const canonical = path.replace(/^\.\//, '').replace('//', '/');
+    expect(err).toMatchObject({
+      message: SENTENCE,
+      status: 409,
+      payload: { kind: 'access-file-not-edited', path: canonical },
+    });
+    expect(accessControl.canWrite).not.toHaveBeenCalled();
+    expect(assertMayChange).not.toHaveBeenCalled();
+    expect(acquire).not.toHaveBeenCalled();
+  });
+
+  it('lets one go with its whole folder: the lock of a folder\'s delete or move passes, through both gates', async () => {
+    const { gate, assertMayChange } = gateThat({ allowed: true, via: 'readable' });
+    const { svc, acquire, accessControl } = makeService({ gate, writable: true });
+
+    const result = await svc.acquireLock(WS, PROTECTED, `${KB}/KnowledgeBase/Team/access.md`, USER, { withFolder: true });
+
+    expect(result.acquired).toBe(true);
+    expect(accessControl.canWrite).toHaveBeenCalledWith(WS, USER.email, 'KnowledgeBase/Team/access.md');
+    expect(assertMayChange).toHaveBeenCalledWith(WS, USER.email, `${KB}/KnowledgeBase/Team/access.md`, 'file');
+    expect(acquire).toHaveBeenCalledOnce();
+  });
+
+  it('going with its folder is no way past the gates: a folder the caller may not write keeps its access.md', async () => {
+    const { gate } = gateThat({ allowed: true, via: 'readable' });
+    const { svc, acquire } = makeService({ gate, writable: false });
+
+    await expect(
+      svc.acquireLock(WS, PROTECTED, `${KB}/KnowledgeBase/Team/access.md`, USER, { withFolder: true }),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(acquire).not.toHaveBeenCalled();
+  });
+
+  it('a coordination hold on one is still given: it writes nothing', async () => {
+    const { svc, acquire } = makeService({});
+    const result = await svc.acquireLock(WS, DRAFT, `${KB}/access.md`, USER, { coordination: true });
+    expect(result.acquired).toBe(true);
+    expect(acquire).toHaveBeenCalledOnce();
+  });
+
+  it('a file whose name only looks like it is content: Access.md, access.md.bak, my-access.md, a folder named access.md', async () => {
+    const { svc, acquire } = makeService({});
+    for (const name of ['Access.md', 'access.md.bak', 'my-access.md', 'access.md/note.md']) {
+      expect((await svc.acquireLock(WS, DRAFT, `${KB}/KnowledgeBase/${name}`, USER)).acquired, name).toBe(true);
+    }
+    expect(acquire).toHaveBeenCalledTimes(4);
   });
 });

@@ -39,9 +39,9 @@
  * and the pages close the question from then on.
  *
  * The pack's plugin is RUN BY the admin who applied it, the way a plugin made
- * with "Create a plugin" is run by its creator: its `access.md` names them
- * under read, write and owner (added to the rules the pack ships, which open
- * the plugin to the team), and a pack without a manifest gets the one
+ * with "Create a plugin" is run by its creator: its rules name them under
+ * read, write and owner (beside the rules the pack ships, which open the
+ * plugin to the team), and a pack without a manifest gets the one
  * `renderPluginManifest` writes for any new plugin. A plugin folder that is
  * already there — or another plugin answering to the same name, at any
  * depth, by plugin discovery's own reading of the checkout — is left alone
@@ -76,7 +76,7 @@ import {
   type FirstRunStarterSource,
   type MayRead,
 } from '../workspace/index.js';
-import { pluginAccessMd, withCreatorGrants, type PluginSource } from '../plugins/index.js';
+import type { PluginSource } from '../plugins/index.js';
 import {
   NO_STARTER_PACK,
   loadStarterPacks,
@@ -133,6 +133,13 @@ export interface StarterPackServiceDeps {
    * folder old for them (see `knowledgeIsNew`).
    */
   accessControl: Pick<IAccessControl, 'canReadBatch'>;
+  /**
+   * Write the rules a pack's plugin starts with on the folder at `folder`
+   * (from the root of the repository of the workspace the pack is written
+   * into): the plugin `plugin`, run by `user`, with the rules of the
+   * `access.md` the pack ships for it, when it ships one.
+   */
+  seedPluginRules: (workspaceId: string, user: AuthUser, folder: string, plugin: string, shippedAccess: string | null) => Promise<void>;
   /**
    * The one tree walk and the one probe (see `shared/fs.contract.ts`): the
    * packs folder and a pack's files are listed through them, and so are the
@@ -429,7 +436,7 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
     // Held from the name check to the commit: the names the pack's plugins
     // would take, on the lock a creation or a deletion of one of them takes.
     return this.deps.pluginLocks.withIdentities(packPluginFolders(files, kb.layout.pluginsDir), async () => {
-      const writes = await this.plan(user, pack, files, path.join(basePath, kb.kbDirName));
+      const writes = await this.plan(user, pack, files, path.join(basePath, kb.kbDirName), ws.id);
       const fsys = new LockingFilesystem(
         { basePath, contained: true },
         { versionControl, workspaceId: ws.id, branch, user, kbDirName: kb.kbDirName },
@@ -478,6 +485,8 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
     pack: StarterPack,
     files: StarterPackFile[],
     repoDir: string,
+    /** The workspace the pack is written into. */
+    workspaceId: string,
   ): Promise<{ path: string; content: string | Buffer }[]> {
     const { kbDirName, layout } = this.deps.kb;
     const [existingFolders, discovered] = await Promise.all([
@@ -524,10 +533,9 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
         if (file.repoPath === `${root}/${PLUGIN_MANIFEST_FILE}`) hasManifest = true;
         writes.push({ path: `${kbDirName}/${file.repoPath}`, content: file.content });
       }
-      writes.push({
-        path: `${kbDirName}/${root}/access.md`,
-        content: shippedAccess ? withCreatorGrants(shippedAccess, user) : pluginAccessMd(user),
-      });
+      // The rules before the files: the admin runs the plugin, and the rules
+      // the pack ships (which open it to the team) are brought in beside theirs.
+      await this.deps.seedPluginRules(workspaceId, user, root, slug, shippedAccess);
       if (!hasManifest) writes.push({ path: `${kbDirName}/${root}/${PLUGIN_MANIFEST_FILE}`, content: renderPluginManifest(folder) });
     }
     return writes;

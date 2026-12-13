@@ -39,12 +39,6 @@ export interface DiscoveredPlugin {
   relFolder: string;
   /** A personal folder (`Plugins/personal/<email part>-<id>`, or a legacy `Plugins/personal-<id>`): a place, not a plugin. */
   personal: boolean;
-  /**
-   * Whether the plugin EXISTS by the index's rule. Native: its folder carries
-   * an `access.md` (a bare directory is a ghost git left behind). Dialect:
-   * always — the bundle file is the existence.
-   */
-  exists: boolean;
   /** The Agent Plugins manifest, parsed (a dialect synthesises one). Null when absent or unparsable. */
   manifest: Record<string, unknown> | null;
   /** The manifest's raw text, for readers that want the extension block verbatim (native only). */

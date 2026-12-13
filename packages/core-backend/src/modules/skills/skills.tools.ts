@@ -99,7 +99,7 @@ export function registerSkillsTools(
     const verdicts = new Map(paths.map((p) => [p, false]));
     if (!writeVerdicts) return verdicts;
     const judged = await places.judge(paths, (workspaceId, repositoryPaths) =>
-      defaultBranchWriteVerdicts({ ...writeVerdicts, defaultWorkspaceId: () => workspaceId }, ctx, repositoryPaths, { ref: at }),
+      defaultBranchWriteVerdicts({ ...writeVerdicts, defaultWorkspaceId: () => workspaceId }, ctx, repositoryPaths),
     );
     for (const [p, verdict] of judged) verdicts.set(p, verdict);
     return verdicts;

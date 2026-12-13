@@ -21,8 +21,6 @@ export interface DraftSave {
   readonly savedAt: Date;
   /** New with every save of the file: what a bundle names to remove only the save it committed. */
   readonly saveId: string;
-  /** Whether the save changed the access rules (see `draft_saves.touches_access`). */
-  readonly touchesAccess: boolean;
   /** What the file held before the first save of this row (see `draft_saves.base_blob_id`); null when no file was there. */
   readonly baseBlobId: string | null;
 }
@@ -38,8 +36,6 @@ export interface RecordDraftSaveInput {
   readonly authorName: string;
   /** The person behind the author, when the author is a bot. */
   readonly madeBy?: { name: string; email: string };
-  /** Whether the save changed the access rules; false when not said. */
-  readonly touchesAccess?: boolean;
   /** What the file held when it was saved (`draft_saves.base_blob_id`); null, or absent, when no file was there. */
   readonly baseBlobId?: string | null;
 }
@@ -72,7 +68,6 @@ export class DraftSavesService {
       // The database's clock, which also judges the save's age (`draftsWithSavesOlderThan`): several server-workers' clocks need not agree.
       savedAt: sql`now()`,
       saveId: sql`gen_random_uuid()`,
-      touchesAccess: input.touchesAccess ?? false,
     };
     await this.db
       .insert(draftSaves)
@@ -80,10 +75,7 @@ export class DraftSavesService {
       .values({ workspaceId: canonicalWorkspaceId(input.workspaceId), branch: input.branch, path: input.path, baseBlobId: input.baseBlobId ?? null, ...row })
       .onConflictDoUpdate({
         target: [draftSaves.workspaceId, draftSaves.path],
-        // Once a save of the file touched access, the file's waiting change
-        // does until it is committed: a later save judges only its own step
-        // (rules taken out, then a plain edit), and would say it does not.
-        set: { ...row, touchesAccess: sql`${draftSaves.touchesAccess} or ${input.touchesAccess ?? false}` },
+        set: row,
       });
   }
 
@@ -166,7 +158,6 @@ function toSave(row: typeof draftSaves.$inferSelect): DraftSave {
       : {}),
     savedAt: row.savedAt,
     saveId: row.saveId,
-    touchesAccess: row.touchesAccess,
     baseBlobId: row.baseBlobId,
   };
 }

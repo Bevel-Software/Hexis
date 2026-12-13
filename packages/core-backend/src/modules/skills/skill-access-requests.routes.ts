@@ -3,57 +3,33 @@ import { logger } from '../../shared/logging.js';
 
 const log = logger('skills');
 import '../auth/index.js'; // Express Request.userId / userEmail augmentation
-import type { AuthUser, IVersionControlService } from '@bevel-software/platform-shared';
-import type { IAccessControl, IAccessRequests } from '../access/index.js';
-import { folderTarget } from '../access/index.js';
+import type { AuthUser } from '@bevel-software/platform-shared';
+import type { IAccessRequests } from '../access/index.js';
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
-import type { KbContext } from '../../shared/kb-context.js';
-import type { CataloguePlaces } from '../spaces/index.js';
-import type { JoinRequestsService } from '../plugins/index.js';
+import { placesOfFirstRepository, type CataloguePlaces } from '../spaces/index.js';
 import type { ISkillService } from './skills.contract.js';
 
 /**
- * Asking for WRITE on a shared skill — the same machinery as asking to join a
- * plugin, pointed at a skill folder instead of a plugin folder.
- *
- *   POST /api/skills/:name/access-request               → { ok, number }
- *   GET  /api/skills/:name/access-requests              → { requests }   (skill editors)
- *   POST /api/skills/:name/access-requests/:n/reconcile → { closed }
- *
- * Why it exists: linking a skill into a plugin needs write on the skill's
- * rules (the link grants the plugin's principal there), and a plugin manager
- * often has no say over a skill some other scope owns. The request is opened
- * by the shared `AccessRequestsService` — the same one the Manage access
- * dialog's Request access uses — keyed on the skill FOLDER path, so this
- * button and a Can edit request on that same folder are ONE request, shown in
- * the skill page's banner and in the folder's dialog alike.
- *
- * Fail-closed like the skill catalog: a skill the caller cannot read answers
- * as unknown, and the editors' listing answers `[]` to anyone else.
+ * A skill page's "Request write access": someone who can read a skill asks
+ * to edit it, and whoever may change the skill folder's rules answers. The
+ * requests are the shared ones (`AccessRequestsService`), so a request made
+ * here and one made on the same folder in the Manage access dialog are one.
+ * A skill the caller cannot read answers as one that is not there.
  */
 export function createSkillAccessRequestRoutes(deps: {
   skillService: ISkillService;
-  accessControl: IAccessControl;
-  versionControl: IVersionControlService;
-  /** Opens an access request — the same opener the Manage access dialog uses, wired by the composition root. */
   requests: IAccessRequests;
-  joinRequests: JoinRequestsService;
-  kb: KbContext;
   resolveUser: (req: express.Request) => Promise<AuthUser | null>;
-  /** Which skills are the first repository's, where a request can be opened. Absent: all. */
-  places?: Pick<CataloguePlaces, 'isFirst'>;
+  /** Where each skill's folder is kept and judged. */
+  places?: Pick<CataloguePlaces, 'ask'>;
+  /** The workspace asked in when `places` is not given. */
+  defaultWorkspaceId: () => string;
 }): express.Router {
-  const { skillService, accessControl, versionControl, requests, joinRequests, kb, resolveUser } = deps;
-  const places = deps.places ?? { isFirst: () => true };
+  const { skillService, requests, resolveUser } = deps;
+  const places = deps.places ?? placesOfFirstRepository(deps.defaultWorkspaceId);
   const router = express.Router();
-  const wsId = () => kb.defaultWorkspaceId();
-  const rulesOf = (folder: string) => `${folder}/access.md`;
-  // `requests` is pointed at a skill's folder below. Keyed on that folder's
-  // PATH, which is what makes this button and a Can edit request on the same
-  // folder one request rather than two.
 
-  /** The skill the caller may read, by name — or null after answering 404. */
   async function readableSkill(
     req: express.Request,
     res: express.Response,
@@ -72,33 +48,27 @@ export function createSkillAccessRequestRoutes(deps: {
     return { user, folder: skill.path, name };
   }
 
+  const mayAnswer = (user: AuthUser, folder: string): Promise<boolean> =>
+    places.ask(folder, (wsId, path) => requests.mayAnswer(wsId, user.email, path), false);
+
   router.post('/skills/:name/access-request', async (req, res) => {
     try {
       const ctx = await readableSkill(req, res);
       if (!ctx) return;
-      const { user, folder, name } = ctx;
-      // A request is a change to the skill's rules, opened in the first
-      // repository. A skill of a space kept in another repository has its
-      // rules there.
-      if (!places.isFirst(folder)) {
-        res.status(422).json({
-          error:
-            'This skill is in a space kept in its own repository, where access cannot be requested from this page yet. Ask someone who manages that space.',
-          kind: 'skill-in-another-repository',
-        });
-        return;
-      }
-      if (await accessControl.canWrite(wsId(), user.email, rulesOf(folder))) {
+      if (await mayAnswer(ctx.user, ctx.folder)) {
         res.status(409).json({ error: 'You can already edit this skill', kind: 'already-writable' });
         return;
       }
-      const { number } = await requests.open({
-        user,
-        target: folderTarget(folder),
-        itemName: name,
-        level: 'write',
-      });
-      res.json({ ok: true, number });
+      const opened = await places.ask<{ id: string } | null>(
+        ctx.folder,
+        (wsId, path) => requests.open({ user: ctx.user, workspaceId: wsId, path, verb: 'write' }),
+        null,
+      );
+      if (!opened) {
+        res.status(503).json({ error: 'This skill cannot be reached right now. Try again in a moment.' });
+        return;
+      }
+      res.json({ ok: true, id: opened.id });
     } catch (err) {
       if (err instanceof VersionControlDomainError) {
         res.status(err.status).json(domainErrorBody(err));
@@ -109,54 +79,46 @@ export function createSkillAccessRequestRoutes(deps: {
     }
   });
 
-  /** The caller as an EDITOR of the skill's rules, or null after answering. */
-  async function requireEditor(
-    req: express.Request,
-    res: express.Response,
-    onDenied: () => void,
-  ): Promise<{ user: AuthUser; folder: string } | null> {
-    const ctx = await readableSkill(req, res);
-    if (!ctx) return null;
-    // No request exists for a skill of another repository: see the open above.
-    if (!places.isFirst(ctx.folder) || !(await accessControl.canWrite(wsId(), ctx.user.email, rulesOf(ctx.folder)))) {
-      onDenied();
-      return null;
-    }
-    return ctx;
-  }
-
   router.get('/skills/:name/access-requests', async (req, res) => {
     try {
-      const ctx = await requireEditor(req, res, () => res.json({ requests: [] }));
+      const ctx = await readableSkill(req, res);
       if (!ctx) return;
-      const crs = await versionControl.listChangeRequests();
-      res.json({ requests: await joinRequests.list(ctx.folder, folderTarget(ctx.folder), crs, ctx.user) });
+      if (!(await mayAnswer(ctx.user, ctx.folder))) {
+        res.json({ requests: [] });
+        return;
+      }
+      const rows = await places.ask(ctx.folder, (wsId, path) => requests.list(wsId, path), []);
+      // The same row the access routes answer: what is asked for is its `level`.
+      res.json({ requests: rows.map(({ verb, ...rest }) => ({ ...rest, level: verb })) });
     } catch (err) {
       log.error('failed to list access requests:', { err });
       res.status(500).json({ error: 'Failed to list access requests' });
     }
   });
 
-  router.post('/skills/:name/access-requests/:number/reconcile', async (req, res) => {
+  const answer = (verdict: 'approved' | 'declined') => async (req: express.Request, res: express.Response) => {
     try {
-      const ctx = await requireEditor(req, res, () => res.status(404).json({ error: 'Not found' }));
+      const ctx = await readableSkill(req, res);
       if (!ctx) return;
-      const crNumber = Number(req.params.number);
-      if (!Number.isSafeInteger(crNumber) || crNumber <= 0) {
-        res.status(400).json({ error: 'Invalid change request number' });
-        return;
-      }
-      const cr = await versionControl.getChangeRequest(crNumber);
-      if (!cr) {
+      const done =
+        (await mayAnswer(ctx.user, ctx.folder)) &&
+        (await places.ask(ctx.folder, (wsId, path) => requests.decide(ctx.user, wsId, path, String(req.params.requestId), verdict), false));
+      if (!done) {
         res.status(404).json({ error: 'Not found' });
         return;
       }
-      res.json({ closed: await joinRequests.reconcile(ctx.folder, folderTarget(ctx.folder), cr, ctx.user) });
+      res.json({ ok: true, state: verdict });
     } catch (err) {
-      log.error('failed to reconcile an access request:', { err });
-      res.status(500).json({ error: 'Failed to reconcile the request' });
+      if (err instanceof VersionControlDomainError) {
+        res.status(err.status).json(domainErrorBody(err));
+        return;
+      }
+      log.error('failed to answer an access request:', { err });
+      res.status(500).json({ error: 'Failed to update the request' });
     }
-  });
+  };
+  router.post('/skills/:name/access-requests/:requestId/approve', answer('approved'));
+  router.post('/skills/:name/access-requests/:requestId/decline', answer('declined'));
 
   return router;
 }

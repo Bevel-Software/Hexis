@@ -97,15 +97,14 @@ export function createTeamsRoutes(
       const skills = allSkills.filter((s) => !inPersonalPlugin(s.path, layout) && places.isFirst(s.path));
       const tools = allTools.filter((t) => !inPersonalPlugin(t.path, layout) && places.isFirst(t.path));
       const folderProbes = plugins.flatMap((g) => g.folders);
-      const discoverProbes = folderProbes.map(accessMdOf);
       const skillProbes = skills.map((s) => skillMdOf(s.path));
       const toolProbes = tools.map((t) => t.path);
-      const probes = [...new Set([...folderProbes, ...discoverProbes, ...skillProbes, ...toolProbes])];
+      const probes = [...new Set([...folderProbes, ...skillProbes, ...toolProbes])];
 
       const caller = await accessControl.canReadBatch(wsId, email, probes);
       const callerReads = (p: string) => caller.get(p) === true;
       const callerSeesPlugin = (g: PluginCatalogEntry) =>
-        g.folders.some((f) => callerReads(f) || callerReads(accessMdOf(f)));
+        !g.isPrivate || g.folders.some((f) => callerReads(f));
 
       /** One entry: what `verdicts` reads, cut to what the caller sees. */
       const slice = (name: string, verdicts: Map<string, boolean>): TeamAccess => {
@@ -149,7 +148,6 @@ export function createTeamsRoutes(
   return router;
 }
 
-const accessMdOf = (folder: string) => `${folder}/access.md`;
 const skillMdOf = (skillPath: string) => `${skillPath}/SKILL.md`;
 /** Under `Plugins/personal/<leaf>/…` (or a legacy `Plugins/personal-<id>/…`) — one person's space, whatever it grants. */
 const inPersonalPlugin = (repoPath: string, layout: KbLayout) => personalPluginFolderOf(repoPath, layout) !== null;

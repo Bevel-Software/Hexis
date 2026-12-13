@@ -164,7 +164,6 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
    * worker until the copy's lifetime ran out, and pass every suite of its own.
    */
   const copies: Array<[string, (core: CoreServices) => { invalidateLocal: unknown }, (core: CoreServices) => void]> = [
-    ['the access rules of a checkout', (core) => core.accessControl, (core) => core.accessControl.invalidate('main')],
     ['the skill catalog', (core) => core.skillService, (core) => core.skillService.invalidate()],
     ['the tool manuals', (core) => core.toolManualService, (core) => core.toolManualService.invalidate()],
     ['the plugin index', (core) => core.pluginIndexService, (core) => core.pluginIndexService.invalidate()],
@@ -178,6 +177,42 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
       await waitFor(() => dropped.mock.calls.length > 0, 5000, 'the other worker kept its copy');
     } finally {
       dropped.mockRestore();
+    }
+  });
+
+  /**
+   * Each worker keeps its own reading of the access rules. A rule changed
+   * through one worker is said to the others, which read the rules again:
+   * the other worker's verdict is the verdict of the rules as they are now.
+   */
+  it('an access rule changed through one changes the verdict the other gives', async () => {
+    const reader = 'kind-reader@example.com';
+    const mayRead = (core: CoreServices): Promise<boolean> => core.accessControl.canOnKind(reader, 'role', 'read');
+    const grantRead = (): Promise<{ nodeIds: string[] }> =>
+      a.accessRules.write({ userId: null }, (writer) =>
+        writer.edit({
+          target: { kind: 'role' },
+          principal: { kind: 'person', email: reader },
+          next: () => [{ verb: 'read', deny: false }],
+          action: 'grant',
+          verb: 'read',
+        }),
+      );
+
+    // b answers, and keeps the rules it read.
+    expect(await mayRead(b)).toBe(false);
+    const { nodeIds } = await grantRead();
+    expect(nodeIds).toHaveLength(1);
+    // Nothing has told it: b still answers from what it kept.
+    expect(await mayRead(b)).toBe(false);
+
+    // What every writer of rules does once its rows are saved.
+    a.accessControl.rulesChanged(nodeIds);
+    expect(await mayRead(a)).toBe(true);
+    const startedAt = Date.now();
+    while (!(await mayRead(b))) {
+      if (Date.now() - startedAt > 5000) throw new Error('the other worker kept the verdict of the old rules');
+      await new Promise((resolve) => setTimeout(resolve, 25));
     }
   });
 

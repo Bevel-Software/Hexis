@@ -29,14 +29,13 @@ import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 const KB = 'knowledge-base';
 const USER = { id: 'user-1', email: 'alice@example.com', name: 'Alice' };
 
-const stubCreatorAccess: ICreatorAccess = {
-  planForCreate: async () => null,
-  noteAccessFileWritten: () => {},
-};
+const stubCreatorAccess: ICreatorAccess = { grantForCreate: async () => {} };
 
 const allowAll = {
   canRead: async () => true,
   canReadBatch: async (_w: string, _u: string, paths: string[]) => new Map(paths.map((p) => [p, true])),
+  // No folder or file here has access rules of its own.
+  rulesUnder: async () => [],
 } as unknown as IAccessControl;
 
 interface Harness {

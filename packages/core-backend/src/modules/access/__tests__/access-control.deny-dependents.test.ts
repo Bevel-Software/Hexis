@@ -194,7 +194,7 @@ describe('a closer denial strips the verbs that presuppose it', () => {
     const grants = await svc.grantSources(workspaceId, 'folder', FINANCE, ana);
     expect(grants.owner).toBeUndefined();
     expect(grants.write).toBeUndefined();
-    expect(grants.read).toEqual([{ kind: 'ancestor', path: 'access.md' }]);
+    expect(grants.read).toEqual([{ kind: 'ancestor', path: '' }]);
   });
 
   it('a role denied read at a closer scope takes the Admin write floor down with it there', async () => {
@@ -208,8 +208,5 @@ describe('a closer denial strips the verbs that presuppose it', () => {
     // `deny read` that write presupposes.
     expect(await svc.canWrite(workspaceId, 'admin@x.io', DOC)).toBe(false);
     expect(await svc.canWrite(workspaceId, 'admin@x.io', 'KnowledgeBase/Sales/Deal.md')).toBe(true);
-    // The rescue on access files themselves is untouched: an admin can still
-    // repair the very file that excludes them.
-    expect(await svc.canWrite(workspaceId, 'admin@x.io', `${FINANCE}/access.md`)).toBe(true);
   });
 });

@@ -12,8 +12,8 @@ export type { Database } from './connection.js';
  * caller's transaction.
  */
 export type DbExecutor = Pick<Database, 'select' | 'selectDistinct' | 'insert' | 'update' | 'delete' | 'execute' | 'transaction'>;
-export { accessHeadSeeds, deploymentSettings } from './core-schema.js';
+export { deploymentSettings } from './core-schema.js';
 export { pgErrorCode } from './pg-error.js';
-export { agentConnections, agentEvents, atlassianAccountLinks, changeRequests, draftReviewBaselines, draftSaves, externalApiKeys, fileLocks, githubFacadeCodes, githubFacadeIdentity, oauthAuthCodes, oauthClients, oauthTokens, pendingCommits, pluginJoinRequests, prFileApprovals, prMergeLog, secrets, users } from './schema.js';
+export { agentConnections, agentEvents, atlassianAccountLinks, changeRequests, draftReviewBaselines, draftSaves, externalApiKeys, fileLocks, githubFacadeCodes, githubFacadeIdentity, oauthAuthCodes, oauthClients, oauthTokens, pendingCommits, prFileApprovals, prMergeLog, secrets, users } from './schema.js';
 export { changeRequestMirrors } from './schema.js';
-export { accessGrants, changeQueue, changeQueueItems, edges, nodeVersions, nodes, principalMembers, principals, repositories, spaces } from './schema.js';
+export { accessChanges, accessGrants, accessRequests, changeQueue, changeQueueItems, edges, nodeVersions, nodes, principalMembers, principals, repositories, spaces } from './schema.js';

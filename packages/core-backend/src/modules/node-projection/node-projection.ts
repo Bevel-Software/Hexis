@@ -34,6 +34,8 @@ export interface NodeProjectionDeps {
   nodes: INodeStore;
   /** Run `fn` in one database transaction. */
   transact: <T>(fn: (tx: DbExecutor) => Promise<T>) => Promise<T>;
+  /** The ids of the folder nodes of a space that have access rules. A whole read keeps them when they are empty. */
+  foldersWithRules?: (spaceId: string) => Promise<ReadonlySet<string>>;
   /** A text file larger than this keeps no copy of its content in the database. Default 4 MiB. */
   maxTextBytes?: number;
 }
@@ -216,10 +218,16 @@ export class NodeProjection {
       }
     }
     // Whatever the nodes hold that the commit does not: removed, page by page.
+    // Not a folder that has access rules: it was reserved for what is about to be put in it.
+    const ruled = (await this.deps.foldersWithRules?.(space.id)) ?? new Set<string>();
     const gone: string[] = [];
     for (let after: string | undefined; ; ) {
       const page = await this.deps.nodes.listUnder(space.id, '', { recursive: true, limit: 1000, after });
-      for (const node of page.nodes) if (node.path && !kept.has(node.path)) gone.push(node.id);
+      for (const node of page.nodes) {
+        if (!node.path || kept.has(node.path)) continue;
+        if (node.kind === FOLDER_NODE_KIND && ruled.has(node.id)) continue;
+        gone.push(node.id);
+      }
       if (page.next === null) break;
       after = page.next;
     }

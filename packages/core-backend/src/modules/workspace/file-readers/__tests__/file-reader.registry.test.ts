@@ -11,7 +11,6 @@ import { ImageReader } from '../image-reader.js';
 import { BinaryReader, LegacyOfficeReader, TextReader } from '../text-reader.js';
 import { OCTET_STREAM_FALLBACK_NOTE, contentModeOf, fileTypeOf, needsContent } from '../content-mode.js';
 import { FRONTMATTER_CARRIER_EXTENSIONS, canCarryFrontmatter } from '@bevel-software/platform-shared';
-import { accessFrontmatterExtensionList } from '../../../access-model/access-grammar.js';
 
 /**
  * Routing tests for THE file-reader registry: one lookup (`readerFor`) decides
@@ -192,14 +191,9 @@ describe('file-reader registry routing', () => {
  * claims may ever count as a carrier.
  */
 describe('frontmatter carriers follow the registry', () => {
-  it('the carriers are exactly the resolver’s core access-frontmatter set', () => {
-    // Pinned exactly, so an emptied or widened list fails here rather than
-    // letting the loop below pass vacuously. `accessFrontmatterExtensionList`
-    // may hold overlay registrations from other suites; core's are a subset.
+  it('the carriers are pinned exactly', () => {
+    // So an emptied or widened list fails here and the loop below cannot pass vacuously.
     expect([...FRONTMATTER_CARRIER_EXTENSIONS].sort()).toEqual(['.md', '.tool']);
-    for (const ext of FRONTMATTER_CARRIER_EXTENSIONS) {
-      expect(accessFrontmatterExtensionList(), ext).toContain(ext);
-    }
   });
 
   it('every carrier extension is claimed by no specialised reader and reads as editable text', () => {

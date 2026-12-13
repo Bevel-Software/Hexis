@@ -4,10 +4,10 @@ import path from 'node:path';
 import os from 'node:os';
 import type { WorkspaceService } from '../../workspace/index.js';
 import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
-import { ChangeReadGate, isNewTopLevelFolderPath } from '../change-read-gate.js';
+import { ChangeReadGate } from '../change-read-gate.js';
 import type { AccessDeniedError } from '../../access-model/index.js';
-import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
-import { testKbContext } from '../../../__tests__/kb-context.js';
+import type { SpaceView } from '../../spaces/index.js';
+import { repositoryKeyOfWorkspaceId } from '../../../shared/workspace-id.js';
 import { realDisk } from '../../../__tests__/real-disk.js';
 
 const KB = 'knowledge-base';
@@ -25,6 +25,12 @@ async function write(repo: string, rel: string, contents: string): Promise<void>
   await fs.mkdir(path.dirname(abs), { recursive: true });
   await fs.writeFile(abs, contents);
 }
+
+/** Three spaces, each a folder of the repository. `Data` is in none. */
+const SPACES = ['KnowledgeBase', 'Skills', 'Plugins'].map(
+  (folder) =>
+    ({ id: `space-${folder}`, app: 'knowledge', name: folder, kind: 'git', repositoryKey: repositoryKeyOfWorkspaceId(WS), folder, formerNames: [] }) as SpaceView,
+);
 
 function stubWorkspaceService(workspaceDir: string): WorkspaceService {
   return {
@@ -59,7 +65,7 @@ describe('ChangeReadGate', () => {
     access = new AccessControlService(ws, KB, realDisk());
     // The gate's first question can be "is this person an admin", which names no workspace.
     access.readsRolesFrom(WS);
-    gate = new ChangeReadGate(ws, access, testKbContext({ kbDirName: KB }), realDisk());
+    gate = new ChangeReadGate(ws, access, KB, realDisk(), () => SPACES);
   });
 
   afterEach(async () => {
@@ -187,10 +193,9 @@ describe('ChangeReadGate', () => {
   });
 
   describe('the rescues the write rule already has', () => {
-    it('an admin may change a file directly in the repository root whatever the root grants', async () => {
-      expect(await judge(ADMIN, `${KB}/groups.yaml`)).toEqual({ allowed: true, via: 'admin-rescue' });
-      expect(await judge(ADMIN, `${KB}/access.md`)).toEqual({ allowed: true, via: 'admin-rescue' });
-      expect(await judge(ADMIN, `${KB}/roles.yaml`)).toEqual({ allowed: true, via: 'admin-rescue' });
+    it('an admin may change a file directly in the repository root, through the Admin floor', async () => {
+      expect(await judge(ADMIN, `${KB}/groups.yaml`)).toEqual({ allowed: true, via: 'readable' });
+      expect(await judge(ADMIN, `${KB}/roles.yaml`)).toEqual({ allowed: true, via: 'readable' });
     });
 
     it('the rescue stops at the root: an admin excluded from a subfolder cannot change its rules', async () => {
@@ -233,8 +238,9 @@ describe('ChangeReadGate', () => {
       const owned = new ChangeReadGate(
         ws,
         new AccessControlService(ws, KB, realDisk(), [OWNER]),
-        testKbContext({ kbDirName: KB }),
+        KB,
         realDisk(),
+        () => SPACES,
       );
       await write(repo, 'KnowledgeBase/Board/access.md', '---\nread:\n  - deny Admin\n---\n');
       expect(await owned.judge(WS, OWNER, `${KB}/KnowledgeBase/notes.md`, 'file')).toEqual({ allowed: true, via: 'readable' });
@@ -298,23 +304,3 @@ describe('ChangeReadGate', () => {
   });
 });
 
-describe('isNewTopLevelFolderPath', () => {
-  const onDisk = new Set(['KnowledgeBase/Existing', 'Skills/known']);
-  const exists = async (p: string) => onDisk.has(p);
-
-  it('is true for a path inside a folder directly under a creatable root that is not on disk', async () => {
-    expect(await isNewTopLevelFolderPath('KnowledgeBase/New/a.md', 'file', exists, DEFAULT_KB_LAYOUT)).toBe(true);
-    expect(await isNewTopLevelFolderPath('Skills/fresh/SKILL.md', 'file', exists, DEFAULT_KB_LAYOUT)).toBe(true);
-    expect(await isNewTopLevelFolderPath('Plugins/team/deep/er/x', 'file', exists, DEFAULT_KB_LAYOUT)).toBe(true);
-    expect(await isNewTopLevelFolderPath('KnowledgeBase/New', 'dir', exists, DEFAULT_KB_LAYOUT)).toBe(true);
-  });
-
-  it('is false when the top-level folder exists, for a loose file at the root, and outside the three roots', async () => {
-    expect(await isNewTopLevelFolderPath('KnowledgeBase/Existing/a.md', 'file', exists, DEFAULT_KB_LAYOUT)).toBe(false);
-    expect(await isNewTopLevelFolderPath('Skills/known', 'dir', exists, DEFAULT_KB_LAYOUT)).toBe(false);
-    expect(await isNewTopLevelFolderPath('KnowledgeBase/loose.md', 'file', exists, DEFAULT_KB_LAYOUT)).toBe(false);
-    expect(await isNewTopLevelFolderPath('KnowledgeBase', 'dir', exists, DEFAULT_KB_LAYOUT)).toBe(false);
-    expect(await isNewTopLevelFolderPath('Data/New/a.md', 'file', exists, DEFAULT_KB_LAYOUT)).toBe(false);
-    expect(await isNewTopLevelFolderPath('roles.yaml', 'file', exists, DEFAULT_KB_LAYOUT)).toBe(false);
-  });
-});

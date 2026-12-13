@@ -317,30 +317,16 @@ const events = {
   },
 } as never;
 /**
- * The per-file read gate the history tools take. `Secret/` is readable by
- * nobody on any branch; `me/hidden` is a branch whose refs grant nothing;
- * `me/unknown` a branch none of whose refs resolve.
+ * The per-file read gate the history tools take: the live rules, the same
+ * on every branch and at every commit. `Secret/` is readable by nobody.
  */
 const accessControl = {
   canRead: async (ws: string, email: string, rel: string) => {
     calls.push(['canRead', ws, email, rel]);
     return !rel.startsWith('Secret/');
   },
-  canReadAtRef: async (ws: string, ref: string, email: string, rel: string) => {
-    calls.push(['canReadAtRef', ws, ref, email, rel]);
-    if (ref.endsWith('me/unknown')) return null;
-    if (ref.endsWith('me/hidden')) return false;
-    // `me/moved`: its published tip grants, its local head (past it) denies.
-    if (ref === 'local-of-me/moved') return false;
-    return !rel.startsWith('Secret/');
-  },
   canReadBatch: async (ws: string, email: string, rels: string[]) => {
     calls.push(['canReadBatch', ws, email, rels]);
-    return new Map(rels.map((r) => [r, !r.startsWith('Secret/')]));
-  },
-  canReadBatchAtRef: async (ws: string, ref: string, email: string, rels: string[]) => {
-    calls.push(['canReadBatchAtRef', ws, ref, email, rels]);
-    if (ref.endsWith('me/unknown')) return null;
     return new Map(rels.map((r) => [r, !r.startsWith('Secret/')]));
   },
   canWrite: async (ws: string, email: string, rel: string) => {
@@ -1399,37 +1385,25 @@ describe('history and syncing tools', () => {
     expect(calls).toContainEqual(['fileAtChange', DRAFT_WS, 'knowledge-base/KnowledgeBase/Foo.md', SHA]);
   });
 
-  it('read_file_at reads another branch at its published tip and authorizes at that very commit, never at a ref', async () => {
+  it('read_file_at reads another branch at its published tip, authorized by the live rules for the path', async () => {
     const base = await start();
     const res = await post(tool(base, 'read_file_at'), writeTok(), { branch: DRAFT, path: 'KnowledgeBase/Foo.md', at: 'main' });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ path: 'KnowledgeBase/Foo.md', at: 'main', kind: 'branch', sha: 'tip-of-main', content: 'on main\n' });
     expect(calls).toContainEqual(['fileAtBranch', DRAFT_WS, 'knowledge-base/KnowledgeBase/Foo.md', 'main']);
-    expect(calls).toContainEqual(['canReadAtRef', DRAFT_WS, 'tip-of-main', 'e@x', 'KnowledgeBase/Foo.md']);
-    expect(calls.filter((c) => c[0] === 'canReadAtRef').map((c) => c[2])).toEqual(['tip-of-main']);
+    expect(calls).toContainEqual(['canRead', DRAFT_WS, 'e@x', 'KnowledgeBase/Foo.md']);
   });
 
-  it('read_file_at and compare_file require every commit a branch resolves to grant: a served tip that grants never outruns a local head that denies', async () => {
+  it('read_file_at and compare_file refuse a path the caller may not read, whichever branch or commit is named, disclosing nothing', async () => {
     const base = await start();
-    const read = await post(tool(base, 'read_file_at'), writeTok(), { branch: DRAFT, path: 'KnowledgeBase/Foo.md', at: 'me/moved' });
-    expect(read.status).toBe(403);
-    expect(JSON.stringify(await read.json())).not.toContain('on me/moved');
-    expect(calls.filter((c) => c[0] === 'canReadAtRef').map((c) => c[2])).toEqual(['tip-of-me/moved', 'local-of-me/moved']);
-
-    calls = [];
-    const diff = await post(tool(base, 'compare_file'), writeTok(), { branch: DRAFT, path: 'KnowledgeBase/Foo.md', from: 'me/moved', to: DRAFT });
-    expect(diff.status).toBe(403);
-    expect(JSON.stringify(await diff.json())).not.toContain('@@');
-    expect(calls.filter((c) => c[0] === 'canReadAtRef').map((c) => c[2])).toEqual(['tip-of-me/moved', 'local-of-me/moved']);
-  });
-
-  it('read_file_at refuses a branch whose commit denies the read, and one whose rules cannot be read, disclosing nothing', async () => {
-    const base = await start();
-    for (const at of ['me/hidden', 'me/unknown']) {
-      const res = await post(tool(base, 'read_file_at'), writeTok(), { branch: DRAFT, path: 'KnowledgeBase/Foo.md', at });
+    for (const at of ['main', 'me/moved', SHA]) {
+      const res = await post(tool(base, 'read_file_at'), writeTok(), { branch: DRAFT, path: 'Secret/Plan.md', at });
       expect(res.status, at).toBe(403);
       expect(JSON.stringify(await res.json())).not.toContain(`on ${at}`);
     }
+    const diff = await post(tool(base, 'compare_file'), writeTok(), { branch: DRAFT, path: 'Secret/Plan.md', from: 'me/moved', to: DRAFT });
+    expect(diff.status).toBe(403);
+    expect(JSON.stringify(await diff.json())).not.toContain('@@');
   });
 
   it('compare_file diffs one commit, or two branches after gating both', async () => {
@@ -1441,17 +1415,11 @@ describe('history and syncing tools', () => {
     const between = await post(tool(base, 'compare_file'), writeTok(), { branch: DRAFT, path: 'KnowledgeBase/Foo.md', from: 'main', to: DRAFT });
     expect(between.status).toBe(200);
     expect(await between.json()).toEqual({ path: 'KnowledgeBase/Foo.md', diff: '@@ main..me/draft' });
-    // Authorized at the two commits the diff was made between, never at a ref.
-    for (const b of ['main', DRAFT]) {
-      expect(calls).toContainEqual(['canReadAtRef', DRAFT_WS, `tip-of-${b}`, 'e@x', 'KnowledgeBase/Foo.md']);
-    }
-    expect(calls.filter((c) => c[0] === 'canReadAtRef').map((c) => c[2])).toEqual(['tip-of-main', `tip-of-${DRAFT}`]);
+    // Authorized by the live rules for the path.
+    expect(calls).toContainEqual(['canRead', DRAFT_WS, 'e@x', 'KnowledgeBase/Foo.md']);
 
     const neither = await post(tool(base, 'compare_file'), writeTok(), { branch: DRAFT, path: 'KnowledgeBase/Foo.md' });
     expect(neither.status).toBe(400);
-    const hidden = await post(tool(base, 'compare_file'), writeTok(), { branch: DRAFT, path: 'KnowledgeBase/Foo.md', from: 'me/hidden', to: DRAFT });
-    expect(hidden.status).toBe(403);
-    expect(JSON.stringify(await hidden.json())).not.toContain('@@');
   });
 
   it('branch_status composes the branch\'s standing, against the fork base unless a base is named', async () => {
@@ -1554,7 +1522,7 @@ describe('history and syncing tools', () => {
     const res = await post(tool(base, 'compare_file'), writeTok(), { branch: DRAFT, path: 'Secret/Plan.md', from: 'main', to: DRAFT });
     expect(res.status).toBe(403);
     expect(calls).toContainEqual(['canRead', DRAFT_WS, 'e@x', 'Secret/Plan.md']);
-    expect(calls.some((c) => c[0] === 'canReadAtRef')).toBe(false);
+    expect(calls.some((c) => c[0] === 'compareFile')).toBe(false);
   });
 
   it('read_file_at takes a full commit id; a short hex string is a branch name', async () => {
@@ -1571,14 +1539,8 @@ describe('history and syncing tools', () => {
     const res = await post(tool(base, 'branch_status'), writeTok(), { branch: DRAFT, base: 'main' });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ changedPaths: ['KnowledgeBase/Changed.md'], uncommittedPaths: ['KnowledgeBase/Pending.md'], withheldPaths: 0 });
-    expect(calls).toContainEqual(['canReadBatchAtRef', DRAFT_WS, 'origin/main', 'e@x', ['KnowledgeBase/Changed.md']]);
+    expect(calls).toContainEqual(['canReadBatch', DRAFT_WS, 'e@x', ['KnowledgeBase/Changed.md']]);
     expect(calls).toContainEqual(['canReadBatch', DRAFT_WS, 'e@x', ['KnowledgeBase/Pending.md']]);
-
-    // A base whose rules do not resolve withholds every changed path.
-    calls = [];
-    const unknown = await post(tool(base, 'branch_status'), writeTok(), { branch: DRAFT, base: 'me/unknown' });
-    expect(unknown.status).toBe(200);
-    expect(await unknown.json()).toMatchObject({ changedPaths: [], withheldPaths: 1 });
   });
 
   it('update_branch leaves a conflicted file the caller may not read on both sides out by name, and refuses to let them settle it', async () => {

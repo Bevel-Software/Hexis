@@ -13,6 +13,7 @@ import type { IAccessControl } from '../../access/access-control.interface.js';
 import type { ISkillService, SkillSummary } from '../../skills/skills.contract.js';
 import type { IToolManualService, ToolManualSummary } from '../../tool-manuals/tool-manuals.contract.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { FixtureAccessControlService } from '../../../__tests__/real-access.js';
 
 const KB_DIR = 'knowledge-base';
 const wsId = workspaceIdForBranch(DEFAULT_BRANCH);
@@ -43,6 +44,7 @@ describe('PluginIndexService', () => {
     eligibleOwners: async () => ({ roles: [], users: [OLGA] }),
     eligibleWriters: async () => ({ roles: ['Admin'], users: [] }),
     eligibleReaders: async () => ({ restricted: true, roles: ['GTM Team'], users: [] }),
+    ownFolderRules: async () => ({ isPrivate: false, ownerEmails: [], readerEmails: [] }),
   } as unknown as IAccessControl;
 
   const skillService = (list: SkillSummary[] = []): ISkillService =>
@@ -80,11 +82,7 @@ describe('PluginIndexService', () => {
 
   const kb = () => join(root, wsId, KB_DIR);
 
-  /**
-   * A REAL plugin: a folder carrying the manifest discovery reads AND the
-   * access.md that makes it exist to the index (a legacy folder without a
-   * manifest gets one from the boot step before the index ever runs).
-   */
+  /** A plugin: a folder carrying the manifest discovery reads. */
   const pluginDir = async (
     folder: string,
     linkedRoots: string[] = [],
@@ -105,7 +103,6 @@ describe('PluginIndexService', () => {
       manifest.extensions = { [HEXIS_EXTENSION_NS]: { [HEXIS_LINKED_SKILLS_KEY]: linkedRoots } };
     }
     await writeFile(join(kb(), 'Plugins', folder, 'plugin.json'), JSON.stringify(manifest));
-    await writeFile(join(kb(), 'Plugins', folder, 'access.md'), '---\nread:\n  - everyone\n---\n');
   };
 
   beforeEach(async () => {
@@ -114,7 +111,7 @@ describe('PluginIndexService', () => {
   });
   afterEach(() => rm(root, { recursive: true, force: true }));
 
-  test('enumerates Plugins/ folders carrying an access.md, sorted by name', async () => {
+  test('enumerates the Plugins/ folders that carry a manifest, sorted by name', async () => {
     await pluginDir('GTM');
     await pluginDir('Engineering');
     // A folder spelled like NEITHER of its names: both answers can only have
@@ -130,17 +127,15 @@ describe('PluginIndexService', () => {
     expect(catalog[2]).toMatchObject({ displayName: 'Marketing Platform', folders: ['Plugins/Mktg'] });
   });
 
-  test('a folder without an access.md is not a plugin', async () => {
+  test('a folder without a manifest is not a plugin, whatever else it holds', async () => {
     // The residue a deleted plugin leaves behind: git cannot record an empty
-    // directory, so the folder outlives its files on live checkouts — and a
-    // folder with content but no access.md is just as much a non-plugin.
+    // directory, so the folder outlives its files on live checkouts. A
+    // folder with content, or with an old rules file, and no manifest is
+    // just as much a non-plugin.
     await mkdir(join(kb(), 'Plugins', 'Ghost'), { recursive: true });
     await mkdir(join(kb(), 'Plugins', 'Residue'), { recursive: true });
     await writeFile(join(kb(), 'Plugins', 'Residue', 'notes.md'), 'leftover');
-    // A manifest alone is a plugin to discovery but not to the index: the
-    // access.md is what a deleted plugin's residue lacks.
-    await mkdir(join(kb(), 'Plugins', 'Manifest-only'), { recursive: true });
-    await writeFile(join(kb(), 'Plugins', 'Manifest-only', 'plugin.json'), '{"name":"manifest-only"}');
+    await writeFile(join(kb(), 'Plugins', 'Residue', 'access.md'), '---\n---\nread:\n  - everyone\n');
     await pluginDir('Real');
 
     const catalog = await svc().catalog();
@@ -157,9 +152,9 @@ describe('PluginIndexService', () => {
   });
 
   test('ignores loose files and dot-dirs under the plugin root', async () => {
-    // The dot filter wins even over a folder that carries an access.md.
+    // The dot filter wins even over a folder that carries a manifest.
     await mkdir(join(kb(), 'Plugins', '.hidden'), { recursive: true });
-    await writeFile(join(kb(), 'Plugins', '.hidden', 'access.md'), '---\nread:\n  - everyone\n---\n');
+    await writeFile(join(kb(), 'Plugins', '.hidden', 'plugin.json'), '{"name":"hidden"}');
     await pluginDir('GTM');
     await writeFile(join(kb(), 'Plugins', 'slack.tool'), '{}');
 
@@ -278,24 +273,22 @@ describe('PluginIndexService', () => {
     expect((await svc().catalog()).every((g) => g.brokenLinks === 0)).toBe(true);
   });
 
-  test("marks a plugin private when its access.md's own block denies everyone and names only people", async () => {
-    await pluginDir('GTM'); // read: everyone — discoverable, not private
+  test('marks a plugin private when the rules on its folder deny everyone and name only people', async () => {
+    const rules = (folder: string, body: string) => writeFile(join(kb(), 'Plugins', folder, 'access.md'), `---\n---\n${body}`);
+    await writeFile(join(kb(), 'roles.yaml'), 'roles:\n  Admin:\n    - admin@x.io\n  Sales Team:\n    - sal@x.io\n');
+    await pluginDir('GTM');
+    await rules('GTM', 'read:\n  - everyone\n');
     await pluginDir('Mine');
-    await writeFile(
-      join(kb(), 'Plugins', 'Mine', 'access.md'),
-      '---\n# the file\nread:\n  - deny everyone\n  - Ali Vega <ali@x.io>\n---\nread:\n  - deny everyone\n  - Ali Vega <ali@x.io>\n',
-    );
+    await rules('Mine', 'read:\n  - deny everyone\n  - Ali Vega <ali@x.io>\nowner:\n  - Ali Vega <ali@x.io>\n');
     // A role beside the denial is a roster, not a private list.
     await pluginDir('Team');
-    await writeFile(
-      join(kb(), 'Plugins', 'Team', 'access.md'),
-      '---\nread:\n  - deny everyone\n  - Sales Team\n---\nread:\n  - Sales Team\n',
-    );
-    // A frontmatter that never mentions everyone makes no statement.
+    await rules('Team', 'read:\n  - deny everyone\n  - Sales Team\n');
+    // Rules that never mention everyone make no statement.
     await pluginDir('Quiet');
-    await writeFile(join(kb(), 'Plugins', 'Quiet', 'access.md'), '---\nread: []\n---\nread:\n  - Ali Vega <ali@x.io>\n');
+    await rules('Quiet', 'read:\n  - Ali Vega <ali@x.io>\n');
 
-    const catalog = await svc().catalog();
+    // The real rules, read from those files.
+    const catalog = await svc({ access: new FixtureAccessControlService(workspaceService, KB_DIR) }).catalog();
     expect(Object.fromEntries(catalog.map((g) => [g.name, g.isPrivate]))).toEqual({
       gtm: false,
       mine: true,
@@ -332,6 +325,7 @@ describe('PluginIndexService', () => {
       },
       eligibleWriters: async () => ({ roles: [], users: [] }),
       eligibleReaders: async () => ({ restricted: false, roles: [], users: [] }),
+      ownFolderRules: async () => ({ isPrivate: false, ownerEmails: [], readerEmails: [] }),
     } as unknown as IAccessControl;
 
     const catalog = await svc({ access }).catalog();

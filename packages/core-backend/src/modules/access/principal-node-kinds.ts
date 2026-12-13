@@ -44,7 +44,7 @@ import {
 
 export interface PrincipalNodeKindsDeps {
   rolesGroups: IRolesGroups;
-  accessControl: Pick<IAccessControl, 'isAdmin'>;
+  accessControl: Pick<IAccessControl, 'canOnKind'>;
   /** Deleting a group is the Groups page's operation: it also takes the group off every role. */
   groups: Pick<GroupsAdminService, 'deleteGroup'>;
 }
@@ -53,13 +53,15 @@ const refused = (message: string, kind: string, status = 422): NodeRefusedError 
 
 export function principalNodeKinds(deps: PrincipalNodeKindsDeps): AddressableKind[] {
   const { rolesGroups, accessControl } = deps;
-  const isAdmin = (caller: { user: { email: string } }): Promise<boolean> => accessControl.isAdmin(caller.user.email);
+  // The rules on the node of the kind (`Nodes/<Kind>`). With none, an Admin reads and writes.
+  const may = (kind: string, verb: 'read' | 'write') => (caller: { user: { email: string } }): Promise<boolean> =>
+    accessControl.canOnKind(caller.user.email, kind, verb);
 
   const roles: AddressableKind = {
     kind: ROLE_KIND,
     plural: 'Roles',
-    mayRead: isAdmin,
-    mayWrite: isAdmin,
+    mayRead: may(ROLE_KIND, 'read'),
+    mayWrite: may(ROLE_KIND, 'write'),
     async list() {
       const snapshot = await rolesGroups.current();
       return snapshot.roles.map((role) => ({ id: role.id, size: Buffer.byteLength(emitRoleContent(role), 'utf-8') }));
@@ -105,8 +107,8 @@ export function principalNodeKinds(deps: PrincipalNodeKindsDeps): AddressableKin
   const groups: AddressableKind = {
     kind: GROUP_KIND,
     plural: 'Groups',
-    mayRead: isAdmin,
-    mayWrite: isAdmin,
+    mayRead: may(GROUP_KIND, 'read'),
+    mayWrite: may(GROUP_KIND, 'write'),
     async list() {
       return activeGroups(await rolesGroups.current()).map((group) => ({
         id: group.id,
@@ -127,7 +129,7 @@ export function principalNodeKinds(deps: PrincipalNodeKindsDeps): AddressableKin
         if (group) {
           if (canonicalRoleName(next.name) !== canonicalRoleName(group.name)) {
             throw refused(
-              `The group was not saved: a group is renamed on the Groups page, because a rename also rewrites the access rules that name it. Keep "name: ${group.name}".`,
+              `The group was not saved: a group is renamed on the Groups page. Keep "name: ${group.name}".`,
               'group-cannot-be-renamed',
             );
           }

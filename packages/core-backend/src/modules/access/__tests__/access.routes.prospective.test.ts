@@ -73,14 +73,13 @@ async function makeHarness(opts: { canRead?: boolean; readable?: (path: string) 
     '/api',
     createAccessRoutes(
       accessControl,
-      {} as unknown as WorkspaceService,
+      {} as never,
+      {} as never,
       { getUserById: vi.fn(async () => USER) } as unknown as AuthService,
       { whileSwitchedOn: async (_email: string, write: () => Promise<void>) => write() },
-      {} as unknown as VersionControlService,
       { emit: vi.fn() } as unknown as VersionControlEventBus,
       {} as unknown as Database,
       testKbContext({ kbDirName: KB }),
-      realDisk(),
     ),
   );
 

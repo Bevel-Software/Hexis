@@ -8,25 +8,29 @@ import path from 'node:path';
 import { DEFAULT_BRANCH, personalPluginFolderName } from '@bevel-software/platform-shared';
 import type { AuthUser } from '@bevel-software/platform-shared';
 import type { WorkspaceService } from '../../workspace/index.js';
-import { isPrivateAccessMd } from '../../access-model/index.js';
-import {
-  PluginProvisionError,
-  PluginProvisionService,
-  pluginAccessMd,
-  personalAccessMd,
-} from '../plugin-provision.service.js';
+import { PluginProvisionError, PluginProvisionService } from '../plugin-provision.service.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { FixtureAccessControlService } from '../../../__tests__/real-access.js';
+import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 
 const KB = 'knowledge-base';
+const WS = workspaceIdForBranch(DEFAULT_BRANCH);
 const USER: AuthUser = { id: 'u1-abcd', email: 'ali@example.com', name: 'Ali Vega' } as AuthUser;
+const ADMIN = 'admin@example.com';
+const STRANGER = 'sam@example.com';
 
 /**
  * The service is exercised against a REAL temp directory (the existence
  * check and the rollback are filesystem semantics, not mockable branches),
- * with the workspace, commit and access dependencies stubbed at their seams.
+ * with the workspace and the commit stubbed at their seams. The access rules
+ * are the real ones, kept in memory: what a provision leaves is asked of them.
  */
 async function makeHarness() {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-provision-'));
+  // The deployment: an Admin, and a knowledge base whose top only the Admin writes.
+  await fs.mkdir(path.join(dir, KB), { recursive: true });
+  await fs.writeFile(path.join(dir, KB, 'roles.yaml'), `roles:\n  Admin:\n    - ${ADMIN}\n`);
+  await fs.writeFile(path.join(dir, KB, 'access.md'), '---\n---\nread:\n  - everyone\nwrite:\n  - Admin\n');
   const writeFile = vi.fn(
     async (_id: string, rel: string, content: string, opts?: { failIfExists?: boolean }) => {
       const abs = path.join(dir, rel);
@@ -44,26 +48,39 @@ async function makeHarness() {
     },
   );
   const workspaceService = {
-    getOrCreateForBranch: vi.fn(async () => ({ id: 'ws-main' })),
+    getOrCreateForBranch: vi.fn(async () => ({ id: WS })),
     getWorkspacePath: vi.fn(async () => dir),
     writeFile,
   } as unknown as WorkspaceService;
   const commits = { runPendingCommit: vi.fn(async () => undefined) };
   const events = { emit: vi.fn() };
   const kb = testKbContext({ kbDirName: KB });
-  // Each report to the access model, with whether its file was on disk when it was made.
-  const reported: { kind: 'paths' | 'unknown'; paths: string[]; onDisk: boolean[] }[] = [];
   const onDisk = (rel: string) => existsSync(path.join(dir, KB, rel));
-  const accessControl = {
-    filesChanged: vi.fn((_ws: string, paths: readonly string[]) => {
-      reported.push({ kind: 'paths', paths: [...paths], onDisk: paths.map(onDisk) });
-    }),
-    invalidate: vi.fn(() => {
-      reported.push({ kind: 'unknown', paths: [], onDisk: [] });
-    }),
-  };
-  const svc = new PluginProvisionService(workspaceService, commits, accessControl, kb, events, new KbPluginSource(realDisk(), kb), realDisk());
-  return { svc, dir, commits, events, writeFile, reported, onDisk };
+  const access = new FixtureAccessControlService(workspaceService, KB);
+  const svc = new PluginProvisionService(
+    workspaceService,
+    commits,
+    access,
+    access.fixture.live,
+    () => access.fixture.theSpaces(),
+    kb,
+    events,
+    new KbPluginSource(realDisk(), kb),
+    realDisk(),
+  );
+  /** What a person may do at a path, as the real rules answer. */
+  const may = async (email: string, rel: string) => ({
+    read: await access.canRead(WS, email, rel),
+    write: await access.canWrite(WS, email, rel),
+    owner: await access.canOwner(WS, email, rel),
+  });
+  /** The rules on the folder at a path, each as `<verb> <who>`, sorted. */
+  const rulesAt = async (rel: string): Promise<string[]> =>
+    (await access.fixture.live.snapshot()).rules
+      .filter((rule) => rule.node.path === rel)
+      .map((rule) => `${rule.deny ? 'deny ' : ''}${rule.verb} ${rule.principal.email ?? rule.principal.name ?? rule.principal.kind}`)
+      .sort();
+  return { svc, dir, commits, events, writeFile, onDisk, access, may, rulesAt };
 }
 
 /** Wait until a delete has parked `dir` (it is gone from its place) — the moment a racing creation may start. */
@@ -101,22 +118,15 @@ describe('PluginProvisionService.createPlugin', () => {
       created: true,
     });
 
-    const accessMd = await fs.readFile(path.join(h.dir, KB, 'Plugins/GTM/access.md'), 'utf-8');
-    // Discoverable FILE (frontmatter read: everyone), creator-run FOLDER
-    // (body names the creator under all three verbs) — each block saying,
-    // in its own comments, what it governs and how to admit people.
-    expect(accessMd.startsWith('---\n')).toBe(true);
-    const close = accessMd.indexOf('\n---\n', 4);
-    const frontmatter = accessMd.slice(4, close);
-    const body = accessMd.slice(close + 5);
-    expect(frontmatter).toMatch(/read:\n\s+- everyone/);
-    expect(frontmatter).not.toContain('Ali Vega');
-    expect(frontmatter).toMatch(/governs this access\.md FILE only/);
-    expect(body).toMatch(/governs the PLUGIN FOLDER/);
-    expect(body).toMatch(/To admit people/);
-    for (const verb of ['read', 'write', 'owner']) {
-      expect(body).toMatch(new RegExp(`${verb}:[\\s\\S]*Ali Vega <ali@example.com>`));
-    }
+    // The folder is its creator's to run: they read, write and own it, by
+    // name, and nobody else is named. No file states it: the rules are rows.
+    expect(await h.rulesAt('Plugins/GTM')).toEqual(['owner ali@example.com', 'read ali@example.com', 'write ali@example.com']);
+    expect(await h.may(USER.email, 'Plugins/GTM/skills/x/SKILL.md')).toEqual({ read: true, write: true, owner: true });
+    expect(await h.may(STRANGER, 'Plugins/GTM/skills/x/SKILL.md')).toMatchObject({ write: false, owner: false });
+    expect(await fs.readdir(path.join(h.dir, KB, 'Plugins/GTM'))).toEqual(['plugin.json']);
+    // It is a plugin from then on, one that people can be granted to and that is listed: its rules are not private.
+    expect((await h.access.kbPrincipals(WS)).plugins).toEqual([{ name: 'gtm', folder: 'Plugins/GTM' }]);
+    expect((await h.access.ownFolderRules(WS, 'Plugins/GTM')).isPrivate).toBe(false);
 
     // The commit ran INLINE — the gate reads at HEAD, so an async commit
     // would 403 the creator's very next write into the folder.
@@ -124,10 +134,9 @@ describe('PluginProvisionService.createPlugin', () => {
     // push gate reads origin (where the folder does not exist) and refuses
     // every non-admin the product promised a plugin to.
     expect(h.commits.runPendingCommit).toHaveBeenCalledWith(
-      'ws-main',
+      WS,
       DEFAULT_BRANCH,
-      // FOLDER-scoped: plugin.json must land in the same commit as the rules,
-      // or the folder is briefly a plugin to us and not to any other client.
+      // Scoped to the folder.
       `${KB}/Plugins/GTM`,
       USER,
       { systemAuthorized: true },
@@ -147,9 +156,10 @@ describe('PluginProvisionService.createPlugin', () => {
     });
     const manifest = JSON.parse(await fs.readFile(path.join(h.dir, KB, 'Plugins/Teams/EU/Sales/plugin.json'), 'utf-8'));
     expect(manifest.name).toBe('sales');
-    expect(await fs.readFile(path.join(h.dir, KB, 'Plugins/Teams/EU/Sales/access.md'), 'utf-8')).toContain('Ali Vega');
+    expect(await h.may(USER.email, 'Plugins/Teams/EU/Sales')).toEqual({ read: true, write: true, owner: true });
+    expect(await h.rulesAt('Plugins/Teams/EU')).toEqual([]);
     // One folder-scoped commit, at the nested path.
-    expect(h.commits.runPendingCommit).toHaveBeenCalledWith('ws-main', DEFAULT_BRANCH, `${KB}/Plugins/Teams/EU/Sales`, USER, {
+    expect(h.commits.runPendingCommit).toHaveBeenCalledWith(WS, DEFAULT_BRANCH, `${KB}/Plugins/Teams/EU/Sales`, USER, {
       systemAuthorized: true,
     });
     // Taken is judged by IDENTITY, which is global: the slug a nested plugin
@@ -281,12 +291,11 @@ describe('PluginProvisionService.createPlugin', () => {
     await expect(h.svc.createPlugin(USER, 'GTM')).rejects.toThrow('push refused');
     // The folder is gone again — the next attempt starts clean.
     await expect(fs.stat(path.join(h.dir, KB, 'Plugins/GTM'))).rejects.toThrow();
-    // The files it took back are reported once they are gone, so a model
-    // built while they were on disk reads them again.
-    expect(h.reported).toEqual([
-      { kind: 'paths', paths: ['Plugins/GTM/access.md', 'Plugins/GTM/plugin.json'], onDisk: [false, false] },
-    ]);
+    // The rules it had given the folder are taken back with it.
+    expect(await h.rulesAt('Plugins/GTM')).toEqual([]);
+    expect(await h.may(USER.email, 'Plugins/GTM')).toMatchObject({ write: false, owner: false });
     await expect(h.svc.createPlugin(USER, 'GTM')).resolves.toMatchObject({ folder: 'GTM', name: 'gtm', created: true });
+    expect(await h.may(USER.email, 'Plugins/GTM')).toEqual({ read: true, write: true, owner: true });
   });
 });
 
@@ -313,7 +322,7 @@ describe('PluginProvisionService.deletePlugin', () => {
     // delete (owner verdict), and the per-user push gate would re-read the
     // very access.md this commit removes.
     expect(h.commits.runPendingCommit).toHaveBeenCalledWith(
-      'ws-main',
+      WS,
       DEFAULT_BRANCH,
       `${KB}/Plugins/GTM`,
       USER,
@@ -324,21 +333,42 @@ describe('PluginProvisionService.deletePlugin', () => {
     );
   });
 
-  it('puts the folder back when the commit fails, and has the model built again once it is back', async () => {
+  it('takes the rules of the plugin away with it: a plugin made there later starts with its own maker and nobody else', async () => {
     await h.svc.createPlugin(USER, 'GTM');
-    h.reported.length = 0;
+    // A member, and a rule on something inside it.
+    const member = { kind: 'user' as const, email: STRANGER, displayName: 'Sam' };
+    await fs.mkdir(path.join(h.dir, KB, 'Plugins/GTM/skills'), { recursive: true });
+    h.access.fixture.rules.putNode('fixture-space', 'Plugins/GTM/skills', 'folder');
+    await h.access.mutation().grant(WS, 'folder', 'Plugins/GTM', 'read', member, { userId: USER.id });
+    await h.access.mutation().grant(WS, 'folder', 'Plugins/GTM/skills', 'write', member, { userId: USER.id });
+    expect(await h.may(STRANGER, 'Plugins/GTM/skills')).toMatchObject({ read: true, write: true });
+
+    await h.svc.deletePlugin(USER, 'GTM');
+    expect(await h.rulesAt('Plugins/GTM')).toEqual([]);
+    expect(await h.rulesAt('Plugins/GTM/skills')).toEqual([]);
+
+    const next = { id: 'u2-ffff', email: 'bo@example.com', name: 'Bo' } as AuthUser;
+    await expect(h.svc.createPlugin(next, 'GTM')).resolves.toMatchObject({ folder: 'GTM', created: true });
+    expect(await h.may(next.email, 'Plugins/GTM/skills')).toEqual({ read: true, write: true, owner: true });
+    // The plugin that was deleted gave these two what they held. This one gives them nothing.
+    expect(await h.may(USER.email, 'Plugins/GTM/skills')).toMatchObject({ write: false, owner: false });
+    expect(await h.may(STRANGER, 'Plugins/GTM/skills')).toMatchObject({ write: false, owner: false });
+  });
+
+  it('puts the folder back when the commit fails, and its creator still owns it', async () => {
+    await h.svc.createPlugin(USER, 'GTM');
     let parked: boolean | null = null;
     h.commits.runPendingCommit.mockImplementationOnce(async () => {
-      parked = !h.onDisk('Plugins/GTM/access.md');
+      parked = !h.onDisk('Plugins/GTM/plugin.json');
       throw new Error('push refused');
     });
 
     await expect(h.svc.deletePlugin(USER, 'GTM')).rejects.toThrow('push refused');
 
-    // Its rules were off the disk while the commit ran, and are back.
+    // The folder was out of its place while the commit ran, and is back.
     expect(parked).toBe(true);
-    expect(h.onDisk('Plugins/GTM/access.md')).toBe(true);
-    expect(h.reported).toEqual([{ kind: 'unknown', paths: [], onDisk: [] }]);
+    expect(h.onDisk('Plugins/GTM/plugin.json')).toBe(true);
+    expect(await h.may(USER.email, 'Plugins/GTM')).toEqual({ read: true, write: true, owner: true });
   });
 
   it('refuses a folder path the filesystem cannot carry with 422 — control characters, a reserved name, a dot-prefix', async () => {
@@ -469,7 +499,7 @@ describe('PluginProvisionService.deletePlugin', () => {
     await expect(fs.stat(path.join(h.dir, KB, 'Plugins/teams/Deep'))).rejects.toThrow();
     expect(await fs.readdir(path.join(h.dir, KB, 'Plugins/teams'))).toEqual([]);
     expect(h.commits.runPendingCommit).toHaveBeenCalledWith(
-      'ws-main',
+      WS,
       DEFAULT_BRANCH,
       `${KB}/Plugins/teams/Deep`,
       USER,
@@ -571,29 +601,27 @@ describe('PluginProvisionService.ensurePersonalPlugin', () => {
       displayName: personalPluginFolderName(USER.id),
       created: true,
     });
-    const accessMd = await fs.readFile(
-      path.join(h.dir, KB, 'Plugins', folder, 'access.md'),
-      'utf-8',
-    );
-    // PRIVATE, in both blocks: the frontmatter denies `everyone` and names the
-    // owner (the space is listed for no one else, and the file says so), and
-    // the body denies `everyone` — so a root-level `read: everyone` an admin
-    // adds later cannot open it — naming the owner and nobody else, Admin
-    // included.
-    const close = accessMd.indexOf('\n---\n', 4);
-    const frontmatter = accessMd.slice(4, close);
-    const body = accessMd.slice(close + 5);
-    expect(frontmatter).toMatch(/read:\n(?:\s+#.*\n)*\s+- deny everyone\n\s+- Ali Vega <ali@example.com>$/);
-    expect(body).toMatch(/read:\n(?:\s+#.*\n)*\s+- deny everyone\n/);
-    expect(body).not.toMatch(/^\s+- Admin/m);
-    for (const verb of ['read', 'write', 'owner'] as const) {
-      expect(verbBlock(body, verb)).toContain('Ali Vega <ali@example.com>');
+    // Private: read is denied to everyone, so the knowledge base's own
+    // `read: everyone` above it cannot open it, and the owner alone is
+    // named. Nobody else holds anything there, an Admin included.
+    expect(await h.rulesAt(`Plugins/${folder}`)).toEqual([
+      'deny read everyone',
+      'owner ali@example.com',
+      'read ali@example.com',
+      'write ali@example.com',
+    ]);
+    expect(await h.may(STRANGER, 'Plugins')).toMatchObject({ read: true });
+    for (const at of [`Plugins/${folder}`, `Plugins/${folder}/skills/x/SKILL.md`]) {
+      expect(await h.may(USER.email, at)).toEqual({ read: true, write: true, owner: true });
+      expect(await h.may(ADMIN, at)).toEqual({ read: false, write: false, owner: false });
+      expect(await h.may(STRANGER, at)).toEqual({ read: false, write: false, owner: false });
     }
+    expect((await h.access.ownFolderRules(WS, `Plugins/${folder}`)).isPrivate).toBe(true);
 
     const second = await h.svc.ensurePersonalPlugin(USER);
     expect(second).toMatchObject({ folder, path: `Plugins/${folder}`, created: false });
-    // Idempotent for real: one provision (access.md + plugin.json), one commit.
-    expect(h.writeFile).toHaveBeenCalledTimes(2);
+    // Idempotent for real: one provision (its plugin.json), one commit.
+    expect(h.writeFile).toHaveBeenCalledTimes(1);
     expect(h.commits.runPendingCommit).toHaveBeenCalledTimes(1);
     // A personal folder is a plugin too — its id is slugged from the folder,
     // which is where a doubled separator would have produced an invalid name.
@@ -617,38 +645,3 @@ describe('PluginProvisionService.ensurePersonalPlugin', () => {
   });
 });
 
-/**
- * One verb's block of an access.md region — from `<verb>:` up to the next
- * verb key or the end — so an assertion about a grant under `write:` cannot
- * be satisfied by the same line under `owner:`.
- */
-function verbBlock(region: string, verb: 'read' | 'write' | 'owner'): string {
-  const match = region.match(new RegExp(`(?:^|\\n)${verb}:[\\s\\S]*?(?=\\n(?:read|write|download|owner):|$)`));
-  if (!match) throw new Error(`no ${verb}: block in\n${region}`);
-  return match[0];
-}
-
-describe('access.md templates', () => {
-  it('plugin template is discoverable, personal template denies everyone in both blocks — same creator grants in both bodies', () => {
-    const plugin = pluginAccessMd(USER);
-    const personal = personalAccessMd(USER);
-    const split = (text: string) => {
-      const close = text.indexOf('\n---\n', 4);
-      return { frontmatter: text.slice(4, close), body: text.slice(close + 5) };
-    };
-    expect(split(plugin).frontmatter).toMatch(/read:\n\s+- everyone/);
-    expect(split(plugin).frontmatter).not.toContain('Ali Vega');
-    // The personal file's own block is the private shape the Library marks:
-    // the denial, then the owner, nobody else.
-    expect(split(personal).frontmatter).toMatch(/read:\n(?:\s+#.*\n)*\s+- deny everyone\n\s+- Ali Vega <ali@example.com>$/);
-    expect(isPrivateAccessMd(personal)).toBe(true);
-    expect(isPrivateAccessMd(plugin)).toBe(false);
-    expect(split(personal).body).toMatch(/- deny everyone\n/);
-    expect(split(personal).body).not.toMatch(/^\s+- Admin/m);
-    for (const text of [plugin, personal]) {
-      for (const verb of ['read', 'write', 'owner'] as const) {
-        expect(verbBlock(split(text).body, verb)).toContain('Ali Vega <ali@example.com>');
-      }
-    }
-  });
-});
