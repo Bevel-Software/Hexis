@@ -7,11 +7,11 @@ import type { MirrorSync } from '../utils/mirror-sync';
 const DIRECTIONS: Record<SpaceSyncDirection, { label: string; help: string }> = {
   hexis: {
     label: 'Edited in Hexis: the repository is a backup',
-    help: 'Every edit made here is pushed to the repository. Commits made in the repository itself are not brought in.',
+    help: 'Every edit made here is pushed to the repository. Hexis does not check the repository for new commits; one made there comes in with the next edit here or with "Sync now".',
   },
   both: {
     label: 'Both ways',
-    help: 'Every edit made here is pushed to the repository, and new commits in the repository are brought in.',
+    help: 'Every edit made here is pushed to the repository, and Hexis checks the repository every 5 minutes for new commits.',
   },
 };
 
