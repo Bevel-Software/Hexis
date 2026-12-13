@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { configureOtherRepositoryDefaults } from '@bevel-software/platform-shared';
 import { listSpaces, type SpaceSummary } from '../services/spaces.api';
 import { SpacesContext, type SpacesState } from '../state/spaces-context';
 import { isReachable, type ReachableSpace } from '../utils/space-location';
@@ -63,6 +64,13 @@ export function SpacesProvider({ children }: { children: ReactNode }) {
       };
     });
   }, []);
+
+  // The default branch of a space's own repository is protected like the
+  // deployment's default branch: said to the branch model before the
+  // children draw with this list, so every "is this a draft?" agrees.
+  useMemo(() => {
+    configureOtherRepositoryDefaults(loaded.spaces.map((space) => space.defaultBranch ?? ''));
+  }, [loaded.spaces]);
 
   const value = useMemo<SpacesState>(
     () => ({ spaces: loaded.spaces, mayManage: loaded.mayManage, loading, refresh, put }),
