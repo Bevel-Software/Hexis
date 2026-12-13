@@ -1509,16 +1509,10 @@ export class GitService implements IGitService {
    * modified, with nothing added (`A`, `??`), removed (`D`), renamed (`R`) or
    * turned into another kind of entry (`T`). Anything else, or more than one
    * line, answers `undefined`.
-   *
-   * A file's content decides nobody's access, so `frontmatterChanged` is
-   * always false.
    */
-  private contentEditOf(porcelain: string): { frontmatterChanged: boolean } | undefined {
+  private contentEditOf(porcelain: string): true | undefined {
     const lines = porcelain.split('\n').filter((l) => l.trim());
-    if (lines.length !== 1) return undefined;
-    const code = lines[0]!.slice(0, 2);
-    if (!/^(?: M|M |MM)$/.test(code)) return undefined;
-    return { frontmatterChanged: false };
+    return lines.length === 1 && /^(?: M|M |MM)$/.test(lines[0]!.slice(0, 2)) ? true : undefined;
   }
 
   /**

@@ -3,7 +3,6 @@
  * person and no agent writes, moves or deletes one. The lock refuses it
  * (`VersionControlService.acquireLock`), so every surface answers the same.
  */
-import type { AcquireLockResult, AuthUser } from '@bevel-software/platform-shared';
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
 
 const ACCESS_FILE_NAME = 'access.md';
@@ -25,20 +24,4 @@ export class AccessFileNotEditedError extends VersionControlDomainError {
     super(ACCESS_FILE_REFUSAL, 409, { kind: 'access-file-not-edited', path });
     this.name = 'AccessFileNotEditedError';
   }
-}
-
-/**
- * The lock as a folder's delete or move takes it for each file of the
- * folder. `withFolder` says the file goes with its whole folder, which is
- * the one way an `access.md` is deleted or moved by a person or an agent.
- * The shared contract of `acquireLock` does not carry the option yet.
- */
-export interface FolderLocks {
-  acquireLock(
-    workspaceId: string,
-    branch: string,
-    path: string,
-    user: AuthUser,
-    opts?: { coordination?: boolean; withFolder?: boolean },
-  ): Promise<AcquireLockResult>;
 }

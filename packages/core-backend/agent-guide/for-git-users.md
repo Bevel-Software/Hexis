@@ -10,7 +10,7 @@ platform's own words. What carries over, and what does not:
 | Commits | `git commit`, then `git push` | Every save is committed and shared as the person, moments after the call returns. No separate push |
 | Pull requests | Opened and merged on the code host | A change request: you open it (`open_change_request`), the owners and writers of its files review and approve it in the app. `merge_change_request` applies it with the person's own approvals, and is refused while another approver's is missing, unless an Admin bypasses that |
 | Who approves | Code owners, branch rules | The owners and writers of each file the request changes |
-| Permissions | The whole repository, read or write | Per folder and per file: `access.md` files say who may read, write, download or own. What you cannot read you cannot see or change, on any branch |
+| Permissions | The whole repository, read or write | Per folder and per file, the same on every branch: who may read, write, download or own (`get_access`, `set_access`). What you cannot read you cannot see or change |
 | Layout | Free | Free under `{{knowledgeBaseDir}}/`; `{{skillsDir}}/` and `{{pluginsDir}}/` have a layout the platform reads |
 | Skills and tools | Files like any other | Live only once on `{{defaultBranch}}`; on a draft they wait for review |
 
@@ -25,23 +25,11 @@ for everyone only once they accept it.
 every file a change touches, it lands directly; do not ask where it should go.
 If not, the write is refused, and the refusal says how to propose it instead.
 
-**An example.** A team keeps its specs in `{{knowledgeBaseDir}}/Products/Search/`,
-whose `access.md` is:
-
-```yaml
----
-owner:
-  - role/Admin
----
-read:
-  - everyone
-write:
-  - group/Search Team
-```
-
-The part above the second `---` says who may change this `access.md`; the
-part below it is the folder's rules. Everyone signed in can read the specs.
-Members of the group `Search Team` change them directly on `{{defaultBranch}}`.
-Anyone else drafts the change on a branch and opens a change request, which a
-member of `Search Team` approves. A folder inside it can narrow or widen this
-with an `access.md` of its own. The full rules are in `access-control`.
+**An example.** A team keeps its specs in `{{knowledgeBaseDir}}/Products/Search/`.
+The folder grants `read` to `everyone` and `write` to `group/Search Team`.
+Everyone signed in can read the specs. Members of the group `Search Team`
+change them directly on `{{defaultBranch}}`. Anyone else drafts the change on a
+branch and opens a change request, which a member of `Search Team` approves. A
+folder inside it can narrow or widen this with rules of its own. Access itself
+is not part of a draft: it changes at once. The full rules are in
+`access-control`.

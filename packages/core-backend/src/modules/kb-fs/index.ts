@@ -18,7 +18,7 @@ export type { FileChangeNotifier } from './file-change-notifier.js';
 export { GitGuardedFilesystem } from './git-guarded-filesystem.js';
 export { LockingFilesystem, MoveLockedError, MoveRacedError, PathHeldError, type LockingFilesystemContext } from './locking-filesystem.js';
 export { ReadOnlyFilesystem } from './read-only-filesystem.js';
-export { ACCESS_FILE_REFUSAL, AccessFileNotEditedError, isAccessFile, type FolderLocks } from './access-file.js';
+export { ACCESS_FILE_REFUSAL, AccessFileNotEditedError, isAccessFile } from './access-file.js';
 export { normalizeRepositoryAddress, sameRepository } from './remote-url.js';
 export { assertInsideRepo, assertKbDirNameFree, assertRepoRootNameFree, assertRepoRootNameFreeArgs, hasControlCharacter, isInsideRepo, normalizePathArgs } from './repo-path.js';
 export type { NormalizePathArgsOptions } from './repo-path.js';

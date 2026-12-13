@@ -7,9 +7,8 @@ server belongs in the plugin's `mcp.json` (see `directory-structure`). Who may
 use or manage a tool: see `tools`.
 
 **The tool is the frontmatter.** A `.tool` is one `---` YAML block holding
-everything: its `id`, its access verbs (`read`/`write`/`owner`/`download`,
-which override the folder's `access.md` for this file) and its config
-(`type`, `url`, `variables`, …). Anything after the closing `---` is notes the
+everything: its `id` and its config (`type`, `url`, `variables`, …). Who may
+use it is set with `set_access` on the file or its folder. Anything after the closing `---` is notes the
 parser ignores. A file without the fence is read whole as the object, so a
 bare JSON `.tool` still works.
 

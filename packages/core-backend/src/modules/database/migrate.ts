@@ -141,11 +141,7 @@ async function moveLegacyRequestBodies(db: Database): Promise<void> {
       if (!legacy.changed) continue;
       await tx
         .update(changeRequests)
-        .set({
-          body: legacy.description,
-          ...(legacy.accessRequestLevel ? { accessRequestLevel: legacy.accessRequestLevel } : {}),
-          ...(legacy.accessRequestNote ? { accessRequestNote: legacy.accessRequestNote } : {}),
-        })
+        .set({ body: legacy.description })
         .where(eq(changeRequests.id, row.id));
       moved += 1;
     }

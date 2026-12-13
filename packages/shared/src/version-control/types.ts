@@ -23,7 +23,6 @@ import type {
   WorkingTreeStatus,
 } from '../git/types.js';
 import type {
-  AccessRequestLevel,
   CancelPrResult,
   FileApprovalState,
   MergePrResult,
@@ -238,14 +237,6 @@ export interface OpenChangeRequestInput {
   targetBranch: string;
   title: string;
   description?: string;
-  /**
-   * The access-request flow's own facts about the request it opens: the level
-   * asked for and the person's note, kept on the request's row rather than in
-   * its prose. Only that flow sets it — the open route and the agent's
-   * `open_change_request` build their input field by field and never forward
-   * it.
-   */
-  accessRequest?: { level: AccessRequestLevel; note?: string };
 }
 
 /**

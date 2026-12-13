@@ -17,6 +17,6 @@ export function decidesListing(repoRelativePath: string): boolean {
  * was. `undefined` (the commit was not such an edit, or could not be told)
  * is no.
  */
-export function listingUnchangedBy(contentEdit: object | undefined, repoRelativePath: string): boolean {
-  return contentEdit !== undefined && !decidesListing(repoRelativePath);
+export function listingUnchangedBy(contentEdit: true | undefined, repoRelativePath: string): boolean {
+  return contentEdit === true && !decidesListing(repoRelativePath);
 }
