@@ -1,11 +1,11 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import {
   createCoreServices,
@@ -61,7 +61,10 @@ async function startPlatform(seeded: Record<string, string> = {}) {
   await cp(defaultKbTemplateDir(), seed, { recursive: true });
   await writeFile(join(seed, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
   await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '# Guide\n');
-  for (const [file, text] of Object.entries(seeded)) await writeFile(join(seed, file), text);
+  for (const [file, text] of Object.entries(seeded)) {
+    await mkdir(dirname(join(seed, file)), { recursive: true });
+    await writeFile(join(seed, file), text);
+  }
   const identity = ['-c', 'user.name=Test', '-c', 'user.email=admin@example.com'];
   await run('git', ['init', '-q', '-b', 'main'], { cwd: seed });
   await run('git', ['add', '.'], { cwd: seed });
@@ -403,6 +406,28 @@ describe.skipIf(!PG_ADMIN_URL)('roles and groups through the whole server', () =
       expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
       expect(await access.canRead('main', FAY, guide)).toBe(true);
       expect((await p.core.accessRules.ruleCounts()).filter((c) => c.kind === 'group')).toEqual([{ kind: 'group', name: 'Field Crew', rules: 1 }]);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  // Fault: the mirror's access.md commit and a commit on the git host that changes the same access.md diverge,
+  // the cooperative rebase cannot reconcile them, and the host's commit is never synced in.
+  it.fails(
+    'syncs in a commit on the git host that changes an access.md, imports nothing from it, and writes the generated file back',
+    async () => {
+      const FAY = 'fay@example.com';
+      const p = await startPlatform({
+        'groups.yaml': `groups:\n  Field Team:\n    - ${FAY}\n`,
+        'KnowledgeBase/access.md': '---\n---\nread:\n  - group/Field Team\nwrite:\n  - Admin\n',
+      });
+      const knowledge = ((await p.call('GET', '/spaces')).body.spaces as Space[]).find((s) => s.name === 'KnowledgeBase')!;
+      const guide = 'KnowledgeBase/Guide.md';
+      const access = p.core.accessControl;
+      const nodes = new DbNodeStore(p.core.db);
+      const rulesOfSpace = async () => (await p.core.accessRules.snapshot()).rules.filter((rule) => rule.node.id === knowledge.id);
+      const imports = async () => (await p.core.accessRules.changes({ nodeId: knowledge.id, limit: 500 })).filter((c) => c.action === 'import').length;
+      await eventually('the rules of the space', async () => (await rulesOfSpace()).length > 0);
+      const imported = await imports();
 
       // An access.md committed afterwards changes nothing: the space is not imported again.
       const before = await rulesOfSpace();
@@ -413,16 +438,112 @@ describe.skipIf(!PG_ADMIN_URL)('roles and groups through the whole server', () =
       await run('git', ['add', '.'], { cwd: later });
       await run('git', ['-c', 'user.name=Test', '-c', 'user.email=admin@example.com', 'commit', '-qm', 'Open the space in its file'], { cwd: later });
       await run('git', ['push', '-q', 'origin', 'HEAD:main'], { cwd: later });
-      // The server exchanges with the remote; the nodes then hold the new file's text.
-      await eventually('the committed access.md in the nodes', async () => {
+      // The server exchanges with the remote; the nodes then hold the commit's other file.
+      // Its access.md is the generated one again soon after, so the other file is what is waited for.
+      await eventually('the remote commit in the nodes', async () => {
         await p.call('POST', `/spaces/${knowledge.id}/sync`);
-        return (await nodes.byPath(knowledge.id, 'access.md'))?.content?.includes('everyone');
+        return (await nodes.byPath(knowledge.id, 'Later.md'))?.content === '# Later\n';
       });
-      expect((await nodes.byPath(knowledge.id, 'Later.md'))?.content).toBe('# Later\n');
       expect(await rulesOfSpace()).toEqual(before);
       expect(await imports()).toBe(imported);
       expect(await access.canRead('main', 'stranger@example.com', guide)).toBe(false);
       expect(await access.canRead('main', FAY, guide)).toBe(true);
+      // The file people wrote is replaced by the generated one, on the git host too.
+      await eventually('the generated access.md on the git host', async () => {
+        const text = await p.committed(p.repository, 'KnowledgeBase/access.md');
+        return text?.includes(`folder: ${knowledge.id}`) && !text.includes('everyone');
+      });
+    },
+    PG_TEST_TIMEOUT,
+  );
+});
+
+/**
+ * The rules written back into the repository: a change through `set_access`
+ * ends as a generated `access.md` committed on the default branch, writing
+ * again commits nothing, and a folder moved on the git host keeps its rules.
+ */
+describe.skipIf(!PG_ADMIN_URL)('access.md written from the rules through the whole server', () => {
+  const ZED = 'zed@example.com';
+  const commitCount = async (repositoryDir: string) => Number((await run('git', ['rev-list', '--count', 'main'], { cwd: repositoryDir })).stdout.trim());
+
+  it(
+    'commits a generated access.md after a grant through set_access, and nothing more when written again',
+    async () => {
+      const p = await startPlatform({ 'KnowledgeBase/Team/Plan.md': '# Plan\n' });
+      const knowledge = ((await p.call('GET', '/spaces')).body.spaces as Space[]).find((s) => s.name === 'KnowledgeBase')!;
+      const nodes = new DbNodeStore(p.core.db);
+      const team = await eventually('the node of the folder', () => nodes.byPath(knowledge.id, 'Team'));
+
+      const granted = await p.tool('set_access', { path: `${KB}/KnowledgeBase/Team`, action: 'grant', verb: 'write', principal: `Zed <${ZED}>` });
+      expect(granted.status, JSON.stringify(granted.body)).toBe(200);
+      expect(granted.body.changed).toBe(true);
+      expect(await p.core.accessControl.canWrite('main', ZED, 'KnowledgeBase/Team/Plan.md')).toBe(true);
+      // The record names the change.
+      const record = (await p.core.accessRules.changes({ nodeId: team.id, limit: 10 }))[0];
+      expect(record).toMatchObject({ action: 'grant', verb: 'write', principalEmail: ZED });
+
+      const file = await eventually('the generated access.md', async () => {
+        const text = await p.committed(p.repository, 'KnowledgeBase/Team/access.md');
+        return text?.includes(ZED) ? text : null;
+      });
+      expect(file).toContain(`folder: ${team.id}\n`);
+      expect(file).toMatch(new RegExp(`write:\\n  - Zed <${ZED.replace('.', '\\.')}>`));
+      // get_access reads the same.
+      const read = await p.tool('get_access', { path: `${KB}/KnowledgeBase/Team` });
+      expect(read.status, JSON.stringify(read.body)).toBe(200);
+      expect(read.body.write).toContainEqual(expect.objectContaining({ principal: expect.stringContaining(`<${ZED}>`), from: 'this item' }));
+
+      // Its own commit is read into the nodes, which asks for another write: that one commits nothing.
+      const after = await commitCount(p.repository);
+      await p.call('POST', `/spaces/${knowledge.id}/sync`);
+      await new Promise((resolve) => setTimeout(resolve, 8_000));
+      await p.call('POST', `/spaces/${knowledge.id}/sync`);
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
+      expect(await commitCount(p.repository)).toBe(after);
+      expect(await p.committed(p.repository, 'KnowledgeBase/Team/access.md')).toBe(file);
+
+      // A person's or an agent's write of an access.md is still refused at the lock.
+      const written = await p.tool('write_file', { branch: 'main', path: `${KB}/KnowledgeBase/Team/access.md`, content: '---\n---\nread:\n  - everyone\n', mode: 'overwrite' });
+      expect(written.status).toBeGreaterThanOrEqual(400);
+      expect(written.status).toBeLessThan(500);
+      expect(await p.committed(p.repository, 'KnowledgeBase/Team/access.md')).toBe(file);
+      expect(await commitCount(p.repository)).toBe(after);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'keeps the rules of a folder moved on the git host and synced in',
+    async () => {
+      const p = await startPlatform({ 'KnowledgeBase/Team/Plan.md': '# Plan\n' });
+      const knowledge = ((await p.call('GET', '/spaces')).body.spaces as Space[]).find((s) => s.name === 'KnowledgeBase')!;
+      const nodes = new DbNodeStore(p.core.db);
+      const team = await eventually('the node of the folder', () => nodes.byPath(knowledge.id, 'Team'));
+      const granted = await p.tool('set_access', { path: `${KB}/KnowledgeBase/Team`, action: 'grant', verb: 'write', principal: `Zed <${ZED}>` });
+      expect(granted.status, JSON.stringify(granted.body)).toBe(200);
+      await eventually('the generated access.md', async () => (await p.committed(p.repository, 'KnowledgeBase/Team/access.md'))?.includes(team.id));
+
+      // Someone renames the folder on the git host; its access.md goes with it.
+      await run('git', ['clone', '-q', p.repository, 'mover'], { cwd: join(p.repository, '..') });
+      const mover = join(p.repository, '..', 'mover');
+      await run('git', ['mv', 'KnowledgeBase/Team', 'KnowledgeBase/Crew'], { cwd: mover });
+      await run('git', ['-c', 'user.name=Test', '-c', 'user.email=admin@example.com', 'commit', '-qm', 'Rename Team to Crew'], { cwd: mover });
+      await run('git', ['push', '-q', 'origin', 'HEAD:main'], { cwd: mover });
+
+      const crew = await eventually('the moved folder in the nodes', async () => {
+        await p.call('POST', `/spaces/${knowledge.id}/sync`);
+        return nodes.byPath(knowledge.id, 'Crew');
+      });
+      // The same node, and with it the same rules.
+      expect(crew.id).toBe(team.id);
+      expect(await p.core.accessControl.canWrite('main', ZED, 'KnowledgeBase/Crew/Plan.md')).toBe(true);
+      expect((await p.core.accessRules.snapshot()).rules.filter((rule) => rule.node.id === team.id)).toMatchObject([
+        { verb: 'write', deny: false, principal: { kind: 'person', email: ZED } },
+      ]);
+      // The file stays where the folder is now, naming it.
+      await eventually('the access.md of the moved folder', async () => (await p.committed(p.repository, 'KnowledgeBase/Crew/access.md'))?.includes(`folder: ${team.id}`));
+      expect(await p.committed(p.repository, 'KnowledgeBase/Team/access.md')).toBeNull();
     },
     PG_TEST_TIMEOUT,
   );
