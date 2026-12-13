@@ -269,9 +269,10 @@ describe('the creation endpoints behind the key-or-session gate', () => {
     path: `KnowledgeBase/personal/alice-${user.id}`,
     created: true,
   }));
-  const createPlugin = vi.fn(async (_user: unknown, name: string, parent?: string) => {
-    const folder = parent ? `${parent}/${name}` : name;
-    return { folder, path: `Plugins/${folder}`, skillsDir: `Plugins/${folder}/skills`, name: name.toLowerCase(), created: true };
+  // `where` is a Skills & Tools space or a folder of one; what comes back is named as the catalogue names it.
+  const createPlugin = vi.fn(async (_user: unknown, name: string, where: string) => {
+    const folder = `${where}/${name}`;
+    return { folder, path: folder, skillsDir: `${folder}/skills`, name: name.toLowerCase(), created: true };
   });
 
   let httpServer: HttpServer | undefined;
@@ -330,20 +331,20 @@ describe('the creation endpoints behind the key-or-session gate', () => {
 
   it("a connection key reaches the same endpoint a session does, as the same person", async () => {
     const base = await start();
-    const byKey = await post(base, '/api/plugins', { name: 'GTM', parent: 'Teams' }, 'bevel_alice');
+    const byKey = await post(base, '/api/plugins', { name: 'GTM', in: 'Plugins/Teams' }, 'bevel_alice');
     expect(byKey.status).toBe(201);
     expect(await byKey.json()).toEqual({
-      folder: 'Teams/GTM',
+      folder: 'Plugins/Teams/GTM',
       path: 'Plugins/Teams/GTM',
       skillsDir: 'Plugins/Teams/GTM/skills',
       name: 'gtm',
       created: true,
     });
-    expect(createPlugin).toHaveBeenLastCalledWith(expect.objectContaining({ id: ALICE.id }), 'GTM', 'Teams');
+    expect(createPlugin).toHaveBeenLastCalledWith(expect.objectContaining({ id: ALICE.id }), 'GTM', 'Plugins/Teams');
 
-    const bySession = await post(base, '/api/plugins', { name: 'Ops' }, 'session-alice');
+    const bySession = await post(base, '/api/plugins', { name: 'Ops', in: 'Plugins' }, 'session-alice');
     expect(bySession.status).toBe(201);
-    expect(createPlugin).toHaveBeenLastCalledWith(expect.objectContaining({ id: ALICE.id }), 'Ops', undefined);
+    expect(createPlugin).toHaveBeenLastCalledWith(expect.objectContaining({ id: ALICE.id }), 'Ops', 'Plugins');
   });
 
   it("my_plugin's endpoint ensures the caller's own personal plugin for a key holder", async () => {
@@ -375,7 +376,7 @@ describe('the creation endpoints behind the key-or-session gate', () => {
     expect((await post(base, '/api/plugins', { name: 'X' }, 'bevel_nobody')).status).toBe(401);
     expect((await post(base, '/api/plugins', { name: 'X' }, 'session-nobody')).status).toBe(401);
     createPlugin.mockRejectedValueOnce(new PluginProvisionError('There is no folder "Nope" under Plugins/.', 404));
-    const refused = await post(base, '/api/plugins', { name: 'X', parent: 'Nope' }, 'bevel_alice');
+    const refused = await post(base, '/api/plugins', { name: 'X', in: 'Plugins/Nope' }, 'bevel_alice');
     expect(refused.status).toBe(404);
     expect(await refused.json()).toEqual({ error: 'There is no folder "Nope" under Plugins/.' });
   });
@@ -383,7 +384,7 @@ describe('the creation endpoints behind the key-or-session gate', () => {
   it('refuses an agent call whose arguments do not match the tool, before anything is provisioned', async () => {
     // These two routes ARE the tools, so they check a call against what the
     // tools declare, as every route-hosted tool does. `my_plugin` takes no
-    // arguments; `create_plugin` takes a non-empty `name` and an optional `parent`.
+    // arguments; `create_plugin` takes a non-empty `name` and `in`.
     myPluginDef(DEFAULT_KB_LAYOUT);
     const base = await start();
     const stray = await post(base, '/api/plugins/personal', { unexpected: 1 }, 'bevel_alice');
@@ -428,8 +429,8 @@ describe('the creation endpoints behind the key-or-session gate', () => {
     expect(ensurePersonalPlugin).toHaveBeenCalledWith(expect.objectContaining({ id: PLUGIN_MAKER.id }));
     expect(bots.resolveConnection).toHaveBeenCalledWith({ id: ALICE.id, email: ALICE.email }, { botUserId: PLUGIN_MAKER.id, agentPath: null });
     // A key made as Myself and a session are untouched.
-    expect((await post(base, '/api/plugins', { name: 'Ops' }, 'bevel_alice')).status).toBe(201);
-    expect((await post(base, '/api/plugins', { name: 'Fin' }, 'session-alice')).status).toBe(201);
+    expect((await post(base, '/api/plugins', { name: 'Ops', in: 'Plugins' }, 'bevel_alice')).status).toBe(201);
+    expect((await post(base, '/api/plugins', { name: 'Fin', in: 'Plugins' }, 'session-alice')).status).toBe(201);
   });
 
   it('a key made as a bot with no bots mechanism wired loads nothing, never the person', async () => {
