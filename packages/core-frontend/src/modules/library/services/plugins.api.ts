@@ -113,16 +113,12 @@ export async function listPlugins(): Promise<PluginSummary[]> {
 }
 
 /**
- * Create a plugin — the dedicated provisioning endpoint, not a workspace
- * write. The server owns name validation and the collision verdict (its
- * check is against the live tree, ours against a stale catalog), makes its
- * creator the owner before answering, and refuses with its own words —
- * worth surfacing verbatim.
- */
-/**
- * Make a plugin. `parent` is a grouping folder below the plugins root to
- * make it in (`Teams`, `Teams/EU`); omitted or empty, it goes at the root.
- * The server owns every rule about where a plugin may go.
+ * Make a plugin, through the dedicated provisioning endpoint, not a
+ * workspace write. `where` is the space of Skills & Tools to make it in, or
+ * a folder of one (`<Space>`, `<Space>/Teams`). The server owns name
+ * validation, the collision verdict and every rule about where a plugin may
+ * go, makes its creator the owner before answering, and refuses with its own
+ * words, worth surfacing verbatim.
  *
  * The answer carries both names as the manifest now holds them: the identity
  * the endpoint derived, and the display name — the typed name, trimmed —
@@ -130,12 +126,12 @@ export async function listPlugins(): Promise<PluginSummary[]> {
  */
 export async function createPlugin(
   name: string,
-  parent = '',
+  where: string,
 ): Promise<{ folder: string; name: string; displayName: string }> {
   const res = await authFetch('/api/plugins', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(parent ? { name, parent } : { name }),
+    body: JSON.stringify({ name, in: where }),
   });
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string };

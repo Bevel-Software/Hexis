@@ -345,9 +345,10 @@ export function PluginPage() {
   // What the page CALLS the plugin — its display name. `plugin` stays the
   // identity: the URL, the grants, the API.
   const label = pluginLabel(plugin, data.pluginSummaries);
-  // Where its files ARE, below the plugins root — what the manifest button
-  // and the extensions listing build paths from. The identity is not a path.
-  const folderBelowRoot = primaryFolder ? primaryFolder.slice(primaryFolder.indexOf('/') + 1) : plugin;
+  // Where its files ARE, as the catalogue names it (`<Space>/<folder>`) —
+  // what the manifest button and the extensions listing build paths from.
+  // The identity is not a path.
+  const pluginFolder = primaryFolder ?? plugin;
 
   return (
     <div className="pb-14">
@@ -387,7 +388,7 @@ export function PluginPage() {
         <div className="flex flex-none items-center gap-1">
           <ManifestButton
             kbDirName={kbDirName}
-            folder={folderBelowRoot}
+            folder={pluginFolder}
             canWrite={summary?.canWrite === true}
             managed={summary?.linksAreManaged !== false}
           />
@@ -682,16 +683,15 @@ export function PluginPage() {
         />
       )}
 
-      <ClientExtensionsSection kbDirName={kbDirName} folder={folderBelowRoot} />
+      <ClientExtensionsSection kbDirName={kbDirName} folder={pluginFolder} />
       {/* Last, and closed by default: the file behind the page, for whoever
           wants to see exactly what the plugin declares. Only once the SUMMARY
-          is in: it is what says where the plugin's folder is (a nested
-          plugin's is not `Plugins/<identity>`) and which manifest file it
-          carries — before it, `folderBelowRoot` is a guess from the URL. */}
+          is in: it is what says where the plugin's folder is and which
+          manifest file it carries — before it, `pluginFolder` is a guess from the URL. */}
       {summary && (
         <ManifestSection
           kbDirName={kbDirName}
-          folder={folderBelowRoot}
+          folder={pluginFolder}
           managed={summary.linksAreManaged !== false}
           canWrite={summary.canWrite}
         />
