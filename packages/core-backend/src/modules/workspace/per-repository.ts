@@ -12,18 +12,30 @@ import type { IKbRepository } from './kb-repository.contract.js';
  * that was removed and made again under the same key is another object, and
  * gets another one built.
  */
-export function perRepository<T>(repositories: IKbRepositories, make: (repository: IKbRepository) => T): (branchRef: string) => T {
+export function perRepository<T>(repositories: IKbRepositories, make: (repository: IKbRepository) => T): PerRepository<T> {
   // One worker's own, and right to be: the objects this worker built, one per
   // repository. Each is a reader of that repository's folder, which every worker shares.
   const made = new Map<string, { repository: IKbRepository; value: T }>();
-  return (branchRef) => {
-    const repository = repositories.ofBranch(branchRef);
+  const of = (repository: IKbRepository): T => {
     const kept = made.get(repository.key);
     if (kept && kept.repository === repository) return kept.value;
     const value = make(repository);
     made.set(repository.key, { repository, value });
     return value;
   };
+  return Object.assign((branchRef: string) => of(repositories.ofBranch(branchRef)), {
+    of,
+    all: () => repositories.all().map((repository) => ({ repository, value: of(repository) })),
+  });
+}
+
+/** The resolver {@link perRepository} answers: by branch reference, by repository, and every one there is. */
+export interface PerRepository<T> {
+  (branchRef: string): T;
+  /** The one of `repository`. */
+  of(repository: IKbRepository): T;
+  /** The one of every repository the deployment has now, the first one first. */
+  all(): Array<{ repository: IKbRepository; value: T }>;
 }
 
 /**

@@ -1,4 +1,3 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   PLUGIN_MANIFEST_FILE,
@@ -34,8 +33,12 @@ export async function readNativePlugin(
   unreadable: string[],
   /** Names the plugins root a personal folder sits directly under. */
   layout: KbLayout,
+  /** The plugin is in a space kept outside the first repository, where no folder is a personal one. */
+  inAnotherRepository = false,
 ): Promise<DiscoveredPlugin | null> {
   const folderName = path.posix.basename(relFolder);
+  // Through the reader the walk used: a tree with no working copy has no files on the disk.
+  const readText = (abs: string, inFolder: string, into: string[]) => readTextWith(disk, abs, inFolder, into);
   const manifestRead = await readText(path.join(dir, PLUGIN_MANIFEST_FILE), folder, warnings);
   if (manifestRead.failed) {
     unreadable.push(`${folder}/${PLUGIN_MANIFEST_FILE}`);
@@ -103,7 +106,7 @@ export async function readNativePlugin(
     folder,
     relFolder,
     // The one structural rule: a direct child of the root with the prefix.
-    personal: isPersonalPluginDir(folder, layout),
+    personal: !inAnotherRepository && isPersonalPluginDir(folder, layout),
     exists,
     manifest,
     manifestText,
@@ -121,13 +124,14 @@ export async function readNativePlugin(
  * IS there could not be read. Absence and failure are different answers;
  * the caller decides what a failure means for the file in question.
  */
-async function readText(
+async function readTextWith(
+  disk: Pick<IFsProbe, 'readTextFile'>,
   abs: string,
   folder: string,
   warnings: string[],
 ): Promise<{ text: string | null; failed: boolean }> {
   try {
-    return { text: await fs.readFile(abs, 'utf-8'), failed: false };
+    return { text: await disk.readTextFile(abs), failed: false };
   } catch (err) {
     if (isAbsence(err)) return { text: null, failed: false };
     warnings.push(`${folder}/${path.basename(abs)} could not be read — ${err instanceof Error ? err.message : String(err)}`);

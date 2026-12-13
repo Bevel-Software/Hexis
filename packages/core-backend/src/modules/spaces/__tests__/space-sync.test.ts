@@ -1,0 +1,106 @@
+import type { BranchSyncOutcome } from '@bevel-software/platform-shared';
+import { describe, expect, it } from 'vitest';
+import type { RepositoryRecord, RepositorySyncOutcome } from '../../repositories/index.js';
+import { SpaceSync } from '../space-sync.js';
+import type { SpaceSummary } from '../spaces.service.js';
+
+const repository = (over: Partial<RepositoryRecord>): RepositoryRecord => ({
+  id: `id-${over.key ?? 'docs'}`,
+  key: 'docs',
+  source: 'external',
+  url: 'https://git.example.com/acme/docs',
+  credentialSealed: null,
+  defaultBranch: 'main',
+  syncDirection: 'hexis',
+  crMirror: null,
+  lastSyncCommit: null,
+  lastSyncAt: null,
+  lastSyncError: null,
+  createdAt: new Date(0),
+  createdBy: null,
+  ...over,
+});
+
+function harness(outcomes: Record<string, BranchSyncOutcome | Error | undefined>, table: RepositoryRecord[]) {
+  const recorded: Array<{ id: string; outcome: RepositorySyncOutcome }> = [];
+  const projected: string[] = [];
+  const asked: string[] = [];
+  const space = (id: string, repositoryKey: string | null) => ({ id, name: id, repositoryKey }) as unknown as SpaceSummary;
+  const sync = new SpaceSync({
+    repositories: {
+      list: async () => table,
+      byKey: async (key) => table.find((r) => r.key === key) ?? null,
+      recordSync: async (id, outcome) => {
+        recorded.push({ id, outcome });
+      },
+    },
+    spaces: {
+      get: async (id) => (id === 'docs-space' ? space(id, 'docs') : id === 'notes' ? space(id, null) : null),
+    },
+    syncBranch: async (branch) => {
+      asked.push(branch);
+      const outcome = outcomes[branch];
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
+    },
+    project: async (key) => {
+      projected.push(key);
+    },
+  });
+  return { sync, recorded, projected, asked };
+}
+
+describe('the exchange between a repository and its host', () => {
+  it('"Sync now" brings the default branch of the space\'s repository up, records the commit, and brings the nodes along', async () => {
+    const h = harness({ '~docs~main': { branch: '~docs~main', outcome: 'updated', from: 'a', to: 'b' } }, [repository({})]);
+    const space = await h.sync.syncSpace('docs-space');
+    expect(space.id).toBe('docs-space');
+    expect(h.asked).toEqual(['~docs~main']);
+    expect(h.recorded).toEqual([{ id: 'id-docs', outcome: { commit: 'b', error: null } }]);
+    expect(h.projected).toEqual(['docs']);
+  });
+
+  it('records what went wrong in words a person can act on, and still brings the nodes along', async () => {
+    for (const [outcome, said] of [
+      [{ branch: '~docs~main', outcome: 'conflict', conflictedPaths: ['A.md', 'B.md'], error: 'x' }, /same files: A\.md, B\.md/],
+      [{ branch: '~docs~main', outcome: 'error', error: 'the host refused the token' }, /refused the token/],
+      [{ branch: '~docs~main', outcome: 'remote-gone' }, /no longer in the repository/],
+      [undefined, /not open on this server yet/],
+      [new Error('git timed out'), /git timed out/],
+    ] as const) {
+      const h = harness({ '~docs~main': outcome as BranchSyncOutcome | Error | undefined }, [repository({})]);
+      await h.sync.syncRepository('docs');
+      expect(h.recorded).toHaveLength(1);
+      expect(h.recorded[0]!.outcome.commit).toBeUndefined();
+      expect(h.recorded[0]!.outcome.error).toMatch(said);
+      expect(h.projected).toEqual(['docs']);
+    }
+  });
+
+  it('refuses a space there is not, and one with no repository', async () => {
+    const h = harness({}, [repository({})]);
+    await expect(h.sync.syncSpace('nothing')).rejects.toMatchObject({ payload: { kind: 'space-not-found' } });
+    await expect(h.sync.syncSpace('notes')).rejects.toMatchObject({ payload: { kind: 'space-has-no-repository' } });
+    expect(h.asked).toEqual([]);
+  });
+
+  it('checks, every five minutes, only the mirrors edited on both sides, and one that fails does not stop the next', async () => {
+    const table = [
+      repository({ key: 'primary', source: 'primary', syncDirection: 'both' }),
+      repository({ key: 'kept', source: 'managed' }),
+      repository({ key: 'backup', syncDirection: 'hexis' }),
+      repository({ key: 'broken', syncDirection: 'both' }),
+      repository({ key: 'shared', syncDirection: 'both' }),
+    ];
+    const h = harness(
+      { '~broken~main': new Error('unreachable'), '~shared~main': { branch: '~shared~main', outcome: 'up-to-date', to: 'c' } },
+      table,
+    );
+    await h.sync.checkAll();
+    expect(h.asked).toEqual(['~broken~main', '~shared~main']);
+    expect(h.recorded.map((r) => r.id)).toEqual(['id-broken', 'id-shared']);
+    expect(h.recorded[1]!.outcome).toEqual({ commit: 'c', error: null });
+    const [job] = h.sync.jobs();
+    expect(job).toMatchObject({ runs: 'once', everyMs: 5 * 60_000 });
+  });
+});

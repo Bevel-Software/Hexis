@@ -124,9 +124,9 @@ export function createEventAccess(deps: {
      * A workspace to read a published ref in: always for a request's base,
      * and for an approval's target the server holds no checkout of. Every
      * verdict at `origin/<branch>` is the same from any clone of the
-     * repository, so any existing one serves.
+     * repository, so any existing one of the repository `ofBranch` is in serves.
      */
-    anyWorkspaceId(): Promise<string>;
+    anyWorkspaceId(ofBranch: string): Promise<string>;
   };
 }): EventAccess {
   /** A request's read, shared while it is in flight: one per event's fan-out, never a stale one after. */
@@ -152,7 +152,7 @@ export function createEventAccess(deps: {
       const verdicts = (await deps.workspaces.hasWorkspace(own))
         ? await deps.accessControl.canReadBatch(own, email, unique)
         : await deps.accessControl.canReadBatchAtRef(
-            await deps.workspaces.anyWorkspaceId(),
+            await deps.workspaces.anyWorkspaceId(targetBranch),
             `origin/${targetBranch}`,
             email,
             unique,
@@ -166,7 +166,7 @@ export function createEventAccess(deps: {
     // base branch's rules as they stand now: a grant or a revoke there
     // applies to both at once.
     readableAtBase: async (base, email, repoPaths) =>
-      readablePathsAt(deps.accessControl, await deps.workspaces.anyWorkspaceId(), email, base, repoPaths),
+      readablePathsAt(deps.accessControl, await deps.workspaces.anyWorkspaceId(base), email, base, repoPaths),
     changeRequest: (number) => {
       const pending = requestsInFlight.get(number);
       if (pending) return pending;

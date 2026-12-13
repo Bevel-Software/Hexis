@@ -28,5 +28,19 @@ export {
   type UpdateSpaceRequest,
 } from './spaces.service.js';
 export { createSpacesRoutes, type SpacesRoutesDeps } from './spaces.routes.js';
+export { SPACE_SYNC_EVERY_MS, SpaceSync, type SpaceSyncDeps } from './space-sync.js';
+export { ensureManagedSpaceRepository, firstAccessMdOf, type ManagedSpaceAuthor } from './managed-space-repository.js';
+// Where released content is kept and judged, for the Skills & Tools catalogues.
+export {
+  ReleasedPlaces,
+  openTree,
+  placesOfFirstRepository,
+  type CataloguePlaces,
+  type OpenedTree,
+  type ReleasedPlace,
+  type SkillsSpaceElsewhere,
+  type StoreTreeFiles,
+  type TreeOpener,
+} from './released-places.js';
 // Space paths at the edge of the agent tools: in before a handler runs, out in what it reports.
 export { toWorkspaceArgs, withOutwardPaths, type ToWorkspaceArgsOptions, type WorkspaceArgs } from './tool-space-paths.js';

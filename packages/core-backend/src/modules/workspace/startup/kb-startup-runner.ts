@@ -444,7 +444,9 @@ export class KbStartupRunner {
    * them without the URL around them.
    */
   private redact(text: string): string {
-    return redactSecret(text, [this.opts.gitRunner.credentials.token(), ...urlQuerySecrets(this.opts.kbRepoUrl())]);
+    // Every repository's token: the other repositories are brought up here too.
+    const tokens = this.opts.gitRunner.tokens?.() ?? [this.opts.gitRunner.credentials.token()];
+    return redactSecret(text, [...tokens, ...urlQuerySecrets(this.opts.kbRepoUrl())]);
   }
 
   /**

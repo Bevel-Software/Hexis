@@ -433,7 +433,11 @@ export class PluginLinksService {
    * is reached by the link.
    */
   private async resolvedSkills(root: string): Promise<string[]> {
-    const under = (await this.skillService.listSkills(undefined)).filter((s) => skillUnderRoot(s.path, root));
+    // Only what can be linked: a skill kept in another repository has its
+    // rules there, and the grant below is written in the first one.
+    const under = (await this.skillService.listSkills(undefined)).filter(
+      (s) => skillUnderRoot(s.path, root) && this.links.linkable(s.path),
+    );
     return under.map((s) => s.path);
   }
 
@@ -455,8 +459,9 @@ export class PluginLinksService {
     }
     if (!links.linksAreManaged) {
       // A dialect plugin's links live in a file this platform does not write.
+      // A plugin of a space kept in its own repository links nothing yet.
       throw new PluginLinkError(
-        `${trimmed} is read from an external plugin format; edit its links in that repository.`,
+        `${trimmed} is read from an external plugin format or from a space kept in its own repository; its links cannot be edited here.`,
         409,
         { kind: 'read-only-links' },
       );

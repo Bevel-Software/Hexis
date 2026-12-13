@@ -485,6 +485,8 @@ export interface BootableCore {
   kbDirName: string;
   kbStartupRunner: Pick<KbStartupRunner, 'runAll' | 'retryUntilMaintained'>;
   pluginJoinRequestJobs: Pick<PluginJoinRequestJobs, 'startSweeping'>;
+  /** The spaces, made and read once the startup phase has ended. Optional: a harness's graph may have none. */
+  spaces?: { start(): Promise<void> };
   /**
    * The startup phase's retry, when the boot survived an unreachable remote
    * and is asking again on a timer; null otherwise. Set by {@link startCore},
@@ -615,6 +617,11 @@ export async function startCore<C extends BootableCore>(
   // boot depends on it, and each row records its own outcome.
   core.pluginJoinRequestJobs.startSweeping();
 
+  // The spaces: the first ones are made from the default branch the phase
+  // above maintains, so after it. It reports its own failures and never
+  // stops a boot.
+  await core.spaces?.start();
+
   // The jobs the modules declared: from here on each runs on its timer, the
   // ones marked `once` only on the server-worker that holds the lease. Among
   // them the sweep of the workspaces' `tmp/` folders, the sweeps of uploads
@@ -644,6 +651,13 @@ export interface CoreStopDeps {
    * one more sweeper querying an ended pool, every minute, per eviction.
    */
   pluginJoinRequestJobs?: { stopSweeping(): void; drain(): Promise<void> };
+  /**
+   * The spaces, whose nodes are brought up to their repositories in the
+   * background through the pool: no further read is started and the one in
+   * flight is waited for, so the pool is not ended under it. Optional: a
+   * harness's graph may have none.
+   */
+  spaces?: { stop(): Promise<void> };
   /**
    * The grep pattern matcher, whose worker threads are this graph's own: ended
    * here so a graph a tenant host evicts leaves no worker behind. Optional: a
@@ -795,6 +809,9 @@ async function releaseCore(deps: CoreStopDeps, remaining: () => number, log: (m:
   // walking them. A run stuck inside one filesystem call can outlast the
   // wait; it still removes nothing once that call returns.
   if (deps.state) await bounded(deps.state.jobs.stop(), remaining(), 'stopping the jobs', log);
+  // The nodes following the repositories write through the pool: the read
+  // in flight is waited for and no other starts.
+  if (deps.spaces) await bounded(deps.spaces.stop(), remaining(), 'finishing the read of the repositories into the nodes', log);
   // The tidy-up in flight fetches and deletes branches through the pool and
   // the default branch's checkout: awaited, so the next graph for this
   // tenant cannot find a branch deletion still running under it.

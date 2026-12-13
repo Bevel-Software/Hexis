@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import AdmZip from 'adm-zip';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
+import type { CataloguePlaces } from '../spaces/index.js';
 import { isAbsence, type IFsProbe, type ITreeWalker } from '../../shared/fs.contract.js';
 import type { IAccessControl } from '../access/index.js';
 import type { IPluginIndexService } from '../plugins/index.js';
@@ -424,6 +425,8 @@ export function createToolManualsBrowserRoutes(
   serverEdit?: { service: McpServerEditService; getUser: (userId: string) => Promise<AuthUser | undefined> },
   toolDelete?: { service: ToolDeleteService; getUser: (userId: string) => Promise<AuthUser | undefined> },
   pendingTools?: IPendingToolService,
+  /** Which space a tool's path is in, for `GET /tools?space=<id>`. Absent: no space is known, so the filter lists nothing. */
+  places?: Pick<CataloguePlaces, 'inSpace'>,
 ): express.Router {
   const router = express.Router();
 
@@ -515,7 +518,15 @@ export function createToolManualsBrowserRoutes(
       // workspace that never had it. Both halves therefore describe the same
       // snapshot — a file cannot be absent from both because it was written
       // between two reads.
-      res.json(await toolManualService.listAccessibleCatalog(email));
+      const catalog = await toolManualService.listAccessibleCatalog(email);
+      // `?space=<id>`: one space's tools. An id no space has lists nothing.
+      const spaceId = typeof req.query.space === 'string' ? req.query.space : '';
+      if (!spaceId) return void res.json(catalog);
+      const inSpace = places ? places.inSpace(spaceId) : () => false;
+      res.json({
+        tools: catalog.tools.filter((t) => inSpace(t.path)),
+        invalid: catalog.invalid.filter((i) => inSpace(i.path)),
+      });
     } catch (err) {
       log.error('list failed:', { err });
       res.status(500).json({ error: 'Internal error' });

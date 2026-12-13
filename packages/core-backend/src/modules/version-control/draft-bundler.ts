@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { GitRunError, type IGitRunner } from '../../shared/git.contract.js';
 import { logger } from '../../shared/logging.js';
+import { gitBranchOf } from '../../shared/workspace-id.js';
 import type { DraftSave, DraftSavesService } from './draft-saves.service.js';
 import { withMadeBy } from './made-by.js';
 
@@ -411,7 +412,8 @@ export class DraftBundler {
     return (
       await this.git(['commit-tree', tree, '-p', head, '-p', main, '-F', '-'], {
         env: { GIT_AUTHOR_NAME: by.authorName, GIT_AUTHOR_EMAIL: by.authorEmail },
-        input: withMadeBy(`Merge branch '${name}' into ${branch}\n`, by.madeBy),
+        // A commit message carries git's own name for the draft, as git would write it.
+        input: withMadeBy(`Merge branch '${name}' into ${gitBranchOf(branch)}\n`, by.madeBy),
       })
     ).trim();
   }
@@ -466,6 +468,37 @@ export class DraftBundler {
     } catch (err) {
       if (err instanceof GitRunError && err.stderr) throw Object.assign(new Error(`${err.message}\n${err.stderr}`), { cause: err });
       throw err;
+    }
+  }
+}
+
+/**
+ * The bundler of a deployment that holds several repositories. A
+ * {@link DraftBundler} is over ONE repository (its folder, its default
+ * branch, its mirror); this hands each draft to the one of the draft's own
+ * repository, and makes the window's pass over the drafts of all of them.
+ */
+export class EveryRepositoryBundler {
+  constructor(
+    private readonly opts: {
+      readonly saves: Pick<DraftSavesService, 'draftsWithSavesOlderThan'>;
+      /** The bundler of the repository `branch` is in. Throws for a repository the deployment does not have. */
+      of(branch: string): Pick<DraftBundler, 'bundle'>;
+    },
+  ) {}
+
+  async bundle(workspaceId: string, branch: string, opts: { settle?: boolean } = {}): Promise<BundleOutcome> {
+    return this.opts.of(branch).bundle(workspaceId, branch, opts);
+  }
+
+  /** As {@link DraftBundler.bundleDue}, each draft in its own repository. */
+  async bundleDue(windowMs: number): Promise<void> {
+    for (const { workspaceId, branch } of await this.opts.saves.draftsWithSavesOlderThan(windowMs)) {
+      try {
+        await this.bundle(workspaceId, branch);
+      } catch (err) {
+        log.warn(`could not bundle the saves of ${branch}; they stay, and the next pass tries again`, { err });
+      }
     }
   }
 }

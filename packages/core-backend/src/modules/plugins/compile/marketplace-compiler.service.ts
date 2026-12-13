@@ -89,7 +89,10 @@ export class MarketplaceCompilerService {
     // the rescan is cheap where it matters.
     this.skillService.invalidate();
     this.links.invalidate();
-    const skills = await this.skillService.listSkills(undefined);
+    // The marketplace is compiled from the first repository's checkout, at
+    // the commit stamped on it. A skill of a space kept in another repository
+    // is not in that tree, so it is not in the marketplace yet.
+    const skills = (await this.skillService.listSkills(undefined)).filter((s) => this.links.linkable(s.path));
     const membership = await this.links.membership();
     const { plugins, warnings: discoveryWarnings } = await this.source.discover(kbRoot);
     const readable = await this.readPredicate(wsId, audience, skills.map((s) => `${s.path}/SKILL.md`));

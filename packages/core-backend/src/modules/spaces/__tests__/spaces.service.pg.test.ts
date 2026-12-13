@@ -108,7 +108,7 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
     it('gets a repository of its own, and every server-worker is told', async () => {
       const { service, registry, directory, kb } = build();
       await service.seedFirstSpaces();
-      const space = await service.create({ app: 'knowledge', name: 'Team Handbook' });
+      const space = await service.create({ app: 'knowledge', name: 'Team Handbook', creatorEmail: 'mira@example.com' });
       expect(space).toMatchObject({
         name: 'Team Handbook',
         source: 'hexis',
@@ -119,7 +119,8 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       });
       // A first space is read on the deployment's own default branch.
       expect((await service.list('knowledge')).find((s) => s.source === 'first')?.defaultBranch).toBe('main');
-      expect(ensureManagedRepository).toHaveBeenCalledWith('team-handbook', 'main');
+      // Its first owner is named by address, not by user id.
+      expect(ensureManagedRepository).toHaveBeenCalledWith('team-handbook', 'main', 'mira@example.com');
       expect(registry.otherKeys()).toEqual(['team-handbook']);
       expect(registry.urlOf('team-handbook')).toBe('/managed/team-handbook.git');
       expect(kb.isDefaultBranch('~team-handbook~main')).toBe(true);

@@ -90,7 +90,11 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
 });
 
 /**
- * Every core section at once: what `section: "all"` returns. 24,400 since
+ * Every core section at once: what `section: "all"` returns. 24,500 since
+ * `directory-structure` says that the root folders are spaces, that a space
+ * may be kept in a repository of its own, and that one call takes paths in
+ * one repository's spaces (about 85: the refusal of a call that mixes two is
+ * new, and an agent has no other place to learn why); 24,400 since
  * `access-control` says that approving a change takes `write`, not `owner`,
  * with the one more approval a moved file takes, and that rules which already
  * do what was asked get no change offered (about 65: agents asked who may
@@ -134,7 +138,7 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
  * README); 23,000 since the `onboarding` section (about 1,200) was added;
  * 21,500 before.
  */
-export const WHOLE_GUIDE_TOKEN_BUDGET = 24_400;
+export const WHOLE_GUIDE_TOKEN_BUDGET = 24_500;
 
 /** One task: the start section plus the sections it routes the task to. */
 export const TASK_TOKEN_BUDGET = 6_000;

@@ -8,6 +8,7 @@ import {
 } from '@bevel-software/platform-shared';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
+import type { CataloguePlaces } from '../spaces/index.js';
 import { validatedVariables } from './mcp-json-discovery.js';
 import { assertSafeFetchUrl } from '../../shared/ssrf.js';
 import { containsVariableReference, findReservedVariableRef } from '../../shared/variable-refs.js';
@@ -129,6 +130,14 @@ export class McpServerEditService {
     private readonly disk: IFsProbe,
   ) {}
 
+  /** Which tools are the first repository's. Until told: all. */
+  private places: Pick<CataloguePlaces, 'isFirst'> = { isFirst: () => true };
+
+  /** Say where the Skills & Tools spaces are. The spaces are built after this service. */
+  setSpaces(places: Pick<CataloguePlaces, 'isFirst'>): void {
+    this.places = places;
+  }
+
   private get kbDirName(): string {
     return this.kb.kbDirName;
   }
@@ -171,7 +180,7 @@ export class McpServerEditService {
 
   /** Rewrite one server across both files, in one commit. Returns the (possibly new) name. */
   async putServer(user: AuthUser, slug: string, write: McpServerWrite): Promise<{ name: string }> {
-    const located = await this.locate(user.email, slug);
+    const located = await this.locate(user.email, slug, true);
     if (!located) throw new McpServerEditError('No such tool.', 404);
     const { folder, name, wsId, mcpJsonPath } = located;
     if (!(await this.accessControl.canWrite(wsId, user.email, mcpJsonPath))) {
@@ -404,10 +413,21 @@ export class McpServerEditService {
   private async locate(
     userEmail: string,
     slug: string,
+    forWrite = false,
   ): Promise<{ folder: string; name: string; wsId: string; mcpJsonPath: string } | null> {
     const summaries = await this.toolManuals.listAccessible(userEmail);
     const found = summaries.find((s) => s.slug === slug);
     if (!found || found.type !== 'mcp' || !found.path.endsWith(`/${PLUGIN_MCP_FILE}`)) return null;
+    // The form reads and commits both files in the first repository. A server
+    // of a space kept in another repository has no form: its files are edited
+    // in that space.
+    if (!this.places.isFirst(found.path)) {
+      if (!forWrite) return null;
+      throw new McpServerEditError(
+        'This server is in a space kept in its own repository, where this form cannot save yet. Edit its mcp.json in that space.',
+        422,
+      );
+    }
     const segments = found.path.split('/');
     const folder = segments[1];
     if (!folder) return null;

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { logger } from '../../shared/logging.js';
-import type { GitRunError} from '../../shared/git.contract.js';
+import type { GitCredentials, GitRunError } from '../../shared/git.contract.js';
 import { type IGitRunner } from '../../shared/git.contract.js';
 import { isAbsence } from '../../shared/fs.contract.js';
 import { redactSecret, urlQuerySecrets } from '../../shared/redact-secret.js';
@@ -11,7 +11,7 @@ import { readGitfile, WorkspaceMutex } from '../kb-fs/index.js';
 import type { IKeyedLock, ISharedState, ISharedStore, ISignal, StoreDeclaration } from '../../contracts/state/index.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import { LOCKS } from '../../contracts/locks.js';
-import { PRIMARY_REPOSITORY_KEY } from '../../shared/workspace-id.js';
+import { PRIMARY_REPOSITORY_KEY, gitBranchOf } from '../../shared/workspace-id.js';
 import {
   cloneCredentialConfigArgs,
   cloneTrackingConfigArgs,
@@ -244,7 +244,9 @@ export class KbRepository implements IKbRepository {
     this.fetchStamps = opts.shared?.store(REPOSITORY_FETCH_STAMPS) ?? null;
     this.setAside = new InvalidationRelay<null>(
       opts.signal,
-      { name: 'kb-repository-set-aside' },
+      // One topic per repository: setting one aside says nothing of the others.
+      // The first repository's keeps the name it always had.
+      { name: this.key === PRIMARY_REPOSITORY_KEY ? 'kb-repository-set-aside' : `kb-repository-set-aside:${this.key}` },
       () => this.forgetLocal(),
       // Word that it was set aside may have been missed: nothing remembered
       // about it is trusted, and the next use looks again.
@@ -282,7 +284,7 @@ export class KbRepository implements IKbRepository {
   }
 
   private redact(text: string): string {
-    return redactSecret(text, [this.gitRunner.credentials.token(), ...urlQuerySecrets(this.kbRepoUrl())]);
+    return redactSecret(text, [this.credentials.token(), ...urlQuerySecrets(this.kbRepoUrl())]);
   }
 
   private async git(args: string[], timeoutMs?: number): Promise<string> {
@@ -339,7 +341,7 @@ export class KbRepository implements IKbRepository {
       // The helper's write is not what makes the repository: one that failed
       // is tried again by `refreshCredentials`, which is why it is not
       // recorded as stamped below.
-      for (const args of cloneCredentialConfigArgs(this.gitRunner.credentials)) {
+      for (const args of cloneCredentialConfigArgs(this.credentials)) {
         await this.gitRunner.run(this.dir, args).catch((err: unknown) => {
           if (!(args.includes('--unset-all') && (err as GitRunError).exitCode === 5)) credentialsStamped = false;
         });
@@ -382,8 +384,17 @@ export class KbRepository implements IKbRepository {
     ];
   }
 
+  /**
+   * What git authenticates with in THIS repository: the runner's answer for
+   * its folder. Each repository has a credential of its own, and the helper
+   * stamped into its configuration must be that one's.
+   */
+  private get credentials(): GitCredentials {
+    return this.gitRunner.credentialsIn?.(this.dir) ?? this.gitRunner.credentials;
+  }
+
   private credentialFingerprint(): string {
-    const { credentials } = this.gitRunner;
+    const { credentials } = this;
     return `${credentials.username()}::${credentials.token() ? '1' : '0'}`;
   }
 
@@ -410,7 +421,7 @@ export class KbRepository implements IKbRepository {
     if (this.stampedCredentials === this.credentialFingerprint()) return;
     let argLists: string[][];
     try {
-      argLists = cloneCredentialConfigArgs(this.gitRunner.credentials);
+      argLists = cloneCredentialConfigArgs(this.credentials);
     } catch (err) {
       log.warn('refusing to stamp the credential helper of the knowledge-base repository:', {
         detail: this.redact(err instanceof Error ? err.message : String(err)),
@@ -731,7 +742,8 @@ export class KbRepository implements IKbRepository {
         // what marks a draft ahead (`besideFetch`): a draft marked ahead after
         // an earlier look would be written over by this fetch, with nothing
         // to put it back.
-        if (((await this.besideMirror?.exclusions()) ?? []).includes(`^refs/heads/${branch}`)) return;
+        // The exclusions are refspecs, so they carry git's name for the branch.
+        if (((await this.besideMirror?.exclusions()) ?? []).includes(`^refs/heads/${gitBranchOf(branch)}`)) return;
         try {
           await this.git(['fetch', '--no-write-fetch-head', '--quiet', 'origin',
             `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);

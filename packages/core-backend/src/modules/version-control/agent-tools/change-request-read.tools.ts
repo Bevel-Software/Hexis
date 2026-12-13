@@ -10,7 +10,7 @@ import { ToolError, type ToolContext, type ToolHandler, toolDef } from '../../to
 import type { ToolHandlerFactory } from '../../tool-helpers/index.js';
 import type { KbContext } from '../../../shared/kb-context.js';
 import type { IAccessControl } from '../../access/index.js';
-import { readablePathsAt } from '../read-on-branch.js';
+import { readablePathsAt, workspaceInRepositoryOf } from '../read-on-branch.js';
 import {
   PER_PAGE_DEFAULT,
   PER_PAGE_MAX,
@@ -603,8 +603,9 @@ export function changeRequestScope(
     (await ctx.workspaceService.findAnyWorkspaceId()) ?? kb.defaultWorkspaceId();
 
   /** What the caller MAY read of `paths` at `origin/<base>` — the one rule, `readablePathsAt`. */
-  const readablePaths = (ctx: ToolContext, workspaceId: string, base: string, paths: string[]): Promise<Set<string>> =>
-    readablePathsAt(accessControl, workspaceId, ctx.user.email, base, paths);
+  const readablePaths = async (ctx: ToolContext, workspaceId: string, base: string, paths: string[]): Promise<Set<string>> =>
+    // Asked in the base's own repository, whichever workspace the caller resolved.
+    readablePathsAt(accessControl, await workspaceInRepositoryOf(ctx.workspaceService, workspaceId, base), ctx.user.email, base, paths);
 
   const scopedDetail = async (
     ctx: ToolContext,

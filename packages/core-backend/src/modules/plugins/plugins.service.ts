@@ -16,6 +16,8 @@ import type { ISignal } from '../../contracts/state/index.js';
 import type { PluginCatalogEntry, IPluginIndexService } from './plugins.contract.js';
 import type { PluginLinkIndex } from './plugin-links.js';
 import type { PluginSource } from './discovery/plugin-source.js';
+import { discoverInSpacesElsewhere } from './discovery/space-plugins.js';
+import { ReleasedPlaces } from '../spaces/index.js';
 
 const CACHE_TTL_MS = 60_000;
 
@@ -27,6 +29,8 @@ interface ScannedPlugin {
   linksAreManaged: boolean;
   displayName: string;
   warnings: string[];
+  /** Where its access is judged: the workspace that holds it and its folder from that repository's root. */
+  home: { wsId: string; folder: string; readAccessMd(): Promise<string> };
 }
 
 /**
@@ -82,6 +86,7 @@ export class PluginIndexService implements IPluginIndexService {
       () => this.invalidateLocal(),
       () => this.invalidateLocal(),
     );
+    this.places = new ReleasedPlaces(kb);
   }
 
   /** Tells the other server-workers when this one drops the index. */
@@ -108,7 +113,7 @@ export class PluginIndexService implements IPluginIndexService {
     // See `TtlCache.begin`: taken before the read so an `invalidate()` that
     // lands mid-build discards this result instead of being overwritten by it.
     const token = this.cache.begin();
-    const entries = await this.build();
+    const built = await this.build();
     // A failed scan and a KB with genuinely no plugin folders both serve `[]`,
     // but only the second is a fact worth holding for the TTL. Caching the
     // failure would hide every plugin from every user for the full 60s AFTER
@@ -116,9 +121,21 @@ export class PluginIndexService implements IPluginIndexService {
     // checkout — and `invalidate()` only fires on a file-change event that may
     // never arrive in that window. So a degraded read is served, not stored,
     // and the next caller retries.
-    if (entries === null) return [];
-    this.cache.set(entries, token);
-    return entries;
+    if (built === null) return [];
+    // The same for a read that missed a space kept in another repository.
+    if (built.complete) this.cache.set(built.entries, token);
+    return built.entries;
+  }
+
+  /** Which spaces hold plugins outside the first repository. Until told: none. */
+  private places: Pick<ReleasedPlaces, 'skillsSpacesElsewhere'>;
+
+  /**
+   * Say where the Skills & Tools spaces are. The spaces are built after this
+   * index, so the composition root hands them over here.
+   */
+  setSpaces(places: Pick<ReleasedPlaces, 'skillsSpacesElsewhere'>): void {
+    this.places = places;
   }
 
   // --- internal --------------------------------------------------------------
@@ -134,13 +151,14 @@ export class PluginIndexService implements IPluginIndexService {
    * cacheable, while a failure returns `null`, which `catalog()` serves as `[]`
    * without storing it.
    */
-  private async build(): Promise<PluginCatalogEntry[] | null> {
+  private async build(): Promise<{ entries: PluginCatalogEntry[]; complete: boolean } | null> {
     try {
       const wsId = (await this.workspaceService.getOrCreateForBranch(this.kb.defaultBranch)).id;
       const kbRoot = path.join(await this.workspaceService.getWorkspacePath(wsId), this.kbDirName);
 
-      const scanned = await this.scanFolders(kbRoot);
-      if (scanned.size === 0) return [];
+      const scanned = await this.scanFolders(wsId, kbRoot);
+      const complete = await this.scanSpacesElsewhere(scanned);
+      if (scanned.size === 0) return { entries: [], complete };
       const folders = new Map([...scanned].map(([name, p]) => [name, p.folders]));
 
       const [{ skillCounts, brokenLinkCounts }, toolCounts] = await Promise.all([
@@ -149,21 +167,22 @@ export class PluginIndexService implements IPluginIndexService {
       ]);
 
       const entries: PluginCatalogEntry[] = [];
-      for (const [name, pluginFolders] of folders) {
-        // One folder, one access boundary — the folder IS the plugin.
-        const [primary] = pluginFolders;
+      for (const [name, plugin] of scanned) {
+        // One folder, one access boundary — the folder IS the plugin. Judged
+        // in the repository that holds it, with its path there.
+        const { home } = plugin;
         const [owners, writers, readers, isPrivate] = await Promise.all([
-          this.accessControl.eligibleOwners(wsId, primary),
-          this.accessControl.eligibleWriters(wsId, primary),
-          this.accessControl.eligibleReaders(wsId, primary),
-          this.readsAsPrivate(path.join(kbRoot, primary, 'access.md')),
+          this.accessControl.eligibleOwners(home.wsId, home.folder),
+          this.accessControl.eligibleWriters(home.wsId, home.folder),
+          this.accessControl.eligibleReaders(home.wsId, home.folder),
+          this.readsAsPrivate(home.readAccessMd),
         ]);
         entries.push({
           name,
-          displayName: scanned.get(name)?.displayName ?? name,
-          folders: pluginFolders,
-          linkedRoots: scanned.get(name)?.linkedRoots ?? [],
-          linksAreManaged: scanned.get(name)?.linksAreManaged ?? false,
+          displayName: plugin.displayName,
+          folders: plugin.folders,
+          linkedRoots: plugin.linkedRoots,
+          linksAreManaged: plugin.linksAreManaged,
           skillCount: skillCounts.get(name) ?? 0,
           toolCount: toolCounts.get(name) ?? 0,
           brokenLinks: brokenLinkCounts.get(name) ?? 0,
@@ -171,10 +190,10 @@ export class PluginIndexService implements IPluginIndexService {
           writers,
           readers,
           isPrivate,
-          warnings: scanned.get(name)?.warnings ?? [],
+          warnings: plugin.warnings,
         });
       }
-      return entries.sort((a, b) => a.name.localeCompare(b.name));
+      return { entries: entries.sort((a, b) => a.name.localeCompare(b.name)), complete };
     } catch (err) {
       log.warn(`plugin index unavailable: ${err instanceof Error ? err.message : String(err)}`);
       return null;
@@ -189,7 +208,7 @@ export class PluginIndexService implements IPluginIndexService {
    * source's existence rule (see `DiscoveredPlugin`) — for native plugins,
    * the `access.md` the class doc describes.
    */
-  private async scanFolders(kbRoot: string): Promise<Map<string, ScannedPlugin>> {
+  private async scanFolders(wsId: string, kbRoot: string): Promise<Map<string, ScannedPlugin>> {
     const byName = new Map<string, ScannedPlugin>();
     const discovered = await this.source.discover(kbRoot);
     for (const w of discovered.warnings) log.warn(w);
@@ -200,16 +219,54 @@ export class PluginIndexService implements IPluginIndexService {
         linkedRoots: plugin.linkedRoots,
         linksAreManaged: plugin.linksAreManaged,
         displayName: plugin.displayName,
-        // Discovery prefixes what it says about one plugin with that
-        // plugin's folder; the page names the plugin already, so the
-        // prefix goes. Whatever names no folder (an unreadable registry)
-        // stays in the log alone.
-        warnings: discovered.warnings
-          .filter((w) => w.startsWith(`${plugin.folder}: `) || w.startsWith(`${plugin.folder}/`))
-          .map((w) => w.slice(plugin.folder.length).replace(/^[:/]\s*/, '')),
+        warnings: warningsAbout(plugin.folder, discovered.warnings),
+        home: {
+          wsId,
+          folder: plugin.folder,
+          readAccessMd: () => fs.readFile(path.join(kbRoot, plugin.folder, 'access.md'), 'utf8'),
+        },
       });
     }
     return byName;
+  }
+
+  /**
+   * Adds the plugins of the Skills & Tools spaces kept in other
+   * repositories: there a plugin is any folder with a manifest, whether or
+   * not it has rules of its own yet. A name already taken (the first
+   * repository, then spaces by name) keeps its first holder. Such a plugin
+   * links nothing: its links are not managed here, so the link routes refuse
+   * it. Answers whether every space could be read.
+   */
+  private async scanSpacesElsewhere(byName: Map<string, ScannedPlugin>): Promise<boolean> {
+    const { found, complete } = await discoverInSpacesElsewhere({
+      source: this.source,
+      workspace: this.workspaceService,
+      places: this.places,
+    });
+    for (const { elsewhere, tree, discovery } of found) {
+      for (const w of discovery.warnings) log.warn(`${elsewhere.space.name}: ${w}`);
+      for (const plugin of discovery.plugins) {
+        if (byName.has(plugin.name)) {
+          log.warn(`${elsewhere.outward(plugin.folder)}: plugin name "${plugin.name}" is already used — plugin skipped`);
+          continue;
+        }
+        const accessMd = path.join(tree.repoDir, ...plugin.folder.split('/'), 'access.md');
+        byName.set(plugin.name, {
+          folders: [elsewhere.outward(plugin.folder)],
+          linkedRoots: [],
+          linksAreManaged: false,
+          displayName: plugin.displayName,
+          warnings: warningsAbout(plugin.folder, discovery.warnings),
+          home: {
+            wsId: tree.wsId,
+            folder: plugin.folder,
+            readAccessMd: () => (tree.store ? tree.store.readTextFile(accessMd) : fs.readFile(accessMd, 'utf8')),
+          },
+        });
+      }
+    }
+    return complete;
   }
 
   /**
@@ -296,14 +353,25 @@ export class PluginIndexService implements IPluginIndexService {
    * one and propagates, so the catalog never claims a privacy verdict it
    * could not inspect — `build` degrades the whole read, as for any fault.
    */
-  private async readsAsPrivate(accessMdPath: string): Promise<boolean> {
+  private async readsAsPrivate(readAccessMd: () => Promise<string>): Promise<boolean> {
     try {
-      return isPrivateAccessMd(await fs.readFile(accessMdPath, 'utf8'));
+      return isPrivateAccessMd(await readAccessMd());
     } catch (err) {
       if (isAbsence(err)) return false;
       throw err;
     }
   }
+}
+
+/**
+ * What discovery said about one plugin. Discovery prefixes it with that
+ * plugin's folder; the page names the plugin already, so the prefix goes.
+ * Whatever names no folder (an unreadable registry) stays in the log alone.
+ */
+function warningsAbout(folder: string, warnings: readonly string[]): string[] {
+  return warnings
+    .filter((w) => w.startsWith(`${folder}: `) || w.startsWith(`${folder}/`))
+    .map((w) => w.slice(folder.length).replace(/^[:/]\s*/, ''));
 }
 
 /**

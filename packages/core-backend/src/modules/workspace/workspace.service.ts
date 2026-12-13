@@ -329,10 +329,10 @@ export class EntryExistsError extends VersionControlDomainError {
   }
 }
 
-/** Redact the token the runner authenticates with from an error message. */
-function redactError(err: unknown, token: string | null): string {
+/** Redact the tokens the runner authenticates with (every repository's) from an error message. */
+function redactError(err: unknown, tokens: ReadonlyArray<string | null>): string {
   const msg = err instanceof Error ? err.message : String(err);
-  return token ? msg.replaceAll(token, '***') : msg;
+  return tokens.reduce<string>((out, token) => (token ? out.replaceAll(token, '***') : out), msg);
 }
 
 const FETCH_CACHE_TTL_MS = 30_000;
@@ -653,6 +653,11 @@ export class WorkspaceService implements IWorkspaceService {
    * The configured address of `repository`. The first repository's is the one
    * this service was given, as it always was; any other's is its own.
    */
+  /** Every token a message is scrubbed of: each repository authenticates with its own. */
+  private tokens(): Array<string | null> {
+    return this.gitRunner.tokens?.() ?? [this.gitRunner.credentials.token()];
+  }
+
   private configuredUrlOf(repository: IKbRepository): string {
     return repository.key === PRIMARY_REPOSITORY_KEY ? this.kbRepoUrl() : repository.configuredUrl();
   }
@@ -1333,9 +1338,9 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   /**
-   * Return the id of any workspace of the FIRST repository already cloned on
-   * disk, or null if none
-   * exists. Every clone tracks the same origin, so for a *repo-global* operation
+   * Return the id of any workspace of ONE repository already cloned on disk
+   * (the one `inRepositoryOf` is a branch of; the first when none is named),
+   * or null if none exists. Every clone tracks the same origin, so for a *repo-global* operation
    * that doesn't act on a particular draft — listing branches, reading or
    * merging a change request by number — any existing clone is interchangeable.
    * Reusing one that's already on disk avoids cloning a branch (or failing when
@@ -1356,7 +1361,10 @@ export class WorkspaceService implements IWorkspaceService {
    * here too, before the clone is offered. A no-op for a clone already stamped
    * in this process, and it never throws (see `stampCredentialHelper`).
    */
-  async findAnyWorkspaceId(): Promise<string | null> {
+  async findAnyWorkspaceId(inRepositoryOf?: string): Promise<string | null> {
+    // Of the repository the branch `inRepositoryOf` is in; of the first when
+    // none is named, which is what a caller with no branch at hand means.
+    const wanted = inRepositoryOf === undefined ? PRIMARY_REPOSITORY_KEY : repositoryKeyOfBranch(inRepositoryOf);
     let entries: Array<{ name: string; isDirectory: () => boolean }>;
     try {
       entries = await fs.readdir(this.workspacesRoot, { withFileTypes: true });
@@ -1366,8 +1374,8 @@ export class WorkspaceService implements IWorkspaceService {
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       // A working copy of another repository tracks another origin: it does
-      // not stand in for one of the first, which is what every caller means.
-      if (repositoryKeyOfWorkspaceId(entry.name) !== PRIMARY_REPOSITORY_KEY) continue;
+      // not stand in for one of this repository.
+      if (repositoryKeyOfWorkspaceId(entry.name) !== wanted) continue;
       const repoDir = path.join(this.workspacesRoot, entry.name, this.kbDirName);
       // No working copy — half-built, a worktree whose repository is gone, or
       // an unrelated dir; keep looking.
@@ -1431,7 +1439,7 @@ export class WorkspaceService implements IWorkspaceService {
         cloned.push({
           id: entry.name,
           branch,
-          unreadable: `Could not read this branch's clone: ${redactError(err, this.gitRunner.credentials.token())}`,
+          unreadable: `Could not read this branch's clone: ${redactError(err, this.tokens())}`,
         });
         continue;
       }
@@ -1855,7 +1863,7 @@ export class WorkspaceService implements IWorkspaceService {
       log.error(
         `the working copy of "${branch}" was set aside, but what surrounds the move failed after it; the branch ` +
           'is opened fresh:',
-        { detail: redactError(err, this.gitRunner.credentials.token()) },
+        { detail: redactError(err, this.tokens()) },
       );
     }
   }
@@ -1991,7 +1999,7 @@ export class WorkspaceService implements IWorkspaceService {
         await repository.writeConfig(repoDir, cloneTrackingConfigArgs(branch));
       } catch (err) {
         log.warn(`could not normalize the config of the "${branch}" worktree:`, {
-          detail: redactError(err, this.gitRunner.credentials.token()),
+          detail: redactError(err, this.tokens()),
         });
       }
       await repository.refreshCredentials();
@@ -2004,7 +2012,7 @@ export class WorkspaceService implements IWorkspaceService {
     } catch (err) {
       // One line per branch, not per key: every key writes to the same
       // `.git/config`, so what fails for one fails for all.
-      log.warn(`could not normalize the config of the "${branch}" clone:`, { detail: redactError(err, this.gitRunner.credentials.token()) });
+      log.warn(`could not normalize the config of the "${branch}" clone:`, { detail: redactError(err, this.tokens()) });
     }
     await this.stampCredentialHelper(repoDir, branch);
   }
@@ -2046,7 +2054,7 @@ export class WorkspaceService implements IWorkspaceService {
       // re-clone that fails on the same validation — masking the real cause.
       // Contain it as a loud non-stamp instead; `normalizeCloneConfig`'s
       // never-throws contract stays true.
-      log.warn(`refusing to stamp the credential helper of the "${branch}" clone:`, { detail: redactError(err, this.gitRunner.credentials.token()) });
+      log.warn(`refusing to stamp the credential helper of the "${branch}" clone:`, { detail: redactError(err, this.tokens()) });
       this.stampedCredentialFingerprint.delete(branch);
       return;
     }
@@ -2062,7 +2070,7 @@ export class WorkspaceService implements IWorkspaceService {
         if (!(args.includes('--unset-all') && code === 5)) {
           stamped = false;
           log.warn(`could not stamp the credential helper of the "${branch}" clone:`, {
-            detail: redactError(err, this.gitRunner.credentials.token()),
+            detail: redactError(err, this.tokens()),
           });
         }
       }
@@ -2199,11 +2207,11 @@ export class WorkspaceService implements IWorkspaceService {
         this.onWorkspaceCloned?.(workspaceIdForBranch(branch));
       } catch (listenerErr) {
         log.error(`onWorkspaceCloned listener failed for branch "${branch}":`, {
-          detail: redactError(listenerErr, this.gitRunner.credentials.token()),
+          detail: redactError(listenerErr, this.tokens()),
         });
       }
     } catch (err) {
-      const redacted = redactError(err, this.gitRunner.credentials.token());
+      const redacted = redactError(err, this.tokens());
       // Roll back partial state so the next bootstrap retries cleanly.
       await fs.rm(targetDir, { recursive: true, force: true }).catch(() => {});
       await repository.prune().catch(() => {});
@@ -2222,7 +2230,7 @@ export class WorkspaceService implements IWorkspaceService {
           // two stories this is — and guessing either one states something
           // about the branch that we do not know. Our failure, so: 500.
           log.error(`Could not tell whether branch "${branch}" was ever known here:`, {
-            detail: redactError(probeErr, this.gitRunner.credentials.token()),
+            detail: redactError(probeErr, this.tokens()),
           });
           throw new Error(`Failed to clone process map: ${redacted}`);
         }
@@ -2828,7 +2836,7 @@ export class WorkspaceService implements IWorkspaceService {
       })
       .catch((err) => {
         if (stillTheSameClone()) this.lastFetchOk.set(repoDir, false);
-        log.warn('git fetch origin failed:', { detail: redactError(err, this.gitRunner.credentials.token()) });
+        log.warn('git fetch origin failed:', { detail: redactError(err, this.tokens()) });
       })
       .finally(() => {
         if (this.inFlightFetches.get(repoDir) === promise) {

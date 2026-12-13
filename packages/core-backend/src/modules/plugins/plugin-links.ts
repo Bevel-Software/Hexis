@@ -13,6 +13,8 @@ import type { ISignal } from '../../contracts/state/index.js';
 import { canonicalRoleName, pluginPrincipalKey } from '../access-model/index.js';
 import type { PluginMembership } from './plugins.contract.js';
 import type { PluginSource } from './discovery/plugin-source.js';
+import { discoverInSpacesElsewhere } from './discovery/space-plugins.js';
+import { ReleasedPlaces } from '../spaces/index.js';
 
 const CACHE_TTL_MS = 60_000;
 
@@ -128,6 +130,7 @@ export class PluginLinkIndex implements IPluginLinkIndex {
       () => this.invalidateLocal(),
       () => this.invalidateLocal(),
     );
+    this.places = new ReleasedPlaces(kb);
   }
 
   /** Tells the other server-workers when this one drops the index. */
@@ -160,8 +163,29 @@ export class PluginLinkIndex implements IPluginLinkIndex {
     // reasoning as the plugin index: caching a failure hides every link for
     // a full TTL after its cause is gone.
     if (built === null) return { bySkill: new Map(), byPlugin: new Map() };
-    this.cache.set(built, token);
-    return built;
+    // Nor is a read that missed a space kept in another repository.
+    if (built.complete) this.cache.set(built.membership, token);
+    return built.membership;
+  }
+
+  /** Which spaces hold plugins outside the first repository, and which skills are the first repository's. Until told: none, and all. */
+  private places: Pick<ReleasedPlaces, 'of' | 'skillsSpacesElsewhere'>;
+
+  /**
+   * Say where the Skills & Tools spaces are. The spaces are built after this
+   * index, so the composition root hands them over here.
+   */
+  setSpaces(places: Pick<ReleasedPlaces, 'of' | 'skillsSpacesElsewhere'>): void {
+    this.places = places;
+  }
+
+  /**
+   * Whether a skill can be linked into a plugin. A link is a line in a
+   * manifest and a grant in the skill's access file, both written in the
+   * first repository, so a skill kept in another repository cannot.
+   */
+  linkable(skillPath: string): boolean {
+    return this.places.of(skillPath).first;
   }
 
   /** Convenience: the memberships of one skill (empty when it is in no plugin). */
@@ -171,7 +195,7 @@ export class PluginLinkIndex implements IPluginLinkIndex {
 
   // --- internal --------------------------------------------------------------
 
-  private async build(): Promise<LinkMembership | null> {
+  private async build(): Promise<{ membership: LinkMembership; complete: boolean } | null> {
     let wsId: string;
     let kbRoot: string;
     try {
@@ -180,7 +204,11 @@ export class PluginLinkIndex implements IPluginLinkIndex {
     } catch {
       return null;
     }
-    const skills = await this.skillService.listSkills(undefined);
+    const everySkill = await this.skillService.listSkills(undefined);
+    // A link is a path in a manifest and a grant in the skill's own access
+    // file: both are the first repository's. A skill kept in another
+    // repository is never linked, whatever a hand-written manifest names.
+    const skills = everySkill.filter((s) => this.linkable(s.path));
     const bySkill = new Map<string, PluginMembership[]>();
     const byPlugin = new Map<string, PluginLinks>();
     const add = (skillPath: string, m: PluginMembership) => {
@@ -278,7 +306,32 @@ export class PluginLinkIndex implements IPluginLinkIndex {
         add(skillPath, { name: plugin.name, linked: true, granted: grantedSkills.get(skillPath) === true });
       }
     }
-    return { bySkill, byPlugin };
+
+    // The plugins of the spaces kept in other repositories: a folder with a
+    // manifest, holding the skills inside it. They link nothing and their
+    // links are not managed here, so the link routes refuse them. A name the
+    // first repository (or an earlier space) already uses is left out, as a
+    // twin inside one repository is.
+    const elsewhere = await discoverInSpacesElsewhere({ source: this.source, workspace: this.workspaceService, places: this.places });
+    for (const { elsewhere: space, discovery } of elsewhere.found) {
+      for (const plugin of discovery.plugins) {
+        if (byPlugin.has(plugin.name)) continue;
+        const folder = space.outward(plugin.folder);
+        byPlugin.set(plugin.name, {
+          name: plugin.name,
+          folder,
+          roots: [],
+          linkedSkills: [],
+          unresolvedRoots: [],
+          ungrantedRoots: [],
+          linksAreManaged: false,
+        });
+        for (const s of everySkill) {
+          if (s.path.startsWith(`${folder}/`)) add(s.path, { name: plugin.name, linked: false, granted: true });
+        }
+      }
+    }
+    return { membership: { bySkill, byPlugin }, complete: elsewhere.complete };
   }
 
   /**

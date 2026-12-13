@@ -1,6 +1,7 @@
 import type { Router, RequestHandler } from 'express';
 import type { IToolRegistry, UtcpTool } from '../tool-registry/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
+import { placesOfFirstRepository, type CataloguePlaces } from '../spaces/index.js';
 import type { ToolContext, ToolHandlerFactory } from '../tool-helpers/index.js';
 import { toolDef, declareRouteTool } from '../tool-helpers/index.js';
 import type { IAccessControl } from '../access/index.js';
@@ -60,6 +61,8 @@ export function registerToolManualsTools(
     variableStatus: VariableStatusPort;
     /** Which branch tools are served from, and its clone. */
     kb: Pick<KbContext, 'defaultBranch' | 'defaultWorkspaceId'>;
+    /** Where each tool's file is kept and judged. Absent: every tool is the first repository's. */
+    places?: Pick<CataloguePlaces, 'ask'>;
     /**
      * Where a hidden tool's schema finding comes from (the MCP proxy).
      * Optional: a deployment with no MCP surface has nothing to report, and
@@ -112,7 +115,7 @@ export function registerToolManualsTools(
   // setup-screen deployment the branch model is applied AFTER boot. Only a
   // read inside a handler body sees the configured default branch; a
   // construction-time capture would hold the empty pre-setup id until restart.
-  const defaultWs = () => deps.kb.defaultWorkspaceId();
+  const places = deps.places ?? placesOfFirstRepository(() => deps.kb.defaultWorkspaceId());
   const varKey = (manualName: string, varName: string) => utcpNamespacedKey(manualName, varName);
 
   const listSetupDef = toolDef({
@@ -327,7 +330,12 @@ export function registerToolManualsTools(
       const statusByKey = new Map(status.map((s) => [s.key, s]));
       const tools = await Promise.all(
         manuals.map(async (m) => {
-          const canWrite = await deps.accessControl.canWrite(defaultWs(), ctx.user.email, m.path);
+          // Asked in the repository that holds the tool's file.
+          const canWrite = await places.ask(
+            m.path,
+            (wsId, repositoryPath) => deps.accessControl.canWrite(wsId, ctx.user.email, repositoryPath),
+            false,
+          );
           return {
             slug: m.slug,
             name: m.name,

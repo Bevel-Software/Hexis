@@ -35,8 +35,14 @@ export function registerCatalogCacheInvalidation(deps: {
    * released branch, and the roots the catalogs read — read per event, never
    * captured: a deployment may rename the roots from the setup screen.
    */
-  kb: Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'layout'>;
+  kb: Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'layout' | 'isDefaultBranch'>;
   catalogs: InvalidatableCatalog[];
+  /**
+   * The space directory, when the deployment has one. Each server-worker
+   * loads its own copy, and a space added, renamed, moved or archived changes
+   * which folders the catalogs read and what their paths are called.
+   */
+  spaces?: { onLoaded(listener: () => void): void };
 }): () => void {
   const { eventBus, fileChangeNotifier, kb, catalogs } = deps;
   // Both listeners below have the `every-worker` audience: each server-worker
@@ -58,7 +64,14 @@ export function registerCatalogCacheInvalidation(deps: {
   // service it belongs to — the caches are independent, so the split preserves
   // behavior.)
   const offFiles = fileChangeNotifier.onFilesChanged(({ branch, paths }) => {
-    if (branch !== kb.defaultBranch) return;
+    if (branch !== kb.defaultBranch) {
+      // The default branch of another repository: a Skills & Tools space may
+      // be any folder of it, so any change there drops the catalogues. Asking
+      // which folders are such spaces would save a rescan after a change to a
+      // knowledge space kept in such a repository, and nothing else.
+      if (kb.isDefaultBranch(branch)) invalidateAll();
+      return;
+    }
     // Skills, tools, the plugin index and the link index all read `Plugins/`
     // or `Skills/`, so one touch check drives every cache. An access grant
     // lands as a default-branch change to `Plugins/<plugin>/access.md` or a
@@ -100,11 +113,21 @@ export function registerCatalogCacheInvalidation(deps: {
     if (event.kind !== 'fs-tree-changed' && event.kind !== 'git-sync-recovered') return;
     // Both events declare `branch`, so no `in` guard: the kind check above has
     // already narrowed the union to the two that carry one.
-    if (event.branch !== kb.defaultBranch) return;
+    // Any repository's default branch: the catalogues read each one that
+    // holds a Skills & Tools space.
+    if (!kb.isDefaultBranch(event.branch)) return;
     invalidateAll();
   }, 'every-worker');
 
+  // Subscriber C: the spaces themselves changed. The directory has no way to
+  // take a listener back, so this one is switched off instead.
+  let listening = true;
+  deps.spaces?.onLoaded(() => {
+    if (listening) invalidateAll();
+  });
+
   return () => {
+    listening = false;
     offFiles();
     offEmit();
   };

@@ -14,6 +14,7 @@ import {
 import { createAgentDownloadRoutes } from '../modules/workspace/agent-download.routes.js';
 import { createGitInternalsRouteGuard } from '../modules/workspace/git-internals.middleware.js';
 import { startCore } from './lifecycle.js';
+import { workspaceIdForBranch } from '../shared/workspace-id.js';
 import { createDiffRoutes } from '../modules/diff/diff.routes.js';
 import {
   createEventAccess,
@@ -22,6 +23,7 @@ import {
   EventDelivery,
 } from '../modules/version-control/index.js';
 import { createAccessRoutes } from '../modules/access/access.routes.js';
+import { createSpacesRoutes } from '../modules/spaces/index.js';
 import type { AppRole } from '../modules/access/index.js';
 import { createAccessRequestRoutes } from '../modules/access/access-requests.routes.js';
 import { AccessRequestsService } from '../modules/access/access-requests.service.js';
@@ -529,7 +531,7 @@ export async function createCoreServer(
   // because they are the only ones that gate their whole payload on the
   // caller's read access, so they take the access service and nothing else.
   registerChangeRequestReadTools(core.toolRegistry, toolsRouter, ta, th, core.accessControl, core.kb);
-  const workspaceTools = registerWorkspaceTools(core.toolRegistry, toolsRouter, ta, th, core.docExtractService, core.accessControl, core.kb, agentAccessGate, core.routineWritePolicy, core.sessionSink, allowedToolsChecker, core.changeGate, core.agentUploadStore, core.agentGuideStart, core.agentDownloadStore, core.starterPackService, core.disk, core.patternMatcher);
+  const workspaceTools = registerWorkspaceTools(core.toolRegistry, toolsRouter, ta, th, core.docExtractService, core.accessControl, core.kb, agentAccessGate, core.routineWritePolicy, core.sessionSink, allowedToolsChecker, core.changeGate, core.agentUploadStore, core.agentGuideStart, core.agentDownloadStore, core.starterPackService, core.disk, core.patternMatcher, core.spaces.directory);
   // `open_page` — the knowledge-base page shown inside a chat. Registered
   // here, on the same router as the file tools, because it answers with
   // `read_file`'s own read: the read hook, the access gate and the
@@ -569,7 +571,7 @@ export async function createCoreServer(
     // A skill's files as committed on the default branch, for the whole-skill
     // verdict: the same clone and the same git the skill's history is read from.
     committedFiles: core.gitService,
-  });
+  }, core.spaces.released);
   // The hosted MCP endpoint serves skills as prompts. It reads them by calling
   // the two reads above as functions, and not by sending this server a
   // request. The bearer that request carried is resolved here, by the verifier
@@ -591,6 +593,7 @@ export async function createCoreServer(
     // reports configuration booleans only; secret values never ride through tools.
     variableStatus: core.secretsVaultService,
     kb: core.kb,
+    places: core.spaces.released,
     // What the proxy's schema check found when each server's tools were last
     // loaded — reported to a caller who may write the tool, nobody else.
     hiddenTools: core.mcpService.hiddenTools,
@@ -784,7 +787,10 @@ export async function createCoreServer(
     getChangeRequest: (number) => core.versionControlService.getChangeRequest(number),
     workspaces: {
       hasWorkspace: (workspaceId) => core.workspaceService.hasBootstrappedWorkspace(workspaceId),
-      anyWorkspaceId: async () => (await core.workspaceService.findAnyWorkspaceId()) ?? core.kb.defaultWorkspaceId(),
+      // Of the repository the branch is in; with none on disk, its default branch's.
+      anyWorkspaceId: async (ofBranch) =>
+        (await core.workspaceService.findAnyWorkspaceId(ofBranch)) ??
+        workspaceIdForBranch(core.kb.defaultBranchOf(ofBranch) || core.kb.defaultBranch),
     },
   }));
   app.use('/api', createEventsRoutes(core.eventBus, core.authMiddleware, eventDelivery, core.state));
@@ -797,6 +803,13 @@ export async function createCoreServer(
     // A revert on a draft with no checkout is the person's saves, with no checkout made.
     async (workspaceId, lock) => (await core.draftWrites.writerFor(workspaceId, lock, 'person')) as LockingFilesystem | null,
   ));
+  // The spaces: what the Knowledge and Skills & Tools apps list, and where a space is made, changed and synced.
+  app.use('/api/spaces', core.authMiddleware, createSpacesRoutes({
+    spaces: core.spaces.service,
+    mayManage: core.spaces.mayManage,
+    maySee: core.spaces.maySee,
+    sync: (spaceId) => core.spaces.sync.syncSpace(spaceId),
+  }));
   app.use('/api', core.authMiddleware, createAccessRoutes(
     core.accessControl,
     core.workspaceService,
@@ -825,7 +838,15 @@ export async function createCoreServer(
   app.use(
     '/api',
     core.authMiddleware,
-    createSkillsRoutes(core.skillService, core.kb, core.pendingSkillsService, core.pluginLinkIndex, core.accessControl, allowedToolsChecker),
+    createSkillsRoutes(
+      core.skillService,
+      core.kb,
+      core.pendingSkillsService,
+      core.pluginLinkIndex,
+      core.accessControl,
+      allowedToolsChecker,
+      core.spaces.released,
+    ),
   );
   // Asking for write on a shared skill — the join-request machinery pointed
   // at a skill folder. Same JWT gate, same fail-closed shape.
@@ -846,6 +867,7 @@ export async function createCoreServer(
       kb: core.kb,
       resolveUser: async (req) =>
         req.userId ? ((await core.authService.getUserById(req.userId)) ?? null) : null,
+      places: core.spaces.released,
     }),
   );
   // Plugin enumeration + join requests. Browser-only (JWT), and fail-closed
@@ -865,6 +887,7 @@ export async function createCoreServer(
     core.kb,
     core.pluginLinksService,
     core.pluginRenameService,
+    core.spaces.released,
   ));
   // The Library's "Your teams" lens: what each group can use, sliced from
   // the catalogs the caller already sees. Same JWT gate, same fail-closed
@@ -872,7 +895,14 @@ export async function createCoreServer(
   app.use(
     '/api',
     core.authMiddleware,
-    createTeamsRoutes(core.accessControl, core.pluginIndexService, core.skillService, core.toolManualService, core.kb),
+    createTeamsRoutes(
+      core.accessControl,
+      core.pluginIndexService,
+      core.skillService,
+      core.toolManualService,
+      core.kb,
+      core.spaces.released,
+    ),
   );
   // Admin-status resolver (CORE — see the note in admin-access.routes.ts;
   // the full admin router is an enterprise `ext.authed` extension).
@@ -1006,6 +1036,7 @@ export async function createCoreServer(
     { service: core.mcpServerEditService, getUser: toolPageUser },
     { service: core.toolDeleteService, getUser: toolPageUser },
     core.pendingToolsService,
+    core.spaces.released,
   ));
   app.use('/api', core.authMiddleware, createSecretsVaultRoutes(secretsVaultRoutesDeps));
   // The authed tail of the MCP OAuth flow: /connect calls these to describe

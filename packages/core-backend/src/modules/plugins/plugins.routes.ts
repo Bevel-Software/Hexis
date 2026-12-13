@@ -15,6 +15,7 @@ import { VersionControlDomainError } from '../../shared/domain-errors.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
 import { pluginFolderBelowRoot } from './plugins.service.js';
 import type { KbContext } from '../../shared/kb-context.js';
+import { placesOfFirstRepository, type CataloguePlaces } from '../spaces/index.js';
 import { PluginProvisionError, type PluginProvisionService } from './plugin-provision.service.js';
 import { argumentsRefusal } from '../tool-helpers/index.js';
 import { connectionOf } from '../agent-scope/index.js';
@@ -249,8 +250,18 @@ export function createPluginsRoutes(
   links?: PluginLinksService,
   /** Optional: a host without it has no rename route. */
   rename?: PluginRenameService,
+  /** Where each plugin's folder is kept and judged. Absent: every plugin is the first repository's. */
+  placesGiven?: CataloguePlaces,
 ): express.Router {
   const router = express.Router();
+  const places = placesGiven ?? placesOfFirstRepository(() => kb.defaultWorkspaceId());
+  /**
+   * Joining, deleting and the requests of a plugin are written in the first
+   * repository. A plugin of a space kept in another repository has none of
+   * them yet; its folder below the root may even spell a first-repository
+   * plugin's, so nothing keyed by that folder is looked up for it.
+   */
+  const inFirstRepository = (plugin: PluginCatalogEntry) => places.isFirst(plugin.folders[0]);
 
   /**
    * Rename a plugin — its identifier, its display name, or both. The
@@ -404,17 +415,20 @@ export function createPluginsRoutes(
       return;
     }
     try {
-      const catalog = await pluginIndex.catalog();
+      // `?space=<id>`: one space's plugins. An id no space has lists nothing.
+      const spaceId = typeof req.query.space === 'string' ? req.query.space : '';
+      const inSpace = spaceId ? places.inSpace(spaceId) : () => true;
+      const catalog = (await pluginIndex.catalog()).filter((g) => g.folders.some(inSpace));
       if (catalog.length === 0) {
         res.json({ plugins: [] });
         return;
       }
-      const wsId = kb.defaultWorkspaceId();
+      // Each plugin is judged in the repository that holds its folder.
       const probes = probesFor(catalog);
       const [readable, writable, owned] = await Promise.all([
-        accessControl.canReadBatch(wsId, email, probes),
-        accessControl.canWriteBatch(wsId, email, probes),
-        accessControl.canOwnerBatch(wsId, email, probes),
+        places.judge(probes, (wsId, paths) => accessControl.canReadBatch(wsId, email, paths)),
+        places.judge(probes, (wsId, paths) => accessControl.canWriteBatch(wsId, email, paths)),
+        places.judge(probes, (wsId, paths) => accessControl.canOwnerBatch(wsId, email, paths)),
       ]);
       // Fail closed on every verdict: a path missing from the map is denied.
       const any = (map: Map<string, boolean>, g: PluginCatalogEntry, probe: (f: string) => string) =>
@@ -472,8 +486,9 @@ export function createPluginsRoutes(
         const owner = any(owned, g, memberProbe);
         const discoverable = member || any(readable, g, accessMdOf);
         if (!member && !manager && !discoverable) continue; // absent — fail closed
-        const joinCr = member ? null : openJoinCr(mine, email, joinKeyOf(g));
-        const record = member ? undefined : recorded.get(joinKeyOf(g));
+        const asks = !member && inFirstRepository(g);
+        const joinCr = asks ? openJoinCr(mine, email, joinKeyOf(g)) : null;
+        const record = asks ? recorded.get(joinKeyOf(g)) : undefined;
         // A record that FAILED is not a request: the git work refused, so the
         // page owes the person the button back and the reason. A `pending`
         // one is, whether or not its change request has appeared yet. An
@@ -566,14 +581,25 @@ export function createPluginsRoutes(
       }
       // By identity — the manifest name the catalog keys on.
       const plugin = (await pluginIndex.catalog()).find((g) => g.name === req.params.name);
-      const wsId = kb.defaultWorkspaceId();
       const ownerVerdicts = plugin
         ? await Promise.all(
-            plugin.folders.map((f) => accessControl.canOwner(wsId, email, memberProbe(f))),
+            plugin.folders.map((f) =>
+              places.ask(memberProbe(f), (wsId, folder) => accessControl.canOwner(wsId, email, folder), false),
+            ),
           )
         : [];
       if (!plugin || !ownerVerdicts.some((v) => v === true)) {
         res.status(404).json({ error: 'Unknown plugin', kind: 'unknown-plugin' });
+        return;
+      }
+      // The delete below removes a folder of the first repository. Said to
+      // an owner only, after the gate above.
+      if (!inFirstRepository(plugin)) {
+        res.status(422).json({
+          error:
+            'This plugin is in a space kept in its own repository, where it cannot be deleted from this page yet. Delete its folder in that space.',
+          kind: 'plugin-in-another-repository',
+        });
         return;
       }
       // Provisioning works on FOLDERS (it created one); the identity only
@@ -607,14 +633,12 @@ export function createPluginsRoutes(
       const catalog = await pluginIndex.catalog();
       // By identity — the manifest name the catalog keys on.
       const plugin = catalog.find((g) => g.name === req.params.name);
-      const wsId = kb.defaultWorkspaceId();
       // Same ANY-folder shape `GET /plugins` resolves with, so a plugin can
       // never be listed as discoverable there and rejected as unknown here.
       const verdicts = plugin
-        ? await accessControl.canReadBatch(
-            wsId,
-            email,
+        ? await places.judge(
             plugin.folders.flatMap((f) => [memberProbe(f), accessMdOf(f)]),
+            (wsId, paths) => accessControl.canReadBatch(wsId, email, paths),
           )
         : new Map<string, boolean>();
       const any = (probe: (f: string) => string) =>
@@ -628,6 +652,15 @@ export function createPluginsRoutes(
       if (any(memberProbe)) {
         // Access landed between page load and click — reload, don't ask.
         res.status(409).json({ error: 'You can already read this plugin', kind: 'already-readable' });
+        return;
+      }
+      // A request is a change to the plugin's rules in the first repository.
+      if (!inFirstRepository(plugin)) {
+        res.status(422).json({
+          error:
+            'This plugin is in a space kept in its own repository, where access cannot be requested from this page yet. Ask someone who manages that space.',
+          kind: 'plugin-in-another-repository',
+        });
         return;
       }
       // A record whose change request has since been declined or settled is
@@ -675,7 +708,8 @@ export function createPluginsRoutes(
       return null;
     }
     const plugin = (await pluginIndex.catalog()).find((g) => g.name === req.params.name);
-    if (!plugin) {
+    // A plugin of another repository has no join requests: see `inFirstRepository`.
+    if (!plugin || !inFirstRepository(plugin)) {
       onDenied();
       return null;
     }

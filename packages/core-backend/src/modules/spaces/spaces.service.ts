@@ -73,7 +73,10 @@ export interface CreateSpaceRequest {
     readonly syncDirection?: RepositorySyncDirection;
     readonly crMirror?: RepositoryCrMirror | null;
   };
+  /** The id of the user who makes it. */
   readonly createdBy?: string | null;
+  /** That person's address: the owner of what a space kept by Hexis starts with. */
+  readonly creatorEmail?: string | null;
 }
 
 export interface UpdateSpaceRequest {
@@ -97,8 +100,14 @@ export interface SpacesServiceDeps {
   addressProblem: (url: string) => string | null;
   /** Ask the host whether this address and token can read AND push. */
   checkConnection: (connection: { url: string; token: string; username: string }) => Promise<SpaceConnectionCheck>;
-  /** Make the repository Hexis keeps under this key, empty, with this default branch. Does nothing when it is there. */
-  ensureManagedRepository: (repositoryKey: string, defaultBranch: string) => Promise<void>;
+  /**
+   * Make the repository Hexis keeps under this key, with this default branch
+   * and a first commit that makes the person at `creatorEmail` the owner of
+   * what it holds. Does nothing when it is there.
+   */
+  ensureManagedRepository: (repositoryKey: string, defaultBranch: string, creatorEmail: string | null) => Promise<void>;
+  /** Open on this server every repository that is new to it. Absent: they are opened by whoever reads the directory. */
+  openNewRepositories?: () => Promise<unknown>;
   /** The first repository's layout and default branch, for the first spaces. */
   first: {
     defaultBranch: () => string;
@@ -214,13 +223,20 @@ export class SpacesService {
     const record = request.mirror ? await this.createMirror(request, request.mirror) : await this.createKeptByHexis(request);
     await this.deps.registry.changed();
     await this.deps.directory.changed();
+    // Before the answer: a write that follows it at once must find the
+    // repository open here, and not arrive while it is being opened. A
+    // repository that cannot be opened now is opened later, and the space is
+    // made all the same.
+    await this.deps.openNewRepositories?.().catch((err: unknown) => {
+      log.warn(`the repository of the new space "${request.name}" is not open on this server yet:`, { err });
+    });
     return (await this.get(record.id))!;
   }
 
   private async createKeptByHexis(request: CreateSpaceRequest): Promise<SpaceRecord> {
     const key = await this.freeRepositoryKey(request.name);
     // The folder first: a row with no repository behind it would fail every read. A folder with no row is found again by its key.
-    await this.deps.ensureManagedRepository(key, MANAGED_DEFAULT_BRANCH);
+    await this.deps.ensureManagedRepository(key, MANAGED_DEFAULT_BRANCH, request.creatorEmail ?? null);
     return this.deps.transact(async (tx) => {
       const repository = await this.deps.repositories.create(
         { key, source: 'managed', defaultBranch: MANAGED_DEFAULT_BRANCH, syncDirection: 'hexis', createdBy: request.createdBy ?? null },

@@ -6,7 +6,7 @@ import type { ToolHandlerFactory } from '../../tool-helpers/index.js';
 import { requireInternalSource } from '../../tool-auth/index.js';
 import type { IAccessControl } from '../../access/index.js';
 import { assertAgentWriteAllowed, notifyAgentRead, SESSION_ID_INPUT, type AgentAccessGate } from '../../workspace/index.js';
-import { readablePathsAt, readableAtCommits, assertReadableAtCommits } from '../read-on-branch.js';
+import { readablePathsAt, readableAtCommits, assertReadableAtCommits, workspaceInRepositoryOf } from '../read-on-branch.js';
 import type { KbContext } from '../../../shared/kb-context.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { assertInsideRepo, normalizePathArgs } from '../../kb-fs/index.js';
@@ -178,7 +178,7 @@ export function registerVersionControlTools(
   toolAuth: RequestHandler,
   toolHandler: ToolHandlerFactory,
   /** The clone folder at the workspace root (`save_file` refuses a path outside it) and the branch model. */
-  kb: Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'defaultWorkspaceId' | 'protectedBranches'>,
+  kb: Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'defaultWorkspaceId' | 'protectedBranches' | 'defaultBranches' | 'defaultBranchOf' | 'isProtectedBranch'>,
   /**
    * Whether the caller may see change request `number` — `get_change_request`'s
    * own gate (`changeRequestScope(...).maySee`). `delete_branch` neither names
@@ -276,8 +276,23 @@ export function registerVersionControlTools(
   // cloning a branch (or failing when the default branch isn't on the remote)
   // just to run a global op. Falls back to the default branch on a cold start
   // with no workspaces yet.
-  const repoGlobalWorkspaceId = async (ctx: ToolContext): Promise<string> =>
-    (await ctx.workspaceService.findAnyWorkspaceId()) ?? kb.defaultWorkspaceId();
+  // "The repository" is the one `ofBranch` is in, the first when none is named:
+  // a working copy of another repository tracks another origin.
+  const repoGlobalWorkspaceId = async (ctx: ToolContext, ofBranch?: string): Promise<string> => {
+    const any = await ctx.workspaceService.findAnyWorkspaceId(ofBranch);
+    if (any !== null) return any;
+    const own = ofBranch === undefined ? '' : kb.defaultBranchOf(ofBranch);
+    return own ? workspaceIdForBranch(own) : kb.defaultWorkspaceId();
+  };
+
+  /** The branches of every repository the deployment has, the first repository's first. */
+  const branchesOfEveryRepository = async (ctx: ToolContext) => {
+    const listed = await ctx.versionControlService.listBranches(await repoGlobalWorkspaceId(ctx));
+    for (const other of kb.defaultBranches().filter((ref) => ref !== kb.defaultBranch)) {
+      listed.push(...(await ctx.versionControlService.listBranches(await repoGlobalWorkspaceId(ctx, other))));
+    }
+    return listed;
+  };
 
   mount({
     name: 'list_branches',
@@ -297,7 +312,7 @@ export function registerVersionControlTools(
     },
     write: false,
     handler: async (_args, ctx: ToolContext) => ({
-      branches: await ctx.versionControlService.listBranches(await repoGlobalWorkspaceId(ctx)),
+      branches: await branchesOfEveryRepository(ctx),
     }),
   });
 
@@ -802,7 +817,7 @@ export function registerVersionControlTools(
       if (!(await maySeeChangeRequest(ctx, number))) {
         throw new ToolError(`Change request #${number} not found.`, 404);
       }
-      const workspaceId = await repoGlobalWorkspaceId(ctx);
+      let workspaceId = await repoGlobalWorkspaceId(ctx);
       // Fresh, because an approval pins to the current head and the gate reads
       // the approvals handed to it: neither may come from a cached detail.
       const load = async () => {
@@ -825,6 +840,8 @@ export function registerVersionControlTools(
       // reading included.
       const read = async () => {
         const detail = await load();
+        // Judged, approved and applied in the request's own repository.
+        workspaceId = await workspaceInRepositoryOf(ctx.workspaceService, workspaceId, detail.base);
         const readable = await readablePathsAt(
           accessControl,
           workspaceId,
@@ -950,7 +967,7 @@ export function registerVersionControlTools(
       // Validate the target exists by listing from any existing clone (every
       // clone tracks all remote refs) — there is no "current" workspace here,
       // and the default branch may not even be on the remote.
-      const branches = await ctx.versionControlService.listBranches(await repoGlobalWorkspaceId(ctx));
+      const branches = await ctx.versionControlService.listBranches(await repoGlobalWorkspaceId(ctx, target));
       if (!branches.find((b) => b.name === target)) {
         const known = branches.map((b) => b.name).slice(0, 25).join(', ');
         throw new ToolError(`No draft named "${target}" on this workspace. Known: ${known || '(none)'}.`, 404);
@@ -1013,8 +1030,8 @@ export function registerVersionControlTools(
     assertReadableAtCommits(accessControl, workspaceId, ctx.user.email, rel, commits, branch);
 
   /** Which of `paths` the caller may read at `origin/<base>` — the change-request reads' rule, `readablePathsAt`. */
-  const readableAt = (ctx: ToolContext, workspaceId: string, base: string, paths: string[]): Promise<Set<string>> =>
-    readablePathsAt(accessControl, workspaceId, ctx.user.email, base, paths);
+  const readableAt = async (ctx: ToolContext, workspaceId: string, base: string, paths: string[]): Promise<Set<string>> =>
+    readablePathsAt(accessControl, await workspaceInRepositoryOf(ctx.workspaceService, workspaceId, base), ctx.user.email, base, paths);
 
 
   mount({
@@ -1228,7 +1245,7 @@ export function registerVersionControlTools(
       const uncommittedPaths = pendingRel.filter((p) => pendingVerdicts.get(p) === true);
       return {
         branch,
-        isProtected: info?.isProtected ?? kb.protectedBranches.has(branch),
+        isProtected: info?.isProtected ?? kb.isProtectedBranch(branch),
         hasRemote: info?.hasRemote ?? status.hasUpstream,
         ahead: counts.ahead,
         behind: counts.behind,

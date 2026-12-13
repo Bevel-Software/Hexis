@@ -13,7 +13,7 @@ import { sql } from 'drizzle-orm';
 import { DEFAULT_DB_SCHEMA, assertSearchPath } from '../modules/database/connection.js';
 import { DEFAULT_SECRETS_SCOPE } from '../modules/secrets-vault/secrets-variable-loader.js';
 import { KbContext } from '../shared/kb-context.js';
-import { branchForWorkspaceId, workspaceIdForBranch } from '../shared/workspace-id.js';
+import { branchForWorkspaceId, gitBranchOf, repositoryKeyOfBranch, workspaceIdForBranch } from '../shared/workspace-id.js';
 import { fileBodyReader } from '../modules/code-mode/index.js';
 import { getDb, type Database } from '../modules/database/connection.js';
 import { runCoreMigrations } from '../modules/database/migrate.js';
@@ -24,6 +24,20 @@ import type { IKbRepository } from '../modules/workspace/kb-repository.contract.
 import { KbRepositories } from '../modules/workspace/kb-repositories.js';
 import { perRepository } from '../modules/workspace/per-repository.js';
 import { DbRepositoryStore, RepositoryRegistry } from '../modules/repositories/index.js';
+import {
+  DbSpaceStore,
+  ReleasedPlaces,
+  SpaceDirectory,
+  SpaceSync,
+  SpacesService,
+  ensureManagedSpaceRepository,
+  type SpaceSummary,
+} from '../modules/spaces/index.js';
+import { DbNodeStore } from '../modules/nodes/index.js';
+import { NodeProjection, NodesFollow, projectedSpaces } from '../modules/node-projection/index.js';
+import { repositoryConnectionCheck } from '../modules/settings/connection-check.js';
+import { isBlockedHost } from '../shared/ssrf.js';
+import { BOT_EMAIL, BOT_NAME } from '../modules/workspace/startup/kb-git.js';
 import { repositoryDirOf, repositoryKeyOfDir } from '../shared/repository-dirs.js';
 import { AccountLinkService } from '../modules/embed/account-link.service.js';
 import type { EmbedService } from '../modules/embed/embed.service.js';
@@ -44,11 +58,15 @@ import { PersonalPluginsLayoutStep } from '../modules/workspace/startup/steps/pe
 import { TemplateFilesStep } from '../modules/workspace/startup/steps/template-files.step.js';
 import { RolesYamlStep } from '../modules/workspace/startup/steps/roles-yaml.step.js';
 import { buildSeedTree } from '../modules/workspace/startup/steps/seed-tree.js';
-import { DeploymentSettingsService, retireMergedBranchesOn } from '../modules/settings/deployment-settings.service.js';
+import {
+  DeploymentSettingsService,
+  retireMergedBranchesOn,
+  validateHttpsRemote,
+} from '../modules/settings/deployment-settings.service.js';
 import { ToolReadOnlyHints } from '../modules/tool-registry/read-only-hints.js';
 import type { IToolReadOnlyHints } from '../modules/tool-registry/read-only-hints.contract.js';
 import { KbSyncService } from '../modules/kb-sync/kb-sync.service.js';
-import { StoreBranchSync } from '../modules/version-control/store-branch-sync.js';
+import { EveryRepositoryBranchSync, StoreBranchSync } from '../modules/version-control/store-branch-sync.js';
 import { fetchInstant } from '../modules/workspace/fetch-instant.js';
 import { NodeFs } from '../modules/kb-fs/node-fs.js';
 import type { LockingFilesystemContext } from '../modules/kb-fs/index.js';
@@ -169,8 +187,8 @@ import { DraftReviewLedger } from '../modules/diff/draft-review-ledger.js';
 import { ChangeRequestReviewService } from '../modules/version-control/change-request-review/change-request-review.service.js';
 import { FileLockService } from '../modules/version-control/file-lock.service.js';
 import { VersionControlEventBus } from '../modules/version-control/index.js';
-import { DraftBundleWorker, DraftBundler, bundleWindowMs } from '../modules/version-control/draft-bundler.js';
-import { DraftMirror, DraftMirrorWorker, mirrorIntervalMs } from '../modules/version-control/draft-mirror.js';
+import { DraftBundleWorker, DraftBundler, EveryRepositoryBundler, bundleWindowMs } from '../modules/version-control/draft-bundler.js';
+import { DraftMirror, DraftMirrorWorker, mirrorIntervalMs, type MirrorPass } from '../modules/version-control/draft-mirror.js';
 import { DraftSavesService } from '../modules/version-control/draft-saves.service.js';
 import { FileChangeNotifier } from '../modules/kb-fs/file-change-notifier.js';
 import { StarterPackService } from '../modules/onboarding/starter-pack.service.js';
@@ -262,6 +280,8 @@ export interface CoreServices {
    * remote after. Null when off: each operation pushes as before.
    */
   draftMirror: DraftMirror | null;
+  /** The mirror of the repository a branch is in: {@link draftMirror} for the first repository. Null when off. */
+  draftMirrorOf: ((branchRef: string) => DraftMirror) | null;
   draftWrites: {
     /** `by`: whose changes go through it, for the review ledger: an agent's unless said. */
     writerFor(workspaceId: string, lock: LockingFilesystemContext, by?: 'agent' | 'person'): Promise<LocalFilesystem | null>;
@@ -439,6 +459,23 @@ export interface CoreServices {
   changeRequestHooks: IChangeRequestHooks;
   /** Remote sync (`POST /api/sync`): a git host or pipeline makes the clones catch up. */
   kbSyncService: KbSyncService;
+  /** The spaces of the deployment: what every request reads, what makes and changes them, and what keeps them current. */
+  spaces: {
+    directory: SpaceDirectory;
+    /** Where each path of the released catalogues (skills, tools, plugins) is kept and judged. */
+    released: ReleasedPlaces;
+    service: SpacesService;
+    sync: SpaceSync;
+    projection: NodeProjection;
+    /** Whether this person holds the "Create Spaces" capability. */
+    mayManage(userEmail: string): Promise<boolean>;
+    /** Whether this person is shown the space in a list. */
+    maySee(userEmail: string, space: SpaceSummary): Promise<boolean>;
+    /** Make the first spaces and read the directory. Run once the startup phase has ended. */
+    start(): Promise<void>;
+    /** No further read of the repositories into the nodes; the one in flight is waited for. */
+    stop(): Promise<void>;
+  };
   eventBus: VersionControlEventBus;
   fileChangeNotifier: FileChangeNotifier;
   pendingCommitsService: PendingCommitsService;
@@ -885,10 +922,13 @@ async function buildCoreServices(
   // credential come from its row; the first repository's stay the settings'.
   // A token is kept sealed in the row, and opened with the deployment's key.
   const repositoryTokens = config.secretsEncKey ? new TokenCrypto(config.secretsEncKey) : null;
+  /** Where the repository Hexis keeps for a space lives: under the backups root, like the first one it keeps. */
+  const managedSpaceRepositoryDir = (key: string) =>
+    path.join(config.backupsRoot, 'managed-repositories', key, 'knowledge-base.git');
   const repositoryRegistry = new RepositoryRegistry({
     store: new DbRepositoryStore(db),
     kb,
-    managedUrl: (key) => path.join(config.backupsRoot, 'managed-repositories', key, 'knowledge-base.git'),
+    managedUrl: managedSpaceRepositoryDir,
     unseal: (sealed) => (repositoryTokens ? repositoryTokens.decrypt(sealed) : null),
     signal: state.signal,
   });
@@ -898,6 +938,8 @@ async function buildCoreServices(
   const gitRunner = new NodeGitRunner(config.gitTimeoutMs, gitCredentialsInEffect, {
     keyOfDir: repositoryKeyOfDir,
     credentialsOf: (key) => repositoryRegistry.credentialsOf(key),
+    // So a message is scrubbed of every repository's token, whichever one git echoed.
+    keys: () => repositoryRegistry.otherKeys(),
   });
   // A deployment that keeps its own repository has it before anything asks
   // for it: one that chose the mode through the environment never passes
@@ -995,10 +1037,23 @@ async function buildCoreServices(
       // As for the first repository, further down: what no branch names yet
       // is kept through its collections. Reaches FORWARD to both services;
       // a collection runs long after this function has returned them.
-      repository.keepThroughCollection(async () => [...(await draftSaves.contentIds()), ...(await draftReview.contentIds())]);
+      repository.keepThroughCollection(async () => [...(await draftSaves.contentIds(key)), ...(await draftReview.contentIds(key))]);
+      // With the draft mirror on, its fetches leave alone the drafts that are
+      // ahead of the remote in it, as the first repository's do. The mirror
+      // is made further down, and asked for when a fetch runs.
+      if (draftsAreMirrored) {
+        repository.fetchBesideMirror({
+          exclusions: async () => (await mirrorOfRepository?.(repository).exclusions()) ?? [],
+          fetched: async () => void (await mirrorOfRepository?.(repository).heal()),
+        });
+      }
       return repository;
     },
   });
+  /** Whether drafts with no checkout are moved in the repository first and pushed after (`KB_DRAFT_MIRROR_INTERVAL_MS`). */
+  const draftsAreMirrored = mirrorIntervalMs(process.env.KB_DRAFT_MIRROR_INTERVAL_MS) !== null;
+  /** The draft mirror of a repository, once the mirrors are made (below, where what they tell exists). */
+  let mirrorOfRepository: ((repository: IKbRepository) => DraftMirror) | null = null;
   const replacedWorkingCopiesRoot = path.join(config.backupsRoot, 'replaced-working-copies');
   /**
    * What must leave with a working copy that is set aside, whoever sets it
@@ -1089,8 +1144,11 @@ async function buildCoreServices(
   );
   workspaceService.readCheckoutlessFromStore(disk, storeObjectsOf, draftSaves);
   // The review of a draft with no checkout: a row per file an agent changed, holding what it was before.
-  // (Kept in the FIRST repository's objects: the ledger does not say which draft a content is of.)
-  const draftReview = new DraftReviewLedger(db, { put: (bytes) => draftStore.putContent(bytes), get: (id) => storeObjects.blob(id) });
+  // What a file was is kept in, and read from, the objects of the draft's own repository.
+  const draftReview = new DraftReviewLedger(db, {
+    put: (bytes, workspaceId) => draftStoreOf(branchForWorkspaceId(workspaceId)).putContent(bytes),
+    get: (id, workspaceId) => storeObjectsOf(branchForWorkspaceId(workspaceId)).blob(id),
+  });
   // The KB startup phase: every seeding, scaffolding and migration concern,
   // run through one runner at the deployment's quiet moments (boot + setup
   // completion) instead of lazily on branch loads. Root folders this
@@ -1474,7 +1532,11 @@ async function buildCoreServices(
   diffService.readCheckoutlessFromStore();
   diffService.reviewDraftsWith(draftReview);
   // Neither a save not in a commit yet nor what a review row holds is named by a branch: the repository keeps them through its collections.
-  kbRepository.keepThroughCollection(async () => [...(await draftSaves.contentIds()), ...(await draftReview.contentIds())]);
+  // Each repository keeps what its own drafts hold (see `kbRepositories` for the others).
+  kbRepository.keepThroughCollection(async () => [
+    ...(await draftSaves.contentIds(kbRepository.key)),
+    ...(await draftReview.contentIds(kbRepository.key)),
+  ]);
   // Late-bind the diff service into WorkspaceService so file writes/moves
   // trigger backup updates. (GitService used to take a diffService too — for
   // the post-switch backup reseed — but switchBranch is gone with the
@@ -1675,6 +1737,135 @@ async function buildCoreServices(
   // Remote sync. Drives the version-control module's per-branch pull-and-announce
   // over every clone the workspace service knows about; owns no git of its own.
   const kbSyncService = new KbSyncService(versionControlService, workspaceService);
+
+  // ── Spaces ────────────────────────────────────────────────────────────
+  // A space is a named folder of a repository: the first repository's own
+  // folders (made at the first start, `spaces.start` below), a repository
+  // Hexis keeps for the space, or a mirror of one on a git host. The
+  // directory is what every request reads; the service makes and changes
+  // spaces; the projection keeps the `nodes` table equal to each
+  // repository's default branch; the sync is "Sync now" and the check every
+  // five minutes of the repositories edited on both sides.
+  const nodeStore = new DbNodeStore(db);
+  const spaceStore = new DbSpaceStore(db, nodeStore);
+  const repositoryStore = new DbRepositoryStore(db);
+  const spaceDirectory = new SpaceDirectory({
+    spaces: spaceStore,
+    repositories: repositoryStore,
+    defaults: kb,
+    signal: state.signal,
+  });
+  const spacesService = new SpacesService({
+    spaces: spaceStore,
+    repositories: repositoryStore,
+    registry: repositoryRegistry,
+    directory: spaceDirectory,
+    transact: (fn) => db.transaction((tx) => fn(tx)),
+    seal: repositoryTokens ? (token) => repositoryTokens.encrypt(token) : null,
+    // As the setup screen asks of the first repository's address, and never a host inside the deployment's own network.
+    addressProblem: (url) => {
+      const problem = validateHttpsRemote(url);
+      if (problem) return problem;
+      try {
+        return isBlockedHost(new URL(url).hostname) ? 'That address is inside a private network, which a space may not mirror.' : null;
+      } catch {
+        return 'That is not a repository address.';
+      }
+    },
+    checkConnection: repositoryConnectionCheck(gitRunner),
+    ensureManagedRepository: (key, defaultBranch, createdBy) =>
+      ensureManagedSpaceRepository(gitRunner, managedSpaceRepositoryDir(key), defaultBranch, createdBy, {
+        name: BOT_NAME,
+        email: BOT_EMAIL,
+      }),
+    openNewRepositories: () => kbStartupRunner.prepareOtherRepositories({ onlyNew: true }),
+    first: {
+      defaultBranch: () => kb.defaultBranch,
+      folders: () => ({
+        knowledge: kb.layout.knowledgeBaseDir,
+        skills: kb.layout.skillsDir,
+        plugins: kb.layout.pluginsDir,
+        dashboards: 'Dashboards',
+      }),
+      rootNames: async () => {
+        const { stdout } = await gitRunner.run(kbRepository.dir, ['ls-tree', '--name-only', '-z', kb.defaultBranch]);
+        return stdout.split('\0').filter(Boolean);
+      },
+    },
+  });
+  const nodeProjection = new NodeProjection({
+    git: gitRunner,
+    repositoryDir: (key) => repositoryDirOf(kbRepository.dir, key),
+    spaces: () => projectedSpaces(spaceStore, repositoryStore),
+    setNodesCommit: (spaceId, commit, tx) => spaceStore.setNodesCommit(spaceId, commit, tx),
+    nodes: nodeStore,
+    transact: (fn) => db.transaction((tx) => fn(tx)),
+  });
+  const spaceSync = new SpaceSync({
+    repositories: repositoryStore,
+    spaces: spacesService,
+    syncBranch: async (branch) => (await kbSyncService.sync({ branches: [branch], by: 'spaces' })).results.find((r) => r.branch === branch),
+    project: (key) => nodeProjection.projectRepository(key),
+  });
+  const spacesLog = logger('spaces');
+  // The nodes follow the default branches: one read at a time, and none once
+  // this graph stops. A repository that is new here is put on this disk
+  // first (the runner takes callers in turn).
+  const nodesFollow = new NodesFollow({
+    projectRepository: (key) => nodeProjection.projectRepository(key),
+    projectAll: () => nodeProjection.projectAll(),
+    beforeAll: () => kbStartupRunner.prepareOtherRepositories({ onlyNew: true }),
+  });
+  const releasedPlaces = new ReleasedPlaces(kb, spaceDirectory);
+  const spaces: CoreServices['spaces'] = {
+    directory: spaceDirectory,
+    released: releasedPlaces,
+    service: spacesService,
+    sync: spaceSync,
+    projection: nodeProjection,
+    mayManage: (email) => accessControl.holdsCapability(workspaceIdForBranch(kb.defaultBranch), email, 'manage-spaces'),
+    // The first spaces are the three apps everyone has always opened, and
+    // what a person reads inside is the access rules' to say. Any other
+    // space is listed for whoever may read its folder, and for whoever
+    // manages spaces.
+    maySee: async (email, space) => {
+      if (space.source === 'first' || space.defaultBranch === null) return true;
+      if (await accessControl.canRead(workspaceIdForBranch(space.defaultBranch), email, space.folder).catch(() => false)) return true;
+      return accessControl.holdsCapability(workspaceIdForBranch(kb.defaultBranch), email, 'manage-spaces');
+    },
+    // After the startup phase, which is what gives the first repository its
+    // default branch: the first spaces, then the directory. The nodes are
+    // not waited for: the first read of a large repository takes a while,
+    // and nothing at boot reads them.
+    start: async () => {
+      await spacesService
+        .seedFirstSpaces()
+        .catch((err: unknown) => spacesLog.error('the first spaces could not be made; tried again at the next start:', { err }));
+      // The load tells its listeners, and the one below brings the nodes along.
+      await spaceDirectory.load().catch((err: unknown) => spacesLog.error('the spaces could not be read:', { err }));
+    },
+    stop: () => nodesFollow.stop(),
+  };
+  // The spaces were read: at start, and when one was made, changed or
+  // removed on any server-worker. Their nodes follow.
+  spaceDirectory.onLoaded(() => nodesFollow.spacesChanged());
+  // The released catalogues read every Skills & Tools space, and judge each
+  // item in the repository that holds it. They are built before the spaces,
+  // so they are told here.
+  skillService.setSpaces(releasedPlaces);
+  toolManualService.setSpaces(releasedPlaces);
+  pluginLinkIndex.setSpaces(releasedPlaces);
+  pluginIndexService.setSpaces(releasedPlaces);
+  // And a default branch moved: a commit landed on it (a save, a merge), or
+  // its tree was rewritten (a pull, a sync, a recovery). On the worker the
+  // change happened on, since the read is an effect and one is enough.
+  const defaultBranchMoved = (branch: string): void => {
+    if (kb.isDefaultBranch(branch)) nodesFollow.repositoryMoved(repositoryKeyOfBranch(branch));
+  };
+  fileChangeNotifier.onFilesChanged(({ branch }) => defaultBranchMoved(branch), 'origin-worker');
+  eventBus.onEmit((event) => {
+    if (event.kind === 'fs-tree-changed' || event.kind === 'git-sync-recovered') defaultBranchMoved(event.branch);
+  }, 'origin-worker');
   // Server-scoped MCP editing — the tool page's edit form. One server's truth
   // spans a plugin's mcp.json AND plugin.json extensions block, and this is
   // the ONE writer that rewrites both entries and commits them together (see
@@ -1739,6 +1930,7 @@ async function buildCoreServices(
     fileChangeNotifier,
     kb,
     catalogs: [toolManualService, skillService, pluginIndexService, pluginLinkIndex],
+    spaces: spaceDirectory,
   });
   // Every branch's access model follows each write's bytes as they land, path by path.
   registerAccessChangeReports({ eventBus, kb, accessControl });
@@ -2331,53 +2523,83 @@ async function buildCoreServices(
   // after: one push for every draft that is ahead, on that interval. Unset,
   // each bundle, merge and restore pushes inside its own operation, as before.
   const mirrorEvery = mirrorIntervalMs(process.env.KB_DRAFT_MIRROR_INTERVAL_MS);
-  const draftMirror =
+  // A mirror is of ONE repository (its refs, its remote): each repository has
+  // its own, made when a draft of it is first moved. A draft is named to it,
+  // and by it, by its branch reference.
+  const draftMirrorOf =
     mirrorEvery === null
       ? null
-      : new DraftMirror({
-          runner: gitRunner,
-          repoDir: kbRepository.dir,
-          bot: { name: recoveryBot.name, email: recoveryBot.email },
-          // A draft is marked ahead as the repository's fetch of every branch runs: one at a time, never beside it.
-          exclusive: (op) => kbRepository.besideFetch(op),
-          // A draft that cannot be pushed until a person acts is told to its people as a failed share is; its push landing clears it.
-          stuck: ({ branch, reason }) => versionControlService.noteBundleFailed(workspaceIdForBranch(branch), branch, new Error(reason)),
-          pushed: (branches) => {
-            for (const branch of branches) versionControlService.noteBundlePublished(workspaceIdForBranch(branch), branch);
-          },
-          // Commits pushed to the draft on the remote, merged in here: their files landed on it, as the server's.
-          merged: ({ branch, paths }) => gitService.reportBundleLanded(workspaceIdForBranch(branch), branch, recoveryBot, paths),
-        });
-  if (draftMirror) {
-    gitService.mirrorDraftsWith(draftMirror);
+      : perRepository(
+          kbRepositories,
+          (repository) =>
+            new DraftMirror({
+              runner: gitRunner,
+              repoDir: repository.dir,
+              repositoryKey: repository.key,
+              bot: { name: recoveryBot.name, email: recoveryBot.email },
+              // A draft is marked ahead as the repository's fetch of every branch runs: one at a time, never beside it.
+              exclusive: (op) => repository.besideFetch(op),
+              // A draft that cannot be pushed until a person acts is told to its people as a failed share is; its push landing clears it.
+              stuck: ({ branch, reason }) => versionControlService.noteBundleFailed(workspaceIdForBranch(branch), branch, new Error(reason)),
+              pushed: (branches) => {
+                for (const branch of branches) versionControlService.noteBundlePublished(workspaceIdForBranch(branch), branch);
+              },
+              // Commits pushed to the draft on the remote, merged in here: their files landed on it, as the server's.
+              merged: ({ branch, paths }) => gitService.reportBundleLanded(workspaceIdForBranch(branch), branch, recoveryBot, paths),
+            }),
+        );
+  /** The first repository's mirror: what `CoreServices.draftMirror` has always been. */
+  const draftMirror = draftMirrorOf ? draftMirrorOf.of(kbRepository) : null;
+  if (draftMirrorOf && draftMirror) {
+    mirrorOfRepository = (repository) => draftMirrorOf.of(repository);
+    gitService.mirrorDraftsWith(draftMirrorOf);
     const beside = {
       exclusions: () => draftMirror.exclusions(),
       fetched: async () => void (await draftMirror.heal()),
       around: <T>(fetch: () => Promise<T>) => kbRepository.besideFetch(fetch),
     };
     kbRepository.fetchBesideMirror(beside);
+    // A full clone from before working copies shared a repository: only the first repository ever had one.
     workspaceService.fetchBesideMirror(beside);
   }
   // The remote's webhook (`POST /api/sync`) brings the branches with no
   // checkout up to it too: one fetch for them all, and a draft ahead here is
-  // brought together with what was pushed to it there.
-  kbSyncService.syncBranchesWithoutCheckoutWith(
-    new StoreBranchSync({
-      runner: gitRunner,
-      repoDir: kbRepository.dir,
-      // One that STARTS now: a fetch already under way may have asked the remote before the push the caller is telling of.
-      fetch: () => kbRepository.fetch({ maxAgeMs: 0, fetchedSince: fetchInstant() }),
-      mirror: draftMirror,
-      moved: (branch) => eventBus.emit({ kind: 'fs-tree-changed', workspaceId: workspaceIdForBranch(branch), branch }),
-    }),
+  // brought together with what was pushed to it there. Each repository is
+  // synced with its own remote; a branch named is synced in its own.
+  const branchSyncOf = perRepository(
+    kbRepositories,
+    (repository) =>
+      new StoreBranchSync({
+        runner: gitRunner,
+        repoDir: repository.dir,
+        repositoryKey: repository.key,
+        // One that STARTS now: a fetch already under way may have asked the remote before the push the caller is telling of.
+        fetch: () => repository.fetch({ maxAgeMs: 0, fetchedSince: fetchInstant() }),
+        mirror: draftMirrorOf ? draftMirrorOf.of(repository) : null,
+        moved: (branch) => eventBus.emit({ kind: 'fs-tree-changed', workspaceId: workspaceIdForBranch(branch), branch }),
+      }),
   );
-  const draftBundler = new DraftBundler({
+  kbSyncService.syncBranchesWithoutCheckoutWith(
+    new EveryRepositoryBranchSync(() => branchSyncOf.all().map(({ repository, value }) => ({ repositoryKey: repository.key, sync: value }))),
+  );
+  /** A repository's default branch, as a branch reference; `''` when it is not known. */
+  const defaultBranchRefOf = (repository: IKbRepository): string =>
+    repository === kbRepository ? kb.defaultBranch : kb.defaultBranchOfRepository(repository.key);
+  // A bundler is over ONE repository too: its folder, its default branch, its mirror.
+  const draftBundlerOf = perRepository(kbRepositories, (repository) => new DraftBundler({
     saves: draftSaves,
     runner: gitRunner,
-    repoDir: kbRepository.dir,
-    ...(draftMirror ? { mirror: draftMirror } : {}),
+    repoDir: repository.dir,
+    ...(draftMirrorOf ? { mirror: draftMirrorOf.of(repository) } : {}),
     // What the draft's reads follow: a save is weighed against it (see `DraftBundler`).
-    defaultBranch: { name: () => kb.defaultBranch, head: () => workspaceService.defaultBranchHead() },
+    // The default branch of the draft's own repository, never the first one's.
+    defaultBranch: {
+      name: () => gitBranchOf(defaultBranchRefOf(repository)),
+      head: async () => {
+        const ref = defaultBranchRefOf(repository);
+        return ref ? workspaceService.defaultBranchHead(ref) : null;
+      },
+    },
     // A bundle that fails is told to the draft's people, as a checkout's failed push is; the next one that lands clears it.
     failed: ({ workspaceId, branch, err }) => versionControlService.noteBundleFailed(workspaceId, branch, err),
     // With a mirror a bundle that landed is not on the remote yet: the mirror says when it is.
@@ -2395,7 +2617,9 @@ async function buildCoreServices(
         },
       );
     },
-  });
+  }));
+  // Each draft is bundled in its own repository; the window's pass goes over the drafts of all of them.
+  const draftBundler = new EveryRepositoryBundler({ saves: draftSaves, of: (branch) => draftBundlerOf(branch) });
   versionControlService.bundleDraftsWith({
     bundle: async (workspaceId, branch) => {
       // Every save becomes a commit (`settle`): a request opened or applied, a merge, a draft forked from
@@ -2423,7 +2647,25 @@ async function buildCoreServices(
     await draftBundler.bundle(workspaceId, branch, { settle: true });
   });
   const draftBundleWorker = new DraftBundleWorker(draftBundler, bundleWindowMs(process.env.KB_SAVE_BUNDLE_WINDOW_MS));
-  const bundling = draftMirror ? alongside(draftBundleWorker, new DraftMirrorWorker(draftMirror, mirrorEvery!)) : draftBundleWorker;
+  // One pass pushes what is ahead in every repository, each to its own remote;
+  // one that cannot be reached is logged and does not keep the others waiting.
+  const everyMirror = {
+    pushDue: async () => {
+      const pass: MirrorPass = { pushed: [], waiting: [], stuck: [] };
+      for (const { repository, value } of draftMirrorOf?.all() ?? []) {
+        try {
+          const own = await value.pushDue();
+          pass.pushed.push(...own.pushed);
+          pass.waiting.push(...own.waiting);
+          pass.stuck.push(...own.stuck);
+        } catch (err) {
+          logger('draft-mirror').warn(`a mirror pass of the repository "${repository.key}" failed; the next one tries again`, { err });
+        }
+      }
+      return pass;
+    },
+  };
+  const bundling = draftMirrorOf ? alongside(draftBundleWorker, new DraftMirrorWorker(everyMirror, mirrorEvery!)) : draftBundleWorker;
   const leased = holdable(
     alongside(withStartupTask(pendingCommitsWorker, reconcileQueue), bundling),
   );
@@ -2543,6 +2785,7 @@ async function buildCoreServices(
     ...agentUploadStore.jobs(),
     ...agentDownloadStore.jobs(),
     ...versionControlService.jobs(),
+    ...spaceSync.jobs(),
   ]) {
     state.jobs.register(job);
   }
@@ -2553,6 +2796,7 @@ async function buildCoreServices(
     state,
     gitRunner,
     draftMirror,
+    draftMirrorOf,
     draftWrites,
     commitWorker,
     whileCommitsHeld,
@@ -2614,6 +2858,7 @@ async function buildCoreServices(
     versionControlService,
     changeRequestHooks,
     kbSyncService,
+    spaces,
     eventBus,
     fileChangeNotifier,
     pendingCommitsService,

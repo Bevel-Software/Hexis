@@ -7,6 +7,7 @@ import type { HostedRead, ToolHandlerFactory } from '../tool-helpers/index.js';
 import type { ISkillService, SkillScope } from './skills.contract.js';
 import { EXTERNAL_KB_MANUAL_NAME } from '../tool-manuals/index.js';
 import type { IAllowedToolsChecker } from './allowed-tools-check.js';
+import { placesOfFirstRepository, type CataloguePlaces } from '../spaces/index.js';
 
 /**
  * The optional `branch` both skill tools declare. Optional on purpose, unlike
@@ -85,16 +86,24 @@ export function registerSkillsTools(
    * sends the agent to a change request rather than a direct write.
    */
   writeVerdicts?: DefaultBranchWriteDeps,
+  /** Where each skill is kept and judged. Absent: every skill is the first repository's. */
+  placesGiven?: Pick<CataloguePlaces, 'judge' | 'isFirst'>,
 ): SkillReads {
+  const places = placesGiven ?? placesOfFirstRepository(() => writeVerdicts?.defaultWorkspaceId() ?? '');
   /**
-   * Whether the caller may commit each repo-relative path directly on the
-   * default branch — one batch per call, whichever branch was read (see
-   * `defaultBranchWriteVerdicts`).
+   * Whether the caller may commit each catalogue path directly on the
+   * default branch of the repository that holds it: one batch per repository
+   * and call, whichever branch was read (see `defaultBranchWriteVerdicts`).
    */
-  const verdictsFor = (ctx: ToolContext, paths: string[], at?: string): Promise<Map<string, boolean>> =>
-    writeVerdicts
-      ? defaultBranchWriteVerdicts(writeVerdicts, ctx, paths, { ref: at })
-      : Promise.resolve(new Map(paths.map((p) => [p, false])));
+  const verdictsFor = async (ctx: ToolContext, paths: string[], at?: string): Promise<Map<string, boolean>> => {
+    const verdicts = new Map(paths.map((p) => [p, false]));
+    if (!writeVerdicts) return verdicts;
+    const judged = await places.judge(paths, (workspaceId, repositoryPaths) =>
+      defaultBranchWriteVerdicts({ ...writeVerdicts, defaultWorkspaceId: () => workspaceId }, ctx, repositoryPaths, { ref: at }),
+    );
+    for (const [p, verdict] of judged) verdicts.set(p, verdict);
+    return verdicts;
+  };
 
   /**
    * Every repo-relative file `get_skill`'s `canWrite` covers: the skill's
@@ -115,8 +124,12 @@ export function registerSkillsTools(
   const skillFilesOnDefault = async (
     ctx: ToolContext,
     loaded: { path: string; files: string[] },
-  ): Promise<{ paths: string[]; at: string } | null> => {
+  ): Promise<{ paths: string[]; at?: string } | null> => {
     if (!writeVerdicts?.committedFiles || ctx.scope !== 'write') return null;
+    // A skill of a space kept in another repository is read from that
+    // repository's default branch as committed, so the files read are the
+    // committed ones. Judged at that branch's `HEAD`.
+    if (!places.isFirst(loaded.path)) return { paths: [skillMdOf(loaded), ...loaded.files] };
     const workspaceId = writeVerdicts.defaultWorkspaceId();
     let at: string | null;
     let committed: string[];

@@ -99,6 +99,8 @@ export interface GitRepositories {
   keyOfDir(cwd: string): string;
   /** The credential of the repository with this key. Never asked for the first repository, whose credential the runner holds. */
   credentialsOf(repositoryKey: string): GitCredentials;
+  /** The keys of the repositories beside the first, read at every call. Without it only the first repository's token is known to scrub. */
+  keys?(): readonly string[];
 }
 
 /** The username git is given when a deployment names none. */
@@ -145,8 +147,10 @@ export function gitCredentials(
  * base token any more, and a scrub that silently found none there would look
  * like one that worked.
  */
-export function redactGitToken(text: string, token: string | null | undefined): string {
-  const scrubbed = token ? text.replaceAll(token, '***') : text;
+export function redactGitToken(text: string, token: string | null | undefined | ReadonlyArray<string | null | undefined>): string {
+  // One token, or every repository's (`IGitRunner.tokens`).
+  const tokens = typeof token === 'string' || token == null ? [token] : token;
+  const scrubbed = tokens.reduce<string>((out, one) => (one ? out.replaceAll(one, '***') : out), text);
   // URL userinfo as well: a remote spelled `https://user:pass@host` would
   // otherwise leak `pass` verbatim through every git failure that quotes the
   // URL back, whatever the token setting.
@@ -320,6 +324,18 @@ export interface IGitRunner {
    * a token is in effect, rather than a second source that could disagree.
    */
   readonly credentials: GitCredentials;
+  /**
+   * The credential a command run in `cwd` authenticates with: that of the
+   * repository the folder belongs to. A runner that knows one repository has
+   * no such method, and {@link credentials} is the answer.
+   */
+  credentialsIn?(cwd: string): GitCredentials;
+  /**
+   * Every token this runner can hand git, of every repository: what a message
+   * git or a host echoed one into is scrubbed of. Absent, the one of
+   * {@link credentials}.
+   */
+  tokens?(): Array<string | null>;
   run(cwd: string, args: string[], opts: GitRunOptions & { encoding: 'buffer' }): Promise<GitRunResult<Buffer>>;
   run(cwd: string, args: string[], opts?: GitRunOptions & { encoding?: 'utf8' }): Promise<GitRunResult>;
 }

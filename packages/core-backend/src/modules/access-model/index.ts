@@ -20,6 +20,7 @@ export { canReadWorkspacePath } from './kb-read-filter.js';
 // Reached by other modules; exported here so they stop importing the files.
 export { AccessSpliceError, spliceGrant, spliceRevoke, validatePrincipal } from './access-splice.js';
 export type { Principal, TokenMatch } from './access-splice.js';
+export { freshAccessMd } from './access-template.js';
 export { creatorPrincipal } from './creator.js';
 export type { CreationGrantPlan, Creator, ICreatorAccess } from './creator.js';
 export { scanFrontmatter } from './frontmatter-lines.js';

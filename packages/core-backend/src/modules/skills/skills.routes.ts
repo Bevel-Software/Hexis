@@ -1,6 +1,7 @@
 import express from 'express';
 import '../auth/index.js'; // Express Request.userId / userEmail augmentation
 import type { KbContext } from '../../shared/kb-context.js';
+import { placesOfFirstRepository, type CataloguePlaces } from '../spaces/index.js';
 import type { IPendingSkillService, ISkillService, PluginMembership } from './skills.contract.js';
 import type { IAllowedToolsChecker } from './allowed-tools-check.js';
 
@@ -52,8 +53,11 @@ export function createSkillsRoutes(
    * so the skill page can say so when it opens, not only after a save.
    */
   allowedTools?: IAllowedToolsChecker,
+  /** Where each catalogue path is kept and judged, and which space it is in. Absent: every path is the first repository's. */
+  placesGiven?: Pick<CataloguePlaces, 'judge' | 'inSpace'>,
 ): express.Router {
   const router = express.Router();
+  const places = placesGiven ?? placesOfFirstRepository(() => kb.defaultWorkspaceId());
 
   router.get('/skills', async (req, res) => {
     const email = req.userEmail;
@@ -61,7 +65,10 @@ export function createSkillsRoutes(
       res.status(401).json({ error: 'Unauthenticated' });
       return;
     }
-    const skills = await skillService.listSkills(email);
+    // `?space=<id>`: one space's skills. An id no space has lists nothing.
+    const spaceId = typeof req.query.space === 'string' ? req.query.space : '';
+    const inSpace = spaceId ? places.inSpace(spaceId) : () => true;
+    const skills = (await skillService.listSkills(email)).filter((s) => inSpace(s.path));
     if (!links) {
       res.json({ skills });
       return;
@@ -74,11 +81,11 @@ export function createSkillsRoutes(
       bySkill = membership.bySkill;
       if (gate) {
         const folders = [...membership.byPlugin.entries()];
+        // Each plugin's rules are read in the repository that holds its folder.
         const verdicts = folders.length
-          ? await gate.canReadBatch(
-              kb.defaultWorkspaceId(),
-              email,
+          ? await places.judge(
               folders.map(([, p]) => `${p.folder}/access.md`),
+              (wsId, paths) => gate.canReadBatch(wsId, email, paths),
             )
           : new Map<string, boolean>();
         const visible = new Set(folders.filter(([, p]) => verdicts.get(`${p.folder}/access.md`) === true).map(([name]) => name));

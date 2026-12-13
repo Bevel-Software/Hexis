@@ -27,7 +27,7 @@ export type { AddWorktreeOptions, FetchOptions, IKbRepository } from './kb-repos
 // Every repository of the deployment, by the branch that is in it.
 export { KbRepositories, onlyRepository, type IKbRepositories, type KbRepositoriesOptions } from './kb-repositories.js';
 // What is built over one repository's folder, for every repository: asked with a branch reference.
-export { perRepository, type PerBranch } from './per-repository.js';
+export { perRepository, resolverOf, type PerBranch, type PerRepository } from './per-repository.js';
 // The agent-access gate: what a module's agent tools take to tell the
 // deployment's hooks of a read or a write, and the session input they declare.
 export {

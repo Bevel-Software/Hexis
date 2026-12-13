@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { PLUGIN_MANIFEST_FILE, pluginManifestName, type KbLayout } from '@bevel-software/platform-shared';
-import type { DiscoveredPlugin, Discovery, PluginSource, PluginSourceWalk } from './plugin-source.js';
+import type { DiscoveredPlugin, Discovery, PluginSource, PluginSourceWalk, SpaceToDiscover } from './plugin-source.js';
 import type { IFsProbe, ITreeWalker, WalkListener } from '../../../shared/fs.contract.js';
 import type { KbContext } from '../../../shared/kb-context.js';
 import { readNativePlugin } from './native.source.js';
@@ -45,8 +45,22 @@ export class KbPluginSource implements PluginSource {
     private readonly kb: Pick<KbContext, 'layout'>,
   ) {}
 
-  async discover(kbRoot: string): Promise<Discovery> {
-    return (await this.walkWith(kbRoot, [])).discovery;
+  async discover(kbRoot: string, space?: SpaceToDiscover): Promise<Discovery> {
+    if (!space) return (await this.walkWith(kbRoot, [])).discovery;
+    // A space of another repository: its folder is the root, read through
+    // whatever reads that tree, and only this platform's manifest counts.
+    const disk = space.files ?? this.disk;
+    const warnings: string[] = [];
+    const found = pluginListener(disk, kbRoot, this.kb.layout, null, warnings, space.folder);
+    // The walk starts at the space's folder. The listener takes paths from the repository's root.
+    const fromRoot = (rel: string) => (space.folder === '' ? rel : rel === '' ? space.folder : `${space.folder}/${rel}`);
+    await disk.walkKb(path.join(kbRoot, ...space.folder.split('/')), [
+      {
+        onDir: (rel, entries, dir) => found.listener.onDir?.(fromRoot(rel), entries, dir),
+        onHole: (rel, err) => found.listener.onHole?.(fromRoot(rel), err),
+      },
+    ]);
+    return found.result();
   }
 
   async walkWith(kbRoot: string, listeners: readonly WalkListener[]): Promise<PluginSourceWalk> {
@@ -65,15 +79,18 @@ function pluginListener(
   layout: KbLayout,
   registry: McpRegistry | null,
   warnings: string[],
+  /** The folder of a space of another repository to look in, in place of the plugins root; `''` is the whole repository. */
+  spaceFolder?: string,
 ): { listener: WalkListener; result(): Discovery } {
-  const { pluginsDir } = layout;
+  const inSpace = spaceFolder !== undefined;
+  const pluginsDir = spaceFolder ?? layout.pluginsDir;
   const unreadable: string[] = [];
   const plugins: DiscoveredPlugin[] = [];
   const seen = new Map<string, string>();
   /** Folders claimed as plugins (or as holes standing where a plugin may be): nothing beneath is looked at. */
   const claimed: string[] = [];
 
-  const underRoot = (rel: string) => rel === pluginsDir || rel.startsWith(`${pluginsDir}/`);
+  const underRoot = (rel: string) => pluginsDir === '' || rel === pluginsDir || rel.startsWith(`${pluginsDir}/`);
   const beneathClaimed = (rel: string) => claimed.some((c) => rel === c || rel.startsWith(`${c}/`));
 
   // Uniqueness is judged on the MANIFEST SLUG, not the raw name: `Sales Team`
@@ -97,13 +114,13 @@ function pluginListener(
         if (!underRoot(rel) || rel === pluginsDir || beneathClaimed(rel)) return;
         const has = (name: string) => entries.some((e) => e.isFile() && e.name === name);
         const dir = path.join(kbRoot, rel);
-        const relFolder = rel.slice(pluginsDir.length + 1);
+        const relFolder = pluginsDir === '' ? rel : rel.slice(pluginsDir.length + 1);
         if (has(PLUGIN_MANIFEST_FILE)) {
           claimed.push(rel);
           // A manifest that could not be read: a hole, and still claimed.
-          const native = await readNativePlugin(disk, dir, rel, relFolder, warnings, unreadable, layout);
+          const native = await readNativePlugin(disk, dir, rel, relFolder, warnings, unreadable, layout, inSpace);
           if (native) claim(native);
-        } else if (has(BUNDLE_FILE)) {
+        } else if (!inSpace && has(BUNDLE_FILE)) {
           claimed.push(rel);
           const bundle = await readBundlePlugin(dir, rel, relFolder, registry, warnings, unreadable, layout);
           if (bundle) claim(bundle);

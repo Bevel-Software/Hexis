@@ -300,6 +300,15 @@ export class NodeGitRunner implements IGitRunner {
     return { key, credentials: this.repositories.credentialsOf(key) };
   }
 
+  credentialsIn(cwd: string): GitCredentials {
+    return this.repositoryOf(cwd).credentials;
+  }
+
+  tokens(): Array<string | null> {
+    const others = this.repositories?.keys?.() ?? [];
+    return [this.credentials.token(), ...others.map((key) => this.repositories!.credentialsOf(key).token())];
+  }
+
   /**
    * The environment one invocation runs under. The token in effect goes in
    * under {@link GIT_TOKEN_ENV}, and a stale one this process inherited from

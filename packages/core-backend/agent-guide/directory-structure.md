@@ -23,6 +23,13 @@ every tool reports paths with it; a path without it is placed under
 `./` and doubled slashes are tidied away; `..`, any other `.` segment,
 backslashes and other absolute paths are refused.
 
+The folders of content at the root are spaces. A deployment may have more
+spaces than these, and a space may be kept in a git repository of its own:
+`list_files` on `{{kbDirName}}` shows every space you may read. Its paths read
+the same, `{{kbDirName}}/<Space>/…` on the default branch. One call takes
+paths in the spaces of one repository; a call that mixes two is refused
+(`space-branch-mismatch`), so make two calls.
+
 Only those three folders are structural, and `Data/`, `Agents/` and
 `Workflows/` are reserved names on every deployment. Under
 `{{knowledgeBaseDir}}/`, subfolders, naming and whether a topic is one file or

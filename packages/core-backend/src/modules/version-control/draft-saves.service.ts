@@ -2,7 +2,7 @@ import { and, asc, eq, lt, or, sql } from 'drizzle-orm';
 import type { Database } from '../database/index.js';
 import { draftSaves } from '../database/index.js';
 import { canonicalEmail } from '../../shared/email-identity.js';
-import { canonicalWorkspaceId } from '../../shared/workspace-id.js';
+import { canonicalWorkspaceId, repositoryKeyOfWorkspaceId } from '../../shared/workspace-id.js';
 import { madeByColumns } from './made-by.js';
 
 /** A file's git mode: a file, an executable file, or a link. */
@@ -113,9 +113,11 @@ export class DraftSavesService {
   }
 
   /** The content id of every save not in a commit yet, of every draft: what the repository must keep (`keepThroughCollection`). */
-  async contentIds(): Promise<string[]> {
-    const rows = await this.db.selectDistinct({ blobId: draftSaves.blobId }).from(draftSaves);
-    return rows.map((r) => r.blobId).filter((id): id is string => id !== null);
+  async contentIds(repositoryKey?: string): Promise<string[]> {
+    const rows = await this.db.selectDistinct({ workspaceId: draftSaves.workspaceId, blobId: draftSaves.blobId }).from(draftSaves);
+    // A draft's content is in its own repository: asked for one repository, only its drafts' ids are answered.
+    const own = repositoryKey === undefined ? rows : rows.filter((r) => repositoryKeyOfWorkspaceId(r.workspaceId) === repositoryKey);
+    return [...new Set(own.map((r) => r.blobId).filter((id): id is string => id !== null))];
   }
 
   /** The save of one file of the draft not in a commit yet, or null. */

@@ -14,7 +14,8 @@ import {
 import type { IRoutineWritePolicy } from './routine-write-policy.js';
 import type { ToolHandlerFactory } from '../tool-helpers/index.js';
 import { requireInternalSource, requireExternalSource } from '../tool-auth/index.js';
-import { workspaceIdForBranch } from '../../shared/workspace-id.js';
+import { PRIMARY_REPOSITORY_KEY, workspaceIdForBranch } from '../../shared/workspace-id.js';
+import { toWorkspaceArgs, withOutwardPaths, type ISpaceDirectory } from '../spaces/index.js';
 import { GitInternalsError, PushNeedsAgentResolutionError, VersionControlValidationError } from '../../shared/domain-errors.js';
 import { landingObstacle } from './landing-obstacle.js';
 // Leaf-level shared primitive (same exception `workspace.service.ts` already
@@ -351,6 +352,31 @@ const RESERVED_ROOT_NAME_TARGETS: Readonly<Record<string, readonly string[]>> = 
  * the folder is read-only through the ref, and `copy_file` to a repository
  * path is how a file is kept.
  */
+/**
+ * The keys under which a tool's answer names workspace paths. For a call
+ * that ran in a space's own repository, the text under these keys is turned
+ * back into the path the caller would pass (`withOutwardPaths`). Only a
+ * value that starts with the repository folder's name and lies in a space
+ * is changed, and a file's content is under none of these.
+ */
+const ANSWERED_PATH_KEYS: ReadonlySet<string> = new Set([
+  'path',
+  'paths',
+  'src',
+  'dest',
+  'destination',
+  'file',
+  'files',
+  'folder',
+  'from',
+  'to',
+  'written',
+  'created',
+  'deleted',
+  'moved',
+  'skipped',
+]);
+
 const TMP_REF_INPUTS: Readonly<Record<string, readonly string[]>> = {
   read_file: ['path'],
   file_stat: ['path'],
@@ -1425,6 +1451,15 @@ export function registerWorkspaceTools(
    * other file primitives; without it `grep` is not mounted.
    */
   patternMatcher?: IPatternMatcher,
+  /**
+   * The spaces of the deployment (see `modules/spaces`). A path names its
+   * space first (`<kbDirName>/<Space>/…`), and a space may live in a
+   * repository of its own: with this, every tool turns such a path into the
+   * branch and path of that repository before its handler runs, and the paths
+   * it answers back into space paths. Optional for the harnesses about the
+   * file primitives; without it a path is a path of the first repository.
+   */
+  spaces?: Pick<ISpaceDirectory, 'resolve' | 'spacePathOf' | 'spaces'>,
 ): WorkspaceToolsPorts {
   const { kbDirName } = kb;
   /**
@@ -1454,8 +1489,36 @@ export function registerWorkspaceTools(
     userEmail: ctx.user.email,
   });
 
+  /**
+   * A listing of the repository root on the default branch, with the spaces
+   * that live in repositories of their own added as folders: to a caller the
+   * root holds every space. Only the ones the caller may read, as any folder.
+   */
+  const withOtherSpaces = async <T,>(result: T, named: Record<string, unknown>, ctx: ToolContext): Promise<T> => {
+    const listing = result as { entries?: Array<{ name: string }> } | null;
+    if (!spaces || !listing || !Array.isArray(listing.entries)) return result;
+    if (named.path !== kbDirName || named.branch !== kb.defaultBranch) return result;
+    const taken = new Set(listing.entries.map((entry) => entry.name));
+    const added: Array<{ name: string; type: 'directory'; canWrite: boolean }> = [];
+    for (const space of spaces.spaces()) {
+      if (space.repositoryKey === null || space.repositoryKey === PRIMARY_REPOSITORY_KEY || taken.has(space.name)) continue;
+      const branch = kb.defaultBranchOfRepository(space.repositoryKey);
+      if (!branch) continue;
+      const workspaceId = workspaceIdForBranch(branch);
+      // A space that cannot be judged (its repository is not on this disk yet) is left out, not guessed at.
+      if (!(await accessControl.canRead(workspaceId, ctx.user.email, space.folder).catch(() => false))) continue;
+      const inside = space.folder ? `${space.folder}/.gitkeep` : '.gitkeep';
+      added.push({
+        name: space.name,
+        type: 'directory',
+        canWrite: await accessControl.canWrite(workspaceId, ctx.user.email, inside).catch(() => false),
+      });
+    }
+    return added.length === 0 ? result : ({ ...listing, entries: [...listing.entries, ...added] } as T);
+  };
+
   /** A repo-relative path in the workspace-relative form every tool speaks. */
-  const toWs = (rel: string): string => (rel ? `${kbDirName}/${rel}` : kbDirName);
+  const toWs =(rel: string): string => (rel ? `${kbDirName}/${rel}` : kbDirName);
 
   /**
    * `canWrite` for workspace paths, as `list_files` and `read_file` report it:
@@ -1465,14 +1528,15 @@ export function registerWorkspaceTools(
    * the repository root; a path outside the repository never lands on the
    * default branch, so it is `false`.
    */
-  const canWriteAt = async (ctx: ToolContext, wsPaths: string[]): Promise<Map<string, boolean>> => {
+  const canWriteAt = async (ctx: ToolContext, wsPaths: string[], branch: string): Promise<Map<string, boolean>> => {
     const relOf = (p: string): string | null => {
       const norm = p.replace(/^\/+/, '').replace(/\/+$/, '');
       return norm === kbDirName ? '' : toKbRelative(norm, kbDirName);
     };
     const rels = wsPaths.map(relOf);
     const verdicts = await defaultBranchWriteVerdicts(
-      { accessControl, defaultWorkspaceId: () => kb.defaultWorkspaceId() },
+      // The default branch of the repository the read branch is in: where its change would land.
+      { accessControl, defaultWorkspaceId: () => workspaceIdForBranch(kb.defaultBranchOf(branch) || kb.defaultBranch) },
       ctx,
       rels.filter((r): r is string => r !== null),
     );
@@ -2233,10 +2297,20 @@ export function registerWorkspaceTools(
           if (spec.fileTool !== false) await assertToolPathsNotGitInternals(args, ctx);
           // The normaliser admits a tmp ref in exactly the inputs
           // `TMP_REF_INPUTS` names and refuses it in every other one first.
-          const normalized = normalizePathArgs(args, kbDirName, {
+          const named = normalizePathArgs(args, kbDirName, {
             tool: spec.name,
             tmpRefInputs: TMP_REF_INPUTS[spec.name],
           });
+          // A path names its space first. For a space in a repository of
+          // its own, the call runs on that repository's branch, at the path
+          // from its root; a space of the first repository is its folder
+          // there, and nothing changes.
+          const placed = spaces ? toWorkspaceArgs(spaces, kbDirName, named, { skip: isTmpRef }) : null;
+          const normalized = placed?.args ?? named;
+          // What a handler answers names paths of the repository it ran in:
+          // turned back into the paths the caller would pass.
+          const answered = <T,>(result: T): T =>
+            placed && !placed.same ? withOutwardPaths(result, ANSWERED_PATH_KEYS, placed.outward) : result;
           // The checkout's own name is reserved at the repository root on this
           // surface too. The routes meet that rule inside `WorkspaceService`;
           // these tools write through the locking filesystem, which never
@@ -2249,14 +2323,18 @@ export function registerWorkspaceTools(
           // write-denial wrapper below, which would otherwise offer to propose
           // a change to it.
           if (spec.fileTool !== false) await assertToolPathsNotGitInternals(normalized, ctx);
-          if (!spec.proposable) return spec.handler(normalized, ctx);
+          if (!spec.proposable) {
+            const result = await spec.handler(normalized, ctx);
+            if (spec.name === 'list_files') return answered(await withOtherSpaces(result, named, ctx));
+            return answered(result);
+          }
           try {
             // Awaited here so a refusal is caught; proposable tools never stream.
-            return await spec.handler(normalized, ctx);
+            return answered(await spec.handler(normalized, ctx));
           } catch (err) {
             return rethrowAsWriteDenial(
               err,
-              { tool: spec.name, branch: args.branch, userEmail: ctx.user.email, userId: ctx.user.id },
+              { tool: spec.name, branch: normalized.branch, userEmail: ctx.user.email, userId: ctx.user.id },
               accessControl,
               kb,
               changeGate,
@@ -2593,7 +2671,7 @@ export function registerWorkspaceTools(
       // the answer about what can land directly.
       const ownOnDefault =
         guide === null || (branch === kb.defaultBranch ? guide === 'own' : await ownGuideOnDefault(ctx, p));
-      const canWrite = ownOnDefault && (await canWriteAt(ctx, [p])).get(p) === true;
+      const canWrite = ownOnDefault && (await canWriteAt(ctx, [p], branch)).get(p) === true;
       // Images return the picture itself as an MCP image content block, so a
       // multimodal model SEES it. The handler returns the `McpImageResult`
       // sentinel; the MCP result shaping (`toCallToolResult` in
@@ -2801,7 +2879,7 @@ export function registerWorkspaceTools(
       // rules (its `access.md` and those above it) are what a file added
       // directly inside it would get.
       const wsPathOf = (e: DirEntry): string => (dir ? `${dir}/${e.name}` : e.name);
-      const verdicts = await canWriteAt(ctx, listed.map(wsPathOf));
+      const verdicts = await canWriteAt(ctx, listed.map(wsPathOf), a.branch as string);
       return { path: a.path ?? '', entries: listed.map((e) => ({ ...e, canWrite: verdicts.get(wsPathOf(e)) === true })) };
     },
   });

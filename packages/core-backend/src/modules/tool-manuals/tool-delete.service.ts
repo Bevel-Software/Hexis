@@ -9,6 +9,7 @@ import {
 } from '@bevel-software/platform-shared';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
+import type { CataloguePlaces } from '../spaces/index.js';
 import { utcpNamespacePrefix } from '../../shared/utcp-namespace.js';
 import type { IAccessControl } from '../access/index.js';
 import type { IFsProbe } from '../../shared/fs.contract.js';
@@ -124,6 +125,14 @@ export class ToolDeleteService {
     private readonly disk: IFsProbe,
   ) {}
 
+  /** Which tools are the first repository's. Until told: all. */
+  private places: Pick<CataloguePlaces, 'isFirst'> = { isFirst: () => true };
+
+  /** Say where the Skills & Tools spaces are. The spaces are built after this service. */
+  setSpaces(places: Pick<CataloguePlaces, 'isFirst'>): void {
+    this.places = places;
+  }
+
   private get kbDirName(): string {
     return this.kb.kbDirName;
   }
@@ -182,6 +191,14 @@ export class ToolDeleteService {
   private async authorize(userEmail: string, slug: string): Promise<Located> {
     const tool = (await this.toolManuals.listAccessible(userEmail)).find((t) => t.slug === slug);
     if (!tool) throw new ToolDeleteError('No such tool.', 404);
+    // Everything below reads and commits in the first repository. A tool of a
+    // space kept in another repository is refused here, before any of it.
+    if (!this.places.isFirst(tool.path)) {
+      throw new ToolDeleteError(
+        'This tool is in a space kept in its own repository, where it cannot be deleted from this page yet. Delete its file in that space.',
+        422,
+      );
+    }
     const source = tool.path.endsWith(`/${PLUGIN_MCP_FILE}`)
       ? 'server'
       : tool.path.toLowerCase().endsWith('.tool')

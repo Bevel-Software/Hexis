@@ -26,6 +26,7 @@ export { compileMarketplace, type VirtualTree, type CompileInput, type Marketpla
 export { MarketplaceCompilerService, type CompileAudience } from './compile/marketplace-compiler.service.js';
 export type { PluginSource, PluginSourceWalk, DiscoveredPlugin, Discovery } from './discovery/plugin-source.js';
 export { KbPluginSource } from './discovery/kb-plugin-source.js';
+export { discoverInSpacesElsewhere, type SpacePlugins } from './discovery/space-plugins.js';
 export { DEFAULT_REGISTRY_PATH } from './discovery/bundle-dialect/bundle.source.js';
 export { pendingProposals, type JoinProposal } from './join-proposals.js';
 export { createPluginsRoutes, createPluginCreationRoutes } from './plugins.routes.js';

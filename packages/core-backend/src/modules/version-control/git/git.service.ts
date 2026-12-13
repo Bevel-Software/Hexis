@@ -31,6 +31,23 @@ import { AccessDeniedError, PushAccessRefusedError, fencedHead } from '../../acc
 import { canonicalEmail } from '../../../shared/email-identity.js';
 import { madeByTrailer, withMadeBy } from '../made-by.js';
 import { MirrorDoesNotHoldError, type DraftMirror } from '../draft-mirror.js';
+
+/**
+ * `name` as a branch of the repository `within` is in. A name given bare
+ * beside a branch of another repository is a branch of that repository: a
+ * person types `alice/fix`, not the reference. A name that says a different
+ * repository is refused, since a branch is never made across two.
+ */
+export function branchInRepositoryOf(within: string, name: string): string {
+  const own = repositoryKeyOfBranch(within);
+  const given = partsOfBranchRef(name);
+  if (given.repositoryKey === own) return name;
+  if (given.repositoryKey === PRIMARY_REPOSITORY_KEY) return branchRefFor(own, name);
+  throw new VersionControlValidationError(`"${name}" is in another repository than "${within}".`, { kind: 'cross-repository', branch: name });
+}
+
+/** What the git service asks of a repository's draft mirror. */
+type DraftsMirror = Pick<DraftMirror, 'advance' | 'isAhead' | 'exclusions' | 'heal' | 'forget' | 'flush' | 'aroundFetch'>;
 import { ORIGIN_FETCH_REFSPEC, WorkspaceIdMutex, type WorkspaceMutex, assertInsideRepo, cloneTrackingConfigArgs, fetchEveryBranchArgs, readRefSha } from '../../kb-fs/index.js';
 import { isAbsence } from '../../../shared/fs.contract.js';
 import { utf8Text } from '../../../shared/utf8-text.js';
@@ -65,7 +82,8 @@ import { NodeGitRunner } from './node-git-runner.js';
 import { commitInStore, entryInTree, mergeInStore, settleInTree, type StoreConflict, type StoreSettlement } from './store-merge.js';
 import { catFileBatchBytes } from '../../../shared/cat-file-batch.js';
 import { printable } from '../../../shared/printable.js';
-import { branchForWorkspaceId } from '../../../shared/workspace-id.js';
+import { PRIMARY_REPOSITORY_KEY, branchForWorkspaceId, branchRefFor, gitBranchOf, partsOfBranchRef, repositoryKeyOfBranch } from '../../../shared/workspace-id.js';
+import { repositoryKeyOfDir } from '../../../shared/repository-dirs.js';
 import { sanitizeError } from '../sanitize-error.js';
 
 const log = logger('git');
@@ -479,6 +497,11 @@ export class GitService implements IGitService {
     return this.gitRunner.credentials;
   }
 
+  /** Every token a message is scrubbed of: each repository has one of its own. */
+  get tokens(): Array<string | null> {
+    return this.gitRunner.tokens?.() ?? [this.gitRunner.credentials.token()];
+  }
+
   /**
    * "Does the pending-commits queue hold rows for this workspace?" — used by
    * `statusInternal` to tell an expected dirty tree (queued saves still
@@ -671,14 +694,17 @@ export class GitService implements IGitService {
         'refs/heads',
         'refs/remotes/origin',
       ]);
-      const ownBranch = store
-        ? store.branch
+      // Git names its branches by its own names: each leaves this listing as
+      // a reference, which is what the workspace's own branch is compared as.
+      const checkedOut = store
+        ? ''
         : (
             await this.git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']).then(
               (r) => r.stdout,
               () => '',
             )
           ).trim();
+      const ownBranch = store ? store.branch : checkedOut === '' ? '' : this.refIn(cwd, checkedOut);
 
       type Row = { shortName: string; hasLocal: boolean; hasRemote: boolean };
       const buckets = new Map<string, Row>();
@@ -697,12 +723,13 @@ export class GitService implements IGitService {
         if (rawShort === 'HEAD' || rawShort === 'origin' || rawShort === 'origin/HEAD') continue;
 
         const isLocal = ref.startsWith('refs/heads/');
-        const shortName = isLocal ? rawShort : rawShort.replace(/^origin\//, '');
-        if (!shortName) continue;
-        if (isLocal && worktreePath !== '' && shortName !== ownBranch) continue;
+        const gitName = isLocal ? rawShort : rawShort.replace(/^origin\//, '');
+        if (!gitName) continue;
         // Final guard: the strip above turns `origin/HEAD` into `HEAD`. Even
         // if a future git version lands us here, don't bucket it as a branch.
-        if (shortName === 'HEAD') continue;
+        if (gitName === 'HEAD') continue;
+        const shortName = this.refIn(cwd, gitName);
+        if (isLocal && worktreePath !== '' && shortName !== ownBranch) continue;
 
         const existing = buckets.get(shortName);
         if (!existing) {
@@ -765,12 +792,13 @@ export class GitService implements IGitService {
       const branch = branchForWorkspaceId(workspaceId);
       // The workspace's own branch is its local head while it is checked out;
       // otherwise only origin's ref names it — as a listing would read it.
-      const ownBranch = (
+      const checkedOut = (
         await this.git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']).then(
           (r) => r.stdout,
           () => '',
         )
       ).trim();
+      const ownBranch = checkedOut === '' ? '' : this.refIn(cwd, checkedOut);
       return ownBranch === branch
         ? this.aheadBehindForBranch(cwd, branch, `refs/heads/${branch}`, true)
         : this.aheadBehindForBranch(cwd, branch, `refs/remotes/origin/${branch}`, false);
@@ -830,6 +858,7 @@ export class GitService implements IGitService {
         // http.lowSpeedLimit/Time abort the fetch if the transfer stalls below
         // 1KB/s for 10 seconds — prevents a hung origin from parking us
         // forever and starving the TTL refresh.
+        const mirror = this.mirrorIn(cwd);
         const fetchNow = async () =>
           this.git(cwd, [
             '-c', 'http.lowSpeedLimit=1000',
@@ -838,10 +867,10 @@ export class GitService implements IGitService {
             // it may only run the safe implicit-fetch shape — see
             // `SAFE_IMPLICIT_FETCH_ARGS` in `clone-config.ts` for the rationale.
             // Drafts ahead of the remote in the shared repository are left alone.
-            ...fetchEveryBranchArgs((await this.mirror?.exclusions()) ?? []),
+            ...fetchEveryBranchArgs((await mirror?.exclusions()) ?? []),
           ]);
         // Beside the mirror: never while a draft is being marked ahead.
-        await (this.mirror ? this.mirror.aroundFetch(fetchNow) : fetchNow()).finally(() => this.mirror?.heal().catch(() => undefined));
+        await (mirror ? mirror.aroundFetch(fetchNow) : fetchNow()).finally(() => mirror?.heal().catch(() => undefined));
         this.lastImplicitFetchAt.set(workspaceId, Date.now());
         this.lastImplicitFetchOk.set(workspaceId, true);
       } catch (err) {
@@ -871,15 +900,20 @@ export class GitService implements IGitService {
 
   async createBranch(
     workspaceId: string,
-    name: string,
-    fromBase?: string,
+    givenName: string,
+    givenBase?: string,
   ): Promise<BranchInfo> {
+    // A branch is made in the repository of the workspace it is made from.
+    const within = branchForWorkspaceId(workspaceId);
+    const name = branchInRepositoryOf(within, givenName);
+    const fromBase = givenBase ? branchInRepositoryOf(within, givenBase) : undefined;
     assertValidBranchName(name);
     if (this.kb.isProtectedBranch(name)) {
       throw new ProtectedBranchError(name, 'creating a protected branch');
     }
     if (fromBase) assertValidBranchName(fromBase);
 
+    const mirror = this.mirrorOf(name);
     return this.mutex.run(workspaceId, async () => {
       // A workspace with no checkout is branched from in the repository, at
       // its published tip (or `fromBase`'s), with no checkout made of it.
@@ -897,10 +931,10 @@ export class GitService implements IGitService {
               })
             ).stdout.trim()
           : own.commit;
-        if (this.mirror) {
+        if (mirror) {
           // Made here, and pushed by the mirror: a name already taken is refused as the remote refuses it.
           await this.refuseNameTakenOnRemote(repoCwd, name);
-          if (!(await this.mirror.advance(name, null, tip))) {
+          if (!(await mirror.advance(name, null, tip))) {
             throw new VersionControlValidationError(`A branch named "${name}" already exists.`, { kind: 'branch-exists', branch: name });
           }
           return { name, isProtected: false, hasRemote: true };
@@ -910,7 +944,7 @@ export class GitService implements IGitService {
         return { name, isProtected: false, hasRemote: true };
       }
       const cwd = await this.repoDir(workspaceId);
-      if (this.mirror) {
+      if (mirror) {
         // Made in the shared repository at the commit git would branch from,
         // and pushed by the mirror: no local head is made here to drop again,
         // and nothing waits on the remote. A working copy that is a clone of
@@ -921,7 +955,7 @@ export class GitService implements IGitService {
         if (from === null) throw new VersionControlValidationError(`unknown branch: ${fromBase ?? 'HEAD'}`);
         try {
           await this.refuseNameTakenOnRemote(cwd, name);
-          if (!(await this.mirror.advance(name, null, from))) {
+          if (!(await mirror.advance(name, null, from))) {
             throw new VersionControlValidationError(`A branch named "${name}" already exists.`, { kind: 'branch-exists', branch: name });
           }
           return { name, isProtected: false, hasRemote: true };
@@ -1051,7 +1085,8 @@ export class GitService implements IGitService {
           // to the remote's own tip. Its marks go only once the remote's
           // branch is gone (or was never there): a delete that fails leaves
           // the draft ahead, and still pushed later.
-          const ahead = this.mirror !== null && (await this.mirror.isAhead(name));
+          const mirror = this.mirrorOf(name);
+          const ahead = mirror !== null && (await mirror.isAhead(name));
           remoteTip = await this.originBranchTip(cwd, name);
           if (remoteTip !== null) {
             const expect = ahead ? remoteTip : opts.expectTip;
@@ -1059,7 +1094,7 @@ export class GitService implements IGitService {
             await this.git(cwd, ['push', ...lease, 'origin', '--delete', name]);
           }
           if (ahead) {
-            await this.mirror!.forget(name);
+            await mirror!.forget(name);
             await this.git(cwd, ['update-ref', '-d', `refs/remotes/origin/${name}`]).catch(() => undefined);
           }
         } catch (err) {
@@ -1732,7 +1767,7 @@ export class GitService implements IGitService {
         await this.git(cwd, ['config', '--replace-all', `branch.${branch}.merge`, `refs/heads/${branch}`]);
       } catch (err) {
         log.warn(`"${branch}" is pushed; its tracking config could not be stamped after the push:`, {
-          detail: redactGitToken(err instanceof Error ? err.message : String(err), this.credentials.token()),
+          detail: redactGitToken(err instanceof Error ? err.message : String(err), this.tokens),
         });
       }
     }
@@ -1787,9 +1822,9 @@ export class GitService implements IGitService {
     // and a dirty one is an upstream bug `statusInternal` already logs.
     return this.mutex.run(workspaceId, async () => {
       const merge = {
-        subject: `Refresh ${sourceBranch} from ${targetBranch}`,
+        subject: `Refresh ${gitBranchOf(sourceBranch)} from ${gitBranchOf(targetBranch)}`,
         body:
-          `Workflow auto-merge: incorporates the latest ${targetBranch} into ${sourceBranch} ` +
+          `Workflow auto-merge: incorporates the latest ${gitBranchOf(targetBranch)} into ${gitBranchOf(sourceBranch)} ` +
           `as part of opening or refreshing a change request. ` +
           `Conflicts (if any) would have been surfaced to the caller before this commit landed; ` +
           `none were detected, so the merge applied cleanly.`,
@@ -1987,7 +2022,7 @@ export class GitService implements IGitService {
           throw new Error(
             `git merge failed without detectable conflicts: ${redactGitToken(
               err instanceof Error ? err.message : String(err),
-              this.credentials.token(),
+              this.tokens,
             )}`,
           );
         }
@@ -2113,9 +2148,10 @@ export class GitService implements IGitService {
     // it when the draft moved meanwhile, and nothing is merged.
     const busy = (): VersionControlDomainError =>
       new VersionControlDomainError(`"${branch}" changed while it was being merged. Nothing was merged; try again.`, 409, { kind: 'branch-busy', branch });
-    if (this.mirror) {
+    const mirror = this.mirrorOf(branch);
+    if (mirror) {
       // Moved here, only from the tip the merge was made on, and pushed by the mirror.
-      if (!(await this.mirror.advance(branch, ours, sha))) throw busy();
+      if (!(await mirror.advance(branch, ours, sha))) throw busy();
     } else {
       try {
         await this.git(cwd, ['push', `--force-with-lease=refs/heads/${branch}:${ours}`, 'origin', `${sha}:refs/heads/${branch}`]);
@@ -2262,8 +2298,9 @@ export class GitService implements IGitService {
       );
       const busy = (): VersionControlDomainError =>
         new VersionControlDomainError(`"${own.branch}" changed while this was being saved. Nothing was changed; try again.`, 409, { kind: 'branch-busy', branch: own.branch });
-      if (this.mirror) {
-        if (!(await this.mirror.advance(own.branch, ours, sha))) throw busy();
+      const mirror = this.mirrorOf(own.branch);
+      if (mirror) {
+        if (!(await mirror.advance(own.branch, ours, sha))) throw busy();
       } else {
         try {
           await this.git(cwd, ['push', `--force-with-lease=refs/heads/${own.branch}:${ours}`, 'origin', `${sha}:refs/heads/${own.branch}`]);
@@ -2340,7 +2377,7 @@ export class GitService implements IGitService {
     } catch (abortErr) {
       const merging = await this.refExists(cwd, 'MERGE_HEAD').catch(() => true);
       if (!merging) return;
-      const detail = redactGitToken(abortErr instanceof Error ? abortErr.message : String(abortErr), this.credentials.token());
+      const detail = redactGitToken(abortErr instanceof Error ? abortErr.message : String(abortErr), this.tokens);
       log.error(`a merge in ${cwd} could not be undone; the checkout is left mid-merge:`, { detail });
       const lead = after === undefined ? 'the merge could not be undone' : `${after instanceof Error ? after.message : String(after)}; and the merge could not be undone`;
       throw new Error(`${lead}: ${detail}`, { cause: after ?? abortErr });
@@ -2637,7 +2674,8 @@ export class GitService implements IGitService {
         // not pushed yet) is pushed first: this merge lands on the remote at
         // once, and must be of the source's newest commit, which the fetch
         // below would otherwise write the remote's older one over.
-        if (this.mirror && (await this.mirror.isAhead(sourceBranch))) await this.mirror.flush(sourceBranch);
+        const mirror = this.mirrorOf(sourceBranch);
+        if (mirror && (await mirror.isAhead(sourceBranch))) await mirror.flush(sourceBranch);
         await this.fetchPublished(cwd, [targetBranch, sourceBranch]);
         // Match the published base tip exactly. Protected base branches never
         // carry local commits (save=share + no direct commits), so this only
@@ -2697,7 +2735,7 @@ export class GitService implements IGitService {
           throw new Error(
             `git merge failed without detectable conflicts: ${redactGitToken(
               err instanceof Error ? err.message : String(err),
-              this.credentials.token(),
+              this.tokens,
             )}`,
           );
         }
@@ -3017,7 +3055,8 @@ export class GitService implements IGitService {
       // `--no-write-fetch-head`: callers want the remote-tracking refs, not
       // FETCH_HEAD, and leaving that shared file alone keeps this fetch from
       // steering a concurrent refresh in the same clone (see `pull`).
-      if (!this.mirror) {
+      const mirror = this.mirrorIn(cwd);
+      if (!mirror) {
         await this.git(cwd, ['fetch', '--no-write-fetch-head', 'origin']);
         return;
       }
@@ -3026,13 +3065,12 @@ export class GitService implements IGitService {
       // a worktree's fetch writes the same remote-tracking refs the shared
       // repository reads its drafts at, and the remote's older tip would be
       // written over a draft's commits that are not pushed yet.
-      const exclusions = this.mirror.exclusions.bind(this.mirror);
-      await this.mirror
+      await mirror
         .aroundFetch(async () => {
-          const leave = await exclusions();
+          const leave = await mirror.exclusions();
           await this.git(cwd, ['fetch', '--no-write-fetch-head', 'origin', ...(leave.length > 0 ? [ORIGIN_FETCH_REFSPEC, ...leave] : [])]);
         })
-        .finally(() => this.mirror?.heal().catch(() => undefined));
+        .finally(() => mirror.heal().catch(() => undefined));
     });
   }
 
@@ -3095,7 +3133,7 @@ export class GitService implements IGitService {
    */
   private async checkedOutBranch(cwd: string): Promise<string> {
     const { stdout } = await this.git(cwd, ['symbolic-ref', '--short', 'HEAD']);
-    return stdout.trim();
+    return this.refIn(cwd, stdout.trim());
   }
 
   /**
@@ -3106,7 +3144,7 @@ export class GitService implements IGitService {
   async remoteBranchExists(workspaceId: string, branch: string): Promise<boolean> {
     assertValidBranchName(branch);
     // A draft ahead of the remote here exists, whatever the remote has heard of it yet.
-    if (this.mirror && (await this.mirror.isAhead(branch))) return true;
+    if (await this.mirrorOf(branch)?.isAhead(branch)) return true;
     // Asked of the remote, from wherever the workspace's refs are: no checkout is made to ask.
     return this.originHasBranch(await this.refsCwd(workspaceId), branch);
   }
@@ -3136,7 +3174,7 @@ export class GitService implements IGitService {
    * one over it.
    */
   private async fetchPublishedTip(cwd: string, branch: string, ref: string): Promise<void> {
-    if (this.mirror && (await this.mirror.isAhead(branch))) return;
+    if (await this.mirrorOf(branch)?.isAhead(branch)) return;
     await this.git(cwd, ['fetch', '--no-write-fetch-head', 'origin', `+refs/heads/${branch}:${ref}`]);
   }
 
@@ -3149,7 +3187,7 @@ export class GitService implements IGitService {
   private async fetchPublished(cwd: string, branches: readonly string[]): Promise<void> {
     const refspecs: string[] = [];
     for (const branch of branches) {
-      if (this.mirror && (await this.mirror.isAhead(branch))) continue;
+      if (await this.mirrorOf(branch)?.isAhead(branch)) continue;
       refspecs.push(`+refs/heads/${branch}:refs/remotes/origin/${branch}`);
     }
     if (refspecs.length === 0) return;
@@ -3747,7 +3785,8 @@ export class GitService implements IGitService {
       // A branch with no checkout is its one commit, never a local head the repository may still hold.
       const tip = own?.branch === branch ? own.commit : branch;
       let best: { base: string; ahead: number } | null = null;
-      for (const p of this.kb.protectedBranches) {
+      // The protected branches of the branch's own repository.
+      for (const p of this.protectedIn(cwd)) {
         if (p === branch) continue;
         const res = await this.tryAheadBehind(cwd, tip, `origin/${p}`);
         if (res && (best === null || res.ahead < best.ahead)) {
@@ -4932,7 +4971,7 @@ export class GitService implements IGitService {
     log.warn(
       `could not fetch change-request branches in the working copy "${path.basename(path.dirname(cwd))}": ` +
         'a branch it has not seen will be reported as unknown, though it may be on the remote.',
-      { detail: redactGitToken(message, this.credentials.token()) },
+      { detail: redactGitToken(message, this.tokens) },
     );
   }
 
@@ -5042,12 +5081,15 @@ export class GitService implements IGitService {
   ): Promise<{ ref: string; sha: string }> {
     // A branch with no checkout is its one commit (`refsPlace`).
     if (own?.branch === branch) return { ref: `refs/remotes/origin/${branch}`, sha: own.commit };
-    for (const ref of [`refs/remotes/origin/${branch}`, `refs/heads/${branch}`]) {
+    for (const prefix of ['refs/remotes/origin/', 'refs/heads/']) {
+      const ref = `${prefix}${branch}`;
       // The ref file first (`readRefSha`): no process, same answer, same
       // freshness. Git is asked only for what the files cannot decide — a
       // missing ref is decided by the files and the loop moves on; an
       // unreadable one is git's to answer, as the authority.
-      const fromFiles = await readRefSha(cwd, ref);
+      // The files are named by git's own name for the branch: nothing
+      // converts a reference on the way to a file, as the runner does for git.
+      const fromFiles = await readRefSha(cwd, `${prefix}${gitBranchOf(branch)}`);
       if (fromFiles === 'missing') continue;
       if (fromFiles !== 'unreadable') return { ref, sha: fromFiles.sha };
       try {
@@ -5121,16 +5163,27 @@ export class GitService implements IGitService {
     this.readsFromStore = true;
   }
 
-  private mirror: Pick<DraftMirror, 'advance' | 'isAhead' | 'exclusions' | 'heal' | 'forget' | 'flush' | 'aroundFetch'> | null = null;
+  private mirrorOfBranch: ((branchRef: string) => DraftsMirror) | null = null;
 
   /**
    * A draft with no checkout is moved in the shared repository and pushed to
    * the remote after, by `mirror`, where it was pushed inside each operation
    * (a merge, a file put back, its making, its deleting). Off, each pushes
-   * as before.
+   * as before. Each repository has its own mirror: given a resolver, the one
+   * of a branch's repository is asked.
    */
-  mirrorDraftsWith(mirror: Pick<DraftMirror, 'advance' | 'isAhead' | 'exclusions' | 'heal' | 'forget' | 'flush' | 'aroundFetch'>): void {
-    this.mirror = mirror;
+  mirrorDraftsWith(mirror: DraftsMirror | ((branchRef: string) => DraftsMirror)): void {
+    this.mirrorOfBranch = typeof mirror === 'function' ? mirror : () => mirror;
+  }
+
+  /** The mirror of the repository `branch` is in, or null when drafts are not mirrored. */
+  private mirrorOf(branch: string): DraftsMirror | null {
+    return this.mirrorOfBranch ? this.mirrorOfBranch(branch) : null;
+  }
+
+  /** The mirror of the repository the folder `cwd` belongs to. */
+  private mirrorIn(cwd: string): DraftsMirror | null {
+    return this.mirrorOf(this.refIn(cwd, 'HEAD'));
   }
 
   /**
@@ -5269,7 +5322,30 @@ export class GitService implements IGitService {
 
   private async currentBranch(cwd: string): Promise<string> {
     const { stdout } = await this.git(cwd, ['rev-parse', '--abbrev-ref', 'HEAD']);
-    return stdout.trim();
+    const name = stdout.trim();
+    // `HEAD` is git's answer for no branch at all, and no branch's name.
+    return name === 'HEAD' ? name : this.refIn(cwd, name);
+  }
+
+  /**
+   * The branch reference of the git branch `name` in the repository the
+   * folder `cwd` belongs to. Git answers with its own names; everything above
+   * this service, and every comparison in it, is in references.
+   */
+  private refIn(cwd: string, name: string): string {
+    return branchRefFor(repositoryKeyOfDir(cwd), name);
+  }
+
+  /**
+   * The protected branches of the repository the folder `cwd` belongs to, as
+   * references: the deployment's set for the first repository, and for any
+   * other its default branch alone (when it is known).
+   */
+  private protectedIn(cwd: string): string[] {
+    const key = repositoryKeyOfDir(cwd);
+    if (key === PRIMARY_REPOSITORY_KEY) return [...this.kb.protectedBranches];
+    const own = this.kb.defaultBranchOfRepository(key);
+    return own ? [own] : [];
   }
 
   /**
@@ -5291,7 +5367,7 @@ export class GitService implements IGitService {
     }
 
     let best: { ahead: number; behind: number } | null = null;
-    for (const p of this.kb.protectedBranches) {
+    for (const p of this.protectedIn(cwd)) {
       if (p === shortName) continue;
       const res = await this.tryAheadBehind(cwd, ref, `refs/remotes/origin/${p}`);
       if (res && (best === null || res.ahead < best.ahead)) best = res;

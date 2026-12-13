@@ -13,6 +13,7 @@ import type { CreateSpaceRequest, SpaceSummary, UpdateSpaceRequest } from '../sp
  */
 
 const MANAGER = 'mira@example.com';
+const MANAGER_ID = '11111111-1111-4111-8111-111111111111';
 const READER = 'ali@example.com';
 
 const space = (over: Partial<SpaceSummary>): SpaceSummary => ({
@@ -46,7 +47,10 @@ async function harness(opts: { email?: string | null; hidden?: string[] } = {}) 
   const app = express();
   app.use(express.json());
   app.use('/api/spaces', (req, _res, next) => {
-    if (email) req.userEmail = email;
+    if (email) {
+      req.userEmail = email;
+      req.userId = MANAGER_ID;
+    }
     next();
   });
   app.use(
@@ -74,6 +78,7 @@ async function harness(opts: { email?: string | null; hidden?: string[] } = {}) 
       },
       mayManage: async (who) => who === MANAGER,
       maySee: async (_who, s) => !(opts.hidden ?? []).includes(s.name),
+      sync: async (id) => ({ ...table.find((s) => s.id === id)!, name: `${table.find((s) => s.id === id)!.name} (synced)` }),
     }),
   );
   const server = await new Promise<Server>((resolve) => {
@@ -143,7 +148,7 @@ describe('making, changing and removing a space', () => {
     const res = await call('POST', '', { app: 'knowledge', name: 'Sales' });
     expect(res.status).toBe(201);
     expect((res.body!.space as SpaceSummary).name).toBe('Sales');
-    expect(created).toEqual([{ app: 'knowledge', name: 'Sales', createdBy: MANAGER }]);
+    expect(created).toEqual([{ app: 'knowledge', name: 'Sales', createdBy: MANAGER_ID, creatorEmail: MANAGER }]);
   });
 
   it('makes a mirror with the address, token, branch, folder and settings given', async () => {
@@ -157,7 +162,7 @@ describe('making, changing and removing a space', () => {
       crMirror: 'github',
     };
     expect((await call('POST', '', { app: 'skills', name: 'Guides', mirror })).status).toBe(201);
-    expect(created).toEqual([{ app: 'skills', name: 'Guides', createdBy: MANAGER, mirror }]);
+    expect(created).toEqual([{ app: 'skills', name: 'Guides', createdBy: MANAGER_ID, creatorEmail: MANAGER, mirror }]);
   });
 
   it('refuses a request it cannot read, before the service sees it', async () => {
@@ -190,6 +195,15 @@ describe('making, changing and removing a space', () => {
     expect(res.status).toBe(200);
     expect((res.body!.space as SpaceSummary).name).toBe('Guide');
     expect(updated).toEqual([{ id: 'space-1', request: { name: 'Guide', token: undefined, syncDirection: undefined, crMirror: null } }]);
+  });
+
+  it('syncs a space for anyone who may read it, and answers 404 for one they may not', async () => {
+    const reader = await harness({ email: 'reader@bevel.software', hidden: ['Finance'] });
+    const res = await reader.call('POST', '/space-1/sync');
+    expect(res.status).toBe(200);
+    expect((res.body!.space as SpaceSummary).name).toBe('Handbook (synced)');
+    expect((await reader.call('POST', '/space-2/sync')).status).toBe(404);
+    expect((await reader.call('POST', '/space-9/sync')).status).toBe(404);
   });
 
   it('removes a space, and answers 404 for one there is not', async () => {

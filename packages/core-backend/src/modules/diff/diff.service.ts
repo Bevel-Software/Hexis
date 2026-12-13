@@ -325,7 +325,7 @@ export class DiffService implements IDiffService {
       if (!isDiffable(rel)) continue;
       const [current, before] = await Promise.all([
         side.read(path.resolve(side.workspaceDir, rel)),
-        row.blobId === null ? null : rows.bytesOf(row.blobId),
+        row.blobId === null ? null : rows.bytesOf(row.blobId, workspaceId),
       ]);
       const change = pendingBetween(rel, current, before);
       if (change) pending.push(change);
@@ -417,7 +417,7 @@ export class DiffService implements IDiffService {
         if (row.blobId === null) await fs.rm(copy, { force: true });
         else {
           await fs.mkdir(path.dirname(copy), { recursive: true });
-          await fs.writeFile(copy, await this.draftLedger!.bytesOf(row.blobId));
+          await fs.writeFile(copy, await this.draftLedger!.bytesOf(row.blobId, workspaceId));
         }
       }
       try {
@@ -619,7 +619,8 @@ export interface DraftReviewRow {
 export interface DraftReviewRows {
   rows(workspaceId: string): Promise<Map<string, DraftReviewRow>>;
   before(workspaceId: string, path: string): Promise<{ before: Buffer | null } | undefined>;
-  bytesOf(blobId: string): Promise<Buffer>;
+  /** The bytes kept under `blobId` in the repository the workspace is a branch of. */
+  bytesOf(blobId: string, workspaceId: string): Promise<Buffer>;
   /** `asOf` (from `clock`, taken before the files were read): only the rows no agent changed again since. */
   confirm(workspaceId: string, paths: readonly string[], asOf?: { readonly at: string }): Promise<void>;
   /** The moment now, on the clock the rows are stamped with. */

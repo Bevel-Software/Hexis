@@ -855,6 +855,9 @@ describe('GET change requests — the refusal reason reaches only viewers who ca
   const CR = {
     number: 7,
     state: 'open',
+    // As every request has: its paths are read in the repository of its target.
+    branch: 'bo/change',
+    base: 'main',
     touchedNodePaths: ['Plugins/x/SKILL.md', 'Plugins/x/access.md'],
     lastApplyFailure: FAILURE,
   };

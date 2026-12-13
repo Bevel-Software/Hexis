@@ -13,6 +13,8 @@ export interface SpacesRoutesDeps {
   mayManage(userEmail: string): Promise<boolean>;
   /** Whether this person may read the space at all: one they may not is not listed. */
   maySee(userEmail: string, space: SpaceSummary): Promise<boolean>;
+  /** "Sync now": bring the space's repository up to its host, and answer the space as it is after. */
+  sync(spaceId: string): Promise<SpaceSummary>;
 }
 
 const APPS: readonly SpaceApp[] = ['knowledge', 'skills'];
@@ -48,13 +50,19 @@ function appOf(value: unknown): SpaceApp {
   return value as SpaceApp;
 }
 
-function createRequestOf(body: unknown, createdBy: string): CreateSpaceRequest {
+/** Who makes the space: the user's id for its rows, their address for what it starts with. */
+interface Creator {
+  readonly createdBy: string | null;
+  readonly creatorEmail: string;
+}
+
+function createRequestOf(body: unknown, creator: Creator): CreateSpaceRequest {
   if (!body || typeof body !== 'object') bad('The request has no body.');
   const b = body as Record<string, unknown>;
   const name = optionalString(b.name, 'name');
   if (!name) bad('name is required.');
   const m = b.mirror;
-  if (m === undefined || m === null) return { app: appOf(b.app), name, createdBy };
+  if (m === undefined || m === null) return { app: appOf(b.app), name, ...creator };
   if (typeof m !== 'object') bad('mirror must be an object.');
   const mirror = m as Record<string, unknown>;
   const url = optionalString(mirror.url, 'mirror.url');
@@ -62,7 +70,7 @@ function createRequestOf(body: unknown, createdBy: string): CreateSpaceRequest {
   return {
     app: appOf(b.app),
     name,
-    createdBy,
+    ...creator,
     mirror: {
       url,
       token: optionalString(mirror.token, 'mirror.token'),
@@ -91,6 +99,7 @@ function updateRequestOf(body: unknown): UpdateSpaceRequest {
  *   GET    /            the spaces this person may read, and whether they may manage spaces
  *   POST   /            make a space (kept by Hexis, or a mirror of a git repository)
  *   PATCH  /:id         rename a space, or change its mirror's token and settings
+ *   POST   /:id/sync    "Sync now": bring the space's repository up to its host
  *   DELETE /:id         remove a space; its files stay in their repository
  *
  * Everything but the list needs the "Create Spaces" capability. A token goes
@@ -139,7 +148,8 @@ export function createSpacesRoutes(deps: SpacesRoutesDeps): express.Router {
     try {
       const email = await managerOf(req, res);
       if (!email) return;
-      res.status(201).json({ space: await deps.spaces.create(createRequestOf(req.body, email)) });
+      const creator = { createdBy: req.userId ?? null, creatorEmail: email };
+      res.status(201).json({ space: await deps.spaces.create(createRequestOf(req.body, creator)) });
     } catch (err) {
       sendError(res, err, 'spaces');
     }
@@ -154,6 +164,22 @@ export function createSpacesRoutes(deps: SpacesRoutesDeps): express.Router {
         return;
       }
       res.json({ space });
+    } catch (err) {
+      sendError(res, err, 'spaces');
+    }
+  });
+
+  router.post('/:id/sync', async (req, res) => {
+    try {
+      const email = userOf(req, res);
+      if (!email) return;
+      // Anyone who may read the space may ask for it to be brought up to date: nothing is theirs to change by it.
+      const space = await deps.spaces.get(req.params.id);
+      if (!space || !(await deps.maySee(email, space))) {
+        res.status(404).json({ error: 'There is no such space.', kind: 'space-not-found' });
+        return;
+      }
+      res.json({ space: await deps.sync(space.id) });
     } catch (err) {
       sendError(res, err, 'spaces');
     }

@@ -1,5 +1,6 @@
 import type { IAccessControl } from '../access/index.js';
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
+import { repositoryKeyOfBranch, repositoryKeyOfWorkspaceId, workspaceIdForBranch } from '../../shared/workspace-id.js';
 
 /**
  * Which of `paths` `userEmail` may read at `origin/<base>`, as a membership
@@ -20,6 +21,21 @@ export async function readablePathsAt(
   const verdicts = await accessControl.canReadBatchAtRef(workspaceId, `origin/${base}`, userEmail, [...new Set(paths)]);
   if (!verdicts) return new Set();
   return new Set([...verdicts].filter(([, allowed]) => allowed).map(([p]) => p));
+}
+
+/**
+ * A workspace to read the published state of `branch` in. What a branch
+ * holds is read in its own repository: `preferred` when it is a branch of
+ * that repository, else any working copy of it, else the branch's own
+ * workspace, which a read opens with no checkout.
+ */
+export async function workspaceInRepositoryOf(
+  workspaces: { findAnyWorkspaceId(inRepositoryOf?: string): Promise<string | null> },
+  preferred: string,
+  branch: string,
+): Promise<string> {
+  if (repositoryKeyOfWorkspaceId(preferred) === repositoryKeyOfBranch(branch)) return preferred;
+  return (await workspaces.findAnyWorkspaceId(branch)) ?? workspaceIdForBranch(branch);
 }
 
 /**

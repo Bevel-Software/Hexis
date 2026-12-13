@@ -11,3 +11,4 @@ export {
   type ProjectionOutcome,
 } from './node-projection.js';
 export { projectedSpaces } from './projected-spaces.js';
+export { NodesFollow, type NodesFollowDeps } from './nodes-follow.js';

@@ -9,6 +9,7 @@ import {
 } from '@bevel-software/platform-shared';
 import type { IAccessControl } from '../access/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
+import type { CataloguePlaces } from '../spaces/index.js';
 import type { ISkillService } from '../skills/index.js';
 import type { IToolManualService } from '../tool-manuals/index.js';
 import type { IPluginIndexService, PluginCatalogEntry } from './plugins.contract.js';
@@ -61,6 +62,8 @@ export function createTeamsRoutes(
   toolManuals: Pick<IToolManualService, 'listAllSummaries'>,
   /** The released branch's clone the verdicts are read from, and the layout that names the plugins root. */
   kb: Pick<KbContext, 'defaultWorkspaceId' | 'layout'>,
+  /** Which catalogue paths are the first repository's. Absent: all. */
+  places: Pick<CataloguePlaces, 'isFirst'> = { isFirst: () => true },
 ): express.Router {
   const router = express.Router();
 
@@ -84,9 +87,15 @@ export function createTeamsRoutes(
       // One rule for the plugin and for its contents, so the two cannot
       // disagree.
       const layout = kb.layout;
-      const plugins = catalog.filter((g) => !g.folders.every((f) => isPersonalPluginDir(f, layout)));
-      const skills = allSkills.filter((s) => !inPersonalPlugin(s.path, layout));
-      const tools = allTools.filter((t) => !inPersonalPlugin(t.path, layout));
+      //
+      // The groups are the first repository's, and so are the verdicts below.
+      // What a space kept in another repository holds is judged by that
+      // repository's rules, so it is not on this lens.
+      const plugins = catalog.filter(
+        (g) => !g.folders.every((f) => isPersonalPluginDir(f, layout)) && g.folders.every((f) => places.isFirst(f)),
+      );
+      const skills = allSkills.filter((s) => !inPersonalPlugin(s.path, layout) && places.isFirst(s.path));
+      const tools = allTools.filter((t) => !inPersonalPlugin(t.path, layout) && places.isFirst(t.path));
       const folderProbes = plugins.flatMap((g) => g.folders);
       const discoverProbes = folderProbes.map(accessMdOf);
       const skillProbes = skills.map((s) => skillMdOf(s.path));

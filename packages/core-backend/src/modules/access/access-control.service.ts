@@ -2016,6 +2016,7 @@ export class AccessControlService implements IAccessControl {
   }
 
   /** The home sources each state of the first repository's rules gives, made once per state. */
+  // eslint-disable-next-line bevel/no-worker-local-state -- derived from this worker's own copy of the rules (`branches`), and dropped with it
   private readonly homeSourcesOf = new WeakMap<BranchRules, HomeSources>();
 
   private rulesWith(asked: string, place: AccessPlace, home: HomeSources | null): Promise<BranchRules> {

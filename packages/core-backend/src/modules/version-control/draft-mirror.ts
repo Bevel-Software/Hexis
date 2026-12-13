@@ -1,5 +1,6 @@
 import { GitRunError, type IGitRunner } from '../../shared/git.contract.js';
 import { logger } from '../../shared/logging.js';
+import { PRIMARY_REPOSITORY_KEY, branchRefFor, gitBranchOf } from '../../shared/workspace-id.js';
 import { commitInStore, mergeInStore } from './git/store-merge.js';
 
 const log = logger('draft-mirror');
@@ -49,6 +50,13 @@ export interface DraftMirrorOptions {
   runner: IGitRunner;
   /** The shared repository (`KbRepository.dir`). */
   repoDir: string;
+  /**
+   * The key of that repository (`KbRepository.key`); the first repository's
+   * when not given. A mirror is of ONE repository. Callers name a draft by
+   * its branch reference and are answered with references; the refs written
+   * here and the push carry git's own name for it.
+   */
+  repositoryKey?: string;
   /** Who a merge of the remote's commits into a draft is made as. */
   bot: { name: string; email: string };
   /** Drafts whose push landed in a pass (told once per pass, after their marks are cleared or moved on). */
@@ -117,6 +125,11 @@ export class DraftMirror {
   /** When the host first went unanswered, until a pass reaches it again. */
   private unreachableSince: number | null = null;
 
+  /** The branch reference of the draft git knows as `name` in this repository: what a listener and a caller are answered with. */
+  private refOf(name: string): string {
+    return branchRefFor(this.opts.repositoryKey ?? PRIMARY_REPOSITORY_KEY, name);
+  }
+
   private async git(args: string[], input?: string): Promise<string> {
     return (await this.opts.runner.run(this.opts.repoDir, args, input === undefined ? {} : { input })).stdout;
   }
@@ -168,7 +181,9 @@ export class DraftMirror {
    * draft is new, and must not exist yet. False, and nothing moved, when the
    * branch was not at `from`: someone moved it first.
    */
-  async advance(branch: string, from: string | null, to: string): Promise<boolean> {
+  async advance(branchRef: string, from: string | null, to: string): Promise<boolean> {
+    // Git's own name from here on: the refs are written through stdin, which nothing converts.
+    const branch = gitBranchOf(branchRef);
     DraftMirror.assertBranch(branch);
     if (!OID.test(to) || (from !== null && !OID.test(from))) throw new Error(`the mirror moves a branch between commits, not ${String(from)} -> ${to}`);
     try {
@@ -228,10 +243,10 @@ export class DraftMirror {
 
   /** Whether `branch` holds commits here that the remote has not been given. */
   async isAhead(branch: string): Promise<boolean> {
-    return (await this.read(`${AHEAD}${branch}`)) !== null;
+    return (await this.read(`${AHEAD}${gitBranchOf(branch)}`)) !== null;
   }
 
-  /** The drafts ahead here. */
+  /** The drafts ahead here, by git's own name for each. */
   async aheadBranches(): Promise<string[]> {
     return [...(await this.list(AHEAD)).keys()];
   }
@@ -250,7 +265,8 @@ export class DraftMirror {
    * Answers what the remote is known to hold of it (null: nothing, it was
    * never pushed), so the caller deletes it there only if there is something.
    */
-  async forget(branch: string): Promise<{ wasAhead: boolean; remote: string | null }> {
+  async forget(branchRef: string): Promise<{ wasAhead: boolean; remote: string | null }> {
+    const branch = gitBranchOf(branchRef);
     const ahead = await this.read(`${AHEAD}${branch}`);
     const remote = await this.read(`${REMOTE}${branch}`);
     const lines: string[] = [];
@@ -294,7 +310,13 @@ export class DraftMirror {
   /** Push every draft that is ahead, in as few pushes as carry them. Never throws for a draft; a pass that cannot run at all does. */
   async pushDue(): Promise<MirrorPass> {
     await this.heal();
-    return this.pushSome(null);
+    return this.asRefs(await this.pushSome(null));
+  }
+
+  /** A pass as its callers read it: each draft by its branch reference. */
+  private asRefs(pass: MirrorPass): MirrorPass {
+    const refs = (names: string[]) => names.map((name) => this.refOf(name));
+    return { pushed: refs(pass.pushed), waiting: refs(pass.waiting), stuck: refs(pass.stuck) };
   }
 
   /**
@@ -306,7 +328,8 @@ export class DraftMirror {
    * was weighed against: the remote moving is what settles it. Answers the
    * pass, and for each draft the two sides still conflict in, the files.
    */
-  async meetRemote(only: readonly string[] | null): Promise<MirrorPass & { conflicts: Map<string, readonly string[]> }> {
+  async meetRemote(onlyRefs: readonly string[] | null): Promise<MirrorPass & { conflicts: Map<string, readonly string[]> }> {
+    const only = onlyRefs === null ? null : onlyRefs.map(gitBranchOf);
     if (only === null) this.stuckAt.clear();
     else for (const branch of only) this.stuckAt.delete(branch);
     await this.heal();
@@ -318,7 +341,7 @@ export class DraftMirror {
       waiting: again.waiting,
       stuck: [...first.stuck, ...again.stuck],
     };
-    return { ...pass, conflicts: new Map(pass.stuck.map((branch) => [branch, this.stuckAt.get(branch)?.paths ?? []])) };
+    return { ...this.asRefs(pass), conflicts: new Map(pass.stuck.map((branch) => [this.refOf(branch), this.stuckAt.get(branch)?.paths ?? []])) };
   }
 
   /**
@@ -326,7 +349,8 @@ export class DraftMirror {
    * caller that needs the remote to have it (the draft is about to be read
    * from the remote by something else). Throws when it cannot be pushed.
    */
-  async flush(branch: string): Promise<void> {
+  async flush(branchRef: string): Promise<void> {
+    const branch = gitBranchOf(branchRef);
     for (let attempt = 1; attempt <= 3; attempt++) {
       if (!(await this.isAhead(branch))) return;
       const pass = await this.pushSome([branch]);
@@ -384,7 +408,7 @@ export class DraftMirror {
         }
       }
     }
-    if (pass.pushed.length > 0) this.tell(() => this.opts.pushed?.(pass.pushed));
+    if (pass.pushed.length > 0) this.tell(() => this.opts.pushed?.(pass.pushed.map((name) => this.refOf(name))));
     return pass;
   }
 
@@ -457,7 +481,7 @@ export class DraftMirror {
     // Told once per state: found stuck again on the same two commits, its people already know.
     if (told) return;
     log.warn(`${branch} is not pushed until a person acts: ${reason}`);
-    this.tell(() => this.opts.stuck?.({ branch, reason }));
+    this.tell(() => this.opts.stuck?.({ branch: this.refOf(branch), reason }));
   }
 
   /**
@@ -512,7 +536,7 @@ export class DraftMirror {
     if (landed) {
       const paths = (await this.git(['diff-tree', '-r', '--name-only', '--no-renames', '-z', ours, commit])).split('\0').filter(Boolean);
       log.info(`${branch}: merged the commits pushed to it on the remote; the merge is pushed next`);
-      this.tell(() => this.opts.merged?.({ branch, commit, paths }));
+      this.tell(() => this.opts.merged?.({ branch: this.refOf(branch), commit, paths }));
     }
     return 'waiting';
   }

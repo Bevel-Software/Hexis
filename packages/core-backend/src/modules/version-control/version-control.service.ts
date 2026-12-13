@@ -76,12 +76,12 @@ import { readableAtCommits, ReadOnBranchDeniedError } from './read-on-branch.js'
 import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../database/index.js';
 import { changeRequests, pgErrorCode } from '../database/index.js';
-import type { GitService } from './git/git.service.js';
+import { branchInRepositoryOf, type GitService } from './git/git.service.js';
 import { redactSecret } from '../../shared/redact-secret.js';
 import { writesEveryChangedPath, type PullRequestService } from './git/pull-request.service.js';
 import type { IChangeRequestReviewService } from './change-request-review/change-request-review.interface.js';
 import type { WorkspaceService } from '../workspace/index.js';
-import { workspaceIdForBranch, branchForWorkspaceId } from '../../shared/workspace-id.js';
+import { PRIMARY_REPOSITORY_KEY, branchRefFor, workspaceIdForBranch, branchForWorkspaceId, gitBranchOf, repositoryKeyOfBranch, siblingBranchRef } from '../../shared/workspace-id.js';
 import type { IAccessControl } from '../access/index.js';
 import type { FileLockService } from './file-lock.service.js';
 import { canonicalFileIdentity } from '../../shared/canonical-file-identity.js';
@@ -215,8 +215,8 @@ const SYNC_CONFLICT_FILES_NAMED = 3;
  * knowledge base's runner authenticates with, plus whatever the environment
  * holds (`redactSecret` names those itself).
  */
-function redactTokens(msg: string, token: string | null | undefined): string {
-  return redactSecret(msg, [token]);
+function redactTokens(msg: string, tokens: ReadonlyArray<string | null | undefined> | undefined): string {
+  return redactSecret(msg, [...(tokens ?? [])]);
 }
 
 /**
@@ -518,12 +518,20 @@ export class VersionControlService implements IVersionControlService {
   async draftNameFor(workspaceId: string, name: string, user: AuthUser): Promise<string> {
     // A protected name stays as asked, so `createBranch` refuses it rather
     // than this turning the refusal into a draft nobody meant.
-    if (name.includes('/') || this.kb.isProtectedBranch(name)) return name;
-    if (await this.mayDelete(workspaceId, name, user)) return name;
-    return `${ownDraftPrefixFor(user)}${name}`;
+    // A draft is made in the repository of the workspace it is made from,
+    // and its prefix goes on the name git knows it by.
+    const ref = branchInRepositoryOf(branchForWorkspaceId(workspaceId), name);
+    const bare = gitBranchOf(ref);
+    if (bare.includes('/') || this.kb.isProtectedBranch(ref)) return ref;
+    if (await this.mayDelete(workspaceId, ref, user)) return ref;
+    return siblingBranchRef(ref, `${ownDraftPrefixFor(user)}${bare}`);
   }
 
-  createBranch(workspaceId: string, name: string, fromBase?: string): Promise<Branch> {
+  async createBranch(workspaceId: string, givenName: string, givenBase?: string): Promise<Branch> {
+    // Locked, and made, under the reference of the branch in the workspace's repository.
+    const within = branchForWorkspaceId(workspaceId);
+    const name = branchInRepositoryOf(within, givenName);
+    const fromBase = givenBase ? branchInRepositoryOf(within, givenBase) : undefined;
     // Under the branch's lifecycle lock, like `deleteBranch` and the
     // retirement of a clone the host deleted: creating a branch is the one
     // operation that can bring a "gone" branch back, and the retirement's
@@ -944,10 +952,66 @@ export class VersionControlService implements IVersionControlService {
    * after a strict, forced fetch: the refs are about to authorize a
    * deletion, and a fetch that failed proves nothing about them.
    */
-  private async freshDefaultWorkspace(): Promise<string> {
-    const ws = await this.workspaceService.getOrCreateForBranch(this.kb.defaultBranch);
+  private async freshDefaultWorkspace(ofBranch: string): Promise<string> {
+    const ws = await this.workspaceService.getOrCreateForBranch(this.defaultBranchFor(ofBranch));
     await this.workspaceService.ensureRemotesFetched(ws.id, { strict: true, force: true });
     return ws.id;
+  }
+
+  /**
+   * The default branch of the repository `branch` is in: what a branch there
+   * is compared with, forked from and proposed into. A branch of a repository
+   * the deployment does not have does not exist.
+   */
+  private defaultBranchFor(branch: string): string {
+    if (repositoryKeyOfBranch(branch) === PRIMARY_REPOSITORY_KEY) return this.kb.defaultBranch;
+    const own = this.kb.defaultBranchOf(branch);
+    if (!own) throw new BranchNotFoundError(branch);
+    return own;
+  }
+
+  /**
+   * A change is proposed, and merged, inside one repository: two branches of
+   * different repositories share no history to merge. A change that spans two
+   * repositories is two change requests, one in each.
+   *
+   * Answers the two as branches of one repository. A name given bare beside a
+   * branch of another repository is a branch of that repository, as it is
+   * when a branch is made: a person or an agent names the target `main`, not
+   * the reference. Two names that each say a different repository are refused.
+   */
+  private inOneRepository(sourceBranch: string, targetBranch: string): [source: string, target: string] {
+    const source = repositoryKeyOfBranch(sourceBranch);
+    const target = repositoryKeyOfBranch(targetBranch);
+    if (source === target) return [sourceBranch, targetBranch];
+    if (target === PRIMARY_REPOSITORY_KEY) return [sourceBranch, branchRefFor(source, targetBranch)];
+    if (source === PRIMARY_REPOSITORY_KEY) return [branchRefFor(target, sourceBranch), targetBranch];
+    throw new VersionControlValidationError(
+      `"${sourceBranch}" and "${targetBranch}" are in different repositories. A change across two repositories is two change requests, one in each.`,
+      { kind: 'cross-repository', sourceBranch, targetBranch },
+    );
+  }
+
+  /**
+   * {@link freshDefaultWorkspace} for a sweep over branches of any
+   * repository: each repository's is fetched once, on the first branch of it
+   * the sweep meets. Null for a repository that could not be fetched (said
+   * once, with `skipped`), so the sweep leaves its branches for the next run.
+   */
+  private freshDefaultWorkspaces(skipped: string): (branch: string) => Promise<string | null> {
+    const fetched = new Map<string, Promise<string | null>>();
+    return (branch) => {
+      const key = repositoryKeyOfBranch(branch);
+      let wsId = fetched.get(key);
+      if (!wsId) {
+        wsId = this.freshDefaultWorkspace(branch).catch((err: unknown) => {
+          log.warn(`${skipped}: could not fetch the shared repository:`, { err });
+          return null;
+        });
+        fetched.set(key, wsId);
+      }
+      return wsId;
+    };
   }
 
   async deleteBranchChecked(
@@ -975,8 +1039,9 @@ export class VersionControlService implements IVersionControlService {
 
       let wsId: string;
       try {
-        wsId = await this.freshDefaultWorkspace();
+        wsId = await this.freshDefaultWorkspace(name);
       } catch (err) {
+        if (err instanceof BranchNotFoundError) throw err;
         log.warn(`delete_branch "${name}": could not fetch the shared repository — deleting nothing:`, { err });
         throw new BranchDeleteBlockedError(
           'state-unconfirmed',
@@ -985,7 +1050,7 @@ export class VersionControlService implements IVersionControlService {
         );
       }
 
-      const state = await this.git.branchState(wsId, name, this.kb.defaultBranch);
+      const state = await this.git.branchState(wsId, name, this.defaultBranchFor(name));
       if (!state.exists) {
         if (!opts.dryRun) throw new BranchNotFoundError(name);
         return {
@@ -1043,7 +1108,7 @@ export class VersionControlService implements IVersionControlService {
           new BranchDeleteBlockedError(
             'unmerged-commits',
             name,
-            `"${name}" holds ${n} commit${n === 1 ? '' : 's'} that ${n === 1 ? 'is' : 'are'} not on ${this.kb.defaultBranch}; ` +
+            `"${name}" holds ${n} commit${n === 1 ? '' : 's'} that ${n === 1 ? 'is' : 'are'} not on ${gitBranchOf(this.defaultBranchFor(name))}; ` +
               `deleting it would lose ${n === 1 ? 'it' : 'them'}. Pass discardUnmerged: true to delete it anyway.`,
             { unmergedCommits: n },
           ),
@@ -1185,9 +1250,10 @@ export class VersionControlService implements IVersionControlService {
    */
   private async pullWorkspaceVia(pull: () => Promise<{ treeChanged: boolean }>, workspaceId: string): Promise<boolean> {
     const { treeChanged } = await pull();
-    const defaultBranch = this.kb.defaultBranch;
-    if (treeChanged && branchForWorkspaceId(workspaceId) === defaultBranch) {
-      this.events?.emit({ kind: 'fs-tree-changed', workspaceId, branch: defaultBranch });
+    // The default branch of its own repository: the one every reader of that repository has open.
+    const branch = branchForWorkspaceId(workspaceId);
+    if (treeChanged && this.kb.isDefaultBranch(branch)) {
+      this.events?.emit({ kind: 'fs-tree-changed', workspaceId, branch });
       return true;
     }
     return false;
@@ -2837,10 +2903,12 @@ export class VersionControlService implements IVersionControlService {
   async openChangeRequest(
     workspaceId: string,
     user: AuthUser,
-    input: OpenChangeRequestInput,
+    given: OpenChangeRequestInput,
   ): Promise<ChangeRequestDetail & { notified: string[] } & ChangeRequestOwnership> {
-    if (!input.sourceBranch) throw new VersionControlValidationError('sourceBranch is required');
-    if (!input.targetBranch) throw new VersionControlValidationError('targetBranch is required');
+    if (!given.sourceBranch) throw new VersionControlValidationError('sourceBranch is required');
+    if (!given.targetBranch) throw new VersionControlValidationError('targetBranch is required');
+    const [source, target] = this.inOneRepository(given.sourceBranch, given.targetBranch);
+    const input: OpenChangeRequestInput = { ...given, sourceBranch: source, targetBranch: target };
     if (input.sourceBranch === input.targetBranch) {
       throw new VersionControlValidationError('source and target branches must differ');
     }
@@ -2966,7 +3034,7 @@ export class VersionControlService implements IVersionControlService {
       ? // Between the two published tips, read in the repository: the draft's is all of it.
         await this.git.changedPathsForPr(workspaceId, input.targetBranch, input.sourceBranch).catch((err: unknown) => {
           log.warn('the paths a change request touches could not be listed:', {
-            detail: redactTokens(err instanceof Error ? err.message : String(err), this.git.credentials?.token()),
+            detail: redactTokens(err instanceof Error ? err.message : String(err), this.git.tokens),
           });
           return null;
         })
@@ -3044,7 +3112,7 @@ export class VersionControlService implements IVersionControlService {
       // up-to-date) auto-merge, and inserts the row.
       const rawMsg = err instanceof Error ? err.message : String(err);
       throw new VersionControlValidationError(
-        `Failed to open change request: ${redactTokens(rawMsg, this.git.credentials?.token())}`,
+        `Failed to open change request: ${redactTokens(rawMsg, this.git.tokens)}`,
         { kind: 'open-change-request-failed' },
       );
     }
@@ -4485,15 +4553,21 @@ export class VersionControlService implements IVersionControlService {
 
     let live: Set<string>;
     try {
-      const branches = await this.git.listBranches(this.kb.defaultWorkspaceId(), {
-        freshFetch: true,
-        // The list is used to PROVE absence, and the listing's normal
-        // degrade-to-stale behaviour would report every branch created since
-        // the last good fetch as missing — closing live requests. Strict:
-        // a failed fetch throws into the catch below, which closes nothing.
-        strictFetch: true,
-      });
-      live = new Set(branches.map((b) => b.name));
+      live = new Set();
+      // Every repository's branches, each listed from its own default branch.
+      // One that cannot be listed closes nothing anywhere, as before.
+      const others = this.kb.defaultBranches().filter((ref) => ref !== this.kb.defaultBranch);
+      for (const defaultBranch of [this.kb.defaultBranch, ...others]) {
+        const branches = await this.git.listBranches(workspaceIdForBranch(defaultBranch), {
+          freshFetch: true,
+          // The list is used to PROVE absence, and the listing's normal
+          // degrade-to-stale behaviour would report every branch created since
+          // the last good fetch as missing — closing live requests. Strict:
+          // a failed fetch throws into the catch below, which closes nothing.
+          strictFetch: true,
+        });
+        for (const b of branches) live.add(b.name);
+      }
     } catch (err) {
       crLog.warn('branch sweep skipped — could not list branches:', { err });
       return 0;
@@ -4772,22 +4846,21 @@ export class VersionControlService implements IVersionControlService {
       .from(changeRequests)
       .where(eq(changeRequests.state, 'open'));
     if (open.length === 0) return 0;
-    let wsId: string;
-    try {
-      wsId = await this.freshDefaultWorkspace();
-    } catch (err) {
-      crLog.warn('background close of empty change requests skipped — could not fetch the shared repository:', { err });
-      return 0;
-    }
+    // Each request is judged from its own repository's default branch.
+    const freshOf = this.freshDefaultWorkspaces('background close of empty change requests skipped');
     let closed = 0;
     for (const { number, sourceBranch } of open) {
       if (this.tidyStopped) break;
       try {
+        const wsId = await freshOf(sourceBranch);
+        if (wsId === null) continue;
+        // The fetch can take a while: a stop asked meanwhile holds here too.
+        if (this.tidyStopped) break;
         // Read before the request is judged, so the lease below covers
         // anything that reached the branch after the judgement.
         const tip = this.kb.isProtectedBranch(sourceBranch)
           ? null
-          : (await this.git.branchState(wsId, sourceBranch, this.kb.defaultBranch)).lastCommit;
+          : (await this.git.branchState(wsId, sourceBranch, this.defaultBranchFor(sourceBranch))).lastCommit;
         const done = await this.closeIfEmpty(number, {
           workspaceId: wsId,
           fresh: true,
@@ -4885,21 +4958,20 @@ export class VersionControlService implements IVersionControlService {
     }
     if (mergeCommits.size === 0) return 0;
 
-    let wsId: string;
-    try {
-      wsId = await this.freshDefaultWorkspace();
-    } catch (err) {
-      log.warn('leftover branch cleanup skipped — could not fetch the shared repository:', { err });
-      return 0;
-    }
+    // Each branch is judged from its own repository's default branch.
+    const freshOf = this.freshDefaultWorkspaces('leftover branch cleanup skipped');
 
     let removed = 0;
     for (const [branch, shas] of mergeCommits) {
       if (this.tidyStopped) break;
       if (shas.length === 0) continue;
       try {
+        const wsId = await freshOf(branch);
+        if (wsId === null) continue;
+        // The fetch can take a while: a stop asked meanwhile holds here too.
+        if (this.tidyStopped) break;
         const done = await this.branchLifecycle.run(`branch:${branch}`, async () => {
-          const state = await this.git.branchState(wsId, branch, this.kb.defaultBranch);
+          const state = await this.git.branchState(wsId, branch, this.defaultBranchFor(branch));
           if (!state.exists || state.lastCommit === null || state.unmergedCommits > 0) return false;
           if ((await this.openChangeRequestOn(branch)) !== null) return false;
           let contained = false;
@@ -5210,7 +5282,7 @@ export class VersionControlService implements IVersionControlService {
     if (!targetWorkspaceId) return;
     if (mergeCommit) {
       await this.announceMerge(targetWorkspaceId, targetBranch, mergeCommit, user, { treeAnnounced: announced });
-    } else if (!announced && targetBranch === this.kb.defaultBranch) {
+    } else if (!announced && this.kb.isDefaultBranch(targetBranch)) {
       this.events?.emit({ kind: 'fs-tree-changed', workspaceId: targetWorkspaceId, branch: targetBranch });
     }
   }
@@ -5504,7 +5576,8 @@ export class VersionControlService implements IVersionControlService {
     return open ? open.number : null;
   }
 
-  async mergeBranch(user: AuthUser, sourceBranch: string, targetBranch: string): Promise<MergeBranchOutcome> {
+  async mergeBranch(user: AuthUser, givenSource: string, givenTarget: string): Promise<MergeBranchOutcome> {
+    const [sourceBranch, targetBranch] = this.inOneRepository(givenSource, givenTarget);
     if (sourceBranch === targetBranch) {
       throw new VersionControlValidationError(`\`source\` and \`target\` are both "${sourceBranch}" — name two different branches.`);
     }
@@ -5553,7 +5626,7 @@ export class VersionControlService implements IVersionControlService {
             throw new VersionControlValidationError(`No branch named "${sourceBranch}" on the shared remote.`);
           }
           const outcome = await this.git.mergeIntoBranch(read.id, targetBranch, sourceBranch, user, {
-            subject: `Merge ${sourceBranch} into ${targetBranch}`,
+            subject: `Merge ${gitBranchOf(sourceBranch)} into ${gitBranchOf(targetBranch)}`,
             body: `Merged via Bevel by ${user.name} <${user.email}>`,
           });
           if (outcome.kind === 'conflicts') return { kind: 'conflicts-need-resolution', conflictedPaths: outcome.unresolved };
@@ -5574,7 +5647,7 @@ export class VersionControlService implements IVersionControlService {
         sourceBranch,
         targetBranch,
         {
-          subject: `Merge ${sourceBranch} into ${targetBranch}`,
+          subject: `Merge ${gitBranchOf(sourceBranch)} into ${gitBranchOf(targetBranch)}`,
           body: `Merged via Bevel by ${user.name} <${user.email}>`,
         },
         user,
@@ -6089,7 +6162,7 @@ export class VersionControlService implements IVersionControlService {
       return stdout.split('\0').filter(Boolean);
     } catch (err) {
       log.warn('listChangedPathsBetweenBranches failed:', {
-        detail: redactTokens(err instanceof Error ? err.message : String(err), this.git.credentials?.token()),
+        detail: redactTokens(err instanceof Error ? err.message : String(err), this.git.tokens),
       });
       return null;
     }
@@ -6116,7 +6189,7 @@ export class VersionControlService implements IVersionControlService {
         ? await this.accessControl.eligibleWritersForPathsAtRef(workspaceId, ref, paths)
         : await this.accessControl.eligibleOwnersForPathsAtRef(workspaceId, ref, paths);
     } catch (err) {
-      const message = redactTokens(err instanceof Error ? err.message : String(err), this.git.credentials?.token());
+      const message = redactTokens(err instanceof Error ? err.message : String(err), this.git.tokens);
       log.warn(`the ${verb} holders of a change request's paths could not be resolved:`, { message });
       return null;
     }
@@ -6131,7 +6204,8 @@ export class VersionControlService implements IVersionControlService {
     ) = {},
   ): Promise<UpdateBranchOutcome> {
     const branch = branchForWorkspaceId(workspaceId);
-    const from = opts.from ?? branch;
+    // The branch being updated says the repository; a bare `from` is a branch of it.
+    const from = opts.from ? branchInRepositoryOf(branch, opts.from) : branch;
     // A resolution writes on the draft: it is somebody's to gate, and a
     // caller that brings none gates nothing (closed) — the type says so for
     // a compiled caller, this for any other.
@@ -6180,11 +6254,13 @@ export class VersionControlService implements IVersionControlService {
         throw new VersionControlValidationError(`No branch named "${from}" on the shared repository.`);
       }
       const resolutions = opts.resolutions ?? [];
-      const subject = from === branch ? `Merge the shared ${branch} into the local one` : `Merge ${from} into ${branch}`;
+      // The commit says the names git knows the branches by.
+      const [fromName, branchName] = [gitBranchOf(from), gitBranchOf(branch)];
+      const subject = from === branch ? `Merge the shared ${branchName} into the local one` : `Merge ${fromName} into ${branchName}`;
       const body =
         (from === branch
           ? `The branch had moved on the shared repository while this workspace held commits of its own; both are kept.`
-          : `Brings the latest ${from} into ${branch}.`) +
+          : `Brings the latest ${fromName} into ${branchName}.`) +
         (resolutions.length > 0
           ? ` Conflicts resolved by ${user.name} <${user.email}> in: ${resolutions.map((r) => r.path).join(', ')}.`
           : '');

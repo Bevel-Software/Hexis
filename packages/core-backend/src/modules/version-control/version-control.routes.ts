@@ -38,7 +38,7 @@ import type { WorkspaceService } from '../workspace/index.js';
 import { branchForWorkspaceId } from '../../shared/workspace-id.js';
 import type { VersionControlEventBus } from './event-bus.js';
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
-import { assertReadableAtCommits } from './read-on-branch.js';
+import { assertReadableAtCommits, workspaceInRepositoryOf } from './read-on-branch.js';
 import { assertValidRelativePath } from '../kb-fs/index.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
 import { canonicalFileIdentity } from '../../shared/canonical-file-identity.js';
@@ -90,6 +90,14 @@ export function createVersionControlRoutes(
    * caller's `AuthUser` record; route bodies pass it to version-control methods
    * for per-operation auth.
    */
+  /**
+   * The workspace a change request into `base` is judged, approved and
+   * applied in: the caller's own when the request is of its repository, else
+   * one of the request's own repository.
+   */
+  const workspaceOfRequest = (callersWorkspaceId: string, base: string): Promise<string> =>
+    workspaceInRepositoryOf(workspaceService, callersWorkspaceId, base);
+
   async function requireUser(
     req: express.Request,
     res: express.Response,
@@ -186,13 +194,21 @@ export function createVersionControlRoutes(
   ): Promise<T[]> {
     const failing = items.filter((c) => c.lastApplyFailure);
     if (failing.length === 0) return items;
-    let readable: Map<string, boolean> | null = null;
+    // Per failing request: which of its paths the viewer may read. One
+    // lookup per repository, since each request's paths are read in its own.
+    let readable: Map<T, Map<string, boolean>> | null = null;
     try {
       const user = knownUser ?? (req.userId ? await authService.getUserById(req.userId) : null);
       if (user) {
         const workspace = await workspaceService.getOrCreateForUser(user);
-        const paths = [...new Set(failing.flatMap((c) => c.touchedNodePaths))];
-        readable = paths.length > 0 ? await accessControl.canReadBatch(workspace.id, user.email, paths) : new Map();
+        const at = new Map<T, string>();
+        for (const c of failing) at.set(c, await workspaceOfRequest(workspace.id, c.base));
+        const verdicts = new Map<string, Map<string, boolean>>();
+        for (const id of new Set(at.values())) {
+          const paths = [...new Set(failing.filter((c) => at.get(c) === id).flatMap((c) => c.touchedNodePaths))];
+          verdicts.set(id, paths.length > 0 ? await accessControl.canReadBatch(id, user.email, paths) : new Map());
+        }
+        readable = new Map(failing.map((c) => [c, verdicts.get(at.get(c)!)!]));
       }
     } catch (err) {
       log.warn('apply-failure read scope lookup failed; withholding reasons:', { err });
@@ -201,7 +217,8 @@ export function createVersionControlRoutes(
     return items.map((c) => {
       const failure = c.lastApplyFailure;
       if (!failure) return c;
-      const mayRead = readable !== null && readsEveryPath(readable, c.touchedNodePaths);
+      const own = readable?.get(c);
+      const mayRead = own !== undefined && readsEveryPath(own, c.touchedNodePaths);
       return mayRead ? c : { ...c, lastApplyFailure: { ...failure, reason: APPLY_FAILURE_REASON_WITHHELD } };
     });
   }
@@ -994,7 +1011,7 @@ export function createVersionControlRoutes(
         res.status(404).json({ error: 'change request not found' });
         return;
       }
-      const workspace = await workspaceService.getOrCreateForUser(user);
+      const workspace = { id: await workspaceOfRequest((await workspaceService.getOrCreateForUser(user)).id, cr.base) };
       const allowed = await accessControl.canReadAtRef(
         workspace.id,
         `origin/${cr.base}`,
@@ -1058,7 +1075,7 @@ export function createVersionControlRoutes(
         detail.headSha,
         detail.base,
         detail.authorId ?? null,
-        workspace.id,
+        await workspaceOfRequest(workspace.id, detail.base),
       );
       res.json({ approvals });
     } catch (err) {
@@ -1103,7 +1120,7 @@ export function createVersionControlRoutes(
         detail.headSha,
         detail.base,
         detail.authorId ?? null,
-        workspace.id,
+        await workspaceOfRequest(workspace.id, detail.base),
       );
       res.json({ approvals });
     } catch (err) {
@@ -1141,7 +1158,7 @@ export function createVersionControlRoutes(
         detail.state,
         detail.authorId ?? null,
         detail.base,
-        workspace.id,
+        await workspaceOfRequest(workspace.id, detail.base),
       );
       res.json(result);
     } catch (err) {
@@ -1229,7 +1246,9 @@ export function createVersionControlRoutes(
           });
           return;
         }
-        readScope = { workspaceId: workspace.id, paths: detail.touchedNodePaths };
+        // Applied, and its refusal scoped, in the request's own repository.
+        const at = await workspaceOfRequest(workspace.id, detail.base);
+        readScope = { workspaceId: at, paths: detail.touchedNodePaths };
         const outcome = await versionControl.mergeChangeRequest(
           num,
           user,
@@ -1238,7 +1257,7 @@ export function createVersionControlRoutes(
           detail.state,
           detail.title,
           detail.base,
-          workspace.id,
+          at,
           { bypass },
         );
         if (outcome.kind === 'conflicts-need-resolution') {

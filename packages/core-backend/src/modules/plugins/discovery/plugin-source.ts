@@ -1,4 +1,4 @@
-import type { WalkListener } from '../../../shared/fs.contract.js';
+import type { IFsProbe, ITreeWalker, WalkListener } from '../../../shared/fs.contract.js';
 
 /**
  * Plugin DISCOVERY as an interface — the one seam between "what a plugin is
@@ -110,11 +110,29 @@ export interface PluginSourceWalk {
   holes: string[];
 }
 
+/**
+ * A space kept outside the first repository, as a place to look for plugins.
+ * Such a space has no plugins root: its whole folder is walked, and a plugin
+ * is any folder below it that carries a manifest. Nothing in it is a
+ * personal folder, and only this platform's own manifest is read there.
+ */
+export interface SpaceToDiscover {
+  /** The space's folder from the repository's root; `''` is the whole repository. */
+  folder: string;
+  /** How the tree is read when it has no working copy. Absent: from the disk. */
+  files?: ITreeWalker & IFsProbe;
+}
+
 export interface PluginSource {
   /** A short name for logs and the settings screen. */
   readonly dialect: string;
-  /** Enumerate the plugins in a KB checkout. Never throws: a broken tree yields warnings. */
-  discover(kbRoot: string): Promise<Discovery>;
+  /**
+   * Enumerate the plugins in a KB checkout: those under the plugins root, or,
+   * with `space`, those of a space of another repository whose tree is at
+   * `kbRoot`. Paths are from the repository's root either way. Never throws:
+   * a broken tree yields warnings.
+   */
+  discover(kbRoot: string, space?: SpaceToDiscover): Promise<Discovery>;
   /**
    * Discover while driving other listeners from the SAME walk — a writer
    * that needs plugins and grant files alike reads the tree once, and sees

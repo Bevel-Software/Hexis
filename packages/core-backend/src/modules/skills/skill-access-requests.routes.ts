@@ -9,6 +9,7 @@ import { folderTarget } from '../access/index.js';
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
 import type { KbContext } from '../../shared/kb-context.js';
+import type { CataloguePlaces } from '../spaces/index.js';
 import type { JoinRequestsService } from '../plugins/index.js';
 import type { ISkillService } from './skills.contract.js';
 
@@ -40,8 +41,11 @@ export function createSkillAccessRequestRoutes(deps: {
   joinRequests: JoinRequestsService;
   kb: KbContext;
   resolveUser: (req: express.Request) => Promise<AuthUser | null>;
+  /** Which skills are the first repository's, where a request can be opened. Absent: all. */
+  places?: Pick<CataloguePlaces, 'isFirst'>;
 }): express.Router {
   const { skillService, accessControl, versionControl, requests, joinRequests, kb, resolveUser } = deps;
+  const places = deps.places ?? { isFirst: () => true };
   const router = express.Router();
   const wsId = () => kb.defaultWorkspaceId();
   const rulesOf = (folder: string) => `${folder}/access.md`;
@@ -73,6 +77,17 @@ export function createSkillAccessRequestRoutes(deps: {
       const ctx = await readableSkill(req, res);
       if (!ctx) return;
       const { user, folder, name } = ctx;
+      // A request is a change to the skill's rules, opened in the first
+      // repository. A skill of a space kept in another repository has its
+      // rules there.
+      if (!places.isFirst(folder)) {
+        res.status(422).json({
+          error:
+            'This skill is in a space kept in its own repository, where access cannot be requested from this page yet. Ask someone who manages that space.',
+          kind: 'skill-in-another-repository',
+        });
+        return;
+      }
       if (await accessControl.canWrite(wsId(), user.email, rulesOf(folder))) {
         res.status(409).json({ error: 'You can already edit this skill', kind: 'already-writable' });
         return;
@@ -102,7 +117,8 @@ export function createSkillAccessRequestRoutes(deps: {
   ): Promise<{ user: AuthUser; folder: string } | null> {
     const ctx = await readableSkill(req, res);
     if (!ctx) return null;
-    if (!(await accessControl.canWrite(wsId(), ctx.user.email, rulesOf(ctx.folder)))) {
+    // No request exists for a skill of another repository: see the open above.
+    if (!places.isFirst(ctx.folder) || !(await accessControl.canWrite(wsId(), ctx.user.email, rulesOf(ctx.folder)))) {
       onDenied();
       return null;
     }
