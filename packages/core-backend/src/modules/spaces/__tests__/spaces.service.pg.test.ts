@@ -209,7 +209,8 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       await expect(service.create({ app: 'knowledge', name: 'Docs', mirror: { url: mirror.url } })).rejects.toMatchObject({
         payload: { kind: 'repository-token-missing' },
       });
-      expect(await service.list()).toEqual([]);
+      // No refused request left a space behind: only the first ones are there.
+      expect((await service.list()).map((s) => s.source)).toEqual(['first', 'first', 'first']);
     });
 
     it('needs the deployment\'s encryption key to store a token', async () => {
