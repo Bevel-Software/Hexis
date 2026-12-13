@@ -35,9 +35,6 @@ const nonAdmin: AdminContextValue = {
   lastSeen: null,
   markSeen: vi.fn(),
   refresh: vi.fn(),
-  rolesConfigCorrupted: false,
-  rolesConfigErrors: [],
-  runRolesRecovery: vi.fn(),
 };
 const asAdmin: AdminContextValue = { ...nonAdmin, isAdmin: true };
 

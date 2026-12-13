@@ -166,7 +166,7 @@ export interface AccountReferences {
   blockedReason: string | null;
   /**
    * Of `files`, the ones the signed-in admin may not write (a folder that
-   * excludes Admin, the machine-owned `synced-groups.yaml`). The cleanup
+   * excludes Admin). The cleanup
    * skips these and they keep the address. null when write access could not
    * be judged at all — not the same as none.
    */

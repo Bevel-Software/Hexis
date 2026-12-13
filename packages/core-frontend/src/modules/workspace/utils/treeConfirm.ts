@@ -33,8 +33,7 @@ function repoRelative(wsRelativePath: string, kbDirName: string | null): string 
  * server refuses with — or null when it may.
  *
  * Judged on the path's REPO-relative form, because that is what the platform
- * reads: `roles.yaml` counts at the repository root only, so a nested file of
- * that name is ordinary content and stays draggable. (A file under the
+ * reads. (A file under the
  * guide's name — `AGENTS.md`, or the name a deployment saved for the guide —
  * is content wherever it sits: the platform's guide is served from code, not
  * written to the tree.) Outside the KB clone, and before `kbDirName` is
@@ -53,8 +52,7 @@ export function platformFileMoveRefusal(
 /**
  * Why this row may not be DELETED whoever asks — the same sentence the server
  * refuses with — or null when the caller's write access decides. Only the
- * repository's own files are refused: the root's `access.md` and
- * `roles.yaml`. A nested `access.md` is deleted like any file its caller may
+ * repository's own file is refused: the root's `access.md`. A nested `access.md` is deleted like any file its caller may
  * write, which hands its folder back to the parent's rules.
  */
 export function platformFileDeleteRefusal(wsRelativePath: string, kbDirName: string | null): string | null {
@@ -301,9 +299,8 @@ export function moveWarnings(opts: {
   canWrite: boolean | null;
   /**
    * Whether the person making the move is an admin. Only the restore line
-   * reads it, and it must: a nested `roles.yaml` is ordinary content, so
-   * ANYONE can drag one at the root, and telling a non-admin their move is
-   * "allowed for an Admin" would promise them what the server will refuse.
+   * reads it, and it must: telling a non-admin their move is "allowed for an
+   * Admin" would promise them what the server will refuse.
    */
   isAdmin?: boolean;
 }): string[] {

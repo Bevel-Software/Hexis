@@ -71,9 +71,6 @@ function renderPage() {
         lastSeen: null,
         markSeen: () => {},
         refresh: () => {},
-        rolesConfigCorrupted: false,
-        rolesConfigErrors: [],
-        runRolesRecovery: async () => {},
       }}
     >
       <AdminRolesPage />
@@ -110,8 +107,8 @@ describe('AdminRolesPage: the deployment admin is a fixed Admin member', () => {
     expect(card.getByRole('button', { name: 'Remove razvan@bevel.software' })).toBeInTheDocument();
   });
 
-  it('renders an address named by BOTH roles.yaml and the server config exactly once, as fixed', async () => {
-    // The normal deployment: seeding wrote ADMIN_EMAIL into roles.yaml, so the
+  it('renders an address named by BOTH the role and the server config exactly once, as fixed', async () => {
+    // The normal deployment: seeding made ADMIN_EMAIL a member of the role, so the
     // backend reports it in `members` AND `fixedMembers`.
     vi.mocked(fetchRoles).mockResolvedValue([
       adminRole({ members: [OWNER, 'razvan@bevel.software'] }),
@@ -123,8 +120,8 @@ describe('AdminRolesPage: the deployment admin is a fixed Admin member', () => {
     expect(within(card).queryByRole('button', { name: `Remove ${OWNER}` })).not.toBeInTheDocument();
   });
 
-  it('still allows removing the last EDITABLE admin when the file names the fixed one too', async () => {
-    // Regression guard for the chip filtering: `roles.yaml` has two direct
+  it('still allows removing the last EDITABLE admin when the role names the fixed one too', async () => {
+    // Regression guard for the chip filtering: the role has two direct
     // members, so the >=1-direct-email invariant does not bite — hiding the
     // fixed chip must not make the UI think there is only one.
     vi.mocked(fetchRoles).mockResolvedValue([

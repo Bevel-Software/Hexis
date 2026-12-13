@@ -1776,6 +1776,9 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       if (canonicalizeWorkspaceId(event.workspaceId) !== subscribedCanon) return;
       if (!event.listingUnchanged) refreshTree();
     });
+    // A role or a group changed, so what this person may read may have too.
+    // The event is the deployment's, not one workspace's: every tree asks again.
+    const offRolesGroupsChanged = bus.subscribe('roles-groups-changed', () => refreshTree());
     // Belt-and-suspenders: also refetch on `lock-released` for any open
     // tab. The teammate's save emits both `lock-released` and (when the
     // commit landed) `file-changed`, but if file-changed didn't fire —
@@ -1827,6 +1830,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       tree.stop();
       offFileChanged();
       offFsTreeChanged();
+      offRolesGroupsChanged();
       offLockReleased();
     };
   }, [bus, workspaceId, refreshFileTree, dropTabByPath, markTabDeleted]);

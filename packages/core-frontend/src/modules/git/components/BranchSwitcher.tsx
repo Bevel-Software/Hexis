@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ChevronDown, GitBranch, Plus, Lock, Check, GitPullRequest, Trash2, Loader2 } from 'lucide-react';
@@ -16,7 +16,7 @@ import { parseGitError, type GitErrorInfo } from '../services/error-messages';
 import { useAuth } from '../../auth';
 import { useWorkspace, kbFileUrl } from '../../workspace';
 import { useCrCreationPort } from '../../../core/registry';
-import { fetchFileAccess } from '../../access';
+import { AdminContext } from '../../admin';
 import {
   DRAFT_PARAM,
   addressInSpace,
@@ -85,33 +85,13 @@ export function BranchSwitcher() {
   const { user } = useAuth();
   const { openFilePath, workspaceId } = useWorkspace();
   const crPort = useCrCreationPort();
-  // True iff the current user is an admin per the active workspace's
-  // `roles.yaml`. We piggy-back on the existing per-file access endpoint —
-  // `canWrite` on `roles.yaml` already encodes "is admin" in the backend's
-  // access model (only admins can rotate that file). Saves us from adding a
-  // dedicated `/access/me` route just for this affordance. Defaults to
-  // `false` while the fetch is in flight; the backend gate is authoritative
-  // anyway, so a brief false-negative just means the delete button appears
-  // a moment later.
-  const [isAdmin, setIsAdmin] = useState(false);
-  useEffect(() => {
-    // No workspace → nothing to fetch and no admin-only affordance to render
-    // (the branch list is empty too, so canDelete has no rows to apply to).
-    // Skip resetting state — the next mount with a real workspaceId fetches
-    // fresh, so a stale `true` can't cross a workspace boundary.
-    if (!workspaceId) return;
-    let cancelled = false;
-    fetchFileAccess(workspaceId, 'roles.yaml')
-      .then((r) => {
-        if (!cancelled) setIsAdmin(r.canWrite);
-      })
-      .catch(() => {
-        if (!cancelled) setIsAdmin(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [workspaceId]);
+  // Whether the signed-in person is an admin: the app's one answer to that
+  // (`/api/admin/access`, held by the admin provider). Read through the
+  // context, so a switcher drawn without the provider (a host app's, a
+  // test's) still draws: nobody is an admin there. False until the answer
+  // lands. The server decides a delete anyway, so until then the delete
+  // button of somebody else's draft is only not on screen yet.
+  const isAdmin = useContext(AdminContext)?.isAdmin ?? false;
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newBranchName, setNewBranchName] = useState('');
@@ -562,7 +542,7 @@ export function BranchSwitcher() {
               //      ref away too so the discard is total. Confirm dialog
               //      lives in doDelete because this is destructive for
               //      every teammate who could see the draft.
-              //   3. Admin cleanup — current user is admin per `roles.yaml`.
+              //   3. Admin cleanup — the current user is an admin.
               //      Admins can delete any non-protected, non-current branch,
               //      including teammates' drafts AND unprefixed CLI branches
               //      that have no author. Backend gate at

@@ -11,9 +11,6 @@ vi.mock('../../modules/toolbar/components/Toolbar', () => ({
 vi.mock('../../modules/layout/components/DemoBanner', () => ({
   DemoBanner: () => null,
 }));
-vi.mock('../../modules/admin/components/RolesCorruptedBanner', () => ({
-  RolesCorruptedBanner: () => null,
-}));
 
 /**
  * A stand-in app surface carrying the two gestures these tests need — the

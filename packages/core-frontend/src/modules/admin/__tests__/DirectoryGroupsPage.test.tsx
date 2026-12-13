@@ -58,7 +58,6 @@ const MANUAL_ROSTER: GroupsRoster = {
       assignedToRoles: [],
     },
   ],
-  groupsHealth: { ok: true },
 };
 
 const IDP_ROSTER: GroupsRoster = {
@@ -73,7 +72,6 @@ const IDP_ROSTER: GroupsRoster = {
     },
     { canonical: 'sales', displayName: 'Sales', members: [], referencedBy: [], assignedToRoles: [] },
   ],
-  groupsHealth: { ok: true },
 };
 
 /**
@@ -104,9 +102,6 @@ function renderPage(opts: {
           lastSeen: null,
           markSeen: () => {},
           refresh: () => {},
-          rolesConfigCorrupted: false,
-          rolesConfigErrors: [],
-          runRolesRecovery: async () => {},
         }}
       >
         <MemoryRouter initialEntries={[path]}>
@@ -169,7 +164,6 @@ describe('DirectoryGroupsPage', () => {
           assignedToRoles: [],
         },
       ],
-      groupsHealth: { ok: true },
     });
     renderPage();
     await userEvent.type(await screen.findByRole('textbox', { name: 'New group name' }), 'Support');
@@ -240,7 +234,6 @@ describe('DirectoryGroupsPage', () => {
         },
         MANUAL_ROSTER.groups[1],
       ],
-      groupsHealth: { ok: true },
     });
     renderPage();
     await userEvent.click(await screen.findByRole('button', { name: 'Rename Product' }));
@@ -391,7 +384,6 @@ describe('DirectoryGroupsPage', () => {
         },
         ...IDP_ROSTER.groups,
       ],
-      groupsHealth: { ok: true },
     });
     renderPage();
     const report = await screen.findByRole('status');
@@ -408,84 +400,14 @@ describe('DirectoryGroupsPage', () => {
     expect(screen.queryByText(/name a group the way a role is named/i)).not.toBeInTheDocument();
   });
 
-  it('a roster whose groupsHealth is broken banners loudly: file, reason, "not being applied"', async () => {
-    // Broken IdP-synced file: the roster still answers 200 (mode stays idp,
-    // groups empty) but carries the health marker — resolution is degraded
-    // and the page must say so, not render a quietly empty list.
-    vi.mocked(getGroupsRoster).mockResolvedValue({
-      mode: 'idp',
-      groups: [],
-      groupsHealth: { ok: false, file: 'synced-groups.yaml', reason: 'bad indentation on line 3' },
-    });
-    renderPage();
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('synced-groups.yaml');
-    expect(alert).toHaveTextContent(/groups are\s+not being applied/i);
-    expect(alert).toHaveTextContent('bad indentation on line 3');
-    // The rest of the page stays alive (the idp view still renders).
-    expect(screen.getByText(/synced from your identity provider/i)).toBeInTheDocument();
-  });
-
-  it("the roster 422 (kind 'broken-groups') gets the same banner with the parse message", async () => {
-    // Broken MANUAL groups.yaml: the roster endpoint answers 422 with the
-    // parse message — the operator must see what to fix, never a dead page.
+  it("shows the server's refusal as it comes, when the person is not an Admin there", async () => {
+    // The roster answers 403 `{ error, kind: 'admin-required' }`: its sentence is the page's.
     vi.mocked(getGroupsRoster)
       .mockReset()
-      .mockRejectedValue(
-        new GroupsApiError('groups.yaml cannot be read: mapping values are not allowed', 422, 'broken-groups', {
-          file: 'groups.yaml',
-          reason: 'mapping values are not allowed',
-        }),
-      );
+      .mockRejectedValue(new GroupsApiError('Only an Admin can see and change groups. Ask an Admin.', 403, 'admin-required'));
     renderPage();
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('groups.yaml');
-    expect(alert).toHaveTextContent(/groups are\s+not being applied/i);
-    expect(alert).toHaveTextContent('mapping values are not allowed');
-    // Not the generic load-failure message, and not stuck on the spinner.
-    expect(screen.queryByText("Couldn't load groups.")).not.toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Only an Admin can see and change groups. Ask an Admin.');
     expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
-  });
-
-  it('a refresh-discovered broken-groups 422 clears the stale roster rows and any pending delete confirm', async () => {
-    // First load is healthy; a later refresh (directory panel callback) finds
-    // the manual groups.yaml broken. The stale rows must not keep offering
-    // CRUD against a file that can't be parsed, and a delete confirm opened
-    // against the stale roster must not survive; the banner takes over.
-    vi.mocked(getGroupsRoster)
-      .mockReset()
-      .mockResolvedValueOnce(MANUAL_ROSTER)
-      .mockRejectedValueOnce(
-        new GroupsApiError('groups.yaml cannot be read: bad indent', 422, 'broken-groups', {
-          file: 'groups.yaml',
-          reason: 'bad indent',
-        }),
-      );
-    renderPage({
-      directoryPanel: ({ onDirectoryChanged }) => (
-        <button onClick={onDirectoryChanged}>refresh-panel</button>
-      ),
-    });
-
-    // Healthy roster rendered; open the delete confirm against it.
-    await userEvent.click(await screen.findByRole('button', { name: 'Delete Product' }));
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
-
-    // The refresh discovers the broken file.
-    await userEvent.click(screen.getByRole('button', { name: 'refresh-panel' }));
-
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('groups.yaml');
-    expect(alert).toHaveTextContent(/groups are\s+not being applied/i);
-    // Stale rows + CRUD controls are gone.
-    await waitFor(() => expect(screen.queryByText('Product')).not.toBeInTheDocument());
-    expect(screen.queryByRole('textbox', { name: 'New group name' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('combobox', { name: /Add member/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Delete / })).not.toBeInTheDocument();
-    // The pending delete confirm was dismissed — no dialog left to act on the
-    // unparseable file.
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(deleteGroup).not.toHaveBeenCalled();
   });
 
   it('the delete confirm names the roles the group is assigned to', async () => {
@@ -500,7 +422,6 @@ describe('DirectoryGroupsPage', () => {
           assignedToRoles: ['editor', 'reviewer'],
         },
       ],
-      groupsHealth: { ok: true },
     });
     renderPage();
     await userEvent.click(await screen.findByRole('button', { name: 'Delete GTM' }));
@@ -628,17 +549,6 @@ describe('DirectoryGroupsPage: opened on a named group', () => {
     });
     await userEvent.click(await screen.findByRole('button', { name: 'simulate-connect' }));
     expect(screen.getByText(/An identity provider is connected/)).toBeInTheDocument();
-    expect(screen.queryByText(/No group named/)).not.toBeInTheDocument();
-  });
-
-  it('a broken synced groups file: the banner explains, no missing-group notice', async () => {
-    vi.mocked(getGroupsRoster).mockResolvedValue({
-      mode: 'idp',
-      groups: [],
-      groupsHealth: { ok: false, file: 'synced-groups.yaml', reason: 'bad indentation on line 3' },
-    });
-    renderPage({ path: '/directory-groups?group=Sales' });
-    expect(await screen.findByRole('alert')).toHaveTextContent('synced-groups.yaml');
     expect(screen.queryByText(/No group named/)).not.toBeInTheDocument();
   });
 

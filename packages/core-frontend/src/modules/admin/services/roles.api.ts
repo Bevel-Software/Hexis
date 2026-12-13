@@ -18,11 +18,11 @@ export interface RoleRosterEntry {
    */
   bots?: string[];
   /**
-   * Emails the SERVER CONFIGURATION makes members, whatever `roles.yaml` says
-   * — the deployment admins (`ADMIN_EMAIL`) on Admin, empty elsewhere. The
-   * page renders these first, badged and with no remove control, and refuses
-   * to add them as regular members. May overlap `members` (a seeded
-   * `roles.yaml` names the deployment admin too); render such an email once.
+   * Emails the SERVER CONFIGURATION makes members, whatever the role itself
+   * says — the deployment admins (`ADMIN_EMAIL`) on Admin, empty elsewhere.
+   * The page renders these first, badged and with no remove control, and
+   * refuses to add them as regular members. May overlap `members` (the role
+   * can name the deployment admin too); render such an email once.
    *
    * Optional on the wire so a page served against an older backend degrades
    * to today's behaviour instead of crashing on `undefined.map`.
@@ -81,34 +81,6 @@ async function parseRoster(res: Response): Promise<RoleRosterEntry[]> {
 
 export async function fetchRoles(): Promise<RoleRosterEntry[]> {
   const res = await authFetch('/api/access/roles');
-  return parseRoster(res);
-}
-
-/** Whether the default-branch roles.yaml currently parses. */
-export interface RolesConfigHealth {
-  ok: boolean;
-  errors: string[];
-}
-
-/**
- * Auth-only health probe for roles.yaml. On a transient/network failure we
- * assume healthy rather than flash the scary "corrupted" banner on a blip — a
- * real corruption persists and the next poll catches it.
- */
-export async function getRolesHealth(): Promise<RolesConfigHealth> {
-  try {
-    const res = await authFetch('/api/access/roles/health');
-    if (!res.ok) return { ok: true, errors: [] };
-    const body = (await res.json().catch(() => ({}))) as Partial<RolesConfigHealth>;
-    return { ok: body.ok !== false, errors: body.errors ?? [] };
-  } catch {
-    return { ok: true, errors: [] };
-  }
-}
-
-/** Trigger the Bevel Recovery: back up the corrupted file + restore the default. */
-export async function recoverRoles(): Promise<RoleRosterEntry[]> {
-  const res = await authFetch('/api/access/roles/recover', { method: 'POST' });
   return parseRoster(res);
 }
 
@@ -180,7 +152,7 @@ export async function unassignGroup(
 
 /**
  * Convert a legacy people-set role into a manual group. Grants keep working —
- * the name is unchanged; it just moves to the groups file.
+ * the name is unchanged; it is a group from then on.
  */
 export async function convertRoleToGroup(canonical: string): Promise<RoleRosterEntry[]> {
   const res = await authFetch(

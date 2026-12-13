@@ -34,7 +34,6 @@ import {
 } from '../modules/layout/state/layout.context';
 import { MaintenanceOverlay } from '../modules/layout/components/MaintenanceOverlay';
 import { AdminProvider } from '../modules/admin/state/admin.context';
-import { RolesCorruptedBanner } from '../modules/admin/components/RolesCorruptedBanner';
 import { SettingsLayout } from '../modules/settings/components/SettingsLayout';
 import { registrySettingsPages } from '../modules/settings';
 import { DeploymentPage } from '../modules/settings/components/DeploymentPage';
@@ -195,7 +194,6 @@ function AuthenticatedAppInner() {
 const CORE_BANNERS: BannerDef[] = [
   { id: 'demo', order: 20, node: <DemoBanner /> },
   { id: 'read-only', order: 25, node: <ReadOnlyBanner /> },
-  { id: 'roles-corrupted', order: 30, node: <RolesCorruptedBanner /> },
 ];
 
 /**

@@ -208,7 +208,7 @@ export function asInheritedError(err: unknown): InheritedRevokeError | null {
 
 /**
  * A grantable principal — a person (by email), a role (an app-defined
- * capability from the registry, or a legacy roles.yaml role), or a group (a
+ * capability from the registry, or a legacy people-set role), or a group (a
  * people-set from the active group source — IdP-synced or manual). The backend
  * writes groups as explicit `group/<Name>` tokens and roles as `role/<Name>`
  * tokens itself, never a bare name — the dialog just sends the kind. The separate kinds exist so the backend
@@ -231,7 +231,7 @@ export type GrantVerb = Verb;
  * alias of `roles` is deliberately NOT in this type — nothing may read it.)
  */
 export interface SuggestResponse {
-  /** Role principals (registry roles + legacy roles.yaml roles + `Everyone`). */
+  /** Role principals (registry roles + legacy people-set roles + `Everyone`). */
   roles?: string[];
   /** Active-source groups. A name shared with a role is offered as BOTH. */
   groups?: string[];

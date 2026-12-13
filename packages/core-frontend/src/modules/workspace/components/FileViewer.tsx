@@ -154,7 +154,7 @@ export function FileViewer() {
     readPendingContent: () => openFileContentRef.current,
     persistToDisk,
   });
-  // Editability is governed by roles.yaml + access.md, but only on
+  // Editability is governed by the roles, the groups and access.md, but only on
   // protected branches — drafts are free-for-all and the hook returns
   // canWrite=true for them without a network call. The hook returns
   // `canWrite: null` while the lookup is in flight; we treat that as

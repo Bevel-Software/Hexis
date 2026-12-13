@@ -129,9 +129,6 @@ function admin(isAdmin: boolean) {
     lastSeen: null,
     markSeen: vi.fn(),
     refresh: vi.fn(),
-    rolesConfigCorrupted: false,
-    rolesConfigErrors: [],
-    runRolesRecovery: vi.fn(),
   };
 }
 

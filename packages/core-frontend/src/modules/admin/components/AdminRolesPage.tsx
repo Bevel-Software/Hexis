@@ -4,6 +4,7 @@ import { Badge } from '../../../shared/components/Badge';
 import { PageShell } from '../../../shared/components/PageShell';
 import { useLatestRef } from '../../../shared/components/useLatestRef';
 import { useAdmin } from '../state/admin.context';
+import { useEventBusSubscription } from '../../version-control';
 import {
   addMember,
   assignGroup,
@@ -57,6 +58,12 @@ export function AdminRolesPage() {
   // per-card busy/optimistic UX is untouched; only the requests serialize.
   const runExclusive = useExclusiveRunner();
 
+  // Somebody changed a role or a group, here or in another session: the
+  // roster is asked for again. Counted, so the load below runs once more.
+  const [changes, setChanges] = useState(0);
+  const onRolesGroupsChanged = useCallback(() => setChanges((n) => n + 1), []);
+  useEventBusSubscription('roles-groups-changed', onRolesGroupsChanged);
+
   // Load the roster on mount (and again if admin status resolves later —
   // AdminProvider fetches admin status asynchronously, so `isAdmin` can flip
   // to true after the first render). All setState happens in the async
@@ -83,7 +90,7 @@ export function AdminRolesPage() {
     return () => {
       active = false;
     };
-  }, [isAdmin]);
+  }, [isAdmin, changes]);
 
   // Each mutation returns the fresh roster — set it directly (refetch-only).
   const applyRoster = useCallback((rows: RoleRosterEntry[]) => {
@@ -180,7 +187,7 @@ function RoleCard({
 
   // Members the SERVER CONFIGURATION fixes (deployment admins on Admin). They
   // get their own chips — badged, no remove control — and are dropped from the
-  // editable list below so an address named in both `roles.yaml` and
+  // editable list below so an address the role names that is also in
   // `ADMIN_EMAIL` renders once.
   const fixedMembers = role.fixedMembers ?? [];
   const fixedLower = new Set(fixedMembers.map((m) => m.toLowerCase()));
@@ -378,7 +385,7 @@ function RoleCard({
   // "Convert to group" instead of assignments.
   const groupAssignable = role.capability !== null && role.capability.groupAssignable;
   // ...but a role can already CARRY assignments it isn't allowed to receive
-  // here (a hand-edited roles.yaml, or grants made before this gating). Those
+  // here (assignments made before this gating). Those
   // must stay visible — with their remove controls — or there is no UI left to
   // unassign them, and convertRoleToGroup refuses until they're gone.
   const showGroupsSection = groupAssignable || role.groups.length > 0;

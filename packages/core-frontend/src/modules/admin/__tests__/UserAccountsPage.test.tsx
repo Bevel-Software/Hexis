@@ -43,7 +43,7 @@ const REFS = {
   accessRules: 3,
   fileGrants: 1,
   total: 7,
-  files: ['Sales/Plan.md', 'Sales/access.md', 'groups.yaml', 'roles.yaml'],
+  files: ['Sales/Plan.md', 'Sales/access.md', 'Legal/access.md', 'Handbook/access.md'],
   removable: true,
   blockedReason: null,
   unwritable: [] as string[],
@@ -113,9 +113,6 @@ function renderPage(opts: { isAdmin?: boolean; invite?: InviteDialogController |
           lastSeen: null,
           markSeen: () => {},
           refresh: () => {},
-          rolesConfigCorrupted: false,
-          rolesConfigErrors: [],
-          runRolesRecovery: async () => {},
         }}
       >
         {pageWithInvite(opts.invite === undefined ? null : opts.invite)}
@@ -460,7 +457,7 @@ describe('UserAccountsPage', () => {
     vi.mocked(getAccountReferences).mockResolvedValue({ ...REFS, unwritable: ['Sales/Plan.md'] });
     vi.mocked(deleteAccount).mockResolvedValueOnce({
       ok: true,
-      removedFrom: ['Sales/access.md', 'groups.yaml', 'roles.yaml'],
+      removedFrom: ['Sales/access.md', 'Legal/access.md', 'Handbook/access.md'],
       stillNamedIn: ['Sales/Plan.md'],
     });
     renderPage();
@@ -550,7 +547,7 @@ describe('UserAccountsPage', () => {
       ok: false,
       error: 'Roles are being edited by Sam. Try again in a moment.',
       removedFrom: [],
-      stillNamedIn: ['Sales/access.md', 'roles.yaml'],
+      stillNamedIn: ['Sales/access.md', 'Handbook/access.md'],
     });
     renderPage();
     await waitFor(() => screen.getByText('Alice'));
@@ -560,7 +557,7 @@ describe('UserAccountsPage', () => {
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent(/The account was deleted, but removing them .* failed: Roles are being edited by Sam/);
     expect(within(alert).getByText('Sales/access.md')).toBeInTheDocument();
-    expect(within(alert).getByText('roles.yaml')).toBeInTheDocument();
+    expect(within(alert).getByText('Handbook/access.md')).toBeInTheDocument();
     expect(listAccounts).toHaveBeenCalledTimes(2);
   });
 
@@ -591,7 +588,7 @@ describe('UserAccountsPage', () => {
   });
 
   it('a removal whose re-scan failed says the remaining files could not be checked', async () => {
-    vi.mocked(deleteAccount).mockResolvedValueOnce({ ok: true, removedFrom: ['roles.yaml'], stillNamedIn: null });
+    vi.mocked(deleteAccount).mockResolvedValueOnce({ ok: true, removedFrom: ['Handbook/access.md'], stillNamedIn: null });
     renderPage();
     await waitFor(() => screen.getByText('Alice'));
     await userEvent.click(screen.getByRole('button', { name: 'Delete account alice@example.com' }));
@@ -754,9 +751,6 @@ describe('UserAccountsPage — inviting new users', () => {
             lastSeen: null,
             markSeen: () => {},
             refresh: () => {},
-            rolesConfigCorrupted: false,
-            rolesConfigErrors: [],
-            runRolesRecovery: async () => {},
           }}
         >
           {pageWithInvite(controller(1))}
@@ -787,9 +781,6 @@ describe('UserAccountsPage — inviting new users', () => {
             lastSeen: null,
             markSeen: () => {},
             refresh: () => {},
-            rolesConfigCorrupted: false,
-            rolesConfigErrors: [],
-            runRolesRecovery: async () => {},
           }}
         >
           {pageWithInvite(controller(revision))}
@@ -824,9 +815,6 @@ describe('UserAccountsPage — inviting new users', () => {
             lastSeen: null,
             markSeen: () => {},
             refresh: () => {},
-            rolesConfigCorrupted: false,
-            rolesConfigErrors: [],
-            runRolesRecovery: async () => {},
           }}
         >
           {pageWithInvite(controller(revision))}

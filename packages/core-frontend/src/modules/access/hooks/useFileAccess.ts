@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { currentBranchModel, isProtectedBranch } from '@bevel-software/platform-shared';
 import { useWorkspace } from '../../workspace';
+import { useEventBusSubscription } from '../../version-control';
 import { fetchFileAccess, type AccessEligible } from '../api';
 
 export interface FileAccessState {
@@ -70,6 +71,13 @@ export function useFileAccess(
     loading: false,
     error: null,
   });
+  // A role or a group changed, here or in another session: counted, so the
+  // lookup below runs once more.
+  const [changes, setChanges] = useState(0);
+  const onRolesGroupsChanged = useCallback(() => setChanges((n) => n + 1), []);
+  useEventBusSubscription('roles-groups-changed', onRolesGroupsChanged);
+  // The file the last lookup was for, to tell a new file from the same one asked again.
+  const lookedUp = useRef<string | null>(null);
 
   useEffect(() => {
     if (!workspacePath || !kbDirName || !workspaceId) {
@@ -111,8 +119,13 @@ export function useFileAccess(
     let cancelled = false;
     // Reset the verdicts to null (= optimistic/unknown) for the NEW lookup —
     // carrying the previous file's canWrite/canDownload across a file switch
-    // would briefly show the old file's permissions on the new file.
-    setState((s) => ({ ...s, canWrite: null, canDownload: null, loading: true, error: null }));
+    // would briefly show the old file's permissions on the new file. The same
+    // file asked again keeps its verdict until the new one lands, so an open
+    // editor does not blink.
+    const file = `${workspaceId}\n${branch}\n${workspacePath}`;
+    const sameFile = lookedUp.current === file;
+    lookedUp.current = file;
+    setState((s) => (sameFile ? { ...s, loading: true } : { ...s, canWrite: null, canDownload: null, loading: true, error: null }));
     // Strip kbDirName/ so the backend resolver receives the repo-relative
     // path it expects (`Knowledge/Foo.md`, not `knowledge-base/…`).
     const repoRelative = workspacePath.slice(prefix.length);
@@ -147,7 +160,8 @@ export function useFileAccess(
     return () => {
       cancelled = true;
     };
-  }, [workspaceId, workspacePath, kbDirName, branch]);
+    // `changes`: a role or a group changed, so the verdict is asked for again.
+  }, [workspaceId, workspacePath, kbDirName, branch, changes]);
 
   return state;
 }

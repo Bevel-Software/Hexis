@@ -38,7 +38,7 @@ function backToTheFullForm(): boolean {
  * WHY IT SITS INSIDE THE AUTH GATE. Setup is not public — it is where a
  * repository URL and an access token are entered. It works on an unconfigured
  * deployment because the bootstrap admin (`ADMIN_EMAIL`) is recognised without
- * consulting `roles.yaml`, so the one person who can finish setup can always
+ * consulting the roles, so the one person who can finish setup can always
  * sign in even though nothing has been cloned yet.
  *
  * WHY NON-ADMINS GET A DIFFERENT SCREEN RATHER THAN THE APP. Every surface

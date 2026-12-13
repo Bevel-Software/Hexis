@@ -70,7 +70,6 @@ vi.mock('../../modules/toolbar/components/Toolbar', () => ({
 vi.mock('../../modules/layout/components/MaintenanceOverlay', () => ({ MaintenanceOverlay: () => null }));
 vi.mock('../../modules/layout/components/DemoBanner', () => ({ DemoBanner: () => null }));
 vi.mock('../../modules/layout/components/ReadOnlyBanner', () => ({ ReadOnlyBanner: () => null }));
-vi.mock('../../modules/admin/components/RolesCorruptedBanner', () => ({ RolesCorruptedBanner: () => null }));
 vi.mock('../../modules/onboarding/components/GetStartedColumn', () => ({ GetStartedColumn: () => null }));
 vi.mock('../../modules/onboarding/components/ConnectAgentPill', () => ({ ConnectAgentPill: () => null }));
 vi.mock('../../modules/git/components/PullRequestsForMe', () => ({ PullRequestsForMe: () => null }));

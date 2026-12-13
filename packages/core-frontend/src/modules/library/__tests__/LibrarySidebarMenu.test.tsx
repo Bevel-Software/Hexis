@@ -120,9 +120,6 @@ function wrap(children: ReactNode, isAdmin = false) {
     lastSeen: null,
     markSeen: vi.fn(),
     refresh: vi.fn(),
-    rolesConfigCorrupted: false,
-    rolesConfigErrors: [],
-    runRolesRecovery: vi.fn(),
   };
   const workspaceValue = {
     workspaceId: 'target-company-state',

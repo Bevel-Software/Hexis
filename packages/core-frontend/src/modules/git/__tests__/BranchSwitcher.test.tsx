@@ -8,21 +8,8 @@ import {
 } from '@bevel-software/platform-shared';
 import { configureSpaces, firstSpaces, spaceFixture } from '../../../__tests__/space-addresses';
 
-// BranchSwitcher fetches `roles.yaml` access on mount to determine whether the
-// current user is an admin (the backend treats "can write roles.yaml" as the
-// admin-membership signal). Default the mock to `canWrite: false` so the
-// existing author-only / dropdown tests keep their non-admin semantics;
-// admin-specific cases below override the resolved value in `beforeEach`.
-vi.mock('../../access', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../access')>()),
-  fetchFileAccess: vi.fn().mockResolvedValue({
-    canWrite: false,
-      canDownload: false,
-    eligible: { roles: [], users: [] },
-  }),
-}));
 import { suggestionsBranchPrefixFor } from '@bevel-software/platform-shared';
-import { fetchFileAccess } from '../../access';
+import { AdminContext, type AdminContextValue } from '../../admin';
 
 import { BranchSwitcher } from '../components/BranchSwitcher';
 import { ConfirmProvider } from '../../../shared/components';
@@ -76,16 +63,32 @@ const workspace = {
   openFilePath: null,
 } as unknown as WorkspaceContextValue;
 
+// Whether the signed-in person is an admin, as the admin provider says it.
+// Not one unless a group below says so.
+let signedInAsAdmin = false;
+beforeEach(() => {
+  signedInAsAdmin = false;
+});
+
 function renderSwitcher(git: GitContextValue = makeGit(), authValue: AuthContextValue = auth) {
+  const admin: AdminContextValue = {
+    isAdmin: signedInAsAdmin,
+    unreadCount: 0,
+    lastSeen: null,
+    markSeen: () => {},
+    refresh: () => {},
+  };
   return render(
     <MemoryRouter>
       <ConfirmProvider>
       <AuthContext.Provider value={authValue}>
+        <AdminContext.Provider value={admin}>
         <WorkspaceContext.Provider value={workspace}>
           <GitContext.Provider value={git}>
             <BranchSwitcher />
           </GitContext.Provider>
         </WorkspaceContext.Provider>
+        </AdminContext.Provider>
       </AuthContext.Provider>
       </ConfirmProvider>
     </MemoryRouter>,
@@ -201,20 +204,6 @@ describe('BranchSwitcher: naming a new draft', () => {
 });
 
 describe('BranchSwitcher: author-can-delete affordance', () => {
-  beforeEach(() => {
-    vi.mocked(fetchFileAccess).mockResolvedValue({
-      canRead: true,
-      canWrite: false,
-      canDownload: false,
-      canOwner: false,
-      eligible: { roles: [], users: [] },
-      readers: { restricted: false, roles: [], users: [] },
-      owners: { roles: [], users: [] },
-      downloaders: { roles: [], users: [] },
-      sources: {},
-    });
-  });
-
   function makeGitWithBranches(branches: BranchInfo[]): GitContextValue {
     // Status branch must be a non-protected draft (so the trigger label
     // stays "Your active shared draft") AND must NOT match any picker row
@@ -290,25 +279,14 @@ describe('BranchSwitcher: author-can-delete affordance', () => {
   });
 });
 
-// Admin-can-delete affordance: when the current user is admin per the
-// workspace's `roles.yaml` (signal: `canWrite('roles.yaml') === true`), the
+// Admin-can-delete affordance: when the current user is an admin, the
 // picker offers delete on any non-protected, non-current branch — including
 // teammates' drafts AND unprefixed CLI branches with no author. Backend gate
 // at `GitService.deleteBranch` is the authoritative check; this suite covers
 // the UI surface only.
 describe('BranchSwitcher: admin-can-delete affordance', () => {
   beforeEach(() => {
-    vi.mocked(fetchFileAccess).mockResolvedValue({
-      canRead: true,
-      canWrite: true,
-      canDownload: false,
-      canOwner: false,
-      eligible: { roles: ['Admin'], users: [] },
-      readers: { restricted: false, roles: [], users: [] },
-      owners: { roles: [], users: [] },
-      downloaders: { roles: [], users: [] },
-      sources: {},
-    });
+    signedInAsAdmin = true;
   });
 
   function makeGitWithBranches(branches: BranchInfo[]): GitContextValue {
@@ -362,11 +340,6 @@ describe('BranchSwitcher: admin-can-delete affordance', () => {
       },
     ]));
     fireEvent.click(screen.getByTitle('Your active shared draft'));
-    // Wait for the admin-status fetch to land so the assertion isn't racing
-    // an in-flight re-render.
-    await waitFor(() => {
-      expect(vi.mocked(fetchFileAccess)).toHaveBeenCalled();
-    });
     expect(screen.queryByLabelText(/^Delete /)).toBeNull();
   });
 });
@@ -387,17 +360,6 @@ describe('BranchSwitcher: deleting a shared branch asks in the app', () => {
   let confirmSpy: MockInstance<Window['confirm']>;
   beforeEach(() => {
     localStorage.clear();
-    vi.mocked(fetchFileAccess).mockResolvedValue({
-      canRead: true,
-      canWrite: false,
-      canDownload: false,
-      canOwner: false,
-      eligible: { roles: [], users: [] },
-      readers: { restricted: false, roles: [], users: [] },
-      owners: { roles: [], users: [] },
-      downloaders: { roles: [], users: [] },
-      sources: {},
-    });
     // The browser's dialogs suppressed, as in the report: a built-in confirm
     // that answers "no" without asking. It must never be consulted.
     confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
@@ -628,18 +590,6 @@ describe('BranchSwitcher: the draft in the address', () => {
 
   beforeEach(() => {
     configureSpaces([...firstSpaces(), HANDBOOK]);
-    // Not an admin: the switcher asks on mount, and an earlier group may have left the mock answering nothing.
-    vi.mocked(fetchFileAccess).mockResolvedValue({
-      canRead: true,
-      canWrite: false,
-      canDownload: false,
-      canOwner: false,
-      eligible: { roles: [], users: [] },
-      readers: { restricted: false, roles: [], users: [] },
-      owners: { roles: [], users: [] },
-      downloaders: { roles: [], users: [] },
-      sources: {},
-    });
   });
 
   it('adds the draft when a person enters one, on the same space and path, keeping the rest of the address', () => {

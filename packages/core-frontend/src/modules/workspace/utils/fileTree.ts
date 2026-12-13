@@ -143,7 +143,7 @@ export function suggestedPages(
  * Scoped to the CHECKOUT: `KnowledgeBase/` plus any content folder beside it
  * inside `<kbDirName>/`. `Plugins/` is the Skills & Tools app's storage and is
  * not a browsing destination here, and the loose files at the checkout root
- * (`access.md`, `roles.yaml`) are how the deployment is configured, not
+ * (`access.md`, `.bevelignore`) are how the deployment is configured, not
  * something to read. A clone that predates the split has no named roots at
  * all, so its whole checkout is the knowledge — including the loose files at
  * its root, which in that layout are pages rather than configuration. A

@@ -5,7 +5,7 @@ import { AuthContext, type AuthContextValue } from '../../auth/state/auth.contex
 import { AppRegistryContext, makeRegistry } from '../../../core/registry';
 
 vi.mock('../services/admin.api', () => ({
-  fetchAdminAccess: vi.fn().mockResolvedValue({ isAdmin: true, rolesConfig: { ok: true } }),
+  fetchAdminAccess: vi.fn().mockResolvedValue({ isAdmin: true }),
 }));
 
 const auth = {

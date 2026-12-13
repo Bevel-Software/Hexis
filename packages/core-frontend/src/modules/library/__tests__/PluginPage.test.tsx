@@ -113,9 +113,6 @@ const nonAdmin: AdminContextValue = {
   lastSeen: null,
   markSeen: vi.fn(),
   refresh: vi.fn(),
-  rolesConfigCorrupted: false,
-  rolesConfigErrors: [],
-  runRolesRecovery: vi.fn(),
 };
 
 /** The same caller with the admin bit set — the empty band's doorway is theirs. */

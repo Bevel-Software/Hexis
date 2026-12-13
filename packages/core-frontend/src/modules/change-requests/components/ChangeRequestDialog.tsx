@@ -1368,8 +1368,7 @@ export function ChangeRequestDialog({
         )}
 
         {/* A request that no longer changes anything — everything it proposed
-            has since landed on (or been removed from) the target, or its only
-            change was one the merge never takes (roles.yaml). The file grid
+            has since landed on (or been removed from) the target. The file grid
             below would render a blank pill over an eternal "Loading…", which
             reads as a hang; the truth is simpler and gets said instead. */}
         {detail !== null && allFiles.length === 0 ? (

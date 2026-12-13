@@ -82,9 +82,6 @@ const nonAdmin: AdminContextValue = {
   lastSeen: null,
   markSeen: vi.fn(),
   refresh: vi.fn(),
-  rolesConfigCorrupted: false,
-  rolesConfigErrors: [],
-  runRolesRecovery: vi.fn(),
 };
 
 const pendingTool = (over: Partial<PendingToolSummary> = {}): PendingToolSummary => ({

@@ -210,14 +210,14 @@ const KB = 'knowledge-base';
  * the sidebar cannot drift from the endpoint it would have called.
  */
 describe('platformFileDeleteRefusal', () => {
-  it('refuses only the repository\'s own files: the root access.md and roles.yaml', () => {
+  it('refuses only the repository\'s own file: the root access.md', () => {
     expect(platformFileDeleteRefusal(`${KB}/access.md`, KB)).toBe("access.md is the repository's own file and cannot be deleted.");
-    expect(platformFileDeleteRefusal(`${KB}/roles.yaml`, KB)).toBe("roles.yaml is the repository's own file and cannot be deleted.");
   });
 
   it('leaves a nested access.md, any .bevelignore and content to the server\'s write gate', () => {
     expect(platformFileDeleteRefusal(`${KB}/Team/access.md`, KB)).toBeNull();
-    expect(platformFileDeleteRefusal(`${KB}/Team/roles.yaml`, KB)).toBeNull();
+    // Roles live in the database: a file of that name is content, at the root too.
+    expect(platformFileDeleteRefusal(`${KB}/roles.yaml`, KB)).toBeNull();
     expect(platformFileDeleteRefusal(`${KB}/.bevelignore`, KB)).toBeNull();
     expect(platformFileDeleteRefusal(`${KB}/Access.md`, KB)).toBeNull();
     expect(platformFileDeleteRefusal('access.md', KB)).toBeNull();
@@ -225,19 +225,18 @@ describe('platformFileDeleteRefusal', () => {
 });
 
 describe('platformFileMoveRefusal', () => {
-  it('refuses the three platform files where the platform reads them', () => {
+  it('refuses the two platform files where the platform reads them', () => {
     expect(platformFileMoveRefusal(`${KB}/access.md`, KB))
       .toBe('access.md is a platform file and stays in its folder.');
     expect(platformFileMoveRefusal(`${KB}/Sales/access.md`, KB))
       .toBe('access.md is a platform file and stays in its folder.');
     expect(platformFileMoveRefusal(`${KB}/Sales/.bevelignore`, KB))
       .toBe('.bevelignore is a platform file and stays in its folder.');
-    expect(platformFileMoveRefusal(`${KB}/roles.yaml`, KB))
-      .toBe('roles.yaml is a platform file and stays in its folder.');
   });
 
-  it('leaves content alone, including a nested roles.yaml the platform never reads, and any AGENTS.md', () => {
+  it('leaves content alone, including a roles.yaml the platform no longer reads, and any AGENTS.md', () => {
     expect(platformFileMoveRefusal(`${KB}/Sales/deal.md`, KB)).toBeNull();
+    expect(platformFileMoveRefusal(`${KB}/roles.yaml`, KB)).toBeNull();
     expect(platformFileMoveRefusal(`${KB}/Sales/roles.yaml`, KB)).toBeNull();
     // The organisation's own conventions file, at the root or anywhere: the
     // platform's guide is served from code, so nothing under this name is ours.
@@ -284,7 +283,6 @@ describe('platformFileDragRefusal', () => {
 
   it("never lets go of the root's own copy, which is the one a restore puts back", () => {
     expect(platformFileDragRefusal(`${KB}/access.md`, KB, true)).toBe(sentence('access.md'));
-    expect(platformFileDragRefusal(`${KB}/roles.yaml`, KB, true)).toBe(sentence('roles.yaml'));
     expect(platformFileDragRefusal(`${KB}/.bevelignore`, KB, true)).toBe(sentence('.bevelignore'));
   });
 
@@ -343,12 +341,10 @@ describe('moveWarnings', () => {
   });
 
   it('promises a non-admin nothing: the exception is not theirs to use', () => {
-    // A nested `roles.yaml` is ordinary content, so anyone can drag one at
-    // the root — and for anyone but an admin the destination's refusal is
-    // exactly what happens.
+    // For anyone but an admin the destination's refusal is exactly what happens.
     expect(
       moveWarnings({
-        sourcePath: `${KB}/KnowledgeBase/Misplaced/roles.yaml`,
+        sourcePath: `${KB}/KnowledgeBase/Misplaced/.bevelignore`,
         targetDir: KB,
         destinationLabel: 'the top level',
         kbDirName: KB,

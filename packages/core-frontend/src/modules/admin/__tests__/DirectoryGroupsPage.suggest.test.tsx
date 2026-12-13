@@ -50,7 +50,6 @@ const MANUAL_ROSTER: GroupsRoster = {
       assignedToRoles: [],
     },
   ],
-  groupsHealth: { ok: true },
 };
 
 function renderPage() {
@@ -63,9 +62,6 @@ function renderPage() {
           lastSeen: null,
           markSeen: () => {},
           refresh: () => {},
-          rolesConfigCorrupted: false,
-          rolesConfigErrors: [],
-          runRolesRecovery: async () => {},
         }}
       >
         <MemoryRouter initialEntries={['/directory-groups']}>

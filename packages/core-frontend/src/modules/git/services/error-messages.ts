@@ -196,7 +196,7 @@ export function friendlyGitMessage(raw: string): string {
   }
 
   // Branch-authorship rejection — the caller is neither the draft's author
-  // nor an admin (per `roles.yaml`). Backend `BranchAuthorshipError` keeps
+  // nor an admin. Backend `BranchAuthorshipError` keeps
   // its engineering vocabulary (`Only the author of "<name>" can delete it.`);
   // the frontend rewrites it into user-facing "draft author" + names the
   // admin escape hatch so non-authors know there's another path.
@@ -268,7 +268,7 @@ export function friendlyGitMessage(raw: string): string {
   if (raw === 'This draft conflicts with the target and needs resolving first.') {
     return "Files changed after this was proposed, so it can't be published as it is.";
   }
-  if (/^Only admins can merge with bypass\./.test(raw)) {
+  if (/^Only an Admin can merge with bypass\b/.test(raw)) {
     return 'Only an admin can publish a change before everyone has approved it.';
   }
   if (/ need to re-approve .+ after the latest push\.$/s.test(raw)) return plainGateReasons(raw);

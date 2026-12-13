@@ -86,9 +86,6 @@ function renderPage() {
         lastSeen: null,
         markSeen: () => {},
         refresh: () => {},
-        rolesConfigCorrupted: false,
-        rolesConfigErrors: [],
-        runRolesRecovery: async () => {},
       }}
     >
       <AdminRolesPage />
@@ -171,8 +168,8 @@ describe('AdminRolesPage: capabilities, groups, and legacy conversion', () => {
   });
 
   it('a legacy role WITH assignments keeps the chips and remove control — but no add input', async () => {
-    // A legacy role can already carry assignments (hand-edited roles.yaml, or
-    // assigned before the gating existed). convertRoleToGroup refuses until
+    // A legacy role can already carry assignments (assigned before the
+    // gating existed). convertRoleToGroup refuses until
     // they're removed, so the unassign controls MUST stay reachable.
     const legacyAssigned: RoleRosterEntry = { ...LEGACY, groups: ['engineering'] };
     vi.mocked(fetchRoles).mockResolvedValue([ADMIN, EDITOR, legacyAssigned]);

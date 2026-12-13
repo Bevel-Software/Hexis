@@ -139,9 +139,6 @@ const ADMIN = {
   lastSeen: null,
   markSeen: vi.fn(),
   refresh: vi.fn(),
-  rolesConfigCorrupted: false,
-  rolesConfigErrors: [],
-  runRolesRecovery: vi.fn(),
 };
 
 function LocationProbe() {

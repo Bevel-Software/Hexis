@@ -501,8 +501,8 @@ function ContextMenu({
    */
   renameRefusal?: string | null;
   /**
-   * Why Delete is not on offer for this row — the repository's own files
-   * (the root's `access.md` and `roles.yaml`) are deleted by nobody. Drawn
+   * Why Delete is not on offer for this row — the repository's own file
+   * (the root's `access.md`) is deleted by nobody. Drawn
    * disabled with the reason, as a refused Rename is.
    */
   deleteRefusal?: string | null;
@@ -1521,8 +1521,8 @@ export function FileTreeNode({
         // (Knowledge, Data, …) and its loose files but no row for the clone
         // itself, so a drop that resolves to no folder is how the clone's
         // root is reached at all: it is where an admin drops a misplaced
-        // `roles.yaml` to put it back. Left bare, that move would send the
-        // file to `roles.yaml` BESIDE the clone — out of the repository,
+        // `access.md` to put it back. Left bare, that move would send the
+        // file to `access.md` BESIDE the clone — out of the repository,
         // where nothing reads it and git never sees it again.
         const kbPrefix = kbDirName ? `${kbDirName}/` : null;
         const targetDir =
@@ -2702,7 +2702,7 @@ export function FileExplorer({
   // KB content splits into separate top-level folders; surface them as labelled
   // sections rather than a single flat root. The Knowledge section hoists
   // `KnowledgeBase/`'s children and folds in any other top-level content folder
-  // (e.g. a stray `Legal/`); loose top-level files (access.md, roles.yaml) sit
+  // (e.g. a stray `Legal/`); loose top-level files (access.md, .bevelignore) sit
   // below a divider. Clones that predate the split (none of the well-known root
   // dirs) fall back to the flat tree.
   //

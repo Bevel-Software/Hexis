@@ -103,9 +103,6 @@ function adminValue(isAdmin: boolean): AdminContextValue {
     lastSeen: null,
     markSeen: () => {},
     refresh: () => {},
-    rolesConfigCorrupted: false,
-    rolesConfigErrors: [],
-    runRolesRecovery: async () => {},
   };
 }
 

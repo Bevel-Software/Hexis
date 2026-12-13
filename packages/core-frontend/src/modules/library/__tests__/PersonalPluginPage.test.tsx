@@ -80,9 +80,6 @@ const admin = {
   lastSeen: null,
   markSeen: vi.fn(),
   refresh: vi.fn(),
-  rolesConfigCorrupted: false,
-  rolesConfigErrors: [],
-  runRolesRecovery: vi.fn(),
 } as unknown as AdminContextValue;
 
 const workspace = {

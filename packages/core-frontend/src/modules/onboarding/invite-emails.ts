@@ -42,7 +42,7 @@ export function isValidEmail(value: string): boolean {
 
 export type InviteRole = 'member' | 'admin';
 
-/** The Admin role's canonical name in `roles.yaml` (the backend's `ADMIN_CANONICAL`). */
+/** The Admin role's canonical name (the backend's `ADMIN_CANONICAL`). */
 const ADMIN_ROLE = 'admin';
 
 /** What became of one address. */

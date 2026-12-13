@@ -120,9 +120,6 @@ function wrap(children: ReactNode, fileTree: FileTreeEntry | null = null) {
     lastSeen: null,
     markSeen: vi.fn(),
     refresh: vi.fn(),
-    rolesConfigCorrupted: false,
-    rolesConfigErrors: [],
-    runRolesRecovery: vi.fn(),
   };
   // The shared fixture, not an ad-hoc literal: a cast-shaped stub goes on
   // compiling when the context gains a field and fails at render instead.

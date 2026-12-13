@@ -3510,7 +3510,6 @@ describe('FileExplorer: platform files stay put', () => {
         type: 'directory',
         children: [
           file(`${KB}/access.md`),
-          file(`${KB}/roles.yaml`),
           file(`${KB}/.bevelignore`),
           // The organisation's own conventions file: the platform's guide is
           // served from code, so an AGENTS.md is content wherever it sits —
@@ -3524,7 +3523,7 @@ describe('FileExplorer: platform files stay put', () => {
     ],
   });
 
-  const PLATFORM = ['access.md', 'roles.yaml', '.bevelignore'];
+  const PLATFORM = ['access.md', '.bevelignore'];
   /** What a platform file's row says: access.md reads as "Who has access". */
   const shown = (name: string) => (name === 'access.md' ? 'Who has access' : name);
 
@@ -3737,7 +3736,7 @@ describe('FileExplorer: platform files stay put', () => {
     expect(access).toHaveAttribute('title', 'access.md');
     expect(screen.queryByText('access.md')).not.toBeInTheDocument();
     // Other platform files are not renamed for display.
-    expect(row('roles.yaml')).not.toHaveAttribute('title');
+    expect(row('.bevelignore')).not.toHaveAttribute('title');
   });
 
   it('an AGENTS.md is content, not a platform file, at the root and nested: it drags like any other row', () => {
@@ -4448,8 +4447,8 @@ describe("FileExplorer folder menu: a deployment's own entries", () => {
 });
 
 // Delete follows its own rule, narrower than the move's: the root's
-// `access.md` and `roles.yaml` are the repository's own and deleted by nobody,
-// with the sentence the server refuses with; a nested `access.md` is deleted
+// `access.md` is the repository's own and deleted by nobody, with the
+// sentence the server refuses with; a nested `access.md` is deleted
 // like any file its caller may write — the server's write gate decides.
 describe('FileExplorer: deleting platform files', () => {
   const KB = 'knowledge-base';
@@ -4486,9 +4485,16 @@ describe('FileExplorer: deleting platform files', () => {
 
   // The rows show the file's plain name (`access.md` reads "Who has access");
   // the sentence keeps the file's own.
+  it('a roles.yaml is an ordinary file now, at the root too: Delete is on offer', () => {
+    renderExplorer({ fileTree: TREE, isAdmin: true });
+    fireEvent.contextMenu(screen.getAllByText('roles.yaml')[0].closest('button')!);
+    const del = screen.getByRole('menuitem', { name: /Delete/i });
+    expect(del).not.toHaveAttribute('aria-disabled');
+    expect(del).not.toHaveAttribute('title');
+  });
+
   it.each([
     ['access.md', 'Who has access'],
-    ['roles.yaml', 'roles.yaml'],
   ])('the root %s shows Delete disabled with the sentence, for an admin too', async (name, label) => {
     const deleteEntry = vi.fn(async () => {});
     renderExplorer({ fileTree: TREE, deleteEntry, isAdmin: true });

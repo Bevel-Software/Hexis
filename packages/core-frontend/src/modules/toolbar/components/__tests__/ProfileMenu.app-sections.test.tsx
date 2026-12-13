@@ -42,9 +42,6 @@ function mount(email: string, isAdmin: boolean) {
               lastSeen: null,
               markSeen: () => {},
               refresh: () => {},
-              rolesConfigCorrupted: false,
-              rolesConfigErrors: [],
-              runRolesRecovery: async () => {},
             }}
           >
             <ProfileMenu />

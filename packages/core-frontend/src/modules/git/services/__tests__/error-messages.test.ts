@@ -145,7 +145,7 @@ describe('friendlyGitMessage: a change request that lands reads as published', (
     );
     expect(
       friendlyGitMessage(
-        'Only admins can merge with bypass. You need write access to roles.yaml on the base branch to skip approval warnings.',
+        'Only an Admin can merge with bypass and skip the approval warnings. Ask an Admin.',
       ),
     ).toBe('Only an admin can publish a change before everyone has approved it.');
     expect(friendlyGitMessage('This draft conflicts with the target and needs resolving first.')).toBe(

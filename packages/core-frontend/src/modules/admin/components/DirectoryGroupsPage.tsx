@@ -7,13 +7,13 @@ import { Badge } from '../../../shared/components/Badge';
 import { Dialog } from '../../../shared/components/Dialog';
 import { useAdmin } from '../state/admin.context';
 import { useAppRegistry } from '../../../core/registry';
+import { useEventBusSubscription } from '../../version-control';
 import { useExclusiveRunner, type ExclusiveRunner } from '../hooks/useExclusiveRunner';
 import {
   addGroupMember,
   createGroup,
   deleteGroup,
   getGroupsRoster,
-  GroupsApiError,
   removeGroupMember,
   renameGroup,
   type GroupRosterEntry,
@@ -53,12 +53,6 @@ export function DirectoryGroupsPage() {
   const { groupsDirectoryPanel: DirectoryPanel } = useAppRegistry();
   const [roster, setRoster] = useState<GroupsRoster | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // The broken-MANUAL-groups.yaml state: the roster answers 422
-  // (`kind: 'broken-groups'`) with the parse message instead of a group list.
-  // Held separately from `error` so the page can render the same loud
-  // repair banner the in-roster `groupsHealth` marker gets — a broken groups
-  // file means groups are NOT applying, which is worse than a failed fetch.
-  const [brokenGroups, setBrokenGroups] = useState<{ file?: string; reason: string } | null>(null);
   const [working, setWorking] = useState(false);
   // Group pending delete confirmation (manual mode).
   const [deleteTarget, setDeleteTarget] = useState<GroupRosterEntry | null>(null);
@@ -85,22 +79,8 @@ export function DirectoryGroupsPage() {
       .then((r) => {
         setRoster(r);
         setError(null);
-        setBrokenGroups(null);
       })
       .catch((err) => {
-        if (err instanceof GroupsApiError && err.kind === 'broken-groups') {
-          // Manual groups.yaml is unreadable: surface the repair banner with
-          // the parse message. Not a generic error — groups are not applying.
-          setBrokenGroups({ file: err.file, reason: err.reason ?? err.message });
-          setError(null);
-          // A roster rendered from an EARLIER healthy load no longer describes
-          // the file: clear the stale rows (and any pending delete confirm) so
-          // no CRUD control can operate on a file that can't be parsed. The
-          // banner above is the whole page until the file is repaired.
-          setRoster(null);
-          setDeleteTarget(null);
-          return;
-        }
         setError(errMessage(err, "Couldn't load groups."));
         // Keep whatever was already on screen — a failed reload is a banner,
         // not an empty page.
@@ -110,6 +90,11 @@ export function DirectoryGroupsPage() {
   useEffect(() => {
     if (isAdmin) refresh();
   }, [isAdmin, refresh]);
+  // Somebody changed a group or a role, here or in another session.
+  const onRolesGroupsChanged = useCallback(() => {
+    if (isAdmin) refresh();
+  }, [isAdmin, refresh]);
+  useEventBusSubscription('roles-groups-changed', onRolesGroupsChanged);
 
   // Any mutation on the groups roster returns the authoritative roster — set
   // it directly rather than refetching. No requestId bump needed: mutations
@@ -120,7 +105,6 @@ export function DirectoryGroupsPage() {
     // A stale banner from an earlier failed reload no longer describes what's
     // on screen.
     setError(null);
-    setBrokenGroups(null);
   }, []);
 
   async function handleDeleteGroup() {
@@ -149,14 +133,6 @@ export function DirectoryGroupsPage() {
 
   const idpMode = roster?.mode === 'idp';
 
-  // The broken-source banner has TWO triggers describing the same fact — the
-  // groups file cannot be read, so groups are NOT being applied:
-  //   - a 200 roster whose `groupsHealth` marker is not ok (broken IdP-synced
-  //     file: mode stays 'idp', roster is empty, resolution degrades), and
-  //   - the roster 422 `broken-groups` (broken MANUAL file: no roster at all).
-  const health = roster?.groupsHealth;
-  const broken =
-    brokenGroups ?? (health && !health.ok ? { file: health.file, reason: health.reason } : null);
   // Groups that share a role's name, with the rules that spell them bare —
   // those rules grant the ROLE, so an Admin must rewrite them if the group
   // was meant.
@@ -168,22 +144,6 @@ export function DirectoryGroupsPage() {
     <>
       <PageShell title="Groups & Members">
         <div className="space-y-4">
-          {broken && (
-            <div
-              className="text-xs text-danger bg-danger-soft border border-danger/30 rounded-sm px-2 py-1.5 space-y-0.5"
-              role="alert"
-            >
-              <div className="font-semibold">
-                The groups file{broken.file ? ` (${broken.file})` : ''} is broken — groups are
-                not being applied.
-              </div>
-              <div>
-                No one gets access through groups until the file is repaired.
-                {broken.reason ? <> Reason: {broken.reason}</> : null}
-              </div>
-            </div>
-          )}
-
           {bareCollisions.length > 0 && (
             <Banner tone="wait" role="status" className="text-xs">
               <div className="font-semibold">
@@ -219,7 +179,7 @@ export function DirectoryGroupsPage() {
           )}
 
           {roster === null ? (
-            error || broken ? null : <div className="text-xs text-ink-muted">Loading…</div>
+            error ? null : <div className="text-xs text-ink-muted">Loading…</div>
           ) : idpMode ? (
             <IdpModeView roster={roster} targetGroup={targetGroup} />
           ) : directoryConnected ? (
@@ -241,11 +201,8 @@ export function DirectoryGroupsPage() {
           )}
 
           {roster !== null &&
-            // Not while connected-but-unsynced (no roster to search yet), nor
-            // while the groups file is broken (its roster is empty by design —
-            // the banner above already says why).
+            // Not while connected-but-unsynced (no roster to search yet).
             (idpMode || !directoryConnected) &&
-            !broken &&
             targetGroup &&
             !roster.groups.some((g) => isNamedGroup(g, targetGroup)) && (
               // A shared link can outlive its group — say so rather than open

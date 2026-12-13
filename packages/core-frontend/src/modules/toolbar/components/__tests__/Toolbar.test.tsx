@@ -174,9 +174,6 @@ function renderToolbar(overrides?: {
                         lastSeen: null,
                         markSeen: () => {},
                         refresh: () => {},
-                        rolesConfigCorrupted: false,
-                        rolesConfigErrors: [],
-                        runRolesRecovery: async () => {},
                       }}
                     >
                       <AppRegistryContext.Provider

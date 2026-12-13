@@ -74,9 +74,6 @@ function admin(over: Partial<AdminContextValue> = {}): AdminContextValue {
     lastSeen: null,
     markSeen: vi.fn(),
     refresh: vi.fn(),
-    rolesConfigCorrupted: false,
-    rolesConfigErrors: [],
-    runRolesRecovery: vi.fn(),
     ...over,
   };
 }

@@ -5,8 +5,7 @@ import type { FileApprovalState, PullRequestSummary } from '@bevel-software/plat
 
 /**
  * The dialog's degenerate state: a request whose detail reports ZERO files.
- * Real on dev — a branch whose changes have since landed on the target (or
- * whose only change was roles.yaml, which the review surface filters). The
+ * Real on dev — a branch whose changes have since landed on the target. The
  * old rendering was a blank file pill over an eternal "Loading…", which reads
  * as a hang; the dialog must state the truth and withdraw the Apply button.
  */

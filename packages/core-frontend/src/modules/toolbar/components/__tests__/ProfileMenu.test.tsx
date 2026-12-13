@@ -45,9 +45,6 @@ describe('ProfileMenu', () => {
               lastSeen: null,
               markSeen: () => {},
               refresh: () => {},
-              rolesConfigCorrupted: false,
-              rolesConfigErrors: [],
-              runRolesRecovery: async () => {},
             }}
           >
             <ProfileMenu />
