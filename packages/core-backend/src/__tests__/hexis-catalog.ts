@@ -104,6 +104,11 @@ export async function hexisCatalog(
     undefined,
     undefined,
     new RipgrepPatternMatcher(),
+    // The space directory and the node kinds, not needed; then the access
+    // tools, mounted on the same terms as the stores above.
+    undefined,
+    undefined,
+    unused(),
   );
   registerVersionControlTools(registry, router, toolAuth, toolHandler, kb, async () => true, { canRead: async () => true, canReadAtRef: async () => true, canReadBatch: async () => new Map(), canReadBatchAtRef: async () => new Map(), canWrite: async () => true } as never, { recoveryBotEmail: 'recovery@x', hooks: { runAgentRead: async () => undefined }, notes: { onChange: () => undefined } } as never);
   registerPluginsTools(registry, kb);

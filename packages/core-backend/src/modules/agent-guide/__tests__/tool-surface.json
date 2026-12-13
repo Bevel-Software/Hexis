@@ -153,6 +153,16 @@
       "body.sessionId"
     ]
   },
+  "get_access": {
+    "servedTo": [
+      "MCP",
+      "in-app agent"
+    ],
+    "arguments": [
+      "body.path (required)",
+      "body.sessionId"
+    ]
+  },
   "get_agent_guide": {
     "servedTo": [
       "MCP",
@@ -429,6 +439,19 @@
     "arguments": [
       "body.branch (required)",
       "body.path (required)"
+    ]
+  },
+  "set_access": {
+    "servedTo": [
+      "MCP",
+      "in-app agent"
+    ],
+    "arguments": [
+      "body.action (required): grant | revoke | deny",
+      "body.path (required)",
+      "body.principal (required)",
+      "body.sessionId",
+      "body.verb (required): read | write | download | owner"
     ]
   },
   "share_current_branch": {
