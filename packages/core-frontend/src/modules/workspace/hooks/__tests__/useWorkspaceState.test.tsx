@@ -8,9 +8,11 @@ import { ConfirmProvider } from '../../../../shared/components';
 const apiMocks = vi.hoisted(() => {
   class FakeWorkspaceApiError extends Error {
     status: number;
-    constructor(status: number, message?: string) {
+    kind?: string;
+    constructor(status: number, message?: string, kind?: string) {
       super(message ?? `HTTP ${status}`);
       this.status = status;
+      this.kind = kind;
       this.name = 'WorkspaceApiError';
     }
   }
@@ -1371,6 +1373,34 @@ describe('dispatchUpload: the drop is never silent', () => {
     expect(result.current.uploadErrors.size).toBe(1);
     // And the in-progress notice does not outlive the upload it described.
     expect(noticeIn(result.current, SKILLS_TREE)).toBeNull();
+  });
+
+  it('an access.md dropped is left out, said as a warning with the reason, not as an error', async () => {
+    accessApiMock.fetchFileAccess.mockResolvedValue({
+      canWrite: true,
+      eligible: { roles: [], users: [] },
+      owners: { roles: [], users: [] },
+    });
+    const reason =
+      'access.md is written by Hexis from the access settings and is not edited; change access in the Share dialog.';
+    apiMocks.uploadFile.mockImplementation(async (_ws: string, path: string) => {
+      if (path.endsWith('/access.md')) throw new WorkspaceApiError(409, reason, 'access-file-not-edited');
+    });
+    const result = await mountProtected();
+
+    await act(async () => {
+      await result.current.dispatchUpload(
+        { kind: 'files', files: [new File(['read: everyone'], 'access.md')] },
+        SKILLS_FOLDER,
+        SKILLS_TREE,
+      );
+    });
+
+    expect(errorIn(result.current, SKILLS_TREE)).toBeNull();
+    expect(noticeIn(result.current, SKILLS_TREE)).toEqual({
+      kind: 'skipped',
+      message: `1 file was not added. ${reason}`,
+    });
   });
 });
 

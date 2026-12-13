@@ -29,7 +29,7 @@ vi.mock('../hooks/useLibraryData', () => ({ useLibraryData: dataMock.useLibraryD
 const pluginsMock = vi.hoisted(() => ({
   listPlugins: vi.fn(),
   listJoinRequests: vi.fn(),
-  reconcileJoinRequest: vi.fn(),
+  answerJoinRequest: vi.fn(),
   requestPluginAccess: vi.fn(),
   unlinkSkill: vi.fn(),
   renamePlugin: vi.fn(),
@@ -38,7 +38,7 @@ vi.mock('../services/teams.api', () => ({ listTeams: vi.fn().mockResolvedValue([
 vi.mock('../services/plugins.api', () => ({
   listPlugins: pluginsMock.listPlugins,
   listJoinRequests: pluginsMock.listJoinRequests,
-  reconcileJoinRequest: pluginsMock.reconcileJoinRequest,
+  answerJoinRequest: pluginsMock.answerJoinRequest,
   requestPluginAccess: pluginsMock.requestPluginAccess,
   unlinkSkill: pluginsMock.unlinkSkill,
   renamePlugin: pluginsMock.renamePlugin,
@@ -126,7 +126,7 @@ const ops = (over: Partial<PluginSummary> = {}): PluginSummary => ({
   writers: { roles: ['Admin'], users: [] },
   readers: { restricted: false, roles: [], users: [] },
   hasRequested: false,
-  requestNumber: null,
+  requestId: null,
   ...over,
 });
 
@@ -189,7 +189,7 @@ describe('a tool proposed on an open change request', () => {
     dataMock.useLibraryData.mockReturnValue(emptyCatalog);
     pluginsMock.listPlugins.mockResolvedValue([ops()]);
     pluginsMock.listJoinRequests.mockResolvedValue([]);
-    pluginsMock.reconcileJoinRequest.mockResolvedValue(false);
+    pluginsMock.answerJoinRequest.mockResolvedValue(undefined);
   });
 
   // The spy a test installs on `console.error` comes off here, pass or fail:

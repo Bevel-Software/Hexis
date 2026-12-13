@@ -107,6 +107,8 @@ const fallbackRenderer = TextRenderer;
  * The access rules file is YAML with `#` explanations, not a document: the
  * markdown renderer turned every comment line into a heading and hid the
  * rules it explains. Shown as the text it is — the same text an agent reads.
+ * Hexis writes it from the access settings, so it is shown read-only (see
+ * `isViewOnlyFile`).
  */
 const ACCESS_RULES_FILE = 'access.md';
 
@@ -259,6 +261,10 @@ const VIEW_ONLY_EXTENSIONS = new Set([
 ]);
 
 export function isViewOnlyFile(filePath: string): boolean {
+  // An `access.md` is written by Hexis from the access settings and never by
+  // a person: no Edit and no Propose, on any surface.
+  const name = filePath.slice(filePath.lastIndexOf('/') + 1).toLowerCase();
+  if (name === ACCESS_RULES_FILE) return true;
   return VIEW_ONLY_EXTENSIONS.has(filePath.slice(filePath.lastIndexOf('.')).toLowerCase());
 }
 

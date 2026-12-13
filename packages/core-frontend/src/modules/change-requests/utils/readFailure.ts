@@ -74,14 +74,14 @@ function ancestorFolders(map: Record<string, GrantSources> | undefined): string[
     .flatMap((verbs) => Object.values(verbs ?? {}))
     .flatMap((list) => list ?? [])
     .filter((source) => source.kind === 'ancestor')
-    .map((source) => (source as { path: string }).path.replace(/(^|\/)access\.md$/, ''));
+    .map((source) => (source as { path: string }).path);
 }
 
 /**
  * The nearest folder with an access rule for the path, read off the resolved
  * access view's `sources` AND `denials` maps.
  *
- * Every `ancestor` entry in either map names the `access.md` that settles a
+ * Every `ancestor` entry in either map names the folder whose rule settles a
  * principal's verb — which is exactly "a folder with an access rule for this
  * path". The denials are read too, and that is the point: the refusal being
  * explained is often a `deny` written in a folder BELOW the one that grants
@@ -89,7 +89,7 @@ function ancestorFolders(map: Record<string, GrantSources> | undefined): string[
  * who does not hold the rule that stopped them — or, where the deny is the
  * only ancestor rule at all, to "this file". Resolution is closeness-first,
  * so the DEEPEST folder either map names is the one to ask about. A path
- * whose only rules are its own frontmatter has no ancestor entry and
+ * whose only rules are its own has no ancestor entry and
  * therefore no folder to name: `null`, and the sentence says "this file"
  * instead of inventing a directory.
  */

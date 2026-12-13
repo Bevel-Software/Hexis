@@ -43,14 +43,14 @@ describe('naming the folder to ask about', () => {
   it('takes the NEAREST ancestor rule — resolution is closeness-first', () => {
     expect(
       nearestRuleFolder({
-        'u:ali@example.com': { read: [ancestor('Knowledge/access.md')] },
-        'r:admin': { owner: [ancestor('Knowledge/Finance/Payroll/access.md')] },
+        'u:ali@example.com': { read: [ancestor('Knowledge')] },
+        'r:admin': { owner: [ancestor('Knowledge/Finance/Payroll')] },
       }),
     ).toBe('Knowledge/Finance/Payroll');
   });
 
   it('calls a rule at the repository root the whole workspace, not an empty name', () => {
-    expect(deniedSentence(nearestRuleFolder({ 'r:admin': { read: [ancestor('access.md')] } }))).toBe(
+    expect(deniedSentence(nearestRuleFolder({ 'r:admin': { read: [ancestor('')] } }))).toBe(
       "You don't have access to read this file, so its content can't be shown here. " +
         'Ask an owner of the whole workspace for read access if you need to review it.',
     );
@@ -66,8 +66,8 @@ describe('naming the folder to ask about', () => {
   it('reads the deny scopes too, and prefers whichever rule sits nearest', () => {
     expect(
       nearestRuleFolder(
-        { 'r:developer': { read: [ancestor('Knowledge/access.md')] } },
-        { 'u:ali@example.com': { read: [ancestor('Knowledge/Finance/Payroll/access.md')] } },
+        { 'r:developer': { read: [ancestor('Knowledge')] } },
+        { 'u:ali@example.com': { read: [ancestor('Knowledge/Finance/Payroll')] } },
       ),
     ).toBe('Knowledge/Finance/Payroll');
   });
@@ -76,7 +76,7 @@ describe('naming the folder to ask about', () => {
     expect(
       nearestRuleFolder(
         {},
-        { 'u:ali@example.com': { read: [ancestor('Knowledge/Finance/access.md')] } },
+        { 'u:ali@example.com': { read: [ancestor('Knowledge/Finance')] } },
       ),
     ).toBe('Knowledge/Finance');
   });
@@ -84,13 +84,13 @@ describe('naming the folder to ask about', () => {
   it('keeps the nearest GRANT when the deny is written farther out', () => {
     expect(
       nearestRuleFolder(
-        { 'r:developer': { read: [ancestor('Knowledge/Finance/Payroll/access.md')] } },
-        { 'u:ali@example.com': { read: [ancestor('Knowledge/access.md')] } },
+        { 'r:developer': { read: [ancestor('Knowledge/Finance/Payroll')] } },
+        { 'u:ali@example.com': { read: [ancestor('Knowledge')] } },
       ),
     ).toBe('Knowledge/Finance/Payroll');
   });
 
-  it('names nothing when the only rule is the file\'s own frontmatter', () => {
+  it('names nothing when the only rule is the file\'s own', () => {
     expect(nearestRuleFolder({ 'u:ali@example.com': { read: [{ kind: 'direct' }] } })).toBeNull();
     expect(nearestRuleFolder({})).toBeNull();
     expect(nearestRuleFolder(undefined)).toBeNull();

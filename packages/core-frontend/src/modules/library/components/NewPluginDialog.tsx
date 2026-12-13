@@ -24,10 +24,10 @@ export interface NewPluginDialogProps {
  *
  * A plugin IS a folder, and the folder comes from the DEDICATED provisioning
  * endpoint (`POST /api/plugins`) — the one privileged door for claiming a name
- * under `Plugins/`. The endpoint writes the folder's `access.md` naming the
- * creator under read, write and owner (with the file itself readable by
- * everyone, so the plugin is discoverable and joinable) and commits it before
- * answering. So there is no access step in this dialog: by the time the
+ * under `Plugins/`. The endpoint gives the creator read, write and owner on
+ * the folder before answering, and a plugin that is not private is listed
+ * for everyone, who may ask to join. So there is no access step in this
+ * dialog: by the time the
  * response arrives, the plugin exists and it is yours.
  */
 export function NewPluginDialog({ existing, parent = '', onClose, onCreated }: NewPluginDialogProps) {

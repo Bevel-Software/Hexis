@@ -1149,7 +1149,7 @@ describe('FileViewer', () => {
     expect(screen.queryByRole('menuitem', { name: /whole folder/i })).not.toBeInTheDocument();
   });
 
-  it("calls a folder's access.md Who has access, says what it governs, and opens the folder's Manage access", async () => {
+  it("calls a folder's access.md Who has access, says Hexis writes it, offers no Edit, and opens the folder's Manage access", async () => {
     const user = userEvent.setup();
     render(
       <ViewerHarness
@@ -1162,8 +1162,10 @@ describe('FileViewer', () => {
     expect(h1).toHaveTextContent('Who has access');
     expect(h1).toHaveAttribute('title', 'access.md');
     expect(screen.getByRole('note')).toHaveTextContent(
-      'This file controls who can see and change Legal. Change it with Manage access.',
+      'This file is written by Hexis from the access settings of Legal. Change them with Manage access.',
     );
+    // Read-only: nobody edits it, a writer of the folder included.
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Manage access' }));
     expect(
@@ -1176,7 +1178,7 @@ describe('FileViewer', () => {
   it('says nothing about access on an ordinary page', async () => {
     render(<ViewerHarness initialContent="plain" />);
     await screen.findByRole('heading', { level: 1 });
-    expect(screen.queryByText(/This file controls who can see and change/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/This file is written by Hexis/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Manage access' })).not.toBeInTheDocument();
   });
 

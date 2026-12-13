@@ -34,7 +34,7 @@ vi.mock('../services/plugins.api', () => ({
   listPlugins: pluginsMock.listPlugins,
   listJoinRequests: pluginsMock.listJoinRequests,
   createPlugin: pluginsMock.createPlugin,
-  reconcileJoinRequest: vi.fn(),
+  answerJoinRequest: vi.fn(),
   requestPluginAccess: vi.fn(),
   // The plugin page repairs its links on open for a manager; these fixtures
   // are members, so it never fires — but the module still has to export it.
@@ -77,7 +77,6 @@ vi.mock('../../access/api', async (importOriginal) => {
       downloaders: { roles: [], users: [] },
       sources: {},
     }),
-    fetchAccessOverrides: vi.fn().mockResolvedValue({ overrides: [], truncated: false }),
   };
 });
 
@@ -132,7 +131,7 @@ const PLUGINS: PluginSummary[] = [
     writers: { roles: ['Admin'], users: [] },
     readers: { restricted: true, roles: ['GTM Team'], users: [] },
     hasRequested: false,
-    requestNumber: null,
+    requestId: null,
   },
 ];
 
@@ -373,7 +372,7 @@ describe('LibraryRoutes', () => {
         writers: { roles: [], users: [] },
         readers: { restricted: true, roles: [], users: [] },
         hasRequested: false,
-        requestNumber: null,
+        requestId: null,
       },
     ]);
     renderAt('/skills-and-tools');

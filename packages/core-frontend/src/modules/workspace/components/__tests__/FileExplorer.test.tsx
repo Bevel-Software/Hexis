@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom';
 import { configureBranchModel, type AuthUser, type FileTreeEntry } from '@bevel-software/platform-shared';
 import { FileExplorer } from '../FileExplorer';
+import { ACCESS_FILE_REFUSAL } from '../../utils/treeConfirm';
 import {
   KNOWLEDGE_UPLOAD_TARGET,
   WorkspaceContext,
@@ -49,7 +50,7 @@ const cancelMocks = vi.hoisted(() => ({
 vi.mock('../../../pr', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../../pr')>()), ...cancelMocks }));
 
 // The sheet itself is covered by the access module's own tests; here only
-// WHICH workspace and proposal the tree hands it matters.
+// WHICH entry and workspace the tree hands it matters.
 // A component is composed by importing its file, never through a module's
 // index (the Module Map's one allowance for React components), so the
 // component's file is the surface the tree reaches it through, and the one a
@@ -58,14 +59,12 @@ vi.mock('../../../access/components/ManageAccessDialog', () => ({
   ManageAccessDialog: (props: {
     entry: FileTreeEntry;
     workspaceId?: string;
-    proposal?: { number: number; branch: string | null };
     onManageAncestor?: (entry: FileTreeEntry) => void;
   }) => (
     <div
       data-testid="manage-access-dialog"
       data-path={props.entry.relativePath}
       data-workspace={props.workspaceId ?? ''}
-      data-proposal={JSON.stringify(props.proposal ?? null)}
     >
       {/* Stands in for the sheet's `Manage <folder> →` on an inherited grant. */}
       <button
@@ -1741,11 +1740,12 @@ describe('FileExplorer rows: the prototype tree', () => {
   });
 
   /**
-   * A proposed-only file's access lives where the file does: on the change
-   * request's branch. Its right-click offers Manage access, and the sheet is
-   * handed that request — never the viewed branch, where the file is absent.
+   * Access is the same on every branch and is not part of a change request.
+   * A proposed-only file's right-click still offers Manage access, on the
+   * viewed workspace like any row: the sheet says the server's sentence that
+   * it must be published first.
    */
-  it('opens Manage access on a proposed-only file against its change request', () => {
+  it('opens Manage access on a proposed-only file on the viewed workspace', () => {
     renderExplorer({
       fileTree: TREE,
       minePaths: new Map([['docs/new-idea.md', 12]]),
@@ -1762,10 +1762,7 @@ describe('FileExplorer rows: the prototype tree', () => {
 
     const dialog = screen.getByTestId('manage-access-dialog');
     expect(dialog.dataset.path).toBe(kbPath('docs/new-idea.md'));
-    expect(JSON.parse(dialog.dataset.proposal!)).toEqual({
-      number: 12,
-      branch: 'suggestions/me/knowledge',
-    });
+    expect(dialog.dataset.workspace).toBe('');
   });
 
   it('keeps an existing file on the viewed branch even when my request modifies it', () => {
@@ -1779,33 +1776,8 @@ describe('FileExplorer rows: the prototype tree', () => {
 
     const dialog = screen.getByTestId('manage-access-dialog');
     expect(dialog.dataset.path).toBe(kbPath('brief.md'));
-    // No proposal, no pinned workspace: the ambient branch, exactly as before.
-    expect(JSON.parse(dialog.dataset.proposal!)).toBeNull();
+    // No pinned workspace: the ambient branch, exactly as before.
     expect(dialog.dataset.workspace).toBe('');
-  });
-
-  /**
-   * An inherited grant on a proposed file was read on the request's branch, so
-   * following it to the folder keeps editing there — the folder path alone
-   * would resolve to the viewed branch.
-   */
-  it('keeps the change request when a proposed file retargets to its folder', () => {
-    renderExplorer({
-      fileTree: TREE,
-      minePaths: new Map([['docs/new-idea.md', 12]]),
-    });
-
-    const row = screen.getByTitle('Proposed by you: opens the change request').closest('button')!;
-    fireEvent.contextMenu(row, { clientX: 40, clientY: 40 });
-    fireEvent.click(screen.getByRole('menuitem', { name: /Manage access/i }));
-    fireEvent.click(screen.getByRole('button', { name: 'Manage docs →' }));
-
-    const dialog = screen.getByTestId('manage-access-dialog');
-    expect(dialog.dataset.path).toBe('docs');
-    expect(JSON.parse(dialog.dataset.proposal!)).toEqual({
-      number: 12,
-      branch: 'suggestions/me/knowledge',
-    });
   });
 
   it('retargets an ordinary file to its folder on the viewed branch', () => {
@@ -1817,27 +1789,7 @@ describe('FileExplorer rows: the prototype tree', () => {
 
     const dialog = screen.getByTestId('manage-access-dialog');
     expect(dialog.dataset.path).toBe('docs');
-    expect(JSON.parse(dialog.dataset.proposal!)).toBeNull();
-  });
-
-  it('forgets a retargeted change request on the next right-click', () => {
-    renderExplorer({
-      fileTree: TREE,
-      minePaths: new Map([['docs/new-idea.md', 12]]),
-    });
-
-    const row = screen.getByTitle('Proposed by you: opens the change request').closest('button')!;
-    fireEvent.contextMenu(row, { clientX: 40, clientY: 40 });
-    fireEvent.click(screen.getByRole('menuitem', { name: /Manage access/i }));
-    fireEvent.click(screen.getByRole('button', { name: 'Manage docs →' }));
-
-    // A fresh right-click on an ordinary file is a new sheet on the viewed branch.
-    fireEvent.contextMenu(screen.getByText('brief.md'), { clientX: 40, clientY: 40 });
-    fireEvent.click(screen.getByRole('menuitem', { name: /Manage access/i }));
-
-    const dialog = screen.getByTestId('manage-access-dialog');
-    expect(dialog.dataset.path).toBe(kbPath('brief.md'));
-    expect(JSON.parse(dialog.dataset.proposal!)).toBeNull();
+    expect(dialog.dataset.workspace).toBe('');
   });
 });
 
@@ -2517,7 +2469,7 @@ describe('FileExplorer: delete and move ask first', () => {
         await dropOn('Sales', `${KB}/KnowledgeBase/Legal/access.md`);
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
         expect(moveEntry).not.toHaveBeenCalled();
-        expect(alertSpy).toHaveBeenCalledWith('access.md is a platform file and stays in its folder.');
+        expect(alertSpy).toHaveBeenCalledWith(ACCESS_FILE_REFUSAL);
       } finally {
         alertSpy.mockRestore();
       }
@@ -3491,7 +3443,9 @@ describe('FileExplorer: an empty tree says why', () => {
 describe('FileExplorer: platform files stay put', () => {
   const DRAG_MIME = 'application/x-workspace-path';
   const KB = 'knowledge-base';
-  const sentence = (name: string) => `${name} is a platform file and stays in its folder.`;
+  // An access.md is written by Hexis; a .bevelignore is a platform file.
+  const sentence = (name: string) =>
+    name === 'access.md' ? ACCESS_FILE_REFUSAL : `${name} is a platform file and stays in its folder.`;
 
   const file = (p: string): FileTreeEntry => ({
     name: p.slice(p.lastIndexOf('/') + 1),
@@ -3598,12 +3552,9 @@ describe('FileExplorer: platform files stay put', () => {
     expect(moveEntry).toHaveBeenCalledWith(`${KB}/Handbook/notes.md`, `${KB}/Sales/notes.md`);
   });
 
-  // The recovery the refusal must not swallow: an admin putting a MISPLACED
-  // platform file back where the platform reads it. The row cannot know the
-  // destination, so it keeps only what it is sure of — the root's own copy
-  // never moves, and nobody but an admin moves any of them — and lets the
-  // server answer the rest, which is the only place the answer lives.
-  describe('an admin may drag a misplaced one back', () => {
+  // No platform file is put back by hand any more, by an Admin either: a
+  // misplaced one is refused like any other.
+  describe('a misplaced one', () => {
     const MISPLACED: FileTreeEntry = rootedAtCheckout({
       name: '.',
       relativePath: '.',
@@ -3616,6 +3567,7 @@ describe('FileExplorer: platform files stay put', () => {
           children: [
             file(`${KB}/access.md`),
             file(`${KB}/Misplaced/.bevelignore`),
+            file(`${KB}/Misplaced/notes.md`),
             { name: 'Sales', relativePath: `${KB}/Sales`, type: 'directory', children: [] },
           ],
         },
@@ -3626,41 +3578,16 @@ describe('FileExplorer: platform files stay put', () => {
       return screen.getAllByText('.bevelignore')[0].closest('button')!;
     }
 
-    it('the misplaced row drags, and the drop asks rather than refusing', async () => {
-      const { moveEntry } = renderExplorer({ fileTree: MISPLACED, isAdmin: true });
-      expect(misplacedRow()).toHaveAttribute('draggable', 'true');
-      await act(async () => {
-        fireEvent.drop(screen.getByText('Sales'), {
-          dataTransfer: {
-            getData: (t: string) => (t === DRAG_MIME ? `${KB}/Misplaced/.bevelignore` : ''),
-            files: [],
-          },
-        });
-      });
-      expect(alertSpy).not.toHaveBeenCalled();
-      expect(screen.getByRole('dialog')).toBeInTheDocument();
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Move' }));
-      });
-      expect(moveEntry).toHaveBeenCalledWith(
-        `${KB}/Misplaced/.bevelignore`,
-        `${KB}/Sales/.bevelignore`,
-      );
-    });
-
     it('a drop that means the top level lands in the clone, not beside it', async () => {
-      // The restore the root-only names need: a drop on the tree's own root
-      // row, which resolves to no folder. Sent bare, that move would put
-      // `.bevelignore` BESIDE the clone — out of the repository, where nothing
-      // reads it and git never sees it again — so it resolves to the clone's
-      // root instead. (The split explorer draws the clone's roots and its
-      // loose files but no row for the clone itself, so there the repository
-      // root is reached from the API and the agent's tool, not by dragging.)
+      // A drop on the tree's own root row resolves to no folder. Sent bare,
+      // that move would put the file BESIDE the clone — out of the
+      // repository, where nothing reads it and git never sees it again — so
+      // it resolves to the clone's root instead.
       const { moveEntry } = renderExplorer({ fileTree: MISPLACED, isAdmin: true });
       await act(async () => {
         fireEvent.drop(screen.getByRole('button', { name: KB }), {
           dataTransfer: {
-            getData: (t: string) => (t === DRAG_MIME ? `${KB}/Misplaced/.bevelignore` : ''),
+            getData: (t: string) => (t === DRAG_MIME ? `${KB}/Misplaced/notes.md` : ''),
             files: [],
           },
         });
@@ -3670,16 +3597,16 @@ describe('FileExplorer: platform files stay put', () => {
       await act(async () => {
         fireEvent.click(screen.getByRole('button', { name: 'Move' }));
       });
-      expect(moveEntry).toHaveBeenCalledWith(`${KB}/Misplaced/.bevelignore`, `${KB}/.bevelignore`);
+      expect(moveEntry).toHaveBeenCalledWith(`${KB}/Misplaced/notes.md`, `${KB}/notes.md`);
     });
 
-    it("the root's own copy still cannot be dragged, admin or not", () => {
+    it('the access.md cannot be dragged, admin or not', () => {
       renderExplorer({ fileTree: MISPLACED, isAdmin: true });
       expect(row('Who has access')).toHaveAttribute('draggable', 'false');
     });
 
-    it('a non-admin gets no exception: the misplaced row is refused like any other', async () => {
-      const { moveEntry } = renderExplorer({ fileTree: MISPLACED, isAdmin: false });
+    it.each([true, false])('no exception for anyone (admin: %s): the misplaced row is refused like any other', async (isAdmin) => {
+      const { moveEntry } = renderExplorer({ fileTree: MISPLACED, isAdmin });
       expect(misplacedRow()).toHaveAttribute('draggable', 'false');
       await act(async () => {
         fireEvent.drop(screen.getByText('Sales'), {
@@ -4446,13 +4373,10 @@ describe("FileExplorer folder menu: a deployment's own entries", () => {
   });
 });
 
-// Delete follows its own rule, narrower than the move's: the root's
-// `access.md` is the repository's own and deleted by nobody, with the
-// sentence the server refuses with; a nested `access.md` is deleted
-// like any file its caller may write — the server's write gate decides.
+// An `access.md` is written by Hexis from the access settings: nobody
+// deletes or renames one, in any folder, and the row says why.
 describe('FileExplorer: deleting platform files', () => {
   const KB = 'knowledge-base';
-  const sentence = (name: string) => `${name} is the repository's own file and cannot be deleted.`;
   const file = (p: string): FileTreeEntry => ({ name: p.slice(p.lastIndexOf('/') + 1), relativePath: p, type: 'file' });
 
   const TREE: FileTreeEntry = rootedAtCheckout({
@@ -4494,38 +4418,25 @@ describe('FileExplorer: deleting platform files', () => {
   });
 
   it.each([
-    ['access.md', 'Who has access'],
-  ])('the root %s shows Delete disabled with the sentence, for an admin too', async (name, label) => {
+    [0, 'the root'],
+    [1, 'a nested folder'],
+  ])('the access.md of %#: Delete and Rename are disabled with the sentence, for an admin too', async (index) => {
     const deleteEntry = vi.fn(async () => {});
     renderExplorer({ fileTree: TREE, deleteEntry, isAdmin: true });
-    // The root's copy is the first row of that name.
-    fireEvent.contextMenu(screen.getAllByText(label)[0].closest('button')!);
+    const rows = screen.getAllByText('Who has access');
+    expect(rows).toHaveLength(2);
+    fireEvent.contextMenu(rows[index].closest('button')!);
     const del = screen.getByRole('menuitem', { name: /Delete/i });
     expect(del).toHaveAttribute('aria-disabled', 'true');
-    expect(del).toHaveAttribute('title', sentence(name));
+    expect(del).toHaveAttribute('title', ACCESS_FILE_REFUSAL);
+    const rename = screen.getByRole('menuitem', { name: /Rename/i });
+    expect(rename).toHaveAttribute('aria-disabled', 'true');
+    expect(rename).toHaveAttribute('title', ACCESS_FILE_REFUSAL);
     await act(async () => {
       fireEvent.click(del);
     });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(deleteEntry).not.toHaveBeenCalled();
-  });
-
-  it('a nested access.md offers Delete, and deletes once confirmed', async () => {
-    const deleteEntry = vi.fn(async () => {});
-    renderExplorer({ fileTree: TREE, deleteEntry, isAdmin: true });
-    const rows = screen.getAllByText('Who has access');
-    expect(rows).toHaveLength(2);
-    fireEvent.contextMenu(rows[1].closest('button')!);
-    const del = screen.getByRole('menuitem', { name: /Delete/i });
-    expect(del).not.toHaveAttribute('aria-disabled');
-    expect(del).not.toHaveAttribute('title');
-    await act(async () => {
-      fireEvent.click(del);
-    });
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-    });
-    expect(deleteEntry).toHaveBeenCalledWith(`${KB}/Team/access.md`);
   });
 });
 

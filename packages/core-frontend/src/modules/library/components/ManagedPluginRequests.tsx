@@ -21,7 +21,7 @@ import { PluginJoinRequests } from './PluginJoinRequests';
 export function ManagedPluginRequests() {
   const { pluginSummaries, reload, reloadPlugins } = useLibrary();
   const { kbDirName } = useWorkspace();
-  /** Repo-relative folder whose `access.md` the Manage-access dialog is on. */
+  /** Repo-relative folder the Manage-access dialog is on. */
   const [manageFolder, setManageFolder] = useState<string | null>(null);
   /** Bumped when an access edit lands, so the request surfaces refetch. */
   const [accessRevision, setAccessRevision] = useState(0);

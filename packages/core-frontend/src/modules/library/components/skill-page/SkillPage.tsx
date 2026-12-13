@@ -24,7 +24,7 @@ import { useGit } from '../../../git';
 import { FileHistoryPanel } from '../../../git/components/FileHistoryPanel';
 import { cancelPullRequest } from '../../../pr';
 import { useFileAccess, offersManageAccess } from '../../../access';
-import { proposeChange, suggestionBranchFor, listSkillAccessRequests, reconcileSkillAccessRequest } from '../../services/library.api';
+import { proposeChange, suggestionBranchFor, listSkillAccessRequests, answerSkillAccessRequest } from '../../services/library.api';
 import {
   getOrCreateWorkspace,
   writeFile,
@@ -153,10 +153,10 @@ export function SkillPage({
    * itself; `owned` only spares a pointless call.
    */
   const skillRequestsApi = useMemo<JoinRequestsApi>(
-    () => ({ list: listSkillAccessRequests, reconcile: reconcileSkillAccessRequest }),
+    () => ({ list: listSkillAccessRequests, answer: answerSkillAccessRequest }),
     [],
   );
-  const accessRequests = useJoinRequests(name, skillPath || null, skillRequestsApi);
+  const accessRequests = useJoinRequests(name, skillRequestsApi);
   /**
    * The skill FOLDER as the access dialog addresses it — the same entry the
    * explorer's right-click hands over for a folder. Null until both the KB dir
@@ -179,7 +179,7 @@ export function SkillPage({
 
   /**
    * Who has to say yes. A skill has no owner of its own — it inherits its plugin
-   * folder's `access.md` — so the people who review a change to it are the
+   * folder's rules — so the people who review a change to it are the
    * plugin's owners. Naming the wrong reviewer is worse than naming none, hence
    * the neutral fallback when the plugin index hasn't resolved.
    */
@@ -769,7 +769,7 @@ export function SkillPage({
           folders={[skillPath]}
           requests={accessRequests.requests}
           onManage={() => setManageTarget(skillFolderEntry)}
-          onAccept={(r, p) => void accessRequests.accept(r, p)}
+          onAccept={(r) => void accessRequests.accept(r)}
           onDecline={(r) => void accessRequests.decline(r)}
         />
       )}

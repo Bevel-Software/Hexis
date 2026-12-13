@@ -9,7 +9,8 @@ import {
 } from '../../workspace';
 import { openChangeRequest, updateChangeRequest } from '../../pr';
 import { branchSegment } from '../../change-requests';
-import { ensurePersonalPlugin, type JoinRequest } from './plugins.api';
+import type { AccessRequestRow } from '../../access';
+import { ensurePersonalPlugin } from './plugins.api';
 
 /**
  * Library data access. Skills come from the browser skill routes
@@ -52,30 +53,33 @@ export interface LibrarySkillSummary {
   plugins?: PluginMembership[];
 }
 
-/** The open write-access requests on a skill — `[]` to anyone but its editors. */
-export async function listSkillAccessRequests(name: string): Promise<JoinRequest[]> {
-  const data = await handleApiResponse<{ requests: JoinRequest[] }>(
+/** The pending write-access requests on a skill — `[]` to anyone but its editors. */
+export async function listSkillAccessRequests(name: string): Promise<AccessRequestRow[]> {
+  const data = await handleApiResponse<{ requests: AccessRequestRow[] }>(
     await authFetch(`/api/skills/${encodeURIComponent(name)}/access-requests`),
   );
   return data.requests;
 }
 
-/** Settle one request if every proposal has landed. Returns whether it closed. */
-export async function reconcileSkillAccessRequest(name: string, number: number): Promise<boolean> {
-  const data = await handleApiResponse<{ closed: boolean }>(
-    await authFetch(`/api/skills/${encodeURIComponent(name)}/access-requests/${number}/reconcile`, {
-      method: 'POST',
-    }),
+/** Approve or decline one pending request on a skill. Either applies at once. */
+export async function answerSkillAccessRequest(
+  name: string,
+  requestId: string,
+  answer: 'approve' | 'decline',
+): Promise<void> {
+  await handleApiResponse(
+    await authFetch(
+      `/api/skills/${encodeURIComponent(name)}/access-requests/${encodeURIComponent(requestId)}/${answer}`,
+      { method: 'POST' },
+    ),
   );
-  return data.closed;
 }
 
 /**
- * Ask the skill's editors for write on it — a change request that proposes
- * the grant, exactly like asking to join a plugin. Idempotent: a second ask
- * returns the open request.
+ * Ask the skill's editors for write on it, exactly like asking to join a
+ * plugin. Idempotent: a second ask answers with the pending request.
  */
-export async function requestSkillAccess(name: string): Promise<{ number: number }> {
+export async function requestSkillAccess(name: string): Promise<{ id: string }> {
   const res = await authFetch(`/api/skills/${encodeURIComponent(name)}/access-request`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -85,7 +89,7 @@ export async function requestSkillAccess(name: string): Promise<{ number: number
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(body.error ?? "Couldn't request access.");
   }
-  return (await res.json()) as { number: number };
+  return (await res.json()) as { id: string };
 }
 
 export interface LibrarySkill extends LibrarySkillSummary {
@@ -290,7 +294,7 @@ export type CreateSkillInput = {
        * or a plugin already holds `Plugins/personal`: use the path the
        * endpoint answers, never this one), which the provisioning endpoint ensures —
        * and commits — first. Always a direct write: the ensured folder's
-       * access.md names the caller as owner, so the write gate passes on its
+       * rules name the caller as owner, so the write gate passes on its
        * own, with no permission special-case anywhere.
        */
       personal: true;

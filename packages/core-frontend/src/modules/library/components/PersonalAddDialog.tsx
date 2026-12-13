@@ -28,7 +28,7 @@ export interface PersonalAddDialogProps {
  * That objection died with the link: a personal skill has a perfectly definite
  * home — the caller's own `Plugins/personal/<email part>-<id>/` folder, which
  * `createEmptySkill` ensures through the provisioning endpoint before the
- * first write. The folder's seeded access.md names you as its owner, so the
+ * first write. The folder's rules name you as its owner, so the
  * write that follows passes the ordinary gate on its own merits — no
  * permission special-case anywhere in this flow.
  *

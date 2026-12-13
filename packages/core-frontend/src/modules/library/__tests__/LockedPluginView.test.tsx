@@ -37,7 +37,7 @@ const finance = (over: Partial<PluginSummary> = {}): PluginSummary => ({
   writers: { roles: [], users: [] },
   readers: { restricted: true, roles: [], users: [] },
   hasRequested: false,
-  requestNumber: null,
+  requestId: null,
   ...over,
 });
 
@@ -146,52 +146,11 @@ describe('LockedPluginView', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('hands the button back with the reason when the background work failed', () => {
-    renderLocked(
-      finance({ hasRequested: false, requestFailure: 'the remote refused the push' }),
-    );
-    expect(
-      screen.getByText(
-        'Your request to join Finance could not be sent: the remote refused the push. Try again.',
-      ),
-    ).toBeInTheDocument();
+  it('offers the button again once an earlier request was answered', () => {
+    // Answered requests are not pending: the person may ask again.
+    renderLocked(finance({ hasRequested: false, requestId: null }));
     expect(askButton()).not.toBeDisabled();
     expect(screen.queryByText(/^Requested/)).not.toBeInTheDocument();
-  });
-
-  it('names the plugin the way people read it in the failure sentence', () => {
-    renderLocked(
-      finance({ name: 'finance', displayName: 'Finance & Ops', requestFailure: 'the branch was refused' }),
-    );
-    expect(
-      screen.getByText(
-        'Your request to join Finance & Ops could not be sent: the branch was refused. Try again.',
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it('never shows a stale failure next to a standing request', () => {
-    // The two are mutually exclusive on the wire; the view does not rely on
-    // that, because a card saying "Requested" above a sentence saying it
-    // could not be sent is the one thing it must never render.
-    renderLocked(finance({ hasRequested: true, requestFailure: 'the remote refused the push' }));
-    expect(screen.getByText('Requested: Olga Ivanova decides who gets access.')).toBeInTheDocument();
-    expect(screen.queryByText(/could not be sent/)).toBeNull();
-  });
-
-  it('retrying after a failure asks again through the same endpoint', async () => {
-    const { onRequested } = renderLocked(
-      finance({ requestFailure: 'the remote refused the push' }),
-    );
-    fireEvent.click(askButton());
-    expect(apiMock.requestPluginAccess).toHaveBeenCalledWith('Finance');
-    // On the answer the card takes over — the failure sentence goes with the
-    // button it was explaining.
-    expect(
-      await screen.findByText('Requested: Olga Ivanova decides who gets access.'),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/could not be sent/)).toBeNull();
-    expect(onRequested).toHaveBeenCalledTimes(1);
   });
 
   it('falls back to the admins, in the plural, when nobody is named', async () => {

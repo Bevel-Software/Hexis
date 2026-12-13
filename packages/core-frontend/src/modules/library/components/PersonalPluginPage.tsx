@@ -32,7 +32,7 @@ import { copyToClipboard } from '../utils/clipboard';
  * decision:
  *
  *  - no Share IN THE TITLE ROW. Every other action here is a client-side
- *    affordance, but sharing needs a folder to write an `access.md` into, and
+ *    affordance, but sharing needs a folder to set access on, and
  *    this page is defined as the items in NO folder. There is nothing to point
  *    the dialog at. The prototype can share its personal list because there it
  *    is a real space record (`mine:<uid>`, proto:2265); the platform has no

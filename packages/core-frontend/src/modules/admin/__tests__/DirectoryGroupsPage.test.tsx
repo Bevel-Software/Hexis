@@ -47,14 +47,14 @@ const MANUAL_ROSTER: GroupsRoster = {
       canonical: 'product',
       displayName: 'Product',
       members: ['pat@example.com'],
-      referencedBy: [{ path: 'docs/roadmap.md', verb: 'read' }],
+      ruleCount: 1,
       assignedToRoles: [],
     },
     {
       canonical: 'design',
       displayName: 'Design',
       members: [],
-      referencedBy: [],
+      ruleCount: 0,
       assignedToRoles: [],
     },
   ],
@@ -67,10 +67,10 @@ const IDP_ROSTER: GroupsRoster = {
       canonical: 'engineering',
       displayName: 'Engineering',
       members: ['ada@example.com', 'bo@example.com', 'cy@example.com'],
-      referencedBy: [],
+      ruleCount: 0,
       assignedToRoles: [],
     },
-    { canonical: 'sales', displayName: 'Sales', members: [], referencedBy: [], assignedToRoles: [] },
+    { canonical: 'sales', displayName: 'Sales', members: [], ruleCount: 0, assignedToRoles: [] },
   ],
 };
 
@@ -160,7 +160,7 @@ describe('DirectoryGroupsPage', () => {
           canonical: 'support',
           displayName: 'Support',
           members: [],
-          referencedBy: [],
+          ruleCount: 0,
           assignedToRoles: [],
         },
       ],
@@ -229,7 +229,7 @@ describe('DirectoryGroupsPage', () => {
           canonical: 'product & platform',
           displayName: 'Product & Platform',
           members: ['pat@example.com'],
-          referencedBy: [],
+          ruleCount: 0,
           assignedToRoles: [],
         },
         MANUAL_ROSTER.groups[1],
@@ -263,29 +263,34 @@ describe('DirectoryGroupsPage', () => {
     expect(deleteGroup).not.toHaveBeenCalled();
 
     const dialog = within(screen.getByRole('dialog'));
-    // Product is referenced by one access rule — the dialog must say so.
-    expect(dialog.getByText(/1 access rule/)).toBeInTheDocument();
-    expect(dialog.getByText(/docs\/roadmap\.md/)).toBeInTheDocument();
+    // Product is named by one access rule — the dialog must say so.
+    expect(
+      dialog.getByText('1 access rule names this group and will stop matching anyone after deletion.'),
+    ).toBeInTheDocument();
     await userEvent.click(dialog.getByRole('button', { name: 'Delete group' }));
     await waitFor(() => expect(deleteGroup).toHaveBeenCalledWith('product'));
   });
 
-  it('the delete confirm counts and names only the rules the roster lists, with no hidden-content line', async () => {
+  it('the delete confirm says how many rules name the group, as the roster counts them', async () => {
+    vi.mocked(getGroupsRoster).mockResolvedValue({
+      ...MANUAL_ROSTER,
+      groups: [{ ...MANUAL_ROSTER.groups[0], ruleCount: 3 }],
+    });
     renderPage();
     await userEvent.click(await screen.findByRole('button', { name: 'Delete Product' }));
 
     const dialog = within(screen.getByRole('dialog'));
-    expect(dialog.getByText(/1 access rule\b/)).toBeInTheDocument();
-    expect(dialog.getByText(/docs\/roadmap\.md/)).toBeInTheDocument();
-    expect(dialog.queryByText(/cannot read/)).not.toBeInTheDocument();
+    expect(
+      dialog.getByText('3 access rules name this group and will stop matching anyone after deletion.'),
+    ).toBeInTheDocument();
   });
 
-  it('the delete confirm with no listed rules does not claim nothing is shared — unreadable rules may exist', async () => {
+  it('the delete confirm with no rules says so, and does not claim nothing is shared', async () => {
     renderPage();
     await userEvent.click(await screen.findByRole('button', { name: 'Delete Design' }));
 
     const dialog = within(screen.getByRole('dialog'));
-    expect(dialog.getByText('No access rule you can read references this group.')).toBeInTheDocument();
+    expect(dialog.getByText('No access rule names this group.')).toBeInTheDocument();
     expect(dialog.queryByText(/Nothing is shared/)).not.toBeInTheDocument();
     expect(dialog.queryByText(/lose nothing/)).not.toBeInTheDocument();
   });
@@ -370,36 +375,6 @@ describe('DirectoryGroupsPage', () => {
     expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
   });
 
-  it('names every rule whose bare group name resolves to a same-named role, with the group/ spelling', async () => {
-    vi.mocked(getGroupsRoster).mockResolvedValue({
-      mode: 'idp',
-      groups: [
-        {
-          canonical: 'admin',
-          displayName: 'Admin',
-          members: ['mallory@example.com'],
-          referencedBy: [],
-          assignedToRoles: [],
-          bareNameResolvesToRole: [{ path: 'Knowledge/Board/access.md', verb: 'read' }],
-        },
-        ...IDP_ROSTER.groups,
-      ],
-    });
-    renderPage();
-    const report = await screen.findByRole('status');
-    expect(report).toHaveTextContent(/name a group the way a role is named/i);
-    expect(report).toHaveTextContent('Knowledge/Board/access.md');
-    expect(report).toHaveTextContent('read: Admin');
-    expect(report).toHaveTextContent('group/Admin');
-  });
-
-  it('shows no bare-name report when no group shares a role name', async () => {
-    vi.mocked(getGroupsRoster).mockResolvedValue(MANUAL_ROSTER);
-    renderPage();
-    await screen.findByText('Product');
-    expect(screen.queryByText(/name a group the way a role is named/i)).not.toBeInTheDocument();
-  });
-
   it("shows the server's refusal as it comes, when the person is not an Admin there", async () => {
     // The roster answers 403 `{ error, kind: 'admin-required' }`: its sentence is the page's.
     vi.mocked(getGroupsRoster)
@@ -418,7 +393,7 @@ describe('DirectoryGroupsPage', () => {
           canonical: 'gtm',
           displayName: 'GTM',
           members: ['pat@example.com'],
-          referencedBy: [],
+          ruleCount: 0,
           assignedToRoles: ['editor', 'reviewer'],
         },
       ],

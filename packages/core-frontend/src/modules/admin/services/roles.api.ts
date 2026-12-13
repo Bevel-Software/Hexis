@@ -44,7 +44,8 @@ export interface RoleRosterEntry {
    * assignment being meaningful.
    */
   capability: { description: string; groupAssignable: boolean } | null;
-  referencedBy: { path: string; verb: string }[];
+  /** How many access rules name this role. */
+  ruleCount: number;
 }
 
 /**

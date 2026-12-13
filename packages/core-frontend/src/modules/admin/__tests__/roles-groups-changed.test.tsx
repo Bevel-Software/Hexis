@@ -44,12 +44,12 @@ const role = (members: string[]): RoleRosterEntry => ({
   groups: [],
   isAdmin: false,
   capability: { description: 'Can edit everything.', groupAssignable: true },
-  referencedBy: [],
+  ruleCount: 0,
 });
 
 const groups = (members: string[]): GroupsRoster => ({
   mode: 'manual',
-  groups: [{ canonical: 'design', displayName: 'Design', members, referencedBy: [], assignedToRoles: [] }],
+  groups: [{ canonical: 'design', displayName: 'Design', members, ruleCount: 0, assignedToRoles: [] }],
 });
 
 /** The app's own providers around a page: the event bus, the signed-in person, the admin verdict. */

@@ -36,7 +36,7 @@ const summary = (over: Partial<PluginSummary>): PluginSummary => ({
   writers: { roles: [], users: [] },
   readers: { restricted: true, roles: [], users: [] },
   hasRequested: false,
-  requestNumber: null,
+  requestId: null,
   ...over,
 });
 
