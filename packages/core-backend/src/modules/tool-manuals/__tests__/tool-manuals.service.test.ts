@@ -1,5 +1,6 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
-import { realDisk, realPluginSource } from '../../../__tests__/real-disk.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
+import { realToolManualService } from '../../../__tests__/tool-manuals.js';
 
 /** The one disk, as production wires it: the service and its discovery read the same one. */
 const disk = realDisk();
@@ -7,7 +8,6 @@ import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
-import { ToolManualService } from '../tool-manuals.service.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import type { WorkspaceService } from '../../workspace/index.js';
 import type { IAccessControl } from '../../access/index.js';
@@ -48,6 +48,8 @@ describe('ToolManualService', () => {
   const workspaceService = {
     getOrCreateForBranch: async () => ({ id: wsId }),
     getWorkspacePath: async (id: string) => join(root, id),
+    openForReading: async () => ({ id: wsId }),
+    readPlaceOf: async (id: string) => ({ repoDir: join(root, id, KB_DIR), store: null }),
   } as unknown as WorkspaceService;
 
   const allowAll: IAccessControl = {
@@ -69,7 +71,7 @@ describe('ToolManualService', () => {
       new Map(paths.map((p) => [p, !p.includes('weather')])),
   } as unknown as IAccessControl;
 
-  const svc = (access: IAccessControl = allowAll) => new ToolManualService(workspaceService, access, testKbContext({ kbDirName: KB_DIR }), disk, realPluginSource(disk, testKbContext({ kbDirName: KB_DIR })));
+  const svc = (access: IAccessControl = allowAll) => realToolManualService({ workspaceService, accessControl: access, kb: testKbContext({ kbDirName: KB_DIR }), disk });
 
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'tools-'));
@@ -932,6 +934,8 @@ describe('ToolManualService.listDeclaredOnlyOnBranch', () => {
     getOrCreateForBranch,
     hasBootstrappedWorkspace: async (id: string) => cloned.has(id),
     getWorkspacePath: async (id: string) => join(root, id),
+    openForReading: async (branch: string) => ({ id: workspaceIdForBranch(branch) }),
+    readPlaceOf: async (id: string) => ({ repoDir: join(root, id, KB_DIR), store: null }),
   } as unknown as WorkspaceService;
 
   /** Reads everything on the default branch; on the draft, everything but `Secret Plugin`. */
@@ -963,7 +967,7 @@ describe('ToolManualService.listDeclaredOnlyOnBranch', () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  const svc = () => new ToolManualService(workspaceService, readGate, testKbContext({ kbDirName: KB_DIR }), disk, realPluginSource(disk, testKbContext({ kbDirName: KB_DIR })));
+  const svc = () => realToolManualService({ workspaceService, accessControl: readGate as unknown as IAccessControl, kb: testKbContext({ kbDirName: KB_DIR }), disk });
 
   test('names only the readable declarations the default branch does not serve', async () => {
     expect(await svc().listDeclaredOnlyOnBranch('user@example.com', DRAFT)).toEqual([

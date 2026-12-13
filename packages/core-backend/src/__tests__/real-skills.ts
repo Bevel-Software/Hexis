@@ -3,6 +3,8 @@ import type { KbContext } from '../shared/kb-context.js';
 import type { WorkspaceService } from '../modules/workspace/index.js';
 import type { IAccessControl } from '../modules/access/index.js';
 import { SkillService } from '../modules/skills/skills.service.js';
+import type { SpaceView } from '../modules/spaces/index.js';
+import { releasedPlacesOf } from './released-places.js';
 
 /**
  * The skill catalog over a real tree, wired the way the composition root
@@ -17,6 +19,10 @@ export function realSkillService(
   access: IAccessControl,
   kb: KbContext,
   disk: ITreeWalker,
+  /** The spaces the catalogue reads; by default the first repository's, one per top folder. */
+  spaces?: readonly SpaceView[],
 ): SkillService {
-  return new SkillService(workspace, access, kb, disk);
+  const svc = new SkillService(workspace, access, kb, disk);
+  svc.setSpaces(releasedPlacesOf(kb, spaces));
+  return svc;
 }
