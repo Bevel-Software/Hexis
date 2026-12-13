@@ -1772,7 +1772,7 @@ describe('VersionControlService.openChangeRequest — when the repository host r
     expect(bundle).toHaveBeenCalledTimes(1);
   });
 
-  it('stores the description as the whole body, and an access request\'s level and note on their own columns', async () => {
+  it('stores the description as the whole body, and no access request', async () => {
     const h = makeOpenHarness(vi.fn().mockResolvedValue(undefined));
     await h.svc.openChangeRequest('ali%2Fx', makeUser(), { ...INPUT, description: '  Why this.  ' });
     expect(h.values).toHaveBeenLastCalledWith(

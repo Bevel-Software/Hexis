@@ -77,18 +77,13 @@ describe('PullRequestService.getPrDetail — git work per read', () => {
     };
   }
 
-  it('carries the body as stored, and an access request\'s level and note off the row — absent on an ordinary request', async () => {
+  it('carries the body as stored, and no access request', async () => {
     const plain = await harness().svc.getPrDetail(7, { fresh: true });
     expect(plain?.body).toBe('');
     expect(plain).not.toHaveProperty('accessRequest');
 
-    // A row an older release wrote for an access request: its body is served, its level and note are not.
-    const asked = await harness({
-      ...ROW,
-      body: 'Rita asked for **Owner** on Research.',
-      accessRequestLevel: 'owner',
-      accessRequestNote: 'I maintain these pages now',
-    }).svc.getPrDetail(7, { fresh: true });
+    // A request an older release opened for access: its body is served as prose.
+    const asked = await harness({ ...ROW, body: 'Rita asked for **Owner** on Research.' }).svc.getPrDetail(7, { fresh: true });
     expect(asked?.body).toBe('Rita asked for **Owner** on Research.');
     expect(asked).not.toHaveProperty('accessRequest');
   });

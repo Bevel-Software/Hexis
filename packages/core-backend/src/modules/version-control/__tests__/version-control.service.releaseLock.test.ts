@@ -509,7 +509,7 @@ describe('VersionControlService.runPendingCommit — worker entry point', () => 
   // whole tree after an event unless the event rules a change of it out.
   const announced = async (
     file: string,
-    commit: Partial<typeof CHANGE> & { contentEdit?: { frontmatterChanged: boolean } },
+    commit: Partial<typeof CHANGE> & { contentEdit?: true },
     git: Partial<GitBehavior> = {},
   ) => {
     const svc = makeFacade(makeGit({ commitFile: { ...CHANGE, ...commit }, ...git }), makeFileLocks(USER.id), makePending(), events);
@@ -520,12 +520,12 @@ describe('VersionControlService.runPendingCommit — worker entry point', () => 
   };
 
   it('does not mark an edit whose push had to pull first: other people\'s commits came in with it', async () => {
-    const event = await announced('knowledge-base/Data/Customer.md', { contentEdit: { frontmatterChanged: false } }, { pushBehavior: 'nff' });
+    const event = await announced('knowledge-base/Data/Customer.md', { contentEdit: true }, { pushBehavior: 'nff' });
     expect(event.listingUnchanged).toBeUndefined();
   });
 
   it('marks the event of an edit of an existing page as leaving the listing alone', async () => {
-    const event = await announced('knowledge-base/Data/Customer.md', { contentEdit: { frontmatterChanged: false } });
+    const event = await announced('knowledge-base/Data/Customer.md', { contentEdit: true });
     expect(event).toMatchObject({ kind: 'file-changed', listingUnchanged: true });
   });
 
@@ -534,7 +534,7 @@ describe('VersionControlService.runPendingCommit — worker entry point', () => 
   });
 
   it('does not mark an edit of a .bevelignore, which takes paths out of every listing', async () => {
-    const event = await announced('knowledge-base/Data/.bevelignore', { contentEdit: { frontmatterChanged: false } });
+    const event = await announced('knowledge-base/Data/.bevelignore', { contentEdit: true });
     expect(event.listingUnchanged).toBeUndefined();
   });
 

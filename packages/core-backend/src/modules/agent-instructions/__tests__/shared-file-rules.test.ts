@@ -228,7 +228,7 @@ describe('the delete rule for platform files', () => {
     const body = managedItems();
     expect(body).toContain('An `access.md` is written by Hexis: no tool writes, moves or deletes one');
     expect(body).toContain('an archive lands without it');
-    expect(body).toContain('Change access in the Share dialog.');
+    expect(body).toContain('Change access with set_access.');
     expect(body).toContain('On a draft, what has access rules of its own, or holds something that has, is not moved or renamed: move it on the default branch.');
     // Nothing tells an agent to edit the file.
     expect(body).not.toMatch(/delete_file deletes a nested `access\.md`/);

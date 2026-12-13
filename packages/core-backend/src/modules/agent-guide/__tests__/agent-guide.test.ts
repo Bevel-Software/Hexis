@@ -386,9 +386,7 @@ describe('what the guide tells an agent', () => {
       expect(prose).toContain(`\`my_plugin\`: the user's personal plugin, \`${plugins}/personal/<email part>-<id>/\`, created on first use.`);
       expect(prose).toContain('A skill moves from a personal plugin to a shared one by moving its folder.');
       expect(prose).toContain("A person's private skill goes in their personal plugin");
-      expect(prose).toContain(
-        `A person's personal folders (\`${knowledge}/personal/<email part>-<id>/\` and \`${plugins}/personal/<email part>-<id>/\`) grant their owner access and deny \`everyone\` outright`,
-      );
+      expect(prose).toContain("A person's personal folders deny `everyone` outright, Admin included, so opening a parent folder never opens them.");
       expect(prose).toContain(`${knowledge}/personal/<email part>-<id>/`);
     }
   });

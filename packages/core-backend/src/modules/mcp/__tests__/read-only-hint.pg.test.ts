@@ -618,7 +618,7 @@ describe.skipIf(!PG_ADMIN_URL)('the hosted MCP endpoint discovers the tools it h
     // A discovered tool is callable: its own template still names its route.
     const read = await client.callTool({ name: 'read_file', arguments: { body: { branch: 'main', path: 'access.md' } } });
     expect(read.isError).not.toBe(true);
-    expect(JSON.stringify(read.content)).toContain('Frontmatter governs THIS FILE');
+    expect(JSON.stringify(read.content)).toContain('The access a new knowledge base starts with.');
     // And inside a chain, which calls through the same client.
     const chained = await client.callTool({
       name: 'call_tool_chain',
