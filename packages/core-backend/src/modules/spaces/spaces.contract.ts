@@ -12,6 +12,8 @@ export interface SpaceRecord {
   readonly id: string;
   readonly app: SpaceApp;
   readonly name: string;
+  /** One line on what the space is for; `''` when nobody wrote one. */
+  readonly description: string;
   readonly kind: SpaceKind;
   readonly ownerUserId: string | null;
   /** The repository the space's files live in; null for a space kept in the database only. */
@@ -30,6 +32,7 @@ export interface SpaceRecord {
 export interface CreateSpaceInput {
   readonly app: SpaceApp;
   readonly name: string;
+  readonly description?: string;
   readonly kind?: SpaceKind;
   /** Required for a personal space. */
   readonly ownerUserId?: string | null;
@@ -68,12 +71,28 @@ export interface ISpaceStore {
   create(input: CreateSpaceInput, tx?: DbExecutor): Promise<SpaceRecord>;
   /** Give a live space a new name; the old one stays as a former name. Null when there is no live space. */
   rename(id: string, name: string, tx?: DbExecutor): Promise<SpaceRecord | null>;
+  /** Change what a live space says about itself: its description, the app it is shown in. Null when there is no live space. */
+  describe(id: string, patch: { description?: string; app?: SpaceApp }, tx?: DbExecutor): Promise<SpaceRecord | null>;
+  /**
+   * Point a live space at another repository, with its folder there. Refuses
+   * a folder that overlaps another live space of that repository. The next
+   * projection reads the whole folder. Null when there is no live space.
+   */
+  moveToRepository(id: string, repositoryId: string, folder: string, tx?: DbExecutor): Promise<SpaceRecord | null>;
+  /** The spaces removed before `before` and still kept, oldest first. */
+  removedBefore(before: Date): Promise<SpaceRecord[]>;
   /**
    * Remove a space and its own node, keeping the rows. The nodes in the space
    * are left as they are: whoever removes a space decides what becomes of them.
    * Answers whether a live space was there.
    */
   softDelete(id: string, tx?: DbExecutor): Promise<boolean>;
+  /**
+   * Delete a removed space for good: its row, its own node and every node in
+   * it. Nothing brings it back. A live space is left alone. Answers whether a
+   * removed space was there.
+   */
+  purge(id: string, tx?: DbExecutor): Promise<boolean>;
   /** Record the commit the space's nodes now reflect; null makes the next projection read the whole folder. */
   setNodesCommit(id: string, commit: string | null, tx?: DbExecutor): Promise<void>;
 }

@@ -25,9 +25,13 @@ import { KbRepositories } from '../modules/workspace/kb-repositories.js';
 import { perRepository } from '../modules/workspace/per-repository.js';
 import { DbRepositoryStore, RepositoryRegistry } from '../modules/repositories/index.js';
 import {
+  DbRepositoryWork,
   DbSpaceStore,
   ReleasedPlaces,
+  RepositoryFolders,
+  SpaceBin,
   SpaceDirectory,
+  SpaceSourceChange,
   SpaceSync,
   SpacesService,
   ensureManagedSpaceRepository,
@@ -78,7 +82,7 @@ import { VersionControlDomainError } from '../shared/domain-errors.js';
 import { ManagedRepository, MANAGED_DEFAULT_BRANCH } from '../modules/settings/managed-repository.js';
 import { RepositorySource, type GitMode } from '../modules/settings/repository-source.js';
 import { AppliedEverywhere } from './applied-everywhere.js';
-import { GitHubAppConnection } from '../modules/github-app/index.js';
+import { GitHubAppConnection, githubRepositoryNameOf } from '../modules/github-app/index.js';
 import { AdvisoryLease, AdvisoryLock } from '../modules/database/advisory-lock.js';
 import {
   commitsHeldAcrossWorkers,
@@ -466,6 +470,8 @@ export interface CoreServices {
     released: ReleasedPlaces;
     service: SpacesService;
     sync: SpaceSync;
+    /** What becomes of a removed space, and the one way a repository leaves this deployment. */
+    bin: SpaceBin;
     projection: NodeProjection;
     /** Whether this person holds the "Create Spaces" capability. */
     mayManage(userEmail: string): Promise<boolean>;
@@ -923,13 +929,28 @@ async function buildCoreServices(
   // A token is kept sealed in the row, and opened with the deployment's key.
   const repositoryTokens = config.secretsEncKey ? new TokenCrypto(config.secretsEncKey) : null;
   /** Where the repository Hexis keeps for a space lives: under the backups root, like the first one it keeps. */
-  const managedSpaceRepositoryDir = (key: string) =>
-    path.join(config.backupsRoot, 'managed-repositories', key, 'knowledge-base.git');
+  const managedSpaceRepositoriesRoot = path.join(config.backupsRoot, 'managed-repositories');
+  const managedSpaceRepositoryDir = (key: string) => path.join(managedSpaceRepositoriesRoot, key, 'knowledge-base.git');
+  /**
+   * Whether the deployment's GitHub connection reaches the repository at
+   * this address: it is connected, the address is a GitHub repository, and
+   * that repository is one the connection is permitted.
+   */
+  const githubReaches = (url: string): boolean => {
+    const name = githubRepositoryNameOf(url);
+    return name !== null && githubApp.credentials() !== null && githubApp.installationId() !== '' && githubApp.permits(name);
+  };
   const repositoryRegistry = new RepositoryRegistry({
     store: new DbRepositoryStore(db),
     kb,
     managedUrl: managedSpaceRepositoryDir,
     unseal: (sealed) => (repositoryTokens ? repositoryTokens.decrypt(sealed) : null),
+    // A mirror picked from the connected organisation has no token of its
+    // own: git is given the connection's, renewed before each call.
+    connectedCredentials: (url) =>
+      githubReaches(url)
+        ? { username: () => 'x-access-token', token: () => githubApp.token(), prepare: (opts) => githubApp.prepare(opts) }
+        : null,
     signal: state.signal,
   });
   await repositoryRegistry.load();
@@ -1755,30 +1776,91 @@ async function buildCoreServices(
     defaults: kb,
     signal: state.signal,
   });
+  // As the setup screen asks of the first repository's address, and never a host inside the deployment's own network.
+  const spaceAddressProblem = (url: string): string | null => {
+    const problem = validateHttpsRemote(url);
+    if (problem) return problem;
+    try {
+      return isBlockedHost(new URL(url).hostname) ? 'That address is inside a private network, which a space may not mirror.' : null;
+    } catch {
+      return 'That is not a repository address.';
+    }
+  };
+  const checkSpaceConnection = repositoryConnectionCheck(gitRunner);
+  const sealRepositoryToken = repositoryTokens ? (token: string) => repositoryTokens.encrypt(token) : null;
+  const openNewSpaceRepositories = () => kbStartupRunner.prepareOtherRepositories({ onlyNew: true });
+  const spaceConnectedToken = async (url: string): Promise<string | null> => {
+    if (!githubReaches(url)) return null;
+    await githubApp.prepare({ asked: true });
+    return githubApp.token();
+  };
+  // A repository leaves this deployment in one way: its row, and then its
+  // folders, each made from its key. A working copy that went is forgotten
+  // by every server-worker.
+  const repositoryFolders = new RepositoryFolders({
+    primaryRepositoryDir: kbRepository.dir,
+    // The working copies, and the backup ledgers kept beside them by workspace id.
+    perBranchRoots: [config.workspacesRoot, config.backupsRoot],
+    managedRoot: managedSpaceRepositoriesRoot,
+    forgotten: (workspaceId) => workspaceService.forgetClone(workspaceId),
+  });
+  const spaceBin = new SpaceBin({
+    spaces: spaceStore,
+    repositories: repositoryStore,
+    registry: repositoryRegistry,
+    transact: (fn) => db.transaction((tx) => fn(tx)),
+    folders: repositoryFolders,
+  });
+  const spaceSourceChange = new SpaceSourceChange({
+    spaces: spaceStore,
+    repositories: repositoryStore,
+    registry: repositoryRegistry,
+    directory: spaceDirectory,
+    transact: (fn) => db.transaction((tx) => fn(tx)),
+    seal: sealRepositoryToken,
+    addressProblem: spaceAddressProblem,
+    checkConnection: checkSpaceConnection,
+    connectedToken: spaceConnectedToken,
+    git: gitRunner,
+    managedDir: managedSpaceRepositoryDir,
+    storeDir: (key) => repositoryDirOf(kbRepository.dir, key),
+    openRepository: async (key) => {
+      const repository = kbRepositories.ofKey(key);
+      if (!repository) throw new Error(`the repository "${key}" is not known on this server`);
+      await repository.ensure();
+    },
+    openNewRepositories: openNewSpaceRepositories,
+    work: new DbRepositoryWork(db),
+    bin: spaceBin,
+    folders: repositoryFolders,
+    author: { name: BOT_NAME, email: BOT_EMAIL },
+  });
   const spacesService = new SpacesService({
     spaces: spaceStore,
     repositories: repositoryStore,
     registry: repositoryRegistry,
     directory: spaceDirectory,
     transact: (fn) => db.transaction((tx) => fn(tx)),
-    seal: repositoryTokens ? (token) => repositoryTokens.encrypt(token) : null,
-    // As the setup screen asks of the first repository's address, and never a host inside the deployment's own network.
-    addressProblem: (url) => {
-      const problem = validateHttpsRemote(url);
-      if (problem) return problem;
-      try {
-        return isBlockedHost(new URL(url).hostname) ? 'That address is inside a private network, which a space may not mirror.' : null;
-      } catch {
-        return 'That is not a repository address.';
-      }
-    },
-    checkConnection: repositoryConnectionCheck(gitRunner),
+    seal: sealRepositoryToken,
+    addressProblem: spaceAddressProblem,
+    checkConnection: checkSpaceConnection,
     ensureManagedRepository: (key, defaultBranch, createdBy) =>
       ensureManagedSpaceRepository(gitRunner, managedSpaceRepositoryDir(key), defaultBranch, createdBy, {
         name: BOT_NAME,
         email: BOT_EMAIL,
       }),
-    openNewRepositories: () => kbStartupRunner.prepareOtherRepositories({ onlyNew: true }),
+    openNewRepositories: openNewSpaceRepositories,
+    connectedToken: spaceConnectedToken,
+    sourceChange: spaceSourceChange,
+    bin: spaceBin,
+    connectedRepositories: async () => {
+      if (!githubApp.credentials() || !githubApp.installationId()) return null;
+      const { repositories } = await githubApp.repositories();
+      // Hexis saves into a mirror: one it may only read is not offered.
+      return repositories
+        .filter((repository) => repository.writable)
+        .map((repository) => ({ fullName: repository.fullName, url: `https://github.com/${repository.fullName}.git` }));
+    },
     first: {
       defaultBranch: () => kb.defaultBranch,
       folders: () => ({
@@ -1826,6 +1908,7 @@ async function buildCoreServices(
     released: releasedPlaces,
     service: spacesService,
     sync: spaceSync,
+    bin: spaceBin,
     projection: nodeProjection,
     mayManage: (email) => managesSpaces(email),
     // The first spaces are the three apps everyone has always opened, and
@@ -2790,6 +2873,7 @@ async function buildCoreServices(
     ...agentDownloadStore.jobs(),
     ...versionControlService.jobs(),
     ...spaceSync.jobs(),
+    ...spaceBin.jobs(),
   ]) {
     state.jobs.register(job);
   }

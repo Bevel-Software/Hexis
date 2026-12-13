@@ -129,6 +129,16 @@ export interface INodeStore {
   softDeleteUnder(spaceId: string, prefix: string, tx?: DbExecutor): Promise<number>;
   /** Bring a removed node back. Refuses when a live node has taken its path or its public id. */
   restore(id: string, tx?: DbExecutor): Promise<NodeRecord | null>;
+  /**
+   * Delete a node for good, removed or not: its row, its versions and its
+   * links. Nothing brings it back. Answers whether a row went.
+   */
+  purge(id: string, tx?: DbExecutor): Promise<boolean>;
+  /**
+   * Delete for good every node of a space, removed or not, with their
+   * versions and links. The space's own node is not one of them. Answers how many.
+   */
+  purgeUnder(spaceId: string, tx?: DbExecutor): Promise<number>;
 }
 
 /** What a node was at one version. */

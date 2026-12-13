@@ -63,6 +63,41 @@ describe('RepositoryRegistry', () => {
     expect(registry.credentialsOf('lab').username()).toBe('oauth2');
   });
 
+  it('gives git the deployment\'s own connection for a mirror with no token, where that connection reaches it', async () => {
+    const prepared: unknown[] = [];
+    const kb = testKbContext({ branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } });
+    const registry = new RepositoryRegistry({
+      store: {
+        list: async () => [
+          record({ key: 'picked', credentialSealed: null }),
+          record({ key: 'elsewhere', url: 'https://gitlab.com/acme/elsewhere.git', credentialSealed: null }),
+          record({ key: 'typed' }),
+          record({ key: 'kept', source: 'managed', url: null, credentialSealed: null }),
+        ],
+      },
+      kb,
+      managedUrl: (key) => `/data/managed-repositories/${key}/knowledge-base.git`,
+      unseal,
+      connectedCredentials: (url) =>
+        url.startsWith('https://github.com/')
+          ? { username: () => 'x-access-token', token: () => 'app-token', prepare: async (opts) => void prepared.push(opts ?? null) }
+          : null,
+    });
+    await registry.load();
+    const picked = registry.credentialsOf('picked');
+    expect(picked.token()).toBe('app-token');
+    // Renewed before a call, as the runner asks of every credential.
+    await picked.prepare?.({ refused: true });
+    expect(prepared).toEqual([{ refused: true }]);
+    // Not reached by the connection: nothing to give.
+    expect(registry.credentialsOf('elsewhere').token()).toBeNull();
+    // A token of its own wins, and a repository Hexis keeps needs none.
+    expect(registry.credentialsOf('typed').token()).toBe('tok-typed');
+    expect(registry.credentialsOf('kept').token()).toBeNull();
+    await registry.credentialsOf('typed').prepare?.();
+    expect(prepared).toHaveLength(1);
+  });
+
   it('uses a replaced token from the next read of the table on', async () => {
     const rows = [record({ key: 'docs' })];
     const { registry } = build(rows);

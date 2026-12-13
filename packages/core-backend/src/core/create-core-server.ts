@@ -809,6 +809,9 @@ export async function createCoreServer(
     mayManage: core.spaces.mayManage,
     maySee: core.spaces.maySee,
     sync: (spaceId) => core.spaces.sync.syncSpace(spaceId),
+    // An owner of the space's folder, by the rules of the repository that holds it.
+    owns: async (email, space) =>
+      space.defaultBranch !== null && core.accessControl.canOwner(workspaceIdForBranch(space.defaultBranch), email, space.folder),
   }));
   app.use('/api', core.authMiddleware, createAccessRoutes(
     core.accessControl,

@@ -75,8 +75,16 @@ async function harness(opts: { email?: string | null; hidden?: string[] } = {}) 
           removed.push(id);
           return true;
         },
+        repositoryChoices: async () => ({
+          connected: true,
+          repositories: [{ fullName: 'acme/docs', url: 'https://github.com/acme/docs.git', spaces: 1 }],
+        }),
       },
       mayManage: async (who) => who === MANAGER,
+      owns: async (who, s) => {
+        if (s.name === 'Skills') throw new Error('the rules of this space cannot be read');
+        return who === MANAGER && s.name === 'Handbook';
+      },
       maySee: async (_who, s) => !(opts.hidden ?? []).includes(s.name),
       sync: async (id) => ({ ...table.find((s) => s.id === id)!, name: `${table.find((s) => s.id === id)!.name} (synced)` }),
     }),
@@ -194,7 +202,50 @@ describe('making, changing and removing a space', () => {
     const res = await call('PATCH', '/space-1', { name: 'Guide', crMirror: null });
     expect(res.status).toBe(200);
     expect((res.body!.space as SpaceSummary).name).toBe('Guide');
-    expect(updated).toEqual([{ id: 'space-1', request: { name: 'Guide', token: undefined, syncDirection: undefined, crMirror: null } }]);
+    expect(updated).toEqual([{ id: 'space-1', request: { name: 'Guide', token: undefined, syncDirection: undefined, crMirror: null, by: MANAGER_ID } }]);
+  });
+
+  it('passes on where the content is to be kept from now on, and refuses a place there is not', async () => {
+    const { call, updated } = await harness();
+    expect((await call('PATCH', '/space-1', { source: { kind: 'hexis' } })).status).toBe(200);
+    expect(updated[0]!.request.source).toEqual({ kind: 'hexis' });
+    const mirror = { kind: 'mirror', url: 'https://git.example.com/acme/docs', token: 'secret', branch: 'main', syncDirection: 'both', crMirror: 'github' };
+    expect((await call('PATCH', '/space-1', { source: mirror })).status).toBe(200);
+    expect(updated[1]!.request).toMatchObject({ source: mirror, by: MANAGER_ID });
+    for (const source of [{ kind: 'database' }, { kind: 'mirror' }, { kind: 'mirror', url: 'https://x', syncDirection: 'sideways' }, 'hexis']) {
+      const res = await call('PATCH', '/space-1', { source });
+      expect(res.status).toBe(400);
+      expect(res.body).toMatchObject({ kind: 'space-request-invalid' });
+    }
+    expect(updated).toHaveLength(2);
+  });
+
+  it('passes a description and an app on, and refuses an app there is not', async () => {
+    const { call, updated } = await harness();
+    expect((await call('PATCH', '/space-1', { description: 'How we work.', app: 'skills' })).status).toBe(200);
+    expect(updated[0]!.request).toMatchObject({ description: 'How we work.', app: 'skills' });
+    expect((await call('PATCH', '/space-1', { app: 'agents' })).status).toBe(400);
+    expect(updated).toHaveLength(1);
+  });
+
+  it('says of each space whether it is the person\'s own, and "not theirs" when that cannot be asked', async () => {
+    const { call } = await harness();
+    const listed = (await call('GET')).body!.spaces as Array<SpaceSummary & { owned: boolean }>;
+    expect(listed.map((s) => [s.name, s.owned])).toEqual([
+      ['Handbook', true],
+      ['Finance', false],
+      ['Skills', false],
+    ]);
+    expect(((await call('PATCH', '/space-1', { description: 'How we work.' })).body!.space as { owned: boolean }).owned).toBe(true);
+  });
+
+  it('offers the repositories a mirror can be picked from, to a person who may make spaces', async () => {
+    const manager = await harness();
+    const res = await manager.call('GET', '/repositories');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ connected: true, repositories: [{ fullName: 'acme/docs', url: 'https://github.com/acme/docs.git', spaces: 1 }] });
+    const reader = await harness({ email: READER });
+    expect((await reader.call('GET', '/repositories')).status).toBe(403);
   });
 
   it('syncs a space for anyone who may read it, and answers 404 for one they may not', async () => {

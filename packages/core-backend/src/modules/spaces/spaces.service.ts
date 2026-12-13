@@ -10,13 +10,18 @@ import { gitUsernameForUrl } from '../repositories/index.js';
 import { PRIMARY_REPOSITORY_KEY, branchRefFor, isRepositoryKey } from '../../shared/workspace-id.js';
 import { logger } from '../../shared/logging.js';
 import { SpaceRefusedError, spaceNameProblem } from './space-names.js';
+import type { SpaceBin } from './space-bin.js';
 import type { ISpaceDirectory } from './space-directory.js';
+import type { SpaceSourceChange, SpaceSourceRequest } from './space-source-change.js';
 import type { ISpaceStore, SpaceApp, SpaceRecord } from './spaces.contract.js';
 
 const log = logger('spaces');
 
 /** The default branch of a repository Hexis makes for a space it keeps. */
-const MANAGED_DEFAULT_BRANCH = 'main';
+export const MANAGED_DEFAULT_BRANCH = 'main';
+
+/** A description is one line on a card. */
+const MAX_DESCRIPTION = 200;
 
 /** What asking a git host about an address and a token answered: the part of the setup screen's check a space needs. */
 export type SpaceConnectionCheck =
@@ -29,6 +34,8 @@ export interface SpaceSummary {
   readonly id: string;
   readonly app: SpaceApp;
   readonly name: string;
+  /** One line on what the space is for; `''` when nobody wrote one. */
+  readonly description: string;
   readonly kind: SpaceRecord['kind'];
   /**
    * Where the content is kept. `first`: a folder of the repository the
@@ -51,9 +58,13 @@ export interface SpaceSummary {
     readonly url: string;
     readonly branch: string;
     readonly hasToken: boolean;
+    /** No token of its own: git uses the deployment's connection to the host (its GitHub App). */
+    readonly usesConnection: boolean;
     readonly syncDirection: RepositorySyncDirection;
     readonly crMirror: RepositoryCrMirror | null;
     readonly lastSyncAt: string | null;
+    /** The commit of the repository's branch the last exchange ended on. */
+    readonly lastSyncCommit: string | null;
     readonly lastSyncError: string | null;
   } | null;
 }
@@ -81,10 +92,21 @@ export interface CreateSpaceRequest {
 
 export interface UpdateSpaceRequest {
   readonly name?: string;
+  readonly description?: string;
+  /** Show the space in the other app. Not for a space the deployment was set up with. */
+  readonly app?: SpaceApp;
   /** Replace the mirror's token. */
   readonly token?: string;
   readonly syncDirection?: RepositorySyncDirection;
   readonly crMirror?: RepositoryCrMirror | null;
+  /**
+   * Keep the content somewhere else from now on: connect a space kept by
+   * Hexis to an empty git repository, or have Hexis keep what a mirror shows.
+   * The other fields of the same request are applied after it.
+   */
+  readonly source?: SpaceSourceRequest;
+  /** The id of the user who asks, for the repository a change of `source` makes. */
+  readonly by?: string | null;
 }
 
 export interface SpacesServiceDeps {
@@ -108,6 +130,18 @@ export interface SpacesServiceDeps {
   ensureManagedRepository: (repositoryKey: string, defaultBranch: string, creatorEmail: string | null) => Promise<void>;
   /** Open on this server every repository that is new to it. Absent: they are opened by whoever reads the directory. */
   openNewRepositories?: () => Promise<unknown>;
+  /**
+   * A token for the repository at this address from the deployment's own
+   * connection to its host (its GitHub App), or null when that connection
+   * does not reach it. Absent: there is no such connection.
+   */
+  connectedToken?: (url: string) => Promise<string | null>;
+  /** The repositories that connection reaches, for a person to pick from. Absent, or null: there is none. */
+  connectedRepositories?: () => Promise<Array<{ fullName: string; url: string }> | null>;
+  /** Changes where an existing space keeps its content. Absent: such a change is refused. */
+  sourceChange?: Pick<SpaceSourceChange, 'change'>;
+  /** What becomes of a removed space and of the repository it leaves. Absent: a removed space keeps everything. */
+  bin?: Pick<SpaceBin, 'spaceRemoved'>;
   /** The first repository's layout and default branch, for the first spaces. */
   first: {
     defaultBranch: () => string;
@@ -180,6 +214,27 @@ export class SpacesService {
     const repositories = await this.deps.repositories.list();
     const byId = new Map(repositories.map((repository) => [repository.id, repository]));
     return records.map((record) => summaryOf(record, record.repositoryId ? (byId.get(record.repositoryId) ?? null) : null));
+  }
+
+  /**
+   * The repositories a person can pick for a new mirror without typing an
+   * address or a token: those the deployment's connection to its git host
+   * reaches, each with how many spaces already show it.
+   */
+  async repositoryChoices(): Promise<{ connected: boolean; repositories: Array<{ fullName: string; url: string; spaces: number }> }> {
+    const reached = (await this.deps.connectedRepositories?.()) ?? null;
+    if (!reached) return { connected: false, repositories: [] };
+    const [spaces, repositories] = await Promise.all([this.deps.spaces.list(), this.deps.repositories.list()]);
+    const idOf = new Map(
+      repositories.flatMap((repository) => (repository.url ? [[normalizedRepositoryUrl(repository.url).toLowerCase(), repository.id] as const] : [])),
+    );
+    return {
+      connected: true,
+      repositories: reached.map((choice) => {
+        const id = idOf.get(normalizedRepositoryUrl(choice.url).toLowerCase());
+        return { ...choice, spaces: id ? spaces.filter((space) => space.repositoryId === id).length : 0 };
+      }),
+    };
   }
 
   async get(id: string): Promise<SpaceSummary | null> {
@@ -293,9 +348,14 @@ export class SpacesService {
       });
     }
 
-    const token = mirror.token ?? '';
+    // A token typed for this repository is kept with it. With none, the
+    // deployment's own connection to the host is used when it reaches the
+    // repository, and nothing is stored: that credential renews itself.
+    const typed = mirror.token ?? '';
+    const connected = typed ? null : ((await this.deps.connectedToken?.(url)) ?? null);
+    const token = typed || connected || '';
     if (!token) refuse('An access token is needed to mirror a repository: Hexis writes to it.', 'repository-token-missing');
-    const sealed = this.sealed(token);
+    const sealed = typed ? this.sealed(typed) : null;
     const check = await this.deps.checkConnection({ url, token, username: gitUsernameForUrl(url) });
     if (check.outcome === 'rejected') return refuse(check.error, 'repository-rejected');
     if (check.outcome === 'read-only') {
@@ -327,10 +387,28 @@ export class SpacesService {
     if (!record || record.deletedAt) return null;
     const repository = record.repositoryId ? await this.deps.repositories.byId(record.repositoryId) : null;
     const changesMirror = request.token !== undefined || request.syncDirection !== undefined || request.crMirror !== undefined;
+    if (request.source !== undefined) {
+      if (changesMirror) {
+        refuse(
+          'Change where the content is kept on its own. The token and the sync settings of the new repository are sent with it.',
+          'space-request-invalid',
+        );
+      }
+      if (!this.deps.sourceChange) refuse('This deployment cannot change where a space keeps its content.', 'space-source-change-unavailable', 409);
+    }
     if (changesMirror && repository?.source !== 'external') {
       refuse('Only a space that mirrors a git repository has a token and sync settings.', 'space-not-a-mirror');
     }
     if (request.name !== undefined && request.name !== record.name) await this.refuseNameOfFirstRepositoryEntry(request.name, record);
+    if (request.description !== undefined && request.description.trim().length > MAX_DESCRIPTION) {
+      refuse(`The description can be at most ${MAX_DESCRIPTION} characters.`, 'space-description-too-long');
+    }
+    if (request.app !== undefined && request.app !== record.app && repository?.source === 'primary') {
+      // Its folder is what that app reads on every deployment: the knowledge, skills or plugins folder.
+      refuse('This space is one the deployment was set up with. It stays in its app.', 'space-is-first', 409);
+    }
+    // After everything that can refuse the rest of the request: the content is copied once.
+    if (request.source !== undefined) await this.deps.sourceChange!.change(record, repository, request.source, request.by ?? null);
     if (changesMirror && repository) {
       const syncDirection = request.syncDirection ?? repository.syncDirection;
       // Going back to "edited in Hexis" ends change-request mirroring, unless the same request says otherwise (and is then refused).
@@ -348,24 +426,36 @@ export class SpacesService {
       });
     }
     if (request.name !== undefined && request.name !== record.name) await this.deps.spaces.rename(id, request.name);
+    if (request.description !== undefined || request.app !== undefined) {
+      await this.deps.spaces.describe(id, { description: request.description?.trim(), app: request.app });
+    }
     await this.deps.registry.changed();
     await this.deps.directory.changed();
     return this.get(id);
   }
 
   /**
-   * Remove a space. Its files stay where they are: in the repository, which
-   * is kept, with its row, for as long as nothing else is decided about it.
-   * Answers whether a live space was there.
+   * Remove a space. A mirror leaves Hexis at once: its repository stays on
+   * its host as it is, and goes from this deployment when no other space
+   * uses it. A space kept by Hexis goes to the bin, where it and its content
+   * stay for 30 days (`SpaceBin`). Answers whether a live space was there.
    */
   async remove(id: string): Promise<boolean> {
+    const record = await this.deps.spaces.byId(id);
+    if (!record || record.deletedAt) return false;
+    const repository = record.repositoryId ? await this.deps.repositories.byId(record.repositoryId) : null;
     // The first spaces are the folders the deployment itself reads its knowledge, skills and plugins from.
-    if ((await this.get(id))?.source === 'first') {
+    if (repository?.source === 'primary') {
       refuse('This space is one the deployment was set up with and cannot be removed.', 'space-is-first', 409);
     }
     const removed = await this.deps.spaces.softDelete(id);
-    if (removed) await this.deps.directory.changed();
-    return removed;
+    if (!removed) return false;
+    await this.deps.directory.changed();
+    // The space is gone for everyone already. What could not be cleared now is cleared when the bin is emptied of it.
+    await this.deps.bin?.spaceRemoved(record, repository).catch((err: unknown) => {
+      log.error(`the space "${record.name}" was removed, but what it leaves behind could not be cleared yet:`, { err });
+    });
+    return true;
   }
 
   private sealed(token: string | undefined): string {
@@ -398,24 +488,29 @@ export class SpacesService {
   }
 
   /** A key no repository has yet, made from `name`. */
-  private async freeRepositoryKey(name: string): Promise<string> {
-    const base = repositoryKeyFromName(name);
-    for (let n = 1; n < 1000; n += 1) {
-      const key = n === 1 ? base : `${base.slice(0, 32)}-${n}`;
-      if (isRepositoryKey(key) && !(await this.deps.repositories.byKey(key))) return key;
-    }
-    return refuse('No repository key could be made for that name.', 'repository-key-taken', 409);
+  private freeRepositoryKey(name: string): Promise<string> {
+    return freeRepositoryKey(this.deps.repositories, name);
   }
 }
 
-function refuseCrMirrorWithoutBothWays(syncDirection: RepositorySyncDirection, crMirror: RepositoryCrMirror | null): void {
+/** A key no repository has yet, made from `name`. */
+export async function freeRepositoryKey(repositories: Pick<IRepositoryStore, 'byKey'>, name: string): Promise<string> {
+  const base = repositoryKeyFromName(name);
+  for (let n = 1; n < 1000; n += 1) {
+    const key = n === 1 ? base : `${base.slice(0, 32)}-${n}`;
+    if (isRepositoryKey(key) && !(await repositories.byKey(key))) return key;
+  }
+  return refuse('No repository key could be made for that name.', 'repository-key-taken', 409);
+}
+
+export function refuseCrMirrorWithoutBothWays(syncDirection: RepositorySyncDirection, crMirror: RepositoryCrMirror | null): void {
   if (crMirror && syncDirection !== 'both') {
     refuse('Change requests can be mirrored only when the repository syncs both ways.', 'cr-mirror-needs-both-ways');
   }
 }
 
 /** The repository's own name, from its address: the last part of the path, without `.git`. */
-function repositoryNameOf(url: string): string {
+export function repositoryNameOf(url: string): string {
   try {
     const parts = new URL(url).pathname.split('/').filter(Boolean);
     return (parts[parts.length - 1] ?? '').replace(/\.git$/i, '');
@@ -436,6 +531,7 @@ function summaryOf(record: SpaceRecord, repository: RepositoryRecord | null): Sp
     id: record.id,
     app: record.app,
     name: record.name,
+    description: record.description,
     kind: record.kind,
     source,
     repositoryKey: repository?.key ?? null,
@@ -447,9 +543,12 @@ function summaryOf(record: SpaceRecord, repository: RepositoryRecord | null): Sp
             url: repository.url ?? '',
             branch: repository.defaultBranch,
             hasToken: repository.credentialSealed !== null,
+            // The only mirror made with no token of its own is one the deployment's connection reaches.
+            usesConnection: repository.credentialSealed === null,
             syncDirection: repository.syncDirection,
             crMirror: repository.crMirror,
             lastSyncAt: repository.lastSyncAt ? repository.lastSyncAt.toISOString() : null,
+            lastSyncCommit: repository.lastSyncCommit,
             lastSyncError: repository.lastSyncError,
           }
         : null,

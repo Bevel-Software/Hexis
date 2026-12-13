@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../database/index.js';
 import { pgErrorCode, repositories, spaces } from '../database/index.js';
 import type { INodeStore } from '../nodes/index.js';
@@ -76,6 +76,7 @@ export class DbSpaceStore implements ISpaceStore {
             id: node.id,
             app: input.app,
             name: input.name,
+            description: input.description ?? '',
             kind,
             ownerUserId: input.ownerUserId ?? null,
             repositoryId,
@@ -95,14 +96,14 @@ export class DbSpaceStore implements ISpaceStore {
    * repository. The repository's row is locked first, so two spaces made at
    * the same moment are checked one after the other.
    */
-  private async refuseOverlap(t: DbExecutor, repositoryId: string, folder: string): Promise<void> {
+  private async refuseOverlap(t: DbExecutor, repositoryId: string, folder: string, exceptSpaceId?: string): Promise<void> {
     const [repository] = await t.select({ id: repositories.id }).from(repositories).where(eq(repositories.id, repositoryId)).for('update');
     if (!repository) refuseIf('That repository does not exist.', 'space-repository-unknown');
     const others = await t
-      .select({ name: spaces.name, folder: spaces.folder })
+      .select({ id: spaces.id, name: spaces.name, folder: spaces.folder })
       .from(spaces)
       .where(and(eq(spaces.repositoryId, repositoryId), isNull(spaces.deletedAt)));
-    const clash = others.find((other) => spaceFoldersOverlap(other.folder, folder));
+    const clash = others.find((other) => other.id !== exceptSpaceId && spaceFoldersOverlap(other.folder, folder));
     if (clash) {
       throw new SpaceRefusedError(
         `The space "${clash.name}" already uses ${clash.folder === '' ? 'the whole repository' : `the folder "${clash.folder}"`}, which overlaps ${folder === '' ? 'the whole repository' : `"${folder}"`}.`,
@@ -133,6 +134,41 @@ export class DbSpaceStore implements ISpaceStore {
     }
   }
 
+  async describe(id: string, patch: { description?: string; app?: SpaceApp }, tx?: DbExecutor): Promise<SpaceRecord | null> {
+    const set = {
+      ...(patch.description === undefined ? {} : { description: patch.description }),
+      ...(patch.app === undefined ? {} : { app: patch.app }),
+    };
+    if (Object.keys(set).length === 0) {
+      const live = await this.byId(id);
+      return live && !live.deletedAt ? live : null;
+    }
+    const [row] = await (tx ?? this.db).update(spaces).set(set).where(and(eq(spaces.id, id), isNull(spaces.deletedAt))).returning();
+    return row ? toRecord(row) : null;
+  }
+
+  async moveToRepository(id: string, repositoryId: string, folder: string, tx?: DbExecutor): Promise<SpaceRecord | null> {
+    refuseIf(spaceFolderProblem(folder), 'space-folder-invalid');
+    return (tx ?? this.db).transaction(async (t) => {
+      const [live] = await t.select().from(spaces).where(and(eq(spaces.id, id), isNull(spaces.deletedAt))).for('update');
+      if (!live) return null;
+      // Checked as if the space were not there yet: it may move within its own repository.
+      await this.refuseOverlap(t, repositoryId, folder, id);
+      const [row] = await t.update(spaces).set({ repositoryId, folder, nodesCommit: null }).where(eq(spaces.id, id)).returning();
+      return toRecord(row);
+    });
+  }
+
+  async removedBefore(before: Date): Promise<SpaceRecord[]> {
+    const rows = await this.db
+      .select()
+      .from(spaces)
+      // Through the column's own type: a raw date parameter is read in the session's time zone.
+      .where(lt(spaces.deletedAt, before))
+      .orderBy(asc(spaces.deletedAt));
+    return rows.map(toRecord);
+  }
+
   async softDelete(id: string, tx?: DbExecutor): Promise<boolean> {
     return (tx ?? this.db).transaction(async (t) => {
       const removed = await t
@@ -142,6 +178,18 @@ export class DbSpaceStore implements ISpaceStore {
         .returning({ id: spaces.id });
       if (removed.length === 0) return false;
       await this.nodes.softDelete(id, t);
+      return true;
+    });
+  }
+
+  async purge(id: string, tx?: DbExecutor): Promise<boolean> {
+    return (tx ?? this.db).transaction(async (t) => {
+      const [removed] = await t.select({ id: spaces.id }).from(spaces).where(and(eq(spaces.id, id), isNotNull(spaces.deletedAt))).for('update');
+      if (!removed) return false;
+      // In this order: the nodes name the space, and the space names its own node.
+      await this.nodes.purgeUnder(id, t);
+      await t.delete(spaces).where(eq(spaces.id, id));
+      await this.nodes.purge(id, t);
       return true;
     });
   }
@@ -175,6 +223,7 @@ function toRecord(row: typeof spaces.$inferSelect): SpaceRecord {
     // The columns are `text` with a CHECK each, which is what makes these casts honest.
     app: row.app as SpaceApp,
     name: row.name,
+    description: row.description,
     kind: row.kind as SpaceKind,
     ownerUserId: row.ownerUserId,
     repositoryId: row.repositoryId,

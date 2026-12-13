@@ -1262,6 +1262,8 @@ export const spaces = pgTable('spaces', {
   id: uuid('id').primaryKey().references((): AnyPgColumn => nodes.id),
   app: text('app').notNull(),
   name: text('name').notNull(),
+  // One line on what the space is for, shown on its card and in its settings.
+  description: text('description').notNull().default(''),
   kind: text('kind').notNull().default('space'),
   ownerUserId: uuid('owner_user_id').references(() => users.id),
   repositoryId: uuid('repository_id').references(() => repositories.id, { onDelete: 'restrict' }),

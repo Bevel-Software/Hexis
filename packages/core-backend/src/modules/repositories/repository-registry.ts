@@ -55,6 +55,13 @@ export interface RepositoryRegistryOptions {
    * and the host's refusal is what the person is shown.
    */
   unseal: (sealed: string) => string | null;
+  /**
+   * The credential for a repository at this address that has no token of its
+   * own in its row: the deployment's connection to the host (its GitHub
+   * App), when that connection reaches the repository. Null when it does
+   * not. Default: there is no such connection.
+   */
+  connectedCredentials?: (url: string) => GitCredentials | null;
   /** The deployment's signal, so a change made through one server-worker reaches the others. Default: this process only. */
   signal?: ISignal;
 }
@@ -120,9 +127,19 @@ export class RepositoryRegistry implements IRepositoryRegistry {
   }
 
   credentialsOf(repositoryKey: string): GitCredentials {
+    // Asked at every call: a row may gain or lose its token, and the
+    // deployment its connection to the host, while this object is held.
+    const connected = (): GitCredentials | null => {
+      const record = this.byKey(repositoryKey);
+      if (!record || record.source !== 'external' || record.credentialSealed || !record.url) return null;
+      return this.opts.connectedCredentials?.(record.url) ?? null;
+    };
     return {
-      username: () => gitUsernameForUrl(this.byKey(repositoryKey)?.url ?? null),
-      token: () => this.tokenOf(repositoryKey),
+      username: () => connected()?.username() ?? gitUsernameForUrl(this.byKey(repositoryKey)?.url ?? null),
+      token: () => connected()?.token() ?? this.tokenOf(repositoryKey),
+      prepare: async (opts) => {
+        await connected()?.prepare?.(opts);
+      },
     };
   }
 

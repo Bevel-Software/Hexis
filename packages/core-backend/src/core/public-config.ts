@@ -41,6 +41,13 @@ export function publicConfig(kb: KbContext, { marketplaceGitUrl, mcpUrl }: Publi
      */
     kbLayout: kb.layout,
     /**
+     * The folder of a workspace that holds the repository: the second
+     * segment of every file address the application reads. The browser
+     * needs it before it has a workspace, to read an address that names a
+     * space (`/knowledge/<Space>/<path>`).
+     */
+    kbDirName: kb.kbDirName,
+    /**
      * The per-user marketplace git remote (see modules/marketplace). Same
      * derivation as `mcpUrl`: our address, userinfo stripped; the caller
      * adds their own connection key.

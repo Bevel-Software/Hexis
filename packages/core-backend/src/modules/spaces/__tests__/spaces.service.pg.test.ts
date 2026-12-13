@@ -25,6 +25,8 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
   let rootNames: string[];
   /** The first repository's default branch; `''` on a deployment that has not been set up. */
   let firstDefaultBranch: string;
+  /** The deployment's own connection to its git host and what it reaches; null when it has none. */
+  let connection: { token: string; reaches: Array<{ fullName: string; url: string }> } | null;
 
   const build = (opts: { seal?: boolean } = {}) => {
     const kb = testKbContext({ branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } });
@@ -47,6 +49,8 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       addressProblem: (url) => (url.startsWith('https://') ? null : 'The address must start with https://.'),
       checkConnection,
       ensureManagedRepository,
+      connectedToken: async (url) => (connection?.reaches.some((r) => r.url === url) ? connection.token : null),
+      connectedRepositories: async () => connection?.reaches ?? null,
       first: {
         defaultBranch: () => firstDefaultBranch,
         folders: () => ({ knowledge: 'KnowledgeBase', skills: 'Skills', plugins: 'Plugins', dashboards: 'Dashboards' }),
@@ -73,6 +77,7 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
     host = { outcome: 'connected', branches: ['main', 'release'], defaultBranch: 'main', empty: false };
     rootNames = ['KnowledgeBase', 'Skills', 'Plugins', 'Data', 'Agents', 'roles.yaml'];
     firstDefaultBranch = 'main';
+    connection = null;
   });
 
   describe('the first spaces', () => {
@@ -213,6 +218,41 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       expect((await service.list()).map((s) => s.source)).toEqual(['first', 'first', 'first']);
     });
 
+    it('needs no token for a repository the deployment\'s own connection reaches, and stores none', async () => {
+      connection = { token: 'app-token', reaches: [{ fullName: 'acme/docs', url: mirror.url }] };
+      const { service, repositories } = build();
+      const space = await service.create({ app: 'knowledge', name: 'Docs', mirror: { url: mirror.url } });
+      // Checked with the connection's token, which is not kept: it renews itself.
+      expect(checkConnection).toHaveBeenCalledWith({ url: mirror.url, token: 'app-token', username: 'x-access-token' });
+      expect(space.mirror).toMatchObject({ url: mirror.url, hasToken: false, usesConnection: true });
+      expect((await repositories.byKey('docs'))?.credentialSealed).toBeNull();
+      // A repository the connection does not reach still needs a token.
+      await expect(
+        service.create({ app: 'knowledge', name: 'Other', mirror: { url: 'https://github.com/acme/other.git' } }),
+      ).rejects.toMatchObject({ payload: { kind: 'repository-token-missing' } });
+    });
+
+    it('offers the repositories the connection reaches, each with the spaces that already show it', async () => {
+      const { service } = build();
+      expect(await service.repositoryChoices()).toEqual({ connected: false, repositories: [] });
+      connection = {
+        token: 'app-token',
+        reaches: [
+          { fullName: 'acme/docs', url: 'https://github.com/acme/docs.git' },
+          { fullName: 'acme/handbook', url: 'https://github.com/acme/handbook.git' },
+        ],
+      };
+      await service.create({ app: 'knowledge', name: 'Guides', mirror: { url: mirror.url, folder: 'guides' } });
+      await service.create({ app: 'skills', name: 'Doc skills', mirror: { url: 'https://GitHub.com/acme/docs', folder: 'skills' } });
+      expect(await service.repositoryChoices()).toEqual({
+        connected: true,
+        repositories: [
+          { fullName: 'acme/docs', url: 'https://github.com/acme/docs.git', spaces: 2 },
+          { fullName: 'acme/handbook', url: 'https://github.com/acme/handbook.git', spaces: 0 },
+        ],
+      });
+    });
+
     it('needs the deployment\'s encryption key to store a token', async () => {
       const { service } = build({ seal: false });
       await expect(service.create({ app: 'knowledge', name: 'Docs', mirror })).rejects.toMatchObject({ payload: { kind: 'repository-token-unstorable' } });
@@ -278,6 +318,28 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       expect(directory.resolve('main', 'Knowledge/a.md')).toMatchObject({ path: 'KnowledgeBase/a.md' });
       await service.update(knowledge.id, { name: 'KnowledgeBase' });
       expect(directory.resolve('main', 'KnowledgeBase/a.md')).toMatchObject({ path: 'KnowledgeBase/a.md', viaFormerName: false });
+    });
+
+    it('takes a description, and shows a space in the other app', async () => {
+      const { service } = build();
+      const space = await service.create({ app: 'knowledge', name: 'Notes' });
+      expect(space.description).toBe('');
+      const changed = await service.update(space.id, { description: '  How we work.  ', app: 'skills' });
+      expect(changed).toMatchObject({ description: 'How we work.', app: 'skills', name: 'Notes' });
+      expect((await service.list('skills')).map((s) => s.name)).toContain('Notes');
+      // Left alone when a request does not name it.
+      expect(await service.update(space.id, { name: 'Field notes' })).toMatchObject({ description: 'How we work.', app: 'skills' });
+      await expect(service.update(space.id, { description: 'x'.repeat(201) })).rejects.toMatchObject({
+        payload: { kind: 'space-description-too-long' },
+      });
+    });
+
+    it('keeps a space the deployment was set up with in its app', async () => {
+      const { service } = build();
+      const [first] = await service.list('knowledge');
+      await expect(service.update(first!.id, { app: 'skills' })).rejects.toMatchObject({ payload: { kind: 'space-is-first' } });
+      // Its description is its own to change.
+      expect(await service.update(first!.id, { description: 'Everything we know.' })).toMatchObject({ description: 'Everything we know.', app: 'knowledge' });
     });
 
     it('has no token or sync settings on a space that is not a mirror', async () => {

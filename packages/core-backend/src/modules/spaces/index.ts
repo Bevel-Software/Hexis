@@ -30,6 +30,11 @@ export {
 export { createSpacesRoutes, type SpacesRoutesDeps } from './spaces.routes.js';
 export { SPACE_SYNC_EVERY_MS, SpaceSync, type SpaceSyncDeps } from './space-sync.js';
 export { ensureManagedSpaceRepository, firstAccessMdOf, type ManagedSpaceAuthor } from './managed-space-repository.js';
+// Changing where an existing space keeps its content, and what becomes of a removed space and its repository.
+export { SpaceSourceChange, type SpaceSourceChangeDeps, type SpaceSourceRequest } from './space-source-change.js';
+export { SPACE_BIN_EVERY_MS, SPACE_BIN_KEEPS_MS, SpaceBin, type SpaceBinDeps } from './space-bin.js';
+export { RepositoryFolders, type IRepositoryFolders, type RepositoryFoldersOptions } from './repository-folders.js';
+export { DbRepositoryWork, type IRepositoryWork, type RepositoryWork } from './repository-work.js';
 // Where released content is kept and judged, for the Skills & Tools catalogues.
 export {
   ReleasedPlaces,

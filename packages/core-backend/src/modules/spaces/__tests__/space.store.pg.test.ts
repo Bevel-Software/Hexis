@@ -148,4 +148,35 @@ describe.skipIf(!PG_ADMIN_URL)('DbSpaceStore', () => {
     const again = await store.create({ app: 'knowledge', name: 'short LIVED', repositoryId: primaryId, folder: 'short' });
     expect(again.id).not.toBe(space.id);
   });
+
+  it('deletes a removed space for good, with its own node and every node in it, and leaves a live space alone', async () => {
+    const space = await store.create({ app: 'knowledge', name: 'Gone for good' });
+    const page = (await nodes.upsertFile({ spaceId: space.id, path: 'Page.md', kind: 'page', name: 'Page', content: 'x' })).node;
+    const removedPage = (await nodes.upsertFile({ spaceId: space.id, path: 'Old.md', kind: 'page', name: 'Old', content: 'y' })).node;
+    await nodes.softDelete(removedPage.id);
+
+    // Live: nothing goes.
+    expect(await store.purge(space.id)).toBe(false);
+    expect(await nodes.get(page.id)).not.toBeNull();
+
+    await store.softDelete(space.id);
+    expect(await store.purge(space.id)).toBe(true);
+    expect(await store.byId(space.id)).toBeNull();
+    expect(await nodes.get(space.id)).toBeNull();
+    expect(await nodes.get(page.id)).toBeNull();
+    expect(await nodes.get(removedPage.id)).toBeNull();
+    expect(await store.purge(space.id)).toBe(false);
+  });
+
+  it('finds the spaces removed before a moment to the minute, whatever time zone the server keeps', async () => {
+    const live = await store.create({ app: 'knowledge', name: 'Still here' });
+    const removed = await store.create({ app: 'knowledge', name: 'Just removed' });
+    await store.softDelete(removed.id);
+    const minute = 60_000;
+    // A margin far below any time-zone offset: a date read in the wrong zone lands on the wrong side.
+    expect((await store.removedBefore(new Date(Date.now() - minute))).map((s) => s.id)).not.toContain(removed.id);
+    const found = (await store.removedBefore(new Date(Date.now() + minute))).map((s) => s.id);
+    expect(found).toContain(removed.id);
+    expect(found).not.toContain(live.id);
+  });
 });

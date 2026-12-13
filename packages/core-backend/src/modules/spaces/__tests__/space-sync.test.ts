@@ -21,7 +21,12 @@ const repository = (over: Partial<RepositoryRecord>): RepositoryRecord => ({
   ...over,
 });
 
-function harness(outcomes: Record<string, BranchSyncOutcome | Error | undefined>, table: RepositoryRecord[]) {
+function harness(
+  outcomes: Record<string, BranchSyncOutcome | Error | undefined>,
+  table: RepositoryRecord[],
+  /** The keys of the repositories no space shows. */
+  unused: readonly string[] = [],
+) {
   const recorded: Array<{ id: string; outcome: RepositorySyncOutcome }> = [];
   const projected: string[] = [];
   const asked: string[] = [];
@@ -36,6 +41,7 @@ function harness(outcomes: Record<string, BranchSyncOutcome | Error | undefined>
     },
     spaces: {
       get: async (id) => (id === 'docs-space' ? space(id, 'docs') : id === 'notes' ? space(id, null) : null),
+      list: async () => [space('notes', null), ...table.filter((r) => !unused.includes(r.key)).map((r) => space(`${r.key}-space`, r.key))],
     },
     syncBranch: async (branch) => {
       asked.push(branch);
@@ -102,5 +108,13 @@ describe('the exchange between a repository and its host', () => {
     expect(h.recorded[1]!.outcome).toEqual({ commit: 'c', error: null });
     const [job] = h.sync.jobs();
     expect(job).toMatchObject({ runs: 'once', everyMs: 5 * 60_000 });
+  });
+
+  it('leaves alone, at the check, a repository no space shows any more', async () => {
+    const table = [repository({ key: 'left', syncDirection: 'both' }), repository({ key: 'shown', syncDirection: 'both' })];
+    const h = harness({ '~shown~main': { branch: '~shown~main', outcome: 'up-to-date', to: 'c' } }, table, ['left']);
+    await h.sync.checkAll();
+    expect(h.asked).toEqual(['~shown~main']);
+    expect(h.recorded.map((r) => r.id)).toEqual(['id-shown']);
   });
 });

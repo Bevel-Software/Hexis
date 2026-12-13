@@ -36,4 +36,9 @@ describe('GET /api/config payload', () => {
     expect(body.marketplaceGitUrl).toBe('https://kb.acme.com/git/marketplace.git');
     expect(body.kbLayout).toBeDefined();
   });
+
+  it('names the folder that holds the repository, which an address that names a space is read with', () => {
+    expect(body.kbDirName).toBe(testKbContext().kbDirName);
+    expect(body.kbDirName).not.toBe('');
+  });
 });

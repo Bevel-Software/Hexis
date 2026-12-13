@@ -248,4 +248,53 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
     },
     PG_TEST_TIMEOUT,
   );
+
+  it(
+    'removes a space kept by Hexis: it is gone for people and agents, stays in the bin, and its name is free for a new space',
+    async () => {
+      const p = await startPlatform();
+      const made = await p.call('POST', '/spaces', { app: 'knowledge', name: 'Team Handbook' });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      const space = made.body.space as Space;
+      const atRoot = async (name: string) => {
+        const listed = await p.tool('list_files', { branch: 'main', path: KB });
+        return (listed.body.entries as Array<{ name: string }> | undefined)?.some((entry) => entry.name === name);
+      };
+      await eventually('the space at the repository root', () => atRoot('Team Handbook'));
+      const path = `${KB}/Team Handbook/Welcome.md`;
+      const written = await p.tool('write_file', { branch: 'main', path, content: '# Welcome\n' });
+      expect(written.status, JSON.stringify(written.body)).toBe(200);
+      const kept = join(p.backupsRoot, 'managed-repositories', 'team-handbook', 'knowledge-base.git');
+      expect(await eventually('the commit in the space repository', () => p.committed(kept, 'Welcome.md'))).toBe('# Welcome\n');
+
+      const removed = await p.call('DELETE', `/spaces/${space.id}`);
+      expect(removed.status, JSON.stringify(removed.body)).toBe(204);
+      // Gone from the list, and from the repository root an agent sees.
+      expect(((await p.call('GET', '/spaces')).body.spaces as Space[]).map((s) => s.name)).not.toContain('Team Handbook');
+      await eventually('the space gone from the repository root', async () => !(await atRoot('Team Handbook')));
+      // In the bin: its content is still on this server.
+      expect(await p.committed(kept, 'Welcome.md')).toBe('# Welcome\n');
+      // Removing it again finds nothing.
+      expect((await p.call('DELETE', `/spaces/${space.id}`)).status).toBe(404);
+
+      // A new space takes the name, with a repository of its own and none of the old content.
+      const again = await p.call('POST', '/spaces', { app: 'knowledge', name: 'Team Handbook' });
+      expect(again.status, JSON.stringify(again.body)).toBe(201);
+      const fresh = again.body.space as Space;
+      expect(fresh.id).not.toBe(space.id);
+      expect(fresh).toMatchObject({ source: 'hexis', repositoryKey: 'team-handbook-2', defaultBranch: '~team-handbook-2~main' });
+      await eventually('the new space at the repository root', () => atRoot('Team Handbook'));
+      const listed = await eventually('the files of the new space', async () => {
+        const res = await p.tool('list_files', { branch: 'main', path: `${KB}/Team Handbook` });
+        return res.status === 200 ? (res.body.entries as Array<{ name: string }>) : null;
+      });
+      expect(listed.map((entry) => entry.name)).toEqual(['access.md']);
+      const rewritten = await p.tool('write_file', { branch: 'main', path, content: '# Welcome back\n' });
+      expect(rewritten.status, JSON.stringify(rewritten.body)).toBe(200);
+      const keptAgain = join(p.backupsRoot, 'managed-repositories', 'team-handbook-2', 'knowledge-base.git');
+      expect(await eventually('the commit in the new repository', () => p.committed(keptAgain, 'Welcome.md'))).toBe('# Welcome back\n');
+      expect(await p.committed(kept, 'Welcome.md')).toBe('# Welcome\n');
+    },
+    PG_TEST_TIMEOUT,
+  );
 });

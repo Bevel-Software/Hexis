@@ -234,6 +234,16 @@ export class DbNodeStore implements INodeStore {
       throw asRefusal(err);
     }
   }
+
+  async purge(id: string, tx?: DbExecutor): Promise<boolean> {
+    const gone = await (tx ?? this.db).delete(nodes).where(eq(nodes.id, id)).returning({ id: nodes.id });
+    return gone.length > 0;
+  }
+
+  async purgeUnder(spaceId: string, tx?: DbExecutor): Promise<number> {
+    const gone = await (tx ?? this.db).delete(nodes).where(eq(nodes.spaceId, spaceId)).returning({ id: nodes.id });
+    return gone.length;
+  }
 }
 
 /** The live node at a path of a space. */

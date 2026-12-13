@@ -13,7 +13,7 @@ export const SPACE_SYNC_EVERY_MS = 5 * 60_000;
 
 export interface SpaceSyncDeps {
   repositories: Pick<IRepositoryStore, 'list' | 'byKey' | 'recordSync'>;
-  spaces: Pick<SpacesService, 'get'>;
+  spaces: Pick<SpacesService, 'get' | 'list'>;
   /** Bring one branch (by reference) up to its remote, as "Sync" has always done for a branch. */
   syncBranch: (branchRef: string) => Promise<BranchSyncOutcome | undefined>;
   /** Bring the nodes of the repository's spaces up to its default branch. */
@@ -66,11 +66,16 @@ export class SpaceSync {
     });
   }
 
-  /** The check every five minutes: each repository edited on both sides. One that fails does not stop the others. */
+  /**
+   * The check every five minutes: each repository edited on both sides that
+   * a space shows. One no space uses any more is left alone. One that fails
+   * does not stop the others.
+   */
   async checkAll(signal?: AbortSignal): Promise<void> {
+    const shown = new Set((await this.deps.spaces.list()).map((space) => space.repositoryKey));
     for (const repository of await this.deps.repositories.list()) {
       if (signal?.aborted) return;
-      if (repository.source !== 'external' || repository.syncDirection !== 'both') continue;
+      if (repository.source !== 'external' || repository.syncDirection !== 'both' || !shown.has(repository.key)) continue;
       await this.exchange(repository).catch((err: unknown) => {
         log.warn(`the check of the repository "${repository.key}" failed:`, { err });
       });

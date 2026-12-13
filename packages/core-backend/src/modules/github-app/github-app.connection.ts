@@ -17,6 +17,23 @@ export function repositoriesAsSetting(names: string[]): string {
   return [...new Set(names.map((name) => name.trim()).filter(Boolean))].join('\n');
 }
 
+/**
+ * The `owner/name` of the GitHub repository at this address, or null for an
+ * address that is not a repository on github.com. Only https addresses are
+ * read: that is the only kind a deployment is pointed at.
+ */
+export function githubRepositoryNameOf(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'github.com') return null;
+  const parts = parsed.pathname.replace(/\.git$/i, '').split('/').filter(Boolean);
+  return parts.length === 2 ? `${parts[0]}/${parts[1]}` : null;
+}
+
 export interface GitHubAppConnectionOptions {
   /** The deployment's settings, as they are in effect. */
   read: SettingReader;

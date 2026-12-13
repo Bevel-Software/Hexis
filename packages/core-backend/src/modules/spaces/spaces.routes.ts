@@ -8,14 +8,19 @@ import '../auth/index.js'; // Express Request augmentation
 
 /** What the routes need beside the service: who may see a space, and who may make, change or remove one. */
 export interface SpacesRoutesDeps {
-  spaces: Pick<SpacesService, 'list' | 'get' | 'create' | 'update' | 'remove'>;
+  spaces: Pick<SpacesService, 'list' | 'get' | 'create' | 'update' | 'remove' | 'repositoryChoices'>;
   /** Whether this person holds the "Create Spaces" capability. */
   mayManage(userEmail: string): Promise<boolean>;
   /** Whether this person may read the space at all: one they may not is not listed. */
   maySee(userEmail: string, space: SpaceSummary): Promise<boolean>;
   /** "Sync now": bring the space's repository up to its host, and answer the space as it is after. */
   sync(spaceId: string): Promise<SpaceSummary>;
+  /** Whether this person is an owner of the space: of its folder, by the access rules. Absent: nobody is shown as one. */
+  owns?(userEmail: string, space: SpaceSummary): Promise<boolean>;
 }
+
+/** A space as one person is answered it: with whether it is theirs. */
+export type SpaceAnswer = SpaceSummary & { readonly owned: boolean };
 
 const APPS: readonly SpaceApp[] = ['knowledge', 'skills'];
 const SYNC_DIRECTIONS: readonly RepositorySyncDirection[] = ['hexis', 'both'];
@@ -87,9 +92,31 @@ function updateRequestOf(body: unknown): UpdateSpaceRequest {
   const b = body as Record<string, unknown>;
   return {
     name: optionalString(b.name, 'name'),
+    description: optionalString(b.description, 'description'),
+    app: b.app === undefined ? undefined : appOf(b.app),
     token: optionalString(b.token, 'token'),
     syncDirection: syncDirectionOf(b.syncDirection),
     crMirror: crMirrorOf(b.crMirror),
+    source: sourceOf(b.source),
+  };
+}
+
+/** Where the content is to be kept from now on: `{ kind: 'hexis' }`, or `{ kind: 'mirror', url, … }`. */
+function sourceOf(value: unknown): UpdateSpaceRequest['source'] {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'object') bad('source must be an object.');
+  const source = value as Record<string, unknown>;
+  if (source.kind === 'hexis') return { kind: 'hexis' };
+  if (source.kind !== 'mirror') bad('source.kind must be one of: hexis, mirror.');
+  const url = optionalString(source.url, 'source.url');
+  if (!url) bad('source.url is required.');
+  return {
+    kind: 'mirror',
+    url,
+    token: optionalString(source.token, 'source.token'),
+    branch: optionalString(source.branch, 'source.branch'),
+    syncDirection: syncDirectionOf(source.syncDirection),
+    crMirror: crMirrorOf(source.crMirror),
   };
 }
 
@@ -98,9 +125,9 @@ function updateRequestOf(body: unknown): UpdateSpaceRequest {
  *
  *   GET    /            the spaces this person may read, and whether they may manage spaces
  *   POST   /            make a space (kept by Hexis, or a mirror of a git repository)
- *   PATCH  /:id         rename a space, or change its mirror's token and settings
+ *   PATCH  /:id         rename a space, change its mirror's token and settings, or change where its content is kept (`source`)
  *   POST   /:id/sync    "Sync now": bring the space's repository up to its host
- *   DELETE /:id         remove a space; its files stay in their repository
+ *   DELETE /:id         remove a space: a mirror leaves Hexis, a space kept by Hexis goes to the bin for 30 days
  *
  * Everything but the list needs the "Create Spaces" capability. A token goes
  * in and never comes out: a space answers only whether one is stored.
@@ -131,6 +158,12 @@ export function createSpacesRoutes(deps: SpacesRoutesDeps): express.Router {
     return email;
   }
 
+  /** The space as this person is answered it. A question about ownership that fails says "not theirs". */
+  async function answered(email: string, space: SpaceSummary): Promise<SpaceAnswer> {
+    const owned = deps.owns ? await deps.owns(email, space).catch(() => false) : false;
+    return { ...space, owned };
+  }
+
   router.get('/', async (req, res) => {
     try {
       const email = userOf(req, res);
@@ -138,7 +171,18 @@ export function createSpacesRoutes(deps: SpacesRoutesDeps): express.Router {
       const app = req.query.app === undefined ? undefined : appOf(req.query.app);
       const all = await deps.spaces.list(app);
       const seen = await Promise.all(all.map((space) => deps.maySee(email, space)));
-      res.json({ spaces: all.filter((_, i) => seen[i]), mayManage: await deps.mayManage(email) });
+      const spaces = await Promise.all(all.filter((_, i) => seen[i]).map((space) => answered(email, space)));
+      res.json({ spaces, mayManage: await deps.mayManage(email) });
+    } catch (err) {
+      sendError(res, err, 'spaces');
+    }
+  });
+
+  // Before `/:id`: the repositories a new mirror can be picked from.
+  router.get('/repositories', async (req, res) => {
+    try {
+      if (!(await managerOf(req, res))) return;
+      res.json(await deps.spaces.repositoryChoices());
     } catch (err) {
       sendError(res, err, 'spaces');
     }
@@ -149,7 +193,7 @@ export function createSpacesRoutes(deps: SpacesRoutesDeps): express.Router {
       const email = await managerOf(req, res);
       if (!email) return;
       const creator = { createdBy: req.userId ?? null, creatorEmail: email };
-      res.status(201).json({ space: await deps.spaces.create(createRequestOf(req.body, creator)) });
+      res.status(201).json({ space: await answered(email, await deps.spaces.create(createRequestOf(req.body, creator))) });
     } catch (err) {
       sendError(res, err, 'spaces');
     }
@@ -157,13 +201,14 @@ export function createSpacesRoutes(deps: SpacesRoutesDeps): express.Router {
 
   router.patch('/:id', async (req, res) => {
     try {
-      if (!(await managerOf(req, res))) return;
-      const space = await deps.spaces.update(req.params.id, updateRequestOf(req.body));
+      const email = await managerOf(req, res);
+      if (!email) return;
+      const space = await deps.spaces.update(req.params.id, { ...updateRequestOf(req.body), by: req.userId ?? null });
       if (!space) {
         res.status(404).json({ error: 'There is no such space.', kind: 'space-not-found' });
         return;
       }
-      res.json({ space });
+      res.json({ space: await answered(email, space) });
     } catch (err) {
       sendError(res, err, 'spaces');
     }
@@ -179,7 +224,7 @@ export function createSpacesRoutes(deps: SpacesRoutesDeps): express.Router {
         res.status(404).json({ error: 'There is no such space.', kind: 'space-not-found' });
         return;
       }
-      res.json({ space: await deps.sync(space.id) });
+      res.json({ space: await answered(email, await deps.sync(space.id)) });
     } catch (err) {
       sendError(res, err, 'spaces');
     }
