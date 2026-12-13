@@ -15,7 +15,7 @@ import { TtlCache } from '../../shared/ttl-cache.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import type { ISignal } from '../../contracts/state/index.js';
 import { branchForWorkspaceId, repositoryKeyOfBranch, PRIMARY_REPOSITORY_KEY } from '../../shared/workspace-id.js';
-import { ReleasedPlaces, openTree, type SkillsSpaceElsewhere } from '../spaces/index.js';
+import { openTree, type ReleasedPlaces, type SkillsSpace } from '../spaces/index.js';
 import type {
   GetSkillOptions,
   ISkillService,
@@ -57,9 +57,8 @@ interface ParsedSkill {
 
 /**
  * The tree one skill was scanned out of. A catalog can hold skills of
- * several repositories (the first, and each Skills & Tools space kept in a
- * repository of its own), so the workspace rides on the skill, not on the
- * catalog.
+ * several repositories, one per Skills & Tools space, so the workspace
+ * rides on the skill, not on the catalog.
  */
 interface SkillHome {
   wsId: string;
@@ -68,8 +67,8 @@ interface SkillHome {
   files: CatalogFiles;
   /** The skill's folder from the repository's root; `''` when the repository itself is the skill. */
   folder: string;
-  /** The name of the space it is in, for a space kept outside the first repository; null in the first repository. */
-  space: string | null;
+  /** The name of the space it is in. */
+  space: string;
 }
 
 /** One tree to scan: a workspace, and how its files are read. */
@@ -149,20 +148,19 @@ export class SkillService implements ISkillService {
       () => this.invalidateLocal(),
       () => this.invalidateLocal(),
     );
-    this.places = new ReleasedPlaces(kb);
   }
 
   /** Tells the other server-workers when this one drops the catalog. */
   private readonly dropped: InvalidationRelay<null>;
 
-  /** Which spaces hold skills outside the first repository. Until told: none. */
-  private places: Pick<ReleasedPlaces, 'skillsSpacesElsewhere'>;
+  /** Which spaces hold skills. Until told: none. */
+  private places: Pick<ReleasedPlaces, 'skillsSpaces'> = { skillsSpaces: () => [] };
 
   /**
    * Say where the Skills & Tools spaces are. The spaces are built after this
    * service, so the composition root hands them over here.
    */
-  setSpaces(places: Pick<ReleasedPlaces, 'skillsSpacesElsewhere'>): void {
+  setSpaces(places: Pick<ReleasedPlaces, 'skillsSpaces'>): void {
     this.places = places;
   }
 
@@ -477,29 +475,20 @@ export class SkillService implements ISkillService {
   }
 
   /**
-   * The released catalog: the first repository's two roots on its default
-   * branch, then every other Skills & Tools space on the default branch of
-   * its own repository. A workspace that cannot be resolved degrades — the
-   * first repository's to an empty catalog, another space's to a catalog
-   * without that space — because the manual/tools must never break when
-   * skills can't be read. A NAMED branch does not degrade: see `readBranch`.
+   * The released catalog: every Skills & Tools space, on the default branch
+   * of its repository. A space that cannot be read is left out, because the
+   * manual/tools must never break when skills can't be read. A NAMED branch
+   * does not degrade: see `readBranch`.
    */
   private async readDefault(): Promise<{ catalog: Catalog; complete: boolean }> {
-    let wsId: string;
-    try {
-      wsId = (await this.workspaceService.getOrCreateForBranch(this.kb.defaultBranch)).id;
-    } catch {
-      return { catalog: { skills: [], digests: new Map() }, complete: true };
-    }
-    const kbRoot = path.join(await this.workspaceService.getWorkspacePath(wsId), this.kbDirName);
-    const found = await this.scanFirstRepository({ wsId, kbRoot, files: this.diskFiles });
+    const found: ParsedSkill[] = [];
     let complete = true;
-    for (const elsewhere of this.places.skillsSpacesElsewhere()) {
+    for (const space of this.places.skillsSpaces()) {
       try {
-        found.push(...(await this.scanSpace(await this.open(elsewhere.branch), elsewhere)));
+        found.push(...(await this.scanSpace(await this.open(space.branch), space)));
       } catch (err) {
         complete = false;
-        log.warn(`the skills of the space "${elsewhere.space.name}" could not be read and are left out:`, { err });
+        log.warn(`the skills of the space "${space.space.name}" could not be read and are left out:`, { err });
       }
     }
     return { catalog: { skills: this.inCatalogOrder(found), digests: new Map() }, complete };
@@ -519,15 +508,12 @@ export class SkillService implements ISkillService {
    * branch for the first time waits for a clone.
    *
    * A draft holds changes to ONE repository, so its catalog is that
-   * repository's part: the first repository's two roots, or, for a branch
-   * reference of another repository, the Skills & Tools spaces kept in it.
+   * repository's part: the Skills & Tools spaces kept in it.
    */
   private async readBranch(branch: string): Promise<Catalog> {
     const tree = await this.open(branch);
-    const key = repositoryKeyOfBranch(branch);
     const found: ParsedSkill[] = [];
-    if (key === PRIMARY_REPOSITORY_KEY) found.push(...(await this.scanFirstRepository(tree)));
-    else for (const elsewhere of this.places.skillsSpacesElsewhere(key)) found.push(...(await this.scanSpace(tree, elsewhere)));
+    for (const space of this.places.skillsSpaces(repositoryKeyOfBranch(branch))) found.push(...(await this.scanSpace(tree, space)));
     return { skills: this.inCatalogOrder(found), digests: new Map() };
   }
 
@@ -628,25 +614,14 @@ export class SkillService implements ISkillService {
     return pending;
   }
 
-  /** The skills under the first repository's `Skills/` and `Plugins/` roots, in one of its trees. */
-  private async scanFirstRepository(tree: ScanTree): Promise<ParsedSkill[]> {
-    // Each root starts its own ignore stack (the walk extends it with the
-    // root's own file first). Order is cosmetic: `inCatalogOrder` sorts.
-    const { skillsDir, pluginsDir } = this.kb.layout;
-    return [
-      ...(await this.scanRoot(tree, { folder: skillsDir, listed: skillsDir, space: null })),
-      ...(await this.scanRoot(tree, { folder: pluginsDir, listed: pluginsDir, space: null })),
-    ];
-  }
-
   /**
-   * The skills of a space kept outside the first repository, in one tree of
-   * its repository. Such a space has no fixed structure: its whole folder is
-   * walked, and a skill is any folder with a `SKILL.md`.
+   * The skills of a space, in one tree of its repository. A space has no
+   * fixed structure: its whole folder is walked, and a skill is any folder
+   * with a `SKILL.md`.
    */
-  private scanSpace(tree: ScanTree, elsewhere: SkillsSpaceElsewhere): Promise<ParsedSkill[]> {
-    const { folder, name } = elsewhere.space;
-    return this.scanRoot(tree, { folder, listed: elsewhere.outward(folder), space: name });
+  private scanSpace(tree: ScanTree, space: SkillsSpace): Promise<ParsedSkill[]> {
+    const { folder, name } = space.space;
+    return this.scanRoot(tree, { folder, listed: space.outward(folder), space: name });
   }
 
   /**
@@ -655,7 +630,7 @@ export class SkillService implements ISkillService {
    */
   private async scanRoot(
     tree: ScanTree,
-    root: { folder: string; listed: string; space: string | null },
+    root: { folder: string; listed: string; space: string },
   ): Promise<ParsedSkill[]> {
     const { kbRoot, files } = tree;
     // Skills may be grouped in category subfolders (each carrying its own
@@ -696,7 +671,7 @@ export class SkillService implements ISkillService {
             const relFolder = below(root.listed, rel);
             const folder = below(root.folder, rel);
             // A repository that is itself one skill has no folder to be named after: its space names it.
-            const folderName = folder === '' && root.space !== null ? root.space : path.basename(dir);
+            const folderName = folder === '' ? root.space : path.basename(dir);
             let raw: string;
             try {
               raw = (await files.read(path.join(dir, 'SKILL.md'))).toString('utf-8');
@@ -732,33 +707,21 @@ export class SkillService implements ISkillService {
 
   /** The skills of a catalog in the order its readers take them, one per id. */
   private inCatalogOrder(out: ParsedSkill[]): ParsedSkill[] {
-    const { skillsDir } = this.kb.layout;
     // A skill's id (frontmatter `id`/`name`, else folder name) is how getSkill()
     // resolves it, so it must be unique — per OWNER: a personal folder is one
     // person's, nobody else reads it, so a name there never takes a skill away
     // from another person, nor theirs from them (`readableSkills` picks one per
     // name for each reader). A shared skill still takes the name from every
-    // personal one. Sort by (name, root, path) for a deterministic winner —
-    // the shared root FIRST, since `Skills/` is a skill's canonical home and a
-    // same-named inline copy is the stale one, and personal folders LAST —
-    // then REFUSE later duplicates via the shared dedup — the same rule tools
-    // use (no silent auto-suffix that would rebind an id under the caller).
-    //
-    // The first repository's shared skills come before a space kept in
-    // another repository, and those spaces by name, then path: the skill
-    // people already load by a name keeps it when a space is added. Such a
-    // space is shared, so it still takes a name from a personal folder.
-    const ownerOf = (s: ParsedSkill) => (s.home.space === null ? personalPluginFolderOf(s.summary.path, this.kb.layout) : null);
-    const rootRank = (s: ParsedSkill) => {
-      if (s.home.space !== null) return 2;
-      if (s.summary.path === skillsDir || s.summary.path.startsWith(`${skillsDir}/`)) return 0;
-      return ownerOf(s) === null ? 1 : 3;
-    };
+    // personal one. Sort by (name, shared before personal, space, path) for a
+    // deterministic winner, then REFUSE later duplicates via the shared dedup:
+    // the same rule tools use (no silent auto-suffix that would rebind an id
+    // under the caller).
+    const ownerOf = (s: ParsedSkill) => personalPluginFolderOf(s.summary.path, this.kb.layout);
     out.sort(
       (a, b) =>
         a.summary.name.localeCompare(b.summary.name) ||
-        rootRank(a) - rootRank(b) ||
-        (a.home.space ?? '').localeCompare(b.home.space ?? '') ||
+        Number(ownerOf(a) !== null) - Number(ownerOf(b) !== null) ||
+        a.home.space.localeCompare(b.home.space) ||
         a.summary.path.localeCompare(b.summary.path),
     );
     const shared = new Set(out.filter((s) => ownerOf(s) === null).map((s) => s.summary.name));

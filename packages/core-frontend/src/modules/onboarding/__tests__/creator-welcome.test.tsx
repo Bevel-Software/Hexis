@@ -209,7 +209,7 @@ describe('creator welcome: the empty state of Skills & Tools', () => {
               writers: { roles: [], users: [] },
               readers: { roles: [], users: [], restricted: false },
               hasRequested: false,
-              requestNumber: null,
+              requestId: null,
             },
           ],
         },

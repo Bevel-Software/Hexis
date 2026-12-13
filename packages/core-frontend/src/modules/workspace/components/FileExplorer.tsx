@@ -95,7 +95,6 @@ import { cn } from '../../../lib/utils';
 import { Banner, MenuPanel, MenuItem, TextField, IconButton, useDismissableMenu, usePointerMenuPosition } from '../../../shared/components';
 import { displayFileName, fileNameTooltip } from '../utils/display-file-name';
 import { useOpenChangeRequests } from '../hooks/useOpenChangeRequests';
-import { AdminContext } from '../../admin';
 import { ManageAccessDialog } from '../../access/components/ManageAccessDialog';
 import { offersManageAccess, fetchFileAccess, fetchProspectiveAccess } from '../../access';
 import {
@@ -119,7 +118,6 @@ import {
   accessChangeOf,
   moveWarnings,
   platformFileDeleteRefusal,
-  platformFileDragRefusal,
   platformFileMoveRefusal,
 } from '../utils/treeConfirm';
 
@@ -495,15 +493,16 @@ function ContextMenu({
   onCreateFolder?: () => void;
   onRename?: () => void;
   /**
-   * Why Rename is not on offer for this row — a platform file stays in its
-   * folder, and a rename is a move. The item is still drawn and still
-   * reachable: an affordance that vanishes teaches nobody why.
+   * Why Rename is not on offer for this row — an `access.md` is written by
+   * Hexis, a platform file stays in its folder, and a rename is a move. The
+   * item is still drawn and still reachable: an affordance that vanishes
+   * teaches nobody why.
    */
   renameRefusal?: string | null;
   /**
-   * Why Delete is not on offer for this row — the repository's own file
-   * (the root's `access.md`) is deleted by nobody. Drawn
-   * disabled with the reason, as a refused Rename is.
+   * Why Delete is not on offer for this row — an `access.md` is written by
+   * Hexis and deleted by nobody. Drawn disabled with the reason, as a refused
+   * Rename is.
    */
   deleteRefusal?: string | null;
   onDownload?: () => void;
@@ -1209,20 +1208,12 @@ export function FileTreeNode({
   const { createFile, createDirectory, dispatchUpload, isUploading, moveEntry, workspaceId, kbDirName, pendingUploads } = useWorkspace();
   const nav = useTreeNav();
   /**
-   * Why this row cannot be renamed, or null when it can. A platform file is
-   * refused here with the sentence the server refuses with — the tree says it
-   * without a round trip, and says the same thing.
+   * Why this row cannot be renamed or dragged, or null when it can. An
+   * `access.md` and a platform file are refused here, on the row, without a
+   * round trip.
    */
   const platformRefusal = platformFileMoveRefusal(entry.relativePath, kbDirName);
-  /**
-   * Why it cannot be DRAGGED — the same, minus an admin's one repair (see
-   * `platformFileDragRefusal`). Read through the context rather than
-   * `useAdmin()` so a tree rendered without an `AdminProvider` — a host app's,
-   * a test's — still draws: no provider is simply nobody's admin, which is the
-   * refusal this row had before the exception existed.
-   */
-  const isAdmin = useContext(AdminContext)?.isAdmin ?? false;
-  const dragRefusal = platformFileDragRefusal(entry.relativePath, kbDirName, isAdmin);
+  const dragRefusal = platformRefusal;
   const confirm = useTreeConfirm();
   // Which tree this row belongs to, so an upload's banners land here and not
   // in the other tree on the same page.
@@ -1520,9 +1511,8 @@ export function FileTreeNode({
         // in. In the split layout the explorer draws the clone's roots
         // (Knowledge, Data, …) and its loose files but no row for the clone
         // itself, so a drop that resolves to no folder is how the clone's
-        // root is reached at all: it is where an admin drops a misplaced
-        // `access.md` to put it back. Left bare, that move would send the
-        // file to `access.md` BESIDE the clone — out of the repository,
+        // root is reached at all. Left bare, that move would send the
+        // file BESIDE the clone — out of the repository,
         // where nothing reads it and git never sees it again.
         const kbPrefix = kbDirName ? `${kbDirName}/` : null;
         const targetDir =
@@ -1539,11 +1529,11 @@ export function FileTreeNode({
         ) {
           return;
         }
-        // The dragged row is a platform file: refused here, with the server's
-        // sentence, and nothing is sent. The row itself is not draggable, so
+        // The dragged row is an `access.md` or a platform file: refused here,
+        // and nothing is sent. The row itself is not draggable, so
         // this catches a drag begun before the tree knew the path's shape
         // (a drop is the last moment the answer is still cheap).
-        const refusal = platformFileDragRefusal(sourcePath, kbDirName, isAdmin);
+        const refusal = platformFileMoveRefusal(sourcePath, kbDirName);
         if (refusal) {
           alert(refusal);
           return;
@@ -1593,7 +1583,7 @@ export function FileTreeNode({
       if (files.length === 0) return;
       uploadAfterGate({ kind: 'files', files }, targetDir);
     },
-    [entry, isRoot, uploadAfterGate, moveEntry, beforeWrite, confirm, kbDirName, isAdmin],
+    [entry, isRoot, uploadAfterGate, moveEntry, beforeWrite, confirm, kbDirName],
   );
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -1846,7 +1836,7 @@ export function FileTreeNode({
   // of the file affordances (rename, drag, download) apply — they would all
   // 404 against a path this branch has never heard of. The context menu keeps
   // only what makes sense for a proposal: the path, and Manage access, which
-  // the chrome points at the change request's branch. The accent colour is
+  // says the file must be published first. The accent colour is
   // the tell that this is proposed, not present.
   const suggestedCr = suggestions.crFor(entry.relativePath);
   if (suggestedCr !== null) {
@@ -2039,12 +2029,6 @@ export function TreeChrome({
 }) {
   const openChangeRequests = useOpenChangeRequests();
   const { workspaceId, kbDirName } = useWorkspace();
-  // The move dialog's denied-destination warning reads this: the one move a
-  // denied destination still takes is an admin's platform-file restore, and
-  // for anyone else the refusal it predicts is the right prediction. Read
-  // through the context so a tree drawn without an `AdminProvider` still
-  // draws — see `FileTreeNode`.
-  const isAdmin = useContext(AdminContext)?.isAdmin ?? false;
   /**
    * A clicked suggestion row opens the SHARED change-request dialog on the
    * request the path belongs to, AT that file — the row is a link to the
@@ -2114,34 +2098,12 @@ export function TreeChrome({
     [suggestionOnlyPaths, setOpenSuggestion, openChangeRequests],
   );
   // Right-click → Manage access opens this sheet for the chosen entry.
+  // Access is the same on every branch and a change to it applies at once, so
+  // the sheet needs no branch of its own. For a file that exists only on a
+  // change request it shows the server's sentence that it must be published
+  // first.
   const [accessTarget, setAccessTarget] = useState<FileTreeEntry | null>(null);
-  // `Manage <folder> →` from a proposed file's sheet keeps that file's change
-  // request: the inherited grant it retargets from was read on the request's
-  // branch, so the folder's rules are edited there too — not on the viewed
-  // branch, which the folder path alone would resolve to.
-  const [inheritedProposal, setInheritedProposal] = useState<
-    { number: number; branch: string | null } | undefined
-  >(undefined);
-  const openAccess = useCallback((entry: FileTreeEntry) => {
-    setInheritedProposal(undefined);
-    setAccessTarget(entry);
-  }, []);
-  // A proposed-only file does not exist on the branch being viewed, so its
-  // access can only be edited where it lives: the change request's branch.
-  // Everything else — including a file a request merely modifies, which is a
-  // real row here — keeps the ambient workspace. The branch is null when the
-  // request cannot be resolved; the dialog refuses rather than falling back
-  // to a workspace the file is not on.
-  const accessProposal = useMemo(() => {
-    if (!accessTarget) return undefined;
-    if (inheritedProposal) return inheritedProposal;
-    const crNumber = suggestionOnlyPaths.get(accessTarget.relativePath);
-    if (crNumber === undefined) return undefined;
-    const cr = openChangeRequests
-      .forPath(accessTarget.relativePath)
-      .find((c) => c.number === crNumber);
-    return { number: crNumber, branch: cr?.branch ?? null };
-  }, [accessTarget, inheritedProposal, suggestionOnlyPaths, openChangeRequests]);
+  const openAccess = setAccessTarget;
 
   // The one open delete/move confirmation for this tree, stamped with the
   // workspace it was asked in: its `run` closes over that workspace's
@@ -2196,10 +2158,10 @@ export function TreeChrome({
   // nothing about access it cannot resolve. `kbDirName` alone is the KB root.
   const insideKb = (path: string) =>
     !!kbDirName && (path === kbDirName || path.startsWith(`${kbDirName}/`));
-  // Folders are asked about as well as files. The rules a folder carries are
-  // the `access.md` files inside it, and the resolver counts them at the
-  // paths they land on — so a rename of a folder that grants its own access
-  // answers "nothing changes", which is what happens.
+  // Folders are asked about as well as files. On the main branch the rules a
+  // folder has move with it, so a rename of a folder that grants its own
+  // access answers "nothing changes", which is what happens. (In a draft the
+  // server refuses such a move with its own sentence.)
   const accessLookup =
     moveRequest && workspaceId && kbDirName
     && moveRequest.sourcePath.startsWith(`${kbDirName}/`)
@@ -2326,7 +2288,7 @@ export function TreeChrome({
           request={confirmRequest}
           warnings={
             confirmRequest.kind === 'move'
-              ? moveWarnings({ ...confirmRequest, kbDirName, canWrite: destinationWritable, isAdmin })
+              ? moveWarnings({ ...confirmRequest, kbDirName, canWrite: destinationWritable })
               : []
           }
           accessChange={moveAccessChange}
@@ -2351,19 +2313,12 @@ export function TreeChrome({
       )}
       {accessTarget && (
         <ManageAccessDialog
-          key={`${accessTarget.relativePath}@${accessProposal?.branch ?? ''}`}
+          key={accessTarget.relativePath}
           entry={accessTarget}
-          proposal={accessProposal}
           // The dialog is keyed on the path, so pointing it at a parent remounts
-          // it against that folder, on the same branch the grant was read on.
-          onManageAncestor={(ancestor) => {
-            setInheritedProposal(accessProposal);
-            setAccessTarget(ancestor);
-          }}
-          onClose={() => {
-            setInheritedProposal(undefined);
-            setAccessTarget(null);
-          }}
+          // it against that folder.
+          onManageAncestor={setAccessTarget}
+          onClose={() => setAccessTarget(null)}
         />
       )}
     </>

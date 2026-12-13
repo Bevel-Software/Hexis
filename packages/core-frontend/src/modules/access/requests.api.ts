@@ -1,3 +1,4 @@
+import type { Verb } from '@bevel-software/platform-shared';
 import { authFetch } from '../../lib/api';
 import { handleApiResponse } from '../git';
 
@@ -16,36 +17,27 @@ export const REQUEST_NOTE_MAX = 500;
 /**
  * What the requester's own dialog shows in place of the control.
  *
- * `not-accepted` means their last request closed without the access landing —
- * declined by an editor, or withdrawn by themselves. The two read the same on
- * purpose: nothing records WHO closed a request, and inventing a difference
- * would need a new column.
+ * `not-accepted` means their last request was declined. An approved request
+ * reads as `none`: the access is theirs, and there is nothing left to say.
  */
 export interface AccessRequestStatus {
   state: 'none' | 'pending' | 'not-accepted';
   level?: RequestLevel;
-  number?: number;
+  id?: string;
 }
 
-/** One grant a request still proposes — the shape `grantAccess` takes. */
-export interface AccessProposal {
-  verb: 'read' | 'write' | 'owner' | 'download';
-  /** Canonical identity (lowercased email / canonical role) — a stable key. */
-  id: string;
-  principal:
-    | { kind: 'user'; email: string; displayName: string }
-    | { kind: 'role'; role: string };
-  label: string;
-}
-
-/** One open request, as the editors' surfaces render it. */
+/**
+ * One pending request, as the people who answer it see it: who asks, and for
+ * what. Approving it gives that person that level at once. The same row
+ * serves a file or folder, a skill and a plugin.
+ */
 export interface AccessRequestRow {
-  number: number;
-  branch: string;
+  id: string;
   requesterName: string;
+  requesterEmail: string;
+  /** What is asked for. */
+  level: Verb;
   createdAt: string;
-  /** Still-pending proposals; a request with none left is already closed. */
-  proposals: AccessProposal[];
   /** The requester's note, as plain text, when they wrote one. */
   note?: string;
 }
@@ -70,13 +62,13 @@ export async function fetchAccessRequestStatus(
 
 /**
  * Ask for `level` on this item. Idempotent by (person, item): a second send
- * while a request is open answers with that same request rather than opening
- * a rival, so a double click leaves exactly one.
+ * while a request is pending answers with that same request rather than
+ * opening a rival, so a double click leaves exactly one.
  */
 export async function sendAccessRequest(
   workspaceId: string,
   input: TargetQuery & { level: RequestLevel; note?: string },
-): Promise<{ number: number; level: RequestLevel }> {
+): Promise<{ id: string; level: RequestLevel }> {
   return handleApiResponse(
     await authFetch(`/api/workspace/${workspaceId}/access/request`, {
       method: 'POST',
@@ -87,9 +79,10 @@ export async function sendAccessRequest(
 }
 
 /**
- * The open requests for an item the caller EDITS. Everyone else gets `[]`
- * rather than a 403, so the dialog may ask unconditionally — "am I an editor
- * here" stays a question only the server answers.
+ * The pending requests for an item whose access the caller may change.
+ * Everyone else gets `[]` rather than a 403, so the dialog may ask
+ * unconditionally — "may I answer these" stays a question only the server
+ * answers.
  */
 export async function listAccessRequests(
   workspaceId: string,
@@ -101,21 +94,21 @@ export async function listAccessRequests(
   return data.requests;
 }
 
-/**
- * Ask the server to settle a request whose proposals have all landed. The
- * listing does this lazily too, so a failure here only delays it.
- */
-export async function reconcileAccessRequest(
+/** Approve or decline one pending request. Either applies at once. */
+export async function answerAccessRequest(
   workspaceId: string,
-  number: number,
+  requestId: string,
   target: TargetQuery,
-): Promise<boolean> {
-  const data = await handleApiResponse<{ closed: boolean }>(
-    await authFetch(`/api/workspace/${workspaceId}/access/requests/${number}/reconcile`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(target),
-    }),
+  answer: 'approve' | 'decline',
+): Promise<void> {
+  await handleApiResponse(
+    await authFetch(
+      `/api/workspace/${workspaceId}/access/requests/${encodeURIComponent(requestId)}/${answer}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(target),
+      },
+    ),
   );
-  return data.closed;
 }

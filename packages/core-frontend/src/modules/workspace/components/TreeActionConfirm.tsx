@@ -65,8 +65,8 @@ export type TreeConfirmRequest =
       /**
        * Workspace-relative path of the entry being moved. Its KIND is not
        * part of the request any more: both kinds are asked the same question
-       * now, and the resolver — which reads the tree — is what knows whether
-       * the thing carries `access.md` files of its own.
+       * now, and the resolver is what knows whether the thing has access
+       * rules of its own.
        */
       sourcePath: string;
       /** Workspace-relative folder it lands in; `''` is the workspace root. */

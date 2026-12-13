@@ -240,7 +240,7 @@ export function ToolPage({
             nameClassName={cn('text-display font-semibold text-ink', TITLE_INK_ROOM)}
           />
           {/* No `Manage access` here, deliberately. Access is decided at the
-              PLUGIN — a tool inherits its folder's `access.md`, so an editor
+              PLUGIN — a tool inherits its folder's rules, so an editor
               on this page would either duplicate the plugin's one or quietly
               write a per-file override that nobody looking at the plugin
               would see. The plugin's `Share` panel is the single place.

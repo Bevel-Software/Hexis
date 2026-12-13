@@ -97,8 +97,8 @@ export function pluginEntriesFor(
     const derivedTools = countKind(items, name, 'integration');
     const hasItems = derivedSkills + derivedTools > 0;
     const attention = attentionOf(items, name, summaries);
-    // Membership is READ, never write: an admin rescued into a plugin's
-    // rules can manage a folder they cannot open, and that row is locked.
+    // Membership is READ, never write: someone may manage a plugin's access
+    // without being able to open its folder, and that row is locked.
     const member = summary ? summary.canRead || hasItems : hasItems;
     // Ownership, not management: the same `isOwner` the row's Owner pill shows.
     if (filter.kind === 'owned' && !summary?.isOwner) continue;

@@ -7,7 +7,7 @@ import type { AuthUser } from '@bevel-software/platform-shared';
 import type { IAccessRequests } from '../access/index.js';
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
-import { placesOfFirstRepository, type CataloguePlaces } from '../spaces/index.js';
+import type { CataloguePlaces } from '../spaces/index.js';
 import type { ISkillService } from './skills.contract.js';
 
 /**
@@ -22,12 +22,9 @@ export function createSkillAccessRequestRoutes(deps: {
   requests: IAccessRequests;
   resolveUser: (req: express.Request) => Promise<AuthUser | null>;
   /** Where each skill's folder is kept and judged. */
-  places?: Pick<CataloguePlaces, 'ask'>;
-  /** The workspace asked in when `places` is not given. */
-  defaultWorkspaceId: () => string;
+  places: Pick<CataloguePlaces, 'ask'>;
 }): express.Router {
-  const { skillService, requests, resolveUser } = deps;
-  const places = deps.places ?? placesOfFirstRepository(deps.defaultWorkspaceId);
+  const { skillService, requests, resolveUser, places } = deps;
   const router = express.Router();
 
   async function readableSkill(

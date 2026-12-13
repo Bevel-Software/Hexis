@@ -7,9 +7,7 @@ import type { AuthUser } from '@bevel-software/platform-shared';
 import type { IAccessControl, IAccessRequests } from '../access/index.js';
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
-import { pluginFolderBelowRoot } from './plugins.service.js';
-import type { KbContext } from '../../shared/kb-context.js';
-import { placesOfFirstRepository, type CataloguePlaces } from '../spaces/index.js';
+import type { CataloguePlaces } from '../spaces/index.js';
 import { PluginProvisionError, type PluginProvisionService } from './plugin-provision.service.js';
 import { argumentsRefusal } from '../tool-helpers/index.js';
 import { connectionOf } from '../agent-scope/index.js';
@@ -137,20 +135,20 @@ export function createPluginCreationRoutes(
     if (refuseMismatchedArguments(req, res)) return;
     // `req.body` is undefined when no JSON body was sent at all — that is a
     // 400, not a destructuring crash.
-    const { name, parent } = (req.body ?? {}) as { name?: string; parent?: unknown };
+    const { name, in: where } = (req.body ?? {}) as { name?: string; in?: unknown };
     if (typeof name !== 'string') {
       res.status(400).json({ error: 'name is required in body' });
       return;
     }
-    // `parent`: a grouping folder below the plugins root to create in
-    // (`Teams`, `Teams/EU`); absent or empty means the root. Validated by
-    // the service, which owns every rule about where a plugin may go.
-    if (parent !== undefined && typeof parent !== 'string') {
-      res.status(400).json({ error: 'parent must be a folder path below the plugins root' });
+    // `in`: the Skills & Tools space to create in, or a folder of one
+    // (`<Space>`, `<Space>/Teams`). Validated by the service, which owns
+    // every rule about where a plugin may go.
+    if (typeof where !== 'string') {
+      res.status(400).json({ error: 'in is required in body: a Skills & Tools space, or a folder of one' });
       return;
     }
     try {
-      const result = await provision.createPlugin(user, name, parent);
+      const result = await provision.createPlugin(user, name, where);
       res.status(201).json(result);
     } catch (err) {
       if (err instanceof PluginProvisionError) {
@@ -217,22 +215,14 @@ export function createPluginsRoutes(
   requests: IAccessRequests,
   provision: PluginProvisionService,
   resolveUser: (req: express.Request) => Promise<AuthUser | null>,
-  /** The released branch's clone — every verdict here is read from it. */
-  kb: Pick<KbContext, 'defaultWorkspaceId'>,
+  /** Where each plugin's folder is kept and judged. */
+  places: CataloguePlaces,
   /** Optional: a host without the link machinery simply has no link routes. */
   links?: PluginLinksService,
   /** Optional: a host without it has no rename route. */
   rename?: PluginRenameService,
-  /** Where each plugin's folder is kept and judged. Absent: every plugin is the first repository's. */
-  placesGiven?: CataloguePlaces,
 ): express.Router {
   const router = express.Router();
-  const places = placesGiven ?? placesOfFirstRepository(() => kb.defaultWorkspaceId());
-  /**
-   * Deleting a plugin is written in the first repository. A plugin of a
-   * space kept in another repository cannot be deleted from here yet.
-   */
-  const inFirstRepository = (plugin: PluginCatalogEntry) => places.isFirst(plugin.folders[0]);
 
   /**
    * Rename a plugin: its identifier, its display name, or both. The
@@ -356,8 +346,6 @@ export function createPluginsRoutes(
 
   /** The folder-chain probe for MEMBERSHIP — the folder itself. */
   const memberProbe = (folder: string) => folder;
-  /** A plugin folder's path BELOW the plugins root — see `pluginFolderBelowRoot`. */
-  const folderBelowRoot = pluginFolderBelowRoot;
 
   const probesFor = (plugins: PluginCatalogEntry[]): string[] => [...new Set(plugins.flatMap((g) => g.folders.map(memberProbe)))];
 
@@ -485,20 +473,9 @@ export function createPluginsRoutes(
         res.status(404).json({ error: 'Unknown plugin', kind: 'unknown-plugin' });
         return;
       }
-      // The delete below removes a folder of the first repository. Said to
-      // an owner only, after the gate above.
-      if (!inFirstRepository(plugin)) {
-        res.status(422).json({
-          error:
-            'This plugin is in a space kept in its own repository, where it cannot be deleted from this page yet. Delete its folder in that space.',
-          kind: 'plugin-in-another-repository',
-        });
-        return;
-      }
       // Provisioning works on FOLDERS (it created one); the identity only
-      // found the plugin. The whole path below the root, so a nested plugin
-      // is deleted where it is.
-      await provision.deletePlugin(user, folderBelowRoot(plugin.folders[0]));
+      // found the plugin.
+      await provision.deletePlugin(user, plugin.folders[0]!);
       pluginIndex.invalidate();
       res.json({ ok: true });
     } catch (err) {

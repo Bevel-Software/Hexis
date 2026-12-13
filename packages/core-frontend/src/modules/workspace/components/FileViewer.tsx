@@ -1104,10 +1104,11 @@ export function FileViewer() {
     });
   }, [openFilePath]);
 
-  // An access rules file is its FOLDER's access, written down. Its page says
-  // so, and hands over the sheet that edits it: Manage access on the folder,
-  // the same sheet the folder's row in the tree opens. (Share in the header
-  // stays what it is on every page, access to this one file.)
+  // An access rules file is its FOLDER's access, written down by Hexis and
+  // never edited. Its page says so, and hands over the sheet that changes
+  // the access: Manage access on the folder, the same sheet the folder's row
+  // in the tree opens. (Share in the header stays what it is on every page,
+  // access to this one file.)
   const accessFolder =
     openFilePath && isAccessRulesFile(openFilePath) && openFilePath.includes('/')
       ? openFilePath.slice(0, openFilePath.lastIndexOf('/'))
@@ -1589,9 +1590,9 @@ export function FileViewer() {
             <Banner role="note" tone="neutral" icon={<Users size={14} />} className="mb-4 flex-none">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <span className="flex-1">
-                  This file controls who can see and change{' '}
+                  This file is written by Hexis from the access settings of{' '}
                   <span className="font-medium">{governedFolderLabel(accessFolder, kbDirName)}</span>.
-                  Change it with Manage access.
+                  Change them with Manage access.
                 </span>
                 <Button variant="outline" size="sm" onClick={handleManageFolderAccess}>
                   Manage access

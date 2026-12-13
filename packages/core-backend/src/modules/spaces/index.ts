@@ -40,11 +40,10 @@ export { DbRepositoryWork, type IRepositoryWork, type RepositoryWork } from './r
 export {
   ReleasedPlaces,
   openTree,
-  placesOfFirstRepository,
   type CataloguePlaces,
   type OpenedTree,
   type ReleasedPlace,
-  type SkillsSpaceElsewhere,
+  type SkillsSpace,
   type StoreTreeFiles,
   type TreeOpener,
 } from './released-places.js';

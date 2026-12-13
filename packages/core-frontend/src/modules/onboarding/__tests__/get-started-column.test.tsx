@@ -153,7 +153,7 @@ function plugin(folder: string): PluginSummary {
     writers: { roles: [], users: [] },
     readers: { roles: [], users: [], restricted: false },
     hasRequested: false,
-    requestNumber: null,
+    requestId: null,
   };
 }
 

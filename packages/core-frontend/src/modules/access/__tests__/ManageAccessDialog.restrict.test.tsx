@@ -44,14 +44,14 @@ vi.mock('../../auth/state/auth.context', () => ({
 import { ManageAccessDialog } from '../components/ManageAccessDialog';
 
 const KB = 'knowledge-base';
-/** A FOLDER target: restrictions here are written into its own `access.md`. */
+/** A FOLDER target: restrictions here are rules of the folder itself. */
 const FOLDER: FileTreeEntry = {
   name: 'Deals',
   relativePath: `${KB}/Sales/Deals`,
   type: 'directory',
 } as unknown as FileTreeEntry;
 const ALICE = { name: 'Alice', email: 'alice@x.com' };
-const PARENT = 'Sales/access.md';
+const PARENT = 'Sales';
 
 /** The shell every view below fills in: nobody, nothing, caller can manage. */
 const BLANK = {

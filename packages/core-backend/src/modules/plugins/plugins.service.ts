@@ -14,8 +14,8 @@ import type { ISignal } from '../../contracts/state/index.js';
 import type { PluginCatalogEntry, IPluginIndexService } from './plugins.contract.js';
 import type { PluginLinkIndex } from './plugin-links.js';
 import type { PluginSource } from './discovery/plugin-source.js';
-import { discoverInSpacesElsewhere } from './discovery/space-plugins.js';
-import { ReleasedPlaces } from '../spaces/index.js';
+import { discoverInSpaces } from './discovery/space-plugins.js';
+import type { ReleasedPlaces } from '../spaces/index.js';
 
 const CACHE_TTL_MS = 60_000;
 
@@ -82,15 +82,10 @@ export class PluginIndexService implements IPluginIndexService {
       () => this.invalidateLocal(),
       () => this.invalidateLocal(),
     );
-    this.places = new ReleasedPlaces(kb);
   }
 
   /** Tells the other server-workers when this one drops the index. */
   private readonly dropped: InvalidationRelay<null>;
-
-  private get kbDirName(): string {
-    return this.kb.kbDirName;
-  }
 
   /** Drop the index, on this server-worker and on every other. For the code that made it stale. */
   invalidate(): void {
@@ -123,14 +118,14 @@ export class PluginIndexService implements IPluginIndexService {
     return built.entries;
   }
 
-  /** Which spaces hold plugins outside the first repository. Until told: none. */
-  private places: Pick<ReleasedPlaces, 'skillsSpacesElsewhere'>;
+  /** Which spaces hold plugins. Until told: none. */
+  private places: Pick<ReleasedPlaces, 'skillsSpaces'> = { skillsSpaces: () => [] };
 
   /**
    * Say where the Skills & Tools spaces are. The spaces are built after this
    * index, so the composition root hands them over here.
    */
-  setSpaces(places: Pick<ReleasedPlaces, 'skillsSpacesElsewhere'>): void {
+  setSpaces(places: Pick<ReleasedPlaces, 'skillsSpaces'>): void {
     this.places = places;
   }
 
@@ -149,11 +144,8 @@ export class PluginIndexService implements IPluginIndexService {
    */
   private async build(): Promise<{ entries: PluginCatalogEntry[]; complete: boolean } | null> {
     try {
-      const wsId = (await this.workspaceService.getOrCreateForBranch(this.kb.defaultBranch)).id;
-      const kbRoot = path.join(await this.workspaceService.getWorkspacePath(wsId), this.kbDirName);
-
-      const scanned = await this.scanFolders(wsId, kbRoot);
-      const complete = await this.scanSpacesElsewhere(scanned);
+      const scanned = new Map<string, ScannedPlugin>();
+      const complete = await this.scanSpaces(scanned);
       if (scanned.size === 0) return { entries: [], complete };
       const folders = new Map([...scanned].map(([name, p]) => [name, p.folders]));
 
@@ -197,54 +189,30 @@ export class PluginIndexService implements IPluginIndexService {
   }
 
   /**
-   * name → repo-relative plugin folder (always a single-element list), from
-   * the configured source. Personal folders live under Plugins/ but are not
-   * plugins: one exists per person, private by construction, and listing them
-   * would put a locked row per employee in everyone's index.
+   * The plugins of every Skills & Tools space, by name: a plugin is any
+   * folder with a manifest. A name already taken (spaces by name) keeps its
+   * first holder. Personal folders are not plugins: one exists per person,
+   * private by construction, and listing them would put a locked row per
+   * employee in everyone's index. Answers whether every space could be read.
    */
-  private async scanFolders(wsId: string, kbRoot: string): Promise<Map<string, ScannedPlugin>> {
-    const byName = new Map<string, ScannedPlugin>();
-    const discovered = await this.source.discover(kbRoot);
-    for (const w of discovered.warnings) log.warn(w);
-    for (const plugin of discovered.plugins) {
-      if (plugin.personal) continue;
-      byName.set(plugin.name, {
-        folders: [plugin.folder],
-        linkedRoots: plugin.linkedRoots,
-        linksAreManaged: plugin.linksAreManaged,
-        displayName: plugin.displayName,
-        warnings: warningsAbout(plugin.folder, discovered.warnings),
-        home: { wsId, folder: plugin.folder },
-      });
-    }
-    return byName;
-  }
-
-  /**
-   * Adds the plugins of the Skills & Tools spaces kept in other
-   * repositories: there a plugin is any folder with a manifest, whether or
-   * not it has rules of its own yet. A name already taken (the first
-   * repository, then spaces by name) keeps its first holder. Such a plugin
-   * links nothing: its links are not managed here, so the link routes refuse
-   * it. Answers whether every space could be read.
-   */
-  private async scanSpacesElsewhere(byName: Map<string, ScannedPlugin>): Promise<boolean> {
-    const { found, complete } = await discoverInSpacesElsewhere({
+  private async scanSpaces(byName: Map<string, ScannedPlugin>): Promise<boolean> {
+    const { found, complete } = await discoverInSpaces({
       source: this.source,
       workspace: this.workspaceService,
       places: this.places,
     });
-    for (const { elsewhere, tree, discovery } of found) {
-      for (const w of discovery.warnings) log.warn(`${elsewhere.space.name}: ${w}`);
+    for (const { space, tree, discovery } of found) {
+      for (const w of discovery.warnings) log.warn(`${space.space.name}: ${w}`);
       for (const plugin of discovery.plugins) {
+        if (plugin.personal) continue;
         if (byName.has(plugin.name)) {
-          log.warn(`${elsewhere.outward(plugin.folder)}: plugin name "${plugin.name}" is already used — plugin skipped`);
+          log.warn(`${space.outward(plugin.folder)}: plugin name "${plugin.name}" is already used — plugin skipped`);
           continue;
         }
         byName.set(plugin.name, {
-          folders: [elsewhere.outward(plugin.folder)],
-          linkedRoots: [],
-          linksAreManaged: false,
+          folders: [space.outward(plugin.folder)],
+          linkedRoots: plugin.linkedRoots,
+          linksAreManaged: plugin.linksAreManaged,
           displayName: plugin.displayName,
           warnings: warningsAbout(plugin.folder, discovery.warnings),
           home: { wsId: tree.wsId, folder: plugin.folder },
@@ -355,17 +323,4 @@ function bucketByFolder(items: { path: string }[], folders: Map<string, string[]
     counts.set(owner.name, (counts.get(owner.name) ?? 0) + 1);
   }
   return counts;
-}
-
-/**
- * A plugin folder's path BELOW the plugins root: `GTM`, or `teams/deep`.
- *
- * The key a join request is cut by — its branch, and the row that records it
- * — so it lives here rather than in any one of the three places that need to
- * compute it. The whole path, not the basename, so two plugins whose folders
- * share a basename can never share a branch; and it survives a rename of the
- * plugin's identity, which moves no folder.
- */
-export function pluginFolderBelowRoot(folder: string): string {
-  return folder.slice(folder.indexOf('/') + 1);
 }

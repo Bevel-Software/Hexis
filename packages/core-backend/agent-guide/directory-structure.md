@@ -94,9 +94,9 @@ plugin. Use:
   never listed as a plugin. Their own skills go in its `skills/` folder, each in
   a folder with a `SKILL.md`. A note or any other document goes under
   `{{knowledgeBaseDir}}/` instead (see `where-a-new-file-goes`).
-- `create_plugin`: a shared plugin, named, optionally inside a grouping folder
-  (`parent`). The caller runs it; others join through the app or are granted
-  access with `set_access`.
+- `create_plugin`: a shared plugin, named, in a Skills & Tools space or a
+  folder of one (`in`). The caller runs it; others join through the app or are
+  granted access with `set_access`.
 
 The app's **New plugin** button does the same. A skill moves from a personal
 plugin to a shared one by moving its folder. Symlinks are ignored anywhere

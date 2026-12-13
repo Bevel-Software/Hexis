@@ -52,8 +52,8 @@ vi.mock('../services/library.api', () => ({
   // The write-access request surface: nothing pending, nothing asked — unless
   // a test puts a request on it.
   listSkillAccessRequests: apiMock.listSkillAccessRequests,
-  reconcileSkillAccessRequest: vi.fn(async () => false),
-  requestSkillAccess: vi.fn(async () => ({ number: 1 })),
+  answerSkillAccessRequest: vi.fn(async () => undefined),
+  requestSkillAccess: vi.fn(async () => ({ id: 'req-1' })),
   // Real behaviour, not a stub: the page resolves the caller's own request by
   // this branch name, so a `vi.fn()` returning undefined would quietly disable
   // the very lookup these tests are checking.
@@ -2027,18 +2027,11 @@ describe('SkillPage: Share', () => {
   it("the access-requests banner's Manage access still opens the same, single dialog", async () => {
     apiMock.listSkillAccessRequests.mockResolvedValue([
       {
-        number: 3,
-        branch: 'access/olga/newsletter',
+        id: 'req-3',
         requesterName: 'Olga Martin',
+        requesterEmail: 'olga@x.com',
+        level: 'write',
         createdAt: new Date().toISOString(),
-        proposals: [
-          {
-            verb: 'write',
-            id: 'olga@x.com',
-            principal: { kind: 'user', email: 'olga@x.com', displayName: 'Olga Martin' },
-            label: 'Olga Martin',
-          },
-        ],
       },
     ]);
     renderPage(true);

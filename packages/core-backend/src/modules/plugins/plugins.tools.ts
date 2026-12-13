@@ -161,25 +161,25 @@ export function myPluginDef(layout: KbLayout): UtcpTool {
 export const CREATE_PLUGIN: UtcpTool = toolDef({
   name: 'create_plugin',
   description:
-    "Create a shared plugin under the plugins root, exactly as the app's New plugin button does: the caller " +
-    'runs it (read, write and owner), and it is discoverable by everyone so people can ask to join. Pass ' +
-    '`parent` to make it inside an existing grouping folder under the plugins root (e.g. `Teams`); a plugin ' +
+    "Create a shared plugin in a Skills & Tools space, exactly as the app's New plugin button does: the caller " +
+    'runs it (read, write and owner), and it is discoverable by everyone so people can ask to join. A plugin ' +
     'cannot be made inside another plugin. Returns the folder and where its skills go. A refusal carries ' +
     '`error` in words. 4xx means the input will not do: 409 when a plugin of that name (or its identifier) ' +
-    'exists, 422 for a name the knowledge base cannot carry or a parent that may not hold a plugin, 404 when ' +
-    'the parent folder is not there. 503 means the plugin list could not be read completely just now — ' +
-    'nothing is wrong with the input; try again shortly.',
+    'exists anywhere, 422 for a name the knowledge base cannot carry or a folder that may not hold a plugin, ' +
+    '404 when `in` names no folder of a Skills & Tools space. 503 means the plugin list could not be read ' +
+    'completely just now — nothing is wrong with the input; try again shortly.',
   path: '/api/plugins',
   inputs: {
     type: 'object',
     properties: {
       name: { type: 'string', minLength: 1, description: 'The plugin name, e.g. `Design`. Becomes the folder name and the display name people see; its identifier is the kebab-case slug.' },
-      parent: {
+      in: {
         type: 'string',
-        description: 'Optional grouping folder below the plugins root to create it in, e.g. `Teams` or `Teams/EU`. Omit for the root.',
+        minLength: 1,
+        description: 'Where it goes: a Skills & Tools space, as `<Space>`, or a folder of one, as `<Space>/<folder>` (e.g. `Plugins/Teams`).',
       },
     },
-    required: ['name'],
+    required: ['name', 'in'],
     additionalProperties: false,
   },
   outputs: PROVISIONED_OUTPUT,

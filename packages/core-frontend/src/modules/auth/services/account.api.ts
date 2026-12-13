@@ -153,7 +153,7 @@ export async function reactivateAccount(userId: string): Promise<void> {
  * How many places in the knowledge base name an account's address
  * (`GET /api/admin/accounts/:id/references`), whether removing them is
  * allowed — the deployment owner and the last Admin never are — and which of
- * those files the signed-in admin cannot write, so will keep the address.
+ * those places the removal leaves.
  */
 export interface AccountReferences {
   roles: number;
@@ -161,14 +161,17 @@ export interface AccountReferences {
   accessRules: number;
   fileGrants: number;
   total: number;
+  /**
+   * Every place that names the address: `<Space>/<path>` for a file or
+   * folder, and the address of a role, group or kind of node.
+   */
   files: string[];
   removable: boolean;
   blockedReason: string | null;
   /**
-   * Of `files`, the ones the signed-in admin may not write (a folder that
-   * excludes Admin). The cleanup
-   * skips these and they keep the address. null when write access could not
-   * be judged at all — not the same as none.
+   * Of `files`, the ones the removal leaves: the groups the directory sync
+   * wrote, which keep the address until the directory drops it. null when
+   * this could not be judged at all — not the same as none.
    */
   unwritable: string[] | null;
 }
@@ -190,8 +193,6 @@ export interface AccessRemovalOutcome {
    * they could not be checked (not the same as none).
    */
   stillNamedIn: string[] | null;
-  /** The removal was committed but is not published yet; it is retried. */
-  publishPending?: boolean;
 }
 
 /**

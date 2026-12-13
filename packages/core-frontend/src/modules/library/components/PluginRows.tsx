@@ -214,8 +214,8 @@ export function PluginRows({
 /**
  * Beside the label: `Owner` for a plugin the caller owns (`isOwner` — the
  * listing's owner-lists-only verdict; managing is not owning), and `Private`
- * for one whose access.md says of itself that it is — the file's own
- * frontmatter denies everyone and names only people. A personal space is
+ * for one kept private — its rules deny everyone and name only people.
+ * A personal space is
  * always the latter; it is also always the reader's, so its row carries the
  * mark on its own. Nothing when neither applies, so the row stays plain text.
  */

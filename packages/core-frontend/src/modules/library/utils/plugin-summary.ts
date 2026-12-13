@@ -95,7 +95,7 @@ export function pluginLabel(name: string, summaries: readonly Pick<PluginSummary
  * How a plugin describes its membership in prose.
  *
  * Membership is displayed as ACCESS-RULE PRINCIPALS — the roles and people
- * `access.md` names — and never as a head-count of who can read the folder.
+ * the plugin's access rules name — and never as a head-count of who can read the folder.
  * Three reasons, all load-bearing:
  *
  *  1. Expanding a role to its people needs the roster endpoint, which is
@@ -127,8 +127,8 @@ function rolesThenUsers(p: PluginPrincipals): string[] {
  *
  * The writer fallback is not a guess — owner ⊂ writer, and "who runs it" is
  * really "who can change it". The final fallback is a fact rather than a
- * placeholder: admin-rescue guarantees a platform Admin can always write an
- * `access.md`, so a plugin with no named principals genuinely is run by them.
+ * placeholder: an Admin who may read a plugin may also change its access, so
+ * a plugin with no named principals genuinely is run by them.
  */
 export function ownersTextOf(summary: Pick<PluginSummary, 'owners' | 'writers'>): string {
   const owners = usersThenRoles(summary.owners);

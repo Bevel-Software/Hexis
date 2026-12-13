@@ -491,7 +491,7 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
     const { kbDirName, layout } = this.deps.kb;
     const [existingFolders, discovered] = await Promise.all([
       folderNames(this.deps.disk, path.join(repoDir, layout.pluginsDir)),
-      this.deps.pluginSource.discover(repoDir),
+      this.deps.pluginSource.discover(repoDir, { folder: layout.pluginsDir }),
     ]);
     if (discovered.unreadable.length > 0) {
       throw new StarterPackError(

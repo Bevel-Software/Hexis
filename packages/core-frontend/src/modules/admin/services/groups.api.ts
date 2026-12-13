@@ -20,11 +20,8 @@ export interface GroupRosterEntry {
   members: string[];
   /** The members that are bots: marked "Bot", never shown as people. Absent from older servers. */
   bots?: string[];
-  /**
-   * Every access rule referencing this group in a file the viewer can read —
-   * drives the delete warning.
-   */
-  referencedBy: { path: string; verb: string }[];
+  /** How many access rules name this group. Drives the delete warning. */
+  ruleCount: number;
   /**
    * Canonical names of roles carrying an assignment to this group — deleting
    * the group also unassigns it from these roles (they lose the members they
@@ -32,13 +29,6 @@ export interface GroupRosterEntry {
    * defensively: a skewed server may omit it, and rendering must not throw.
    */
   assignedToRoles?: string[];
-  /**
-   * Access rules naming this group's name BARE while a role of the same name
-   * exists — a bare name means the role, so these grant the role, not this
-   * group. Rewritten as `group/<Name>` if the group was meant. Optional
-   * defensively, like `assignedToRoles`.
-   */
-  bareNameResolvesToRole?: { path: string; verb: string }[];
 }
 
 export interface GroupsRoster {

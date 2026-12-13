@@ -41,6 +41,7 @@ import {
   renderPluginManifest,
   PERSONAL_DIR,
   PERSONAL_PLUGIN_PREFIX,
+  isPersonalPluginDir,
   isPersonalPluginFolder,
   isReservedPersonalPluginName,
   personalFolderPath,
@@ -55,7 +56,8 @@ import type { IAccessControl } from '../access/index.js';
 import { canonicalEmail, creatorPrincipal, validatePrincipal, type Creator } from '../access-model/index.js';
 import type { IAccessRules, RuleWriter } from '../access-index/index.js';
 import { repositoryKeyOfWorkspaceId } from '../../shared/workspace-id.js';
-import { spaceHolding, type SpaceView } from '../spaces/index.js';
+import { spaceHolding, type ReleasedPlaces, type SpaceView } from '../spaces/index.js';
+import { discoverInSpaces, type SpacePlugins } from './discovery/space-plugins.js';
 import { WorkspaceMutex } from '../kb-fs/index.js';
 import type { IKeyedLock } from '../../contracts/state/index.js';
 import { LOCKS } from '../../contracts/locks.js';
@@ -146,16 +148,19 @@ export class PluginProvisionError extends Error {
   }
 }
 
-/** The one shape every provisioning answer has: the folder in both spellings, and where its skills go. */
-function provisioned(
-  pluginsDir: string,
-  folder: string,
-  name: string,
-  displayName: string,
-  created: boolean,
-): ProvisionedPlugin {
-  const path = `${pluginsDir}/${folder}`;
-  return { folder, path, skillsDir: `${path}/${PLUGIN_SKILLS_DIR}`, name, displayName, created };
+/** The one shape every provisioning answer has: the folder as the catalogue names it, and where its skills go. */
+function provisioned(path: string, name: string, displayName: string, created: boolean): ProvisionedPlugin {
+  return { folder: path, path, skillsDir: `${path}/${PLUGIN_SKILLS_DIR}`, name, displayName, created };
+}
+
+/** Where a provisioning write happens: a folder of a repository's default branch. */
+interface Place {
+  readonly wsId: string;
+  readonly branch: string;
+  /** The folder from the repository's root. */
+  readonly folder: string;
+  /** The same folder as the catalogue names it. */
+  readonly listed: string;
 }
 
 export class PluginProvisionService {
@@ -191,6 +196,8 @@ export class PluginProvisionService {
     private readonly rules: Pick<IAccessRules, 'write'>,
     /** Every live space, as this worker knows them. */
     private readonly spaces: () => readonly SpaceView[],
+    /** Where a catalogue path is kept, and which spaces hold skills and plugins. */
+    private readonly places: Pick<ReleasedPlaces, 'of' | 'skillsSpaces'>,
     private readonly kb: KbContext,
     private readonly events: { emit(event: { kind: 'fs-tree-changed'; workspaceId: string; branch: string }): void } | undefined,
     /** Which names are TAKEN is discovery's answer — the same one every catalog gets. */
@@ -206,25 +213,25 @@ export class PluginProvisionService {
     return this.kb.kbDirName;
   }
 
-  /** The plugins root's name, read per use: a deployment may rename it from the setup screen. */
+  /** Where the personal plugins are, until personal spaces are kept in the database. */
   private get pluginsRoot(): string {
     return this.kb.layout.pluginsDir;
   }
 
   /**
-   * Create `Plugins/<name>/` — or `Plugins/<parent>/<name>/` — for `user`.
-   * Throws `PluginProvisionError` 422 on a name the filesystem or the model
-   * cannot carry, 409 when the name is taken (case-insensitively — the
-   * workspaces live on case-insensitive filesystems too, where `GTM` and
-   * `gtm` are one folder), 404 when `parent` names no folder.
+   * Create a plugin called `name` in `where`: a Skills & Tools space
+   * (`<Space>`) or a folder of one (`<Space>/<folder>`), for `user`. Throws
+   * `PluginProvisionError` 422 on a name the filesystem or the model cannot
+   * carry, 409 when the name is taken (case-insensitively — the workspaces
+   * live on case-insensitive filesystems too, where `GTM` and `gtm` are one
+   * folder), 404 when `where` names no folder of a space.
    *
-   * `parent` is a GROUPING folder below the plugins root (`Teams`,
-   * `Teams/EU`): it must exist, and it must not be a plugin or sit inside
-   * one — discovery claims a plugin's whole subtree, so a plugin made there
-   * would be invisible to every catalog. The identity checks are the same at
-   * any depth: a nested plugin claims its slug as fully as a top-level one.
+   * `where` must exist, and it must not be a plugin or sit inside one —
+   * discovery claims a plugin's whole subtree, so a plugin made there would
+   * be invisible to every catalog. The identity checks are the same in every
+   * space and at any depth: a plugin's id is unique in the deployment.
    */
-  async createPlugin(user: AuthUser, rawName: string, rawParent?: string): Promise<ProvisionedPlugin> {
+  async createPlugin(user: AuthUser, rawName: string, where: string): Promise<ProvisionedPlugin> {
     const name = rawName.trim();
     if (!name) throw new PluginProvisionError('A plugin needs a name.', 422);
     // NUL and control chars are exactly what a filesystem path cannot carry;
@@ -253,7 +260,7 @@ export class PluginProvisionService {
     }
     // The name is judged before the parent: a name that can never be created
     // is refused as such, not as "no such folder" or "discovery incomplete".
-    const parent = await this.resolveParent(rawParent);
+    const parent = await this.resolveParent(where);
     // Locked on the manifest SLUG, not the lowercased folder: the slug is the
     // identity the twin check below defends, and two spellings that collide
     // on it ("Sales Team" / "Sales-Team") must take the SAME lock or both
@@ -278,17 +285,36 @@ export class PluginProvisionService {
           409,
         );
       }
-      const folder = parent ? `${parent}/${name}` : name;
+      const folder = parent.folder === '' ? name : `${parent.folder}/${name}`;
       // `name` is the creator's own spelling, trimmed — the folder's leaf AND
       // the display name persisted for it, whether or not it equals either.
-      await this.provision(user, `${this.pluginsRoot}/${folder}`, { plugin: pluginManifestName(name), isPrivate: false }, name);
-      return provisioned(this.pluginsRoot, folder, pluginManifestName(name), name, true);
+      await this.provision(user, { ...parent, folder, listed: `${parent.listed}/${name}` }, { plugin: pluginManifestName(name), isPrivate: false }, name);
+      return provisioned(`${parent.listed}/${name}`, pluginManifestName(name), name, true);
     });
   }
 
   /**
-   * The grouping folder a creation goes into, as its path below the plugins
-   * root — `''` for the root itself. Validated AS GIVEN, segment by segment,
+   * Where a catalogue folder is kept: the default branch of its space's
+   * repository, and its path there. Refused when it is in no Skills & Tools
+   * space, or names a folder outside one.
+   */
+  private placeOf(listed: string): Place {
+    const place = this.places.of(listed);
+    if (!place.space || place.space.app !== 'skills') {
+      throw new PluginProvisionError(`"${listed}" is not in a Skills & Tools space.`, 404);
+    }
+    return { wsId: place.wsId, branch: place.branch, folder: place.path, listed };
+  }
+
+  /** Where a folder of any space is kept. Refused when no space holds it. */
+  private anyPlace(listed: string): Place {
+    const place = this.places.of(listed);
+    if (!place.space) throw new PluginProvisionError(`"${listed}" is in no space, so nothing can be made there.`, 422);
+    return { wsId: place.wsId, branch: place.branch, folder: place.path, listed };
+  }
+
+  /**
+   * The folder a creation goes into. Validated AS GIVEN, segment by segment,
    * with the one rule every path here obeys (`validateFilename`, no
    * dot-prefix); it must exist with every component spelled as on disk; and
    * it must be a GROUPING folder — not a personal space, not a plugin, not
@@ -296,39 +322,28 @@ export class PluginProvisionService {
    * there would be listed nowhere. A hole in discovery refuses, as for every
    * other provisioning write.
    */
-  private async resolveParent(rawParent: string | undefined): Promise<string> {
-    if (rawParent === undefined || rawParent === '') return '';
-    const segments = rawParent.split('/');
-    if (segments.some((s) => validateFilename(s) !== null || s.startsWith('.'))) {
-      throw new PluginProvisionError(`"${rawParent}" is not a folder name the knowledge base can carry.`, 422);
+  private async resolveParent(where: string): Promise<Place> {
+    const listed = where.replace(/\/+$/, '');
+    if (listed === '' || listed.split('/').some((s) => validateFilename(s) !== null || s.startsWith('.'))) {
+      throw new PluginProvisionError(`"${where}" is not a folder name the knowledge base can carry.`, 422);
     }
-    const rel = `${this.pluginsRoot}/${rawParent}`;
-    // The personal namespace is the FIRST segment below the root — the same
-    // structural rule as `isPersonalPluginDir`, applied to the parent and
-    // everything under it. A `personal-*` folder there is a personal space
-    // whether it was provisioned yet or not: the prefix is reserved at that
-    // depth (creation refuses the slug, rename refuses the name).
-    if (isPersonalPluginFolder(segments[0]!)) {
+    const place = this.placeOf(listed);
+    if (isPersonalPluginDir(place.folder, this.kb.layout) || place.folder.split('/').some(isPersonalPluginFolder)) {
       throw new PluginProvisionError('A plugin cannot be made inside a personal space.', 422);
     }
-    const wsId = await this.readyWorkspaceId();
-    const wsDir = await this.workspaceService.getWorkspacePath(wsId);
-    if (!(await this.exactFolderExists(path.join(wsDir, this.kbDirName, this.pluginsRoot), segments))) {
-      throw new PluginProvisionError(`There is no folder "${rawParent}" under ${this.pluginsRoot}/.`, 404);
+    if (!(await this.exactFolderExists(place, place.folder))) {
+      throw new PluginProvisionError(`There is no folder "${listed}".`, 404);
     }
     // Judged against every folder discovery CLAIMS, not only the plugins it
     // lists: a twin skipped for its slug still owns its subtree, and a
     // plugin made in there would be listed by no catalog.
-    const { claimed, unreadable } = await this.discovered();
+    const { claimed, unreadable } = await this.discoveredAt(place.wsId);
     if (unreadable.length > 0) throw incompleteDiscovery(unreadable);
-    const inside = claimed.find((c) => rel === c || rel.startsWith(`${c}/`));
+    const inside = claimed.find((c) => place.folder === c || place.folder.startsWith(`${c}/`));
     if (inside) {
-      throw new PluginProvisionError(
-        `"${rawParent}" is inside the plugin at ${inside} — a plugin cannot hold another plugin.`,
-        422,
-      );
+      throw new PluginProvisionError(`"${listed}" is inside a plugin — a plugin cannot hold another plugin.`, 422);
     }
-    return rawParent;
+    return place;
   }
 
   /**
@@ -353,13 +368,13 @@ export class PluginProvisionService {
   async ensurePersonalPlugin(user: AuthUser): Promise<ProvisionedPlugin> {
     const identity = personalPluginFolderName(user.id);
     return this.creations.run(`plugin:${pluginManifestName(identity)}`, async () => {
-      const legacy = `${this.pluginsRoot}/${identity}`;
-      const found = (await this.findPersonalFolder(this.pluginsRoot, user)) ?? (await this.exactRepoFolder(legacy));
-      const target = found ?? (await this.newPersonalPluginPath(user, legacy));
-      const folder = target.slice(this.pluginsRoot.length + 1);
+      const root = this.placeOf(this.pluginsRoot);
+      const found = await this.findPersonalFolder(root, user);
+      const leaf = found ?? personalFolderPath('', user).slice(1);
+      const target: Place = { ...root, folder: `${root.folder}/${leaf}`, listed: `${root.listed}/${leaf}` };
       const alreadyThere = async (): Promise<ProvisionedPlugin> => {
-        const { name, displayName } = await this.persistedNames(folder, identity);
-        return provisioned(this.pluginsRoot, folder, name, displayName, false);
+        const { name, displayName } = await this.persistedNames(target, identity);
+        return provisioned(target.listed, name, displayName, false);
       };
       if (found !== null) return alreadyThere();
       try {
@@ -371,7 +386,7 @@ export class PluginProvisionService {
         if (err instanceof PluginProvisionError && err.status === 409) return alreadyThere();
         throw err;
       }
-      return provisioned(this.pluginsRoot, folder, pluginManifestName(identity), identity, true);
+      return provisioned(target.listed, pluginManifestName(identity), identity, true);
     });
   }
 
@@ -402,12 +417,14 @@ export class PluginProvisionService {
     return this.creations.run(`personal-knowledge:${user.id}`, async () => {
       const found = await this.findOwnKnowledgeFolder(root, user);
       if (found !== null) return { path: found, created: false };
+      const base = this.anyPlace(root);
       for (let n = 1; n <= PERSONAL_FOLDER_CANDIDATES; n++) {
         // A folder at the name with no rules of its own gets the private ones
         // here, before anything of the owner's goes in.
         const target = personalFolderPath(root, user, n);
+        const inRepository = personalFolderPath(base.folder, user, n);
         try {
-          await this.provision(user, target, { plugin: null, isPrivate: true }, null);
+          await this.provision(user, { ...base, folder: inRepository, listed: target }, { plugin: null, isPrivate: true }, null);
           return { path: target, created: true };
         } catch (err) {
           if (!(err instanceof PluginProvisionError && err.status === 409)) throw err;
@@ -436,16 +453,17 @@ export class PluginProvisionService {
    * refused by name with what is wrong, never used as private.
    */
   private async findOwnKnowledgeFolder(root: string, user: AuthUser): Promise<string | null> {
-    const wsId = await this.readyWorkspaceId();
+    const base = this.anyPlace(root);
+    const wsId = base.wsId;
     const wsDir = await this.workspaceService.getWorkspacePath(wsId);
     const parentRel = `${root}/${PERSONAL_DIR}`;
-    const parentDir = path.join(wsDir, this.kbDirName, root, PERSONAL_DIR);
-    const entries = await listDirOrIncomplete(this.disk, parentDir, parentRel);
+    const inRepository = `${base.folder}/${PERSONAL_DIR}`;
+    const entries = await listDirOrIncomplete(this.disk, path.join(wsDir, this.kbDirName, ...inRepository.split('/')), parentRel);
     const email = canonicalEmail(user.email);
     const owned: { leaf: string; rules: Awaited<ReturnType<IAccessControl['ownFolderRules']>> }[] = [];
     for (const e of entries ?? []) {
       if (!e.isDirectory() || !personalLeafHoldsId(e.name, user.id)) continue;
-      const rules = await this.accessControl.ownFolderRules(wsId, `${parentRel}/${e.name}`);
+      const rules = await this.accessControl.ownFolderRules(wsId, `${inRepository}/${e.name}`);
       if (rules.ownerEmails.includes(email)) owned.push({ leaf: e.name, rules });
     }
     if (owned.length === 0) return null;
@@ -467,64 +485,40 @@ export class PluginProvisionService {
   }
 
   /**
-   * The repo-relative personal PLUGIN folder below `<root>/personal/` that
-   * belongs to `user`, or null. Found by the id ({@link personalLeafHoldsId}),
+   * The personal PLUGIN folder of `user` below `<root>/personal/`, as
+   * `personal/<leaf>`, or null. Found by the id ({@link personalLeafHoldsId}),
    * never by the email part. Two leaves can hold the same id only when ids
    * are not UUIDs and one is the other's tail (`a-b-7`, `b-7`); then the one
    * whose rules grant the user `owner` decides (`IAccessControl.ownFolderRules`), and a
    * tie is refused, naming none of them, rather than guessed.
    */
-  private async findPersonalFolder(root: string, user: AuthUser): Promise<string | null> {
-    const wsId = await this.readyWorkspaceId();
-    const wsDir = await this.workspaceService.getWorkspacePath(wsId);
-    const parentRel = `${root}/${PERSONAL_DIR}`;
-    const parentDir = path.join(wsDir, this.kbDirName, root, PERSONAL_DIR);
+  private async findPersonalFolder(root: Place, user: AuthUser): Promise<string | null> {
+    const wsDir = await this.workspaceService.getWorkspacePath(root.wsId);
+    const parentRel = `${root.folder}/${PERSONAL_DIR}`;
     // Absent: nobody has a folder here yet. Unreadable: refused as incomplete,
     // never read as "absent" — that would make a second folder for someone.
-    const entries = await listDirOrIncomplete(this.disk, parentDir, parentRel);
+    const entries = await listDirOrIncomplete(this.disk, path.join(wsDir, this.kbDirName, ...parentRel.split('/')), parentRel);
     const email = canonicalEmail(user.email);
     const leaves = (entries ?? []).filter((e) => e.isDirectory() && personalLeafHoldsId(e.name, user.id)).map((e) => e.name);
     let leaf = leaves[0];
     if (leaves.length > 1) {
       const named: string[] = [];
       for (const l of leaves) {
-        if ((await this.accessControl.ownFolderRules(wsId, `${parentRel}/${l}`)).ownerEmails.includes(email)) named.push(l);
+        if ((await this.accessControl.ownFolderRules(root.wsId, `${parentRel}/${l}`)).ownerEmails.includes(email)) named.push(l);
       }
       // No folder names: the other candidates are other people's, and the
       // caller may not learn that they exist.
       if (named.length !== 1) {
-        throw new PluginProvisionError(
-          `More than one folder under ${parentRel}/ could be yours. Ask an admin to remove the one that is not.`,
-          409,
-        );
+        throw new PluginProvisionError('More than one folder could be your personal plugin. Ask an admin to remove the one that is not.', 409);
       }
       leaf = named[0];
     }
-    return leaf === undefined ? null : `${parentRel}/${leaf}`;
-  }
-
-  /** `relFolder` (repo-relative) when it is a folder spelled exactly so on disk, else null. */
-  private async exactRepoFolder(relFolder: string): Promise<string | null> {
-    const wsDir = await this.workspaceService.getWorkspacePath(await this.readyWorkspaceId());
-    const [root, ...segments] = relFolder.split('/');
-    return (await this.exactFolderExists(path.join(wsDir, this.kbDirName, root!), segments)) ? relFolder : null;
+    return leaf === undefined ? null : `${PERSONAL_DIR}/${leaf}`;
   }
 
   /**
-   * Where a NEW personal plugin of `user` goes: the shared layout, unless a
-   * plugin already claims `<plugins root>/personal` — then `legacy`, where
-   * discovery reads it as the person's own and not as part of that plugin.
-   */
-  private async newPersonalPluginPath(user: AuthUser, legacy: string): Promise<string> {
-    const { claimed, unreadable } = await this.discovered();
-    if (unreadable.length > 0) throw incompleteDiscovery(unreadable);
-    const parent = `${this.pluginsRoot}/${PERSONAL_DIR}`;
-    return claimed.some((c) => c.toLowerCase() === parent.toLowerCase()) ? legacy : personalFolderPath(this.pluginsRoot, user);
-  }
-
-  /**
-   * Delete `Plugins/<name>/` — the whole folder, its skills and tools
-   * included, in ONE commit. MECHANISM only: the route owns the
+   * Delete the plugin at the catalogue path `listed` — the whole folder, its
+   * skills and tools included, in ONE commit. MECHANISM only: the route owns the
    * authorization (the caller must hold the `owner` verb on the folder;
    * this service never re-derives it), exactly as `createPlugin` leaves
    * "any signed-in user" to its endpoint.
@@ -541,36 +535,27 @@ export class PluginProvisionService {
    * never interleave with a re-creation of the same name (the key derives
    * from the name, so both spell it identically).
    */
-  async deletePlugin(user: AuthUser, rawFolder: string): Promise<void> {
-    // The folder's path BELOW the plugins root — `GTM`, or `teams/deep` for a
-    // plugin nested where discovery found it. Segments only: nothing that
-    // could climb out of the root, and no backslash — `/` is the one
-    // separator the repository speaks, and a `\` would read as a second one
-    // on Windows and as a name character everywhere else.
-    // Validated AS GIVEN, never trimmed first: a folder spelled with a
-    // leading or trailing space names no folder the catalog handed out, and
-    // trimming it would delete a different one. (`validateFilename` refuses
-    // the whitespace.)
-    const name = rawFolder;
-    const segments = name.split('/');
-    // Every segment must be a name the filesystem carries (the ONE rule
-    // creation applies, `validateFilename`: no control characters, no `\`,
-    // no `.`/`..`, no reserved names) and none may be dot-prefixed (a parked
-    // delete, invisible to every scanner) — refused here as a 422, never
-    // discovered by the fs layer as a 500.
-    if (!name || segments.some((s) => validateFilename(s) !== null || s.startsWith('.'))) {
+  async deletePlugin(user: AuthUser, listed: string): Promise<void> {
+    // Segments only: nothing that could climb out, and no backslash — `/` is
+    // the one separator the repository speaks. Validated AS GIVEN, never
+    // trimmed first: a folder spelled with a leading or trailing space names
+    // no folder the catalog handed out. Every segment must be a name the
+    // filesystem carries (`validateFilename`) and none may be dot-prefixed
+    // (a parked delete, invisible to every scanner).
+    if (!listed || listed.split('/').some((s) => validateFilename(s) !== null || s.startsWith('.'))) {
       throw new PluginProvisionError('A plugin needs a name.', 422);
     }
-    if (isPersonalPluginFolder(segments[0]!)) {
-      // Personal folders are not plugins (the catalog never lists them), and
-      // nobody deletes somebody's private shelf through the plugin door —
-      // nor the `personal` folder holding everyone's.
+    const place = this.placeOf(listed);
+    const segments = place.folder.split('/');
+    if (place.folder === '' || isPersonalPluginDir(place.folder, this.kb.layout) || segments.some(isPersonalPluginFolder)) {
+      // A space is not a plugin, and personal folders are not plugins (the
+      // catalog never lists them): nobody deletes somebody's private shelf
+      // through the plugin door.
       throw new PluginProvisionError('Unknown plugin', 404);
     }
-    const wsId = await this.readyWorkspaceId();
+    const { wsId } = place;
     const wsDir = await this.workspaceService.getWorkspacePath(wsId);
-    const pluginsDir = path.join(wsDir, this.kbDirName, this.pluginsRoot);
-    const folderDir = path.join(pluginsDir, ...segments);
+    const folderDir = path.join(wsDir, this.kbDirName, ...segments);
     // Locked on the plugin's IDENTITY — the same key a creation of that name
     // takes — not on a slug of the folder path, which for a nested plugin is a
     // different string and would let a creation of the same identity run
@@ -580,14 +565,14 @@ export class PluginProvisionService {
     // discovery refuses, as it does for creation. A folder discovery does not
     // list (no manifest at all) locks on its own slug — nothing else can
     // claim that identity either.
-    const identity = await this.discoveredIdentity(`${this.pluginsRoot}/${name}`, segments[segments.length - 1]!);
+    const identity = await this.discoveredIdentity(place, segments[segments.length - 1]!);
     return this.creations.run(`plugin:${identity}`, async () => {
       // Exact spelling of EVERY component — the catalog hands the route the
       // on-disk spelling, so a mismatch means the plugin is gone (or was
       // never there). Checked against directory listings, never `stat`: on a
       // case-insensitive filesystem a stale spelling would stat a replacement
       // plugin at the same location and park THAT.
-      if (!(await this.exactFolderExists(pluginsDir, segments))) {
+      if (!(await this.exactFolderExists(place, place.folder))) {
         throw new PluginProvisionError('Unknown plugin', 404);
       }
 
@@ -607,13 +592,7 @@ export class PluginProvisionService {
         // is skipped for exactly this commit. `commitFile` is path-scoped
         // (`git add -- <path>`), and a folder path stages every deletion
         // under it: one commit, one removed plugin.
-        await this.commits.runPendingCommit(
-          wsId,
-          this.kb.defaultBranch,
-          `${this.kbDirName}/${this.pluginsRoot}/${name}`,
-          user,
-          { systemAuthorized: true },
-        );
+        await this.commits.runPendingCommit(wsId, place.branch, `${this.kbDirName}/${place.folder}`, user, { systemAuthorized: true });
       } catch (err) {
         // The commit did not land: put the folder back, so a failed delete
         // is a no-op rather than a plugin that exists at origin but not here.
@@ -628,8 +607,8 @@ export class PluginProvisionService {
       // The plugin is gone, and so are its rules. A folder with rules keeps
       // its node, so without this a plugin made there later would start
       // with the old one's members.
-      await this.clearRulesOf(wsId, user, `${this.pluginsRoot}/${name}`);
-      this.events?.emit({ kind: 'fs-tree-changed', workspaceId: wsId, branch: this.kb.defaultBranch });
+      await this.clearRulesOf(wsId, user, place.folder);
+      this.events?.emit({ kind: 'fs-tree-changed', workspaceId: wsId, branch: place.branch });
     });
   }
 
@@ -646,32 +625,26 @@ export class PluginProvisionService {
   }
 
   /**
-   * Whether `segments` names a directory below `root` with every component
-   * spelled exactly as on disk — by listing each level, which is the one
-   * question a case-insensitive filesystem answers honestly.
+   * Whether the repository folder `folder` of `place`'s workspace exists with
+   * every component spelled exactly as on disk — by listing each level, which
+   * is the one question a case-insensitive filesystem answers honestly.
    */
-  private async exactFolderExists(root: string, segments: string[]): Promise<boolean> {
-    let dir = root;
-    let rel = this.pluginsRoot;
-    for (const segment of segments) {
+  private async exactFolderExists(place: Place, folder: string): Promise<boolean> {
+    let dir = path.join(await this.workspaceService.getWorkspacePath(place.wsId), this.kbDirName);
+    let rel = '';
+    for (const segment of folder === '' ? [] : folder.split('/')) {
       const entries = await listDirOrIncomplete(this.disk, dir, rel);
       if (!entries?.some((e) => e.isDirectory() && e.name === segment)) return false;
       dir = path.join(dir, segment);
-      rel = `${rel}/${segment}`;
+      rel = rel === '' ? segment : `${rel}/${segment}`;
     }
     return true;
   }
 
-  /**
-   * The taken name (in its on-disk casing) colliding with `name` in `parent`
-   * (`''` = the plugins root), or null.
-   */
-  private async existingFolder(name: string, parent = ''): Promise<string | null> {
-    const wsId = await this.readyWorkspaceId();
-    const wsDir = await this.workspaceService.getWorkspacePath(wsId);
-    const rel = parent ? `${this.pluginsRoot}/${parent}` : this.pluginsRoot;
-    // No Plugins/ root yet — nothing can collide.
-    const children = await listDirOrIncomplete(this.disk, path.join(wsDir, this.kbDirName, rel), rel);
+  /** The taken name (in its on-disk casing) colliding with `name` in the folder `parent`, or null. */
+  private async existingFolder(name: string, parent: Place): Promise<string | null> {
+    const wsDir = await this.workspaceService.getWorkspacePath(parent.wsId);
+    const children = await listDirOrIncomplete(this.disk, path.join(wsDir, this.kbDirName, ...parent.folder.split('/')), parent.folder);
     if (!children) return null;
     const lower = name.toLowerCase();
     return children.find((c) => c.name.toLowerCase() === lower)?.name ?? null;
@@ -690,27 +663,24 @@ export class PluginProvisionService {
    * an idempotent call whose second answer differed from its first would
    * be this service telling the caller a plugin had been renamed.
    */
-  private async persistedNames(folder: string, fallback: string): Promise<{ name: string; displayName: string }> {
-    const wsId = await this.readyWorkspaceId();
-    const wsDir = await this.workspaceService.getWorkspacePath(wsId);
-    const manifest = await this.disk.readJsonObject(
-      path.join(wsDir, this.kbDirName, this.pluginsRoot, ...folder.split('/'), PLUGIN_MANIFEST_FILE),
-    );
+  private async persistedNames(place: Place, fallback: string): Promise<{ name: string; displayName: string }> {
+    const wsDir = await this.workspaceService.getWorkspacePath(place.wsId);
+    const manifest = await this.disk.readJsonObject(path.join(wsDir, this.kbDirName, ...place.folder.split('/'), PLUGIN_MANIFEST_FILE));
     return { name: pluginIdentityOf(manifest, fallback), displayName: pluginDisplayNameOf(manifest) || fallback };
   }
 
   /**
-   * The identity discovery gives the plugin at `folder`, or the folder's own
+   * The identity discovery gives the plugin at `place`, or the folder's own
    * slug when it lists none there. ONE rule for every write provisioning
    * makes — create, delete — as for the rename: no write over a discovery
    * with a hole in it, whether or not the hole is where this plugin lives.
    * An operation that parks and commits against an identity set it could
    * not fully see is the class of mistake the rule exists to make impossible.
    */
-  private async discoveredIdentity(folder: string, leaf: string): Promise<string> {
-    const { plugins, unreadable } = await this.discovered();
+  private async discoveredIdentity(place: Place, leaf: string): Promise<string> {
+    const { plugins, unreadable } = await this.discoveredAt(place.wsId);
     if (unreadable.length > 0) throw incompleteDiscovery(unreadable);
-    const found = plugins.find((p) => p.folder === folder);
+    const found = plugins.find((p) => p.folder === place.folder);
     // The lock key is the SLUG — what the marketplace publishes and what a
     // creation of the name locks on — so a bundle declaring "Sales Team"
     // and a creation of `sales-team` take one lock. Not listed and nothing
@@ -718,11 +688,24 @@ export class PluginProvisionService {
     return pluginManifestName(found ? found.name : leaf);
   }
 
-  /** One discovery over the knowledge base checkout. */
-  private async discovered(): Promise<Discovery> {
-    const wsId = await this.readyWorkspaceId();
-    const wsDir = await this.workspaceService.getWorkspacePath(wsId);
-    return this.source.discover(path.join(wsDir, this.kbDirName));
+  /** The plugins of every Skills & Tools space, read on their default branches. Paths are from each repository's root. */
+  private async discoveredSpaces(): Promise<SpacePlugins[]> {
+    const { found, complete } = await discoverInSpaces({ source: this.source, workspace: this.workspaceService, places: this.places });
+    if (!complete) throw incompleteDiscovery(['a space']);
+    return found;
+  }
+
+  /** One discovery of the Skills & Tools spaces kept in the repository of `wsId`, as one answer. */
+  private async discoveredAt(wsId: string): Promise<Discovery> {
+    const merged: Discovery = { plugins: [], warnings: [], unreadable: [], claimed: [] };
+    for (const { tree, discovery } of await this.discoveredSpaces()) {
+      if (tree.wsId !== wsId) continue;
+      merged.plugins.push(...discovery.plugins);
+      merged.warnings.push(...discovery.warnings);
+      merged.unreadable.push(...discovery.unreadable);
+      merged.claimed.push(...discovery.claimed);
+    }
+    return merged;
   }
 
   /**
@@ -739,19 +722,22 @@ export class PluginProvisionService {
    * prove a name free.
    */
   private async manifestNameTwin(name: string): Promise<string | null> {
-    const { plugins, unreadable } = await this.discovered();
-    if (unreadable.length > 0) throw incompleteDiscovery(unreadable);
     const slug = pluginManifestName(name);
-    return plugins.find((p) => pluginManifestName(p.name) === slug)?.folder ?? null;
+    for (const { space, discovery } of await this.discoveredSpaces()) {
+      if (discovery.unreadable.length > 0) throw incompleteDiscovery(discovery.unreadable);
+      const twin = discovery.plugins.find((p) => pluginManifestName(p.name) === slug);
+      if (twin) return space.outward(twin.folder);
+    }
+    return null;
   }
 
   /**
-   * Make the repo-relative `folder`: its node and rules, then its first file
-   * (the manifest `leaf` names for a plugin; a placeholder for a folder that
-   * is no plugin, a personal knowledge folder), committed.
+   * Make the folder at `place`: its node and rules, then its first file (the
+   * manifest `leaf` names for a plugin; a placeholder for a folder that is no
+   * plugin, a personal knowledge folder), committed.
    */
-  private async provision(user: AuthUser, folder: string, shape: FolderShape, leaf: string | null): Promise<void> {
-    const wsId = await this.readyWorkspaceId();
+  private async provision(user: AuthUser, place: Place, shape: FolderShape, leaf: string | null): Promise<void> {
+    const { wsId, folder } = place;
     const folderPath = `${this.kbDirName}/${folder}`;
     const firstFile = leaf !== null ? PLUGIN_MANIFEST_FILE : '.gitkeep';
     const space = spaceHolding(this.spaces(), repositoryKeyOfWorkspaceId(wsId), folder);
@@ -785,9 +771,7 @@ export class PluginProvisionService {
       // `systemAuthorized`: the endpoint has already authorized the write
       // (any signed-in user, unused name, exclusive create), so the per-user
       // push gate is skipped for exactly this commit.
-      await this.commits.runPendingCommit(wsId, this.kb.defaultBranch, folderPath, user, {
-        systemAuthorized: true,
-      });
+      await this.commits.runPendingCommit(wsId, place.branch, folderPath, user, { systemAuthorized: true });
     } catch (err) {
       // The commit did not land: take the file back off the disk and the
       // rules off the folder, best-effort, so a retry does not find a
@@ -805,12 +789,7 @@ export class PluginProvisionService {
       }
       throw err;
     }
-    this.events?.emit({ kind: 'fs-tree-changed', workspaceId: wsId, branch: this.kb.defaultBranch });
-  }
-
-  private async readyWorkspaceId(): Promise<string> {
-    const ws = await this.workspaceService.getOrCreateForBranch(this.kb.defaultBranch);
-    return ws.id;
+    this.events?.emit({ kind: 'fs-tree-changed', workspaceId: wsId, branch: place.branch });
   }
 }
 

@@ -52,9 +52,13 @@ export interface UploadError {
  * deliberately draws no overlay. That silence is what "I dropped a file and
  * nothing happened" was. It is replaced by `suggestion`, or cleared, once the
  * upload settles.
+ *
+ * `skipped` is a warning about an upload that went through: the server left
+ * some of its files out on purpose (an `access.md`, which Hexis writes
+ * itself), and the message carries the server's reason.
  */
 export interface UploadNotice {
-  kind: 'progress' | 'suggestion';
+  kind: 'progress' | 'suggestion' | 'skipped';
   message: string;
 }
 

@@ -12,11 +12,8 @@ import {
 } from 'react';
 import { X, Lock, Loader2, ChevronDown, Check, Globe, CircleHelp } from 'lucide-react';
 import {
-  canCarryFrontmatter,
   conferredByOthers,
-  DEFAULT_BRANCH,
   effectiveVerbs,
-  folderGovernsAccessMessage,
   KNOWN_VERBS,
   minimalGrantVerbs,
   VERBS_BROADEST_FIRST,
@@ -62,21 +59,18 @@ import { EMAIL_RE, initials, labelInitials } from '../../../lib/email';
 import { AccessRequestControl } from './AccessRequestControl';
 import { AccessRequestsBanner } from './AccessRequestsBanner';
 import { useAccessRequests } from '../hooks/useAccessRequests';
-import { listAccessRequests, reconcileAccessRequest, LEVEL_WORDS } from '../requests.api';
+import { answerAccessRequest, listAccessRequests, LEVEL_WORDS } from '../requests.api';
+import { GitApiError } from '../../git';
 
 interface Props {
   entry: FileTreeEntry;
   onClose: () => void;
   /**
-   * The workspace (branch) whose access is read and edited. Defaults to the
-   * ambient `WorkspaceContext` — which is what the file explorer wants, since
-   * it edits the branch the user is looking at.
-   *
-   * The Library is the other case: its surfaces describe the DEFAULT branch
-   * regardless of which branch happens to be open, so a Library item's access
-   * edit has to be pinned to it. Without this the same click would splice
-   * `access.md` on whatever branch the context last had open — a rule written
-   * into a draft nobody merges, silently doing nothing.
+   * The workspace the item is addressed in. Defaults to the ambient
+   * `WorkspaceContext`. Access is the same on every branch and a change
+   * applies at once, so on a draft the sheet shows and changes the live
+   * rules. An item that exists only in a draft has none yet: the server
+   * says it must be published first, and the sheet shows that sentence.
    */
   workspaceId?: string;
   /**
@@ -90,14 +84,18 @@ interface Props {
    * fallback, not a silent no-op.
    */
   onManageAncestor?: (entry: FileTreeEntry) => void;
-  /**
-   * The target exists only on an open change request's branch. Access is then
-   * read and written on THAT branch — the rules land in the proposed file and
-   * merge with it — and the sheet says so. Takes precedence over `workspaceId`.
-   * `branch: null` (the request could not be resolved) refuses to load rather
-   * than falling back to a workspace the file does not exist on.
-   */
-  proposal?: { number: number; branch: string | null };
+}
+
+/**
+ * The server's sentence when a change is refused because the item exists only
+ * in a draft, else null. The words are the server's, shown as they are.
+ */
+function publishFirstSentence(err: unknown): string | null {
+  return err instanceof GitApiError &&
+    err.status === 409 &&
+    (err.body as { kind?: unknown } | null | undefined)?.kind === 'publish-first'
+    ? err.message
+    : null;
 }
 
 type Role = 'Owner' | 'Can edit' | 'Can read' | 'Can download';
@@ -225,7 +223,7 @@ interface PrincipalRow {
    */
   manage: 'direct' | 'inherited' | 'external';
   /**
-   * The distinct ancestor access.md path(s) holding ANY entry for this row —
+   * The distinct ancestor folder(s) holding ANY entry for this row —
    * where the rules naming this principal live, which is what "via Sales" and
    * the parent-folder grouping report.
    */
@@ -249,7 +247,7 @@ function sourceLists(map: GrantSources | DenialSources | undefined): GrantSource
   return map ? Object.values(map).filter((l): l is GrantSource[] => !!l && l.length > 0) : [];
 }
 
-/** The distinct ancestor `access.md` paths named across per-verb source maps. */
+/** The distinct ancestor folders named across per-verb source maps. */
 function ancestorPaths(...maps: (GrantSources | DenialSources | undefined)[]): string[] {
   return [
     ...new Set(
@@ -292,20 +290,18 @@ function classifyManage(
 }
 
 /**
- * A short, human folder label for an ancestor `access.md` path. Renders the
- * LEAF folder only (the deepest segment) so long chains don't overflow the row;
- * the full repo-relative path is exposed separately as a hover title.
+ * A short, human label for an ancestor folder (repo-relative; `''` is the
+ * top). Renders the LEAF folder only (the deepest segment) so long chains
+ * don't overflow the row; the full path is exposed separately as a hover title.
  */
-function folderLabel(accessMdPath: string): string {
-  const dir = accessMdPath.replace(/\/?access\.md$/, '');
+function folderLabel(dir: string): string {
   if (dir === '') return WHOLE_WORKSPACE;
   const segs = dir.split('/');
   return segs[segs.length - 1];
 }
 
 /** The full folder path (for a hover title), repo-relative. */
-function folderPath(accessMdPath: string): string {
-  const dir = accessMdPath.replace(/\/?access\.md$/, '');
+function folderPath(dir: string): string {
   return dir === '' ? WHOLE_WORKSPACE : dir;
 }
 
@@ -315,11 +311,6 @@ function folderPath(accessMdPath: string): string {
  * and that is what the reader needs to know.
  */
 const WHOLE_WORKSPACE = 'the whole workspace';
-
-/** True when an ancestor `access.md` path is the repository root's. */
-function isRootAccessMd(accessMdPath: string): boolean {
-  return accessMdPath.replace(/\/?access\.md$/, '') === '';
-}
 
 /**
  * One line per kind of grantee, in business words. Shown together behind the
@@ -869,28 +860,21 @@ function buildRows(data: AccessResponse | null, myEmail: string): PrincipalRow[]
  * or more people/groups/roles as chips and grant them a shared verb (Owner / Can edit /
  * Can read / Can download). Each existing grantee's verbs are editable inline via
  * a multi-select checklist (independent verbs); toggling a box grants or revokes
- * that single verb. Grants/revokes write the folder's `access.md` (folder target)
- * or the node's own frontmatter (file target) server-side and commit + push. When
- * the user can't write the access config, the add affordance is disabled and
- * names the owners to ask.
+ * that single verb. A grant or revoke changes the rules of the folder or file
+ * on the server and applies at once, on every branch. When the user can't
+ * change the item's access, the add affordance is disabled and names the
+ * owners to ask.
  */
 export function ManageAccessDialog({
   entry,
   onClose,
   workspaceId: workspaceIdProp,
   onManageAncestor,
-  proposal,
 }: Props) {
   // `kbDirName` stays context-sourced: it names the clone directory, which is
   // the same on every branch.
   const { workspaceId: ctxWorkspaceId, kbDirName } = useWorkspace();
-  const proposalBranchMissing = !!proposal && !proposal.branch;
-  // Workspace ids are the URL-encoded branch name (see `workspaceIdForBranch`).
-  const workspaceId = proposal
-    ? proposal.branch
-      ? encodeURIComponent(proposal.branch)
-      : null
-    : (workspaceIdProp ?? ctxWorkspaceId);
+  const workspaceId = workspaceIdProp ?? ctxWorkspaceId;
   const { user } = useAuth();
   // How people sign in here decides what "no account yet" means (see
   // `NO_ACCOUNT_HELP_ADMIN`). Single sign-on, or an answer we could not get:
@@ -905,12 +889,12 @@ export function ManageAccessDialog({
   const invite = useInviteDialog();
   const noAccountHelp = noSso ? (isAdmin ? NO_ACCOUNT_HELP_ADMIN : NO_ACCOUNT_HELP_MEMBER) : NO_ACCOUNT_HELP;
   const [data, setData] = useState<AccessResponse | null>(null);
-  const [loading, setLoading] = useState(!proposalBranchMissing);
-  const [error, setError] = useState<string | null>(
-    proposalBranchMissing
-      ? `The branch of change request #${proposal.number} could not be found.`
-      : null,
-  );
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  // The server's sentence once it has refused a change because the item
+  // exists only in a draft. It stands in place of the add row from then on:
+  // nothing can be changed here until the item is published.
+  const [publishFirst, setPublishFirst] = useState<string | null>(null);
 
   // Add-row state. `newVerbs` holds the (independent) verbs to grant the chips;
   // it mirrors the per-row checklist so a new person can be given several at once.
@@ -939,7 +923,7 @@ export function ManageAccessDialog({
   const [kindHelpOpen, setKindHelpOpen] = useState(false);
   const kindHelpTriggerRef = useRef<HTMLButtonElement>(null);
   // When set, the "Remove from parent?" confirmation is open for this principal.
-  // `ancestors` are the granting access.md path(s) (repo-relative, opaque) to
+  // `ancestors` are the granting folder(s) (repo-relative, opaque) to
   // echo back on remove-from-parent. `verb` scopes the action to a single verb
   // (set when the flow was triggered by unchecking ONE inherited verb); absent
   // ⇒ the whole principal (every verb), as for the row's Remove button.
@@ -1123,8 +1107,6 @@ export function ManageAccessDialog({
     () => principals.filter((p) => p.manage !== 'direct'),
     [principals],
   );
-  // The read side of a folder-governed file: who can open it, shown read-only.
-  const readerRows = useMemo(() => principals.filter((p) => p.verbs.read), [principals]);
 
   /**
    * The inherited rows, ONE SECTION PER GRANTING FOLDER — the prototype's shape
@@ -1191,71 +1173,56 @@ export function ManageAccessDialog({
   }, []);
 
   const governed = repoRelative !== null;
-  // A file that cannot carry frontmatter (a PDF, a deck, an image) has no rules
-  // of its own: its folder's rules govern it, and the grant / revoke routes
-  // refuse it. The server's ruling (`governedByFolder`, from the same shared
-  // predicate over the resolver's registered extensions) decides once the view
-  // has loaded; until then the shared predicate's core set stands in, so the
-  // sheet never flashes a field for a PDF.
-  const folderGoverns =
-    targetKind === 'file' &&
-    repoRelative !== null &&
-    (data ? data.governedByFolder !== undefined : !canCarryFrontmatter(repoRelative));
-  const governingFolder =
-    data?.governedByFolder ??
-    (repoRelative !== null && repoRelative.includes('/')
-      ? repoRelative.slice(0, repoRelative.lastIndexOf('/'))
-      : '');
-  const governingFolderLabel =
-    governingFolder === '' ? WHOLE_WORKSPACE : governingFolder.slice(governingFolder.lastIndexOf('/') + 1);
-  // The dialog can mutate only if the current user can write this path's access
-  // config — exactly what the backend gate enforces. `canWrite` on the path is
-  // the same signal (folder access.md / node frontmatter both gate on write).
-  // Never on a folder-governed file: there is nothing here to write to.
-  const canManage = !!data?.canWrite && !folderGoverns;
+  // The dialog can change access only if the current user can write this path
+  // — what the backend gate enforces (whoever may write the item may change
+  // its access) — and only for an item that is published.
+  const canManage = !!data?.canWrite && publishFirst === null;
 
-  /**
-   * Is this sheet showing the LIVE workspace?
-   *
-   * Asking for access is offered there and nowhere else. A draft branch's
-   * rules may differ from the ones the person is actually asking about, and a
-   * file that exists only on a change request has no live rules at all — a
-   * request from either would propose a grant into a branch nobody merges.
-   * Both cases keep today's dialog, unchanged.
-   */
-  const liveWorkspace = !proposal && workspaceId === encodeURIComponent(DEFAULT_BRANCH);
-
-  /** What Accept grants on, and what the request routes are asked about. */
+  /** What the request routes are asked about. */
   const requestTarget = useMemo(
     () => ({ path: entry.relativePath, kind: targetKind }),
     [entry.relativePath, targetKind],
   );
 
-  // The item's open requests, for the people who can answer them. Asked for
-  // unconditionally on the live workspace: the endpoint answers `[]` to
-  // everyone who is not an editor, so "may I answer these" stays the server's
-  // ruling rather than a guess made from `canManage`.
-  const requestsSource = useMemo(
-    () => ({
+  // The item's pending requests, for the people who can answer them. Asked
+  // for unconditionally: the endpoint answers `[]` to everyone who may not
+  // answer, so "may I answer these" stays the server's ruling rather than a
+  // guess made from `canManage`. A request is about the item as published,
+  // whichever branch the sheet was opened from.
+  const requestsSource = useMemo(() => {
+    const answer = (requestId: string, verdict: 'approve' | 'decline') =>
+      workspaceId
+        ? answerAccessRequest(workspaceId, requestId, requestTarget, verdict)
+        : Promise.reject(new Error("Couldn't answer that: try again."));
+    return {
       list: () =>
-        workspaceId && governed && liveWorkspace
-          ? listAccessRequests(workspaceId, requestTarget)
-          : Promise.resolve([]),
-      reconcile: (number: number) =>
-        workspaceId
-          ? reconcileAccessRequest(workspaceId, number, requestTarget)
-          : Promise.resolve(false),
-    }),
-    [workspaceId, governed, liveWorkspace, requestTarget],
-  );
+        workspaceId && governed ? listAccessRequests(workspaceId, requestTarget) : Promise.resolve([]),
+      approve: (requestId: string) => answer(requestId, 'approve'),
+      decline: (requestId: string) => answer(requestId, 'decline'),
+    };
+  }, [workspaceId, governed, requestTarget]);
   const accessRequests = useAccessRequests({
-    itemKey: liveWorkspace && governed ? `${workspaceId}:${entry.relativePath}` : null,
+    itemKey: workspaceId && governed ? `${workspaceId}:${entry.relativePath}` : null,
     source: requestsSource,
-    grantOn: requestTarget,
-    // The new row has to be on screen before the request's line goes, or an
+    // The new row has to be on screen once the request's line goes, or an
     // Accept looks like it did nothing at all.
     onGranted: reload,
   });
+
+  /**
+   * Say why a change failed. A refusal because the item exists only in a
+   * draft is not a passing error: it stands in place of the add row.
+   */
+  const reportMutateFailure = useCallback((err: unknown) => {
+    const sentence = publishFirstSentence(err);
+    if (sentence !== null) {
+      setPublishFirst(sentence);
+      setMutateError(null);
+      setConfirmRemove(null);
+      return;
+    }
+    setMutateError(err instanceof Error ? err.message : String(err));
+  }, []);
 
   // Resolve the CURRENT typed query into a principal to append as a chip: an
   // exact group/role match or a free-typed email. (Suggestion clicks append
@@ -1368,6 +1335,13 @@ export function ManageAccessDialog({
               principal,
             });
           } catch (err) {
+            // Not one failed grant among others: nothing can be granted here
+            // until the item is published, so the rest are not tried.
+            const sentence = publishFirstSentence(err);
+            if (sentence !== null) {
+              setPublishFirst(sentence);
+              return false;
+            }
             failures.push(`${label} (${verb}): ${err instanceof Error ? err.message : String(err)}`);
           }
         }
@@ -1522,7 +1496,7 @@ export function ManageAccessDialog({
           await step(() => grantAccess(workspaceId, { ...base, verb }));
         }
       } catch (err) {
-        setMutateError(err instanceof Error ? err.message : String(err));
+        reportMutateFailure(err);
         reload(); // re-sync on whatever the server actually holds now
       } finally {
         setBusy(false);
@@ -1531,7 +1505,7 @@ export function ManageAccessDialog({
         revealRow(current());
       }
     },
-    [workspaceId, repoRelative, entry.relativePath, targetKind, data, myEmail, reload, revealRow],
+    [workspaceId, repoRelative, entry.relativePath, targetKind, data, myEmail, reload, revealRow, reportMutateFailure],
   );
 
   const doRevoke = useCallback(
@@ -1591,19 +1565,19 @@ export function ManageAccessDialog({
             ancestors: ancestorPaths(inherited.sources),
           });
         } else {
-          setMutateError(err instanceof Error ? err.message : String(err));
+          reportMutateFailure(err);
           reload(); // re-sync the row state after a refused/rolled-back revoke
         }
       } finally {
         setBusy(false);
       }
     },
-    [workspaceId, repoRelative, entry.relativePath, targetKind, reload, myEmail, revealRow],
+    [workspaceId, repoRelative, entry.relativePath, targetKind, reload, myEmail, revealRow, reportMutateFailure],
   );
 
   /** Cascade up: remove the principal from the granting ancestor folder (optionally scoped to one verb). */
   const doRemoveFromParent = useCallback(
-    async (principal: Principal, ancestorAccessMd: string, verb?: GrantVerb) => {
+    async (principal: Principal, ancestor: string, verb?: GrantVerb) => {
       if (!workspaceId || repoRelative === null) return;
       setBusy(true);
       setMutateError(null);
@@ -1613,22 +1587,20 @@ export function ManageAccessDialog({
           kind: targetKind,
           principal,
           mode: 'remove-from-parent',
-          // The ancestor is a FOLDER — strip the trailing `/access.md` so the
-          // server resolves it as a folder target. The path is opaque to us
-          // otherwise (repo-relative, echoed from the 409 sources).
-          ancestor: ancestorAccessMd.replace(/\/?access\.md$/, ''),
+          // The granting folder, echoed as the view's sources name it.
+          ancestor,
           verb,
         });
         setData(res);
         setConfirmRemove(null);
       } catch (err) {
-        setMutateError(err instanceof Error ? err.message : String(err));
+        reportMutateFailure(err);
         reload();
       } finally {
         setBusy(false);
       }
     },
-    [workspaceId, repoRelative, entry.relativePath, targetKind, reload],
+    [workspaceId, repoRelative, entry.relativePath, targetKind, reload, reportMutateFailure],
   );
 
   /** Per-item override: add a `deny` at the target (optionally scoped to one verb), keeping the parent grant. */
@@ -1648,13 +1620,13 @@ export function ManageAccessDialog({
         setData(res);
         setConfirmRemove(null);
       } catch (err) {
-        setMutateError(err instanceof Error ? err.message : String(err));
+        reportMutateFailure(err);
         reload();
       } finally {
         setBusy(false);
       }
     },
-    [workspaceId, repoRelative, entry.relativePath, targetKind, reload],
+    [workspaceId, repoRelative, entry.relativePath, targetKind, reload, reportMutateFailure],
   );
 
   const ownerNames = useMemo(() => {
@@ -1924,9 +1896,11 @@ export function ManageAccessDialog({
           {entry.name}
         </p>
 
-        {proposal && (
+        {/* The item exists only in a draft: the server's own sentence, in
+            place of the add row. */}
+        {publishFirst !== null && (
           <Banner tone="neutral" role="status" className="mt-3">
-            {`You're editing access on change request #${proposal.number}. It takes effect when the request is published.`}
+            {publishFirst}
           </Banner>
         )}
 
@@ -1937,11 +1911,11 @@ export function ManageAccessDialog({
           folders={[]}
           requests={accessRequests.requests}
           onManage={() => {}}
-          onAccept={(r, pr) => void accessRequests.accept(r, pr)}
+          onAccept={(r) => void accessRequests.accept(r)}
           onDecline={(r) => void accessRequests.decline(r)}
           verbLabel={(verb) => LEVEL_WORDS[verb as 'write' | 'owner'] ?? verb}
-          errorFor={(r) => accessRequests.errors[r.number]}
-          busyFor={(r) => !!accessRequests.busy[r.number]}
+          errorFor={(r) => accessRequests.errors[r.id]}
+          busyFor={(r) => !!accessRequests.busy[r.id]}
           className="mb-0 mt-3"
         />
 
@@ -2232,55 +2206,14 @@ export function ManageAccessDialog({
           <>
             {/* No field to sit under: the reach line leads the sheet instead. */}
             {!canManage && reachLine}
-            {folderGoverns ? (
-              <>
-                {/* No field and no rules here: say where the rules are, and
-                    go there. Who can open the file is still worth knowing. */}
-                <Banner tone="neutral" role="note" className="mt-3">
-                  {folderGovernsAccessMessage(governingFolderLabel)}
-                </Banner>
-                {onManageAncestor && kbDirName && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="mt-2"
-                    title={governingFolder || WHOLE_WORKSPACE}
-                    onClick={() =>
-                      onManageAncestor({
-                        name: governingFolderLabel,
-                        relativePath: governingFolder ? `${kbDirName}/${governingFolder}` : kbDirName,
-                        type: 'directory',
-                      })
-                    }
-                  >
-                    {`Manage access on ${governingFolderLabel}`}
-                  </Button>
-                )}
-                <h3 className="mb-1 mt-4 flex items-baseline gap-2 text-label uppercase text-ink-faint">
-                  Who can open it
-                  {readerRows.length > 0 && (
-                    <span className="text-meta normal-case tabular-nums">{readerRows.length}</span>
-                  )}
-                </h3>
-                {readerRows.length === 0 ? (
-                  <p className="py-2 text-ui text-ink-muted">No one is named here.</p>
-                ) : (
-                  readerRows.map(renderRow)
-                )}
-              </>
-            ) : (
-              <>
-                {!canManage && (
+                {!canManage && publishFirst === null && (
                   <>
                     <Banner tone="neutral" role="note" className="mt-3">
                       Only people with edit access can share this {targetKind}.
                       {ownerNames && <> Ask an owner: {ownerNames}.</>}
                     </Banner>
-                    {/* The rest of that sentence. Only on the live workspace,
-                        and only where the item has rules of its own to ask
-                        about — a folder-governed file keeps its pointer at the
-                        folder, whose dialog carries the control. */}
-                    {liveWorkspace && workspaceId && (
+                    {/* The rest of that sentence. */}
+                    {workspaceId && (
                       <AccessRequestControl
                         workspaceId={workspaceId}
                         target={requestTarget}
@@ -2351,14 +2284,13 @@ export function ManageAccessDialog({
                                   size="tiny"
                                   className="mt-0.5"
                                   onClick={() => {
-                                    const dir = ancestor.replace(/\/?access\.md$/, '');
                                     onManageAncestor({
-                                      // The same name the button just said. A
-                                      // root-level `access.md` leaves `dir` empty,
-                                      // and `''.split('/').pop()` is `''` — a
+                                      // The same name the button just said. The
+                                      // top folder's path is empty, and
+                                      // `''.split('/').pop()` is `''` — a
                                       // dialog with no title.
                                       name: folderLabel(ancestor),
-                                      relativePath: `${kbDirName}/${dir}`,
+                                      relativePath: ancestor ? `${kbDirName}/${ancestor}` : kbDirName,
                                       type: 'directory',
                                     });
                                   }}
@@ -2399,8 +2331,6 @@ export function ManageAccessDialog({
                     )}
                   </div>
                 )}
-              </>
-            )}
           </>
         )}
       </Dialog>
@@ -2412,7 +2342,7 @@ export function ManageAccessDialog({
           onClose={() => setConfirmRemove(null)}
           size="md"
           title={
-            confirmRemove.ancestors.length === 1 && isRootAccessMd(confirmRemove.ancestors[0])
+            confirmRemove.ancestors.length === 1 && confirmRemove.ancestors[0] === ''
               ? `Remove from ${WHOLE_WORKSPACE}?`
               : confirmRemove.ancestors.length
                 ? 'Remove from parent folder?'

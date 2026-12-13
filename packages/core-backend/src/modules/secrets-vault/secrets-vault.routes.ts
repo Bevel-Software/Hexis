@@ -20,7 +20,7 @@ import type { IConnectionProbeService } from '../connection-probe/index.js';
 import { utcpNamespacedKey } from '../../shared/utcp-namespace.js';
 import type { IAccessControl } from '../access/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
-import { placesOfFirstRepository, type CataloguePlaces } from '../spaces/index.js';
+import type { CataloguePlaces } from '../spaces/index.js';
 import type { IBots, Principal } from '../bots/index.js';
 import '../auth/index.js'; // Express Request augmentation (req.userId / req.userEmail)
 
@@ -38,7 +38,7 @@ export interface SecretsVaultRoutesDeps {
   /** The released branch's clone — where the `.tool` files the access verdicts are read from live. */
   kb: Pick<KbContext, 'defaultWorkspaceId'>;
   /** Where each tool's file is kept and judged. Absent: every tool is the first repository's. */
-  places?: Pick<CataloguePlaces, 'ask'>;
+  places: Pick<CataloguePlaces, 'ask'>;
   /** Source of `.tool` manuals + their declared variable scopes (default-branch catalog). */
   toolManualService: IToolManualService;
   /** Gates who may set a tool's ADMIN (shared) secrets — writers of the `.tool` file. */
@@ -169,7 +169,7 @@ export function createSecretsVaultRoutes(deps: SecretsVaultRoutesDeps): express.
   // body see it; a construction-time capture would keep handing an empty
   // workspace id to the access resolver until the next restart ("Invalid
   // workspace ID" on every /secrets/tools call).
-  const places = deps.places ?? placesOfFirstRepository(() => kb.defaultWorkspaceId());
+  const { places } = deps;
   // Who may write a tool is asked in the repository that holds its file: a
   // tool of a space kept in another repository has its rules there.
   const canWriteTool = (email: string, toolPath: string) =>

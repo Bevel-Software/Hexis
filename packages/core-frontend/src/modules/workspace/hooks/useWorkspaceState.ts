@@ -129,6 +129,16 @@ function fileNameOf(path: string): string {
 }
 
 /**
+ * What an upload says about the files the server left out on purpose: how
+ * many, and the server's own reason, each distinct reason once.
+ */
+function uploadSkippedMessage(skipped: { name: string; reason: string }[]): string {
+  const reasons = [...new Set(skipped.map((s) => s.reason))];
+  const count = skipped.length === 1 ? '1 file was not added.' : `${skipped.length} files were not added.`;
+  return `${count} ${reasons.join(' ')}`;
+}
+
+/**
  * The upload's target is a folder the caller cannot read. Raised by the
  * suggestion routing so the drop is refused up front, in the server's own
  * words, instead of being carried to the suggestions branch where the same
@@ -1000,6 +1010,10 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     let total: number | null = null;
     let abort = false;
     let firstError: UploadError | null = null;
+    // Files the server left out on purpose (an `access.md`, which Hexis
+    // writes itself), each with the server's reason. The rest of the drop
+    // lands; these are said as a warning, not as a failed upload.
+    const skipped: { name: string; reason: string }[] = [];
     // Tracks whether any deferred `createDirectory` (empty-dir preservation)
     // commits landed. Without this, a folder drop containing only empty
     // subdirectories would skip `flushBatch` (`uploaded === 0`) and leave
@@ -1059,7 +1073,14 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
         // would briefly hide the file in the explorer. Reconciliation
         // happens after the final refresh in the `finally` block below.
       } catch (err) {
-        recordError(path, err);
+        if (err instanceof WorkspaceApiError && err.kind === 'access-file-not-edited') {
+          skipped.push({ name: fileNameOf(path), reason: err.message });
+          // Counted as handled, so the progress reaches its total.
+          if (total !== null) total -= 1;
+          setProgress();
+        } else {
+          recordError(path, err);
+        }
         // On failure, remove the pending entry so the failed file
         // disappears from the explorer rather than lingering as a ghost.
         removePending(path);
@@ -1244,6 +1265,22 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
         // suggestion notice is a RESULT, and stays until dismissed. Scoped to
         // THIS tree so a drop settling in one never blanks another's news.
         if (remainingHere === 0) clearProgressNotice(uploadTarget);
+        // What the server left out, as a warning beside whatever else this
+        // drop has to say. Not with an error: that banner already says the
+        // drop did not go through.
+        if (skipped.length > 0 && !firstError) {
+          const warning = uploadSkippedMessage(skipped);
+          setUploadNotices((current) => {
+            const standing = current.get(uploadTarget);
+            return withBanner(
+              current,
+              uploadTarget,
+              standing?.kind === 'suggestion'
+                ? { kind: 'suggestion', message: `${standing.message}\n${warning}` }
+                : { kind: 'skipped', message: warning },
+            );
+          });
+        }
 
         // One final refresh to reconcile the server tree with whatever
         // committed, then clear pending overlay entries whose real

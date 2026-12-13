@@ -65,7 +65,7 @@ export function PluginPage() {
   const [filterOn, setFilterOn] = useState(false);
   const [refreshState, setRefreshState] = useState<'idle' | 'spin' | 'done'>('idle');
   /**
-   * Which folder's `access.md` the Manage-access dialog is on, as the dialog
+   * Which folder the Manage-access dialog is on, as the dialog
    * itself addresses it. Held as the ENTRY rather than the repo-relative
    * folder every opener here names, because retargeting at an ancestor hands
    * back an entry — and the gallery and the skill page hold it the same way.
@@ -706,9 +706,9 @@ export function PluginPage() {
  * spoken the way a person lists them.
  *
  * "Its editors" is not a placeholder for a list that failed to load: a skill
- * root whose access file names nobody is still writable by the platform's
- * admins through the rescue on `access.md`, so the sentence stays true and
- * stays actionable when the list comes back empty.
+ * root whose rules name nobody still has its access changed by the
+ * platform's admins, so the sentence stays true and stays actionable when the
+ * list comes back empty.
  */
 function editorsText(link: UnrepairedLink): string {
   return joinNames([...link.editors.roles, ...link.editors.users.map((u) => u.name)]) || 'Its editors';

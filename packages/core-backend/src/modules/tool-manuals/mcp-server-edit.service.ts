@@ -8,7 +8,7 @@ import {
 } from '@bevel-software/platform-shared';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
-import type { CataloguePlaces } from '../spaces/index.js';
+import type { ReleasedPlaces } from '../spaces/index.js';
 import { validatedVariables } from './mcp-json-discovery.js';
 import { assertSafeFetchUrl } from '../../shared/ssrf.js';
 import { containsVariableReference, findReservedVariableRef } from '../../shared/variable-refs.js';
@@ -130,11 +130,15 @@ export class McpServerEditService {
     private readonly disk: IFsProbe,
   ) {}
 
-  /** Which tools are the first repository's. Until told: all. */
-  private places: Pick<CataloguePlaces, 'isFirst'> = { isFirst: () => true };
+  /** Where a tool's file is kept. Until told: nowhere. */
+  private places: Pick<ReleasedPlaces, 'of'> = {
+    of: () => {
+      throw new Error('the spaces are not known yet');
+    },
+  };
 
   /** Say where the Skills & Tools spaces are. The spaces are built after this service. */
-  setSpaces(places: Pick<CataloguePlaces, 'isFirst'>): void {
+  setSpaces(places: Pick<ReleasedPlaces, 'of'>): void {
     this.places = places;
   }
 
@@ -153,7 +157,7 @@ export class McpServerEditService {
     const located = await this.locate(userEmail, slug);
     if (!located) return null;
     const { folder, name, wsId, mcpJsonPath } = located;
-    const { mcp, manifest } = await this.readFiles(folder);
+    const { mcp, manifest } = await this.readFiles(wsId, folder);
     const entry = (mcp?.mcpServers as Record<string, unknown> | undefined)?.[name];
     if (!entry || typeof entry !== 'object') return null;
     const raw = entry as Record<string, unknown>;
@@ -180,13 +184,13 @@ export class McpServerEditService {
 
   /** Rewrite one server across both files, in one commit. Returns the (possibly new) name. */
   async putServer(user: AuthUser, slug: string, write: McpServerWrite): Promise<{ name: string }> {
-    const located = await this.locate(user.email, slug, true);
+    const located = await this.locate(user.email, slug);
     if (!located) throw new McpServerEditError('No such tool.', 404);
     const { folder, name, wsId, mcpJsonPath } = located;
     if (!(await this.accessControl.canWrite(wsId, user.email, mcpJsonPath))) {
       throw new McpServerEditError("You don't have permission to edit this plugin's servers.", 403);
     }
-    const { mcp, manifest, mcpAbs, manifestAbs } = await this.readFiles(folder);
+    const { mcp, manifest, mcpAbs, manifestAbs } = await this.readFiles(wsId, folder);
     if (!mcp?.mcpServers || typeof mcp.mcpServers !== 'object') {
       throw new McpServerEditError(`${PLUGIN_MCP_FILE} is missing or unparsable — fix the file first.`, 422);
     }
@@ -399,56 +403,41 @@ export class McpServerEditService {
     }
     // One folder-scoped commit, ungated beyond the caller's own write access —
     // both files or neither. The catalog cache is stale the moment it lands.
-    await this.commits.runPendingCommit(
-      this.kb.defaultWorkspaceId(),
-      this.kb.defaultBranch,
-      `${this.kbDirName}/${this.kb.layout.pluginsDir}/${folder}`,
-      user,
-    );
+    await this.commits.runPendingCommit(wsId, located.branch, `${this.kbDirName}/${folder}`, user);
     this.toolManuals.invalidate();
     return { name: target };
   }
 
-  /** Resolve a slug to an mcp.json-backed server the caller can READ; null otherwise. */
+  /**
+   * Resolve a slug to an mcp.json-backed server the caller can READ; null
+   * otherwise. `folder` and `mcpJsonPath` are paths of the repository that
+   * holds the server, on its default branch.
+   */
   private async locate(
     userEmail: string,
     slug: string,
-    forWrite = false,
-  ): Promise<{ folder: string; name: string; wsId: string; mcpJsonPath: string } | null> {
+  ): Promise<{ folder: string; name: string; wsId: string; branch: string; mcpJsonPath: string } | null> {
     const summaries = await this.toolManuals.listAccessible(userEmail);
     const found = summaries.find((s) => s.slug === slug);
     if (!found || found.type !== 'mcp' || !found.path.endsWith(`/${PLUGIN_MCP_FILE}`)) return null;
-    // The form reads and commits both files in the first repository. A server
-    // of a space kept in another repository has no form: its files are edited
-    // in that space.
-    if (!this.places.isFirst(found.path)) {
-      if (!forWrite) return null;
-      throw new McpServerEditError(
-        'This server is in a space kept in its own repository, where this form cannot save yet. Edit its mcp.json in that space.',
-        422,
-      );
-    }
-    const segments = found.path.split('/');
-    const folder = segments[1];
-    if (!folder) return null;
+    const at = this.places.of(found.path);
     return {
-      folder,
+      folder: path.posix.dirname(at.path),
       name: found.name,
-      wsId: this.kb.defaultWorkspaceId(),
-      mcpJsonPath: found.path,
+      wsId: at.wsId,
+      branch: at.branch,
+      mcpJsonPath: at.path,
     };
   }
 
-  private async readFiles(folder: string): Promise<{
+  private async readFiles(wsId: string, folder: string): Promise<{
     mcp: Record<string, unknown> | null;
     manifest: Record<string, unknown> | null;
     mcpAbs: string;
     manifestAbs: string;
   }> {
-    const wsId = this.kb.defaultWorkspaceId();
-    await this.workspaceService.getOrCreateForBranch(this.kb.defaultBranch);
     const wsDir = await this.workspaceService.getWorkspacePath(wsId);
-    const pluginDir = path.join(wsDir, this.kbDirName, this.kb.layout.pluginsDir, folder);
+    const pluginDir = path.join(wsDir, this.kbDirName, ...folder.split('/'));
     const mcpAbs = path.join(pluginDir, PLUGIN_MCP_FILE);
     const manifestAbs = path.join(pluginDir, PLUGIN_MANIFEST_FILE);
     return {

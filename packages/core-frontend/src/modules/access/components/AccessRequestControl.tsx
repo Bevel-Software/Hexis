@@ -83,8 +83,8 @@ export function AccessRequestControl({
         note: note.trim() || undefined,
       });
       // The server's answer, not the click's hope: a second send while a
-      // request is open comes back with THAT request, level and all.
-      setStatus({ state: 'pending', level: opened.level, number: opened.number });
+      // request is pending comes back with THAT request, level and all.
+      setStatus({ state: 'pending', level: opened.level, id: opened.id });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

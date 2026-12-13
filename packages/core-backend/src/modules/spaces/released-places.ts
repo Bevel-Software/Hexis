@@ -1,6 +1,6 @@
 import type { IFsProbe, ITreeWalker } from '../../shared/fs.contract.js';
 import type { KbContext } from '../../shared/kb-context.js';
-import { PRIMARY_REPOSITORY_KEY, workspaceIdForBranch } from '../../shared/workspace-id.js';
+import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import type { ISpaceDirectory } from './space-directory.js';
 import { spacePathOf, type SpaceView } from './space-paths.js';
 
@@ -9,12 +9,10 @@ import { spacePathOf, type SpaceView } from './space-paths.js';
  * app (skills, tools, plugins).
  *
  * A catalogue hands out paths as an agent passes them to the file tools:
- * `<Space>/<rest>`. For the first repository that is the repository path, as
- * it always was. For a space in a repository of its own, the item lives on
- * that repository's default branch, at a path from its root, and its access
- * is judged there. This is the one place a catalogue path is turned into
- * that workspace and path, so no reader judges an item in the wrong
- * repository.
+ * `<Space>/<rest>`. The item lives on the default branch of its space's
+ * repository, at a path from that repository's root, and its access is
+ * judged there. This is the one place a catalogue path is turned into that
+ * workspace and path, so no reader judges an item in the wrong repository.
  */
 
 /** Where one released catalogue path is kept and judged. */
@@ -25,14 +23,12 @@ export interface ReleasedPlace {
   readonly branch: string;
   /** The path from that repository's root. */
   readonly path: string;
-  /** Whether it is in the first repository, where the write flows of the app work. */
-  readonly first: boolean;
-  /** The space that holds it; null for a path of the first repository outside every space. */
+  /** The space that holds it; null for a path in no space. */
   readonly space: SpaceView | null;
 }
 
-/** A space of the Skills & Tools app kept in a repository other than the first. */
-export interface SkillsSpaceElsewhere {
+/** A space of the Skills & Tools app, with where its released content is read. */
+export interface SkillsSpace {
   readonly space: SpaceView & { readonly repositoryKey: string };
   /** The branch its released content is read on, as a branch reference. */
   readonly branch: string;
@@ -44,69 +40,54 @@ export interface SkillsSpaceElsewhere {
 export class ReleasedPlaces {
   constructor(
     private readonly kb: Pick<KbContext, 'defaultBranch' | 'defaultBranchOfRepository'>,
-    /** Absent: a deployment with one repository, where every path is its own. */
-    private readonly directory?: Pick<ISpaceDirectory, 'spaces' | 'resolve' | 'byId'>,
+    private readonly directory: Pick<ISpaceDirectory, 'spaces' | 'resolve' | 'byId'>,
   ) {}
 
   of(path: string): ReleasedPlace {
     const branch = this.kb.defaultBranch;
-    const first: ReleasedPlace = { wsId: workspaceIdForBranch(branch), branch, path, first: true, space: null };
-    if (!this.directory) return first;
-    let address;
     try {
-      address = this.directory.resolve(branch, path);
+      const address = this.directory.resolve(branch, path);
+      return { wsId: workspaceIdForBranch(address.branch), branch: address.branch, path: address.path, space: address.space };
     } catch {
-      return first;
+      return { wsId: workspaceIdForBranch(branch), branch, path, space: null };
     }
-    // A first-repository path is answered as it came: a space there is its folder.
-    if (address.repositoryKey === null || address.repositoryKey === PRIMARY_REPOSITORY_KEY) return { ...first, space: address.space };
-    return { wsId: workspaceIdForBranch(address.branch), branch: address.branch, path: address.path, first: false, space: address.space };
-  }
-
-  /** Whether a catalogue path is the first repository's, where the write flows of the app work. */
-  isFirst(path: string): boolean {
-    return this.of(path).first;
   }
 
   /**
    * One question about one catalogue path, asked in the workspace that holds
-   * it, with its path there. A repository other than the first that cannot
-   * be asked (not on this disk yet) answers `otherwise`: the closed answer.
+   * it, with its path there. A repository that cannot be asked (not on this
+   * disk yet) answers `otherwise`: the closed answer.
    */
   async ask<T>(path: string, question: (wsId: string, repositoryPath: string) => Promise<T>, otherwise: T): Promise<T> {
     const place = this.of(path);
-    if (place.first) return question(place.wsId, place.path);
     return question(place.wsId, place.path).catch(() => otherwise);
   }
 
   /**
    * One verdict per catalogue path, each asked in the workspace that holds
-   * the path, with its path there. A repository other than the first that
-   * cannot be asked (not on this disk yet) leaves its paths out of the
-   * answer: a caller that reads with `=== true` then fails closed.
+   * the path, with its path there. A repository that cannot be asked (not on
+   * this disk yet) leaves its paths out of the answer: a caller that reads
+   * with `=== true` then fails closed.
    */
   async judge<T>(
     paths: readonly string[],
     ask: (wsId: string, repositoryPaths: string[]) => Promise<Map<string, T>>,
   ): Promise<Map<string, T>> {
-    const groups = new Map<string, { first: boolean; items: Array<{ given: string; path: string }> }>();
+    const groups = new Map<string, Array<{ given: string; path: string }>>();
     for (const given of new Set(paths)) {
       const place = this.of(given);
-      const group = groups.get(place.wsId) ?? { first: place.first, items: [] };
-      group.items.push({ given, path: place.path });
-      groups.set(place.wsId, group);
+      groups.set(place.wsId, [...(groups.get(place.wsId) ?? []), { given, path: place.path }]);
     }
     const out = new Map<string, T>();
     await Promise.all(
-      [...groups].map(async ([wsId, group]) => {
+      [...groups].map(async ([wsId, items]) => {
         let answers: Map<string, T>;
         try {
-          answers = await ask(wsId, [...new Set(group.items.map((item) => item.path))]);
-        } catch (err) {
-          if (group.first) throw err;
+          answers = await ask(wsId, [...new Set(items.map((item) => item.path))]);
+        } catch {
           return;
         }
-        for (const item of group.items) {
+        for (const item of items) {
           const verdict = answers.get(item.path);
           if (verdict !== undefined) out.set(item.given, verdict);
         }
@@ -116,15 +97,15 @@ export class ReleasedPlaces {
   }
 
   /**
-   * The Skills & Tools spaces kept outside the first repository, by name; of
-   * one repository when asked. A space with no repository, or whose
-   * repository has no default branch known yet, is left out.
+   * The Skills & Tools spaces, by name; of one repository when asked. A space
+   * with no repository, or whose repository has no default branch known yet,
+   * is left out.
    */
-  skillsSpacesElsewhere(repositoryKey?: string): SkillsSpaceElsewhere[] {
-    const out: SkillsSpaceElsewhere[] = [];
-    for (const space of this.directory?.spaces('skills') ?? []) {
+  skillsSpaces(repositoryKey?: string): SkillsSpace[] {
+    const out: SkillsSpace[] = [];
+    for (const space of this.directory.spaces('skills')) {
       const key = space.repositoryKey;
-      if (key === null || key === PRIMARY_REPOSITORY_KEY) continue;
+      if (key === null) continue;
       if (repositoryKey !== undefined && key !== repositoryKey) continue;
       const branch = this.kb.defaultBranchOfRepository(key);
       if (!branch) continue;
@@ -140,26 +121,13 @@ export class ReleasedPlaces {
 
   /** Whether a catalogue path is in the space with this id. An id no live space has matches nothing. */
   inSpace(spaceId: string): (path: string) => boolean {
-    if (!this.directory?.byId(spaceId)) return () => false;
+    if (!this.directory.byId(spaceId)) return () => false;
     return (path) => this.of(path).space?.id === spaceId;
   }
 }
 
 /** What a route or tool asks about a catalogue path. */
-export type CataloguePlaces = Pick<ReleasedPlaces, 'ask' | 'judge' | 'inSpace' | 'isFirst'>;
-
-/**
- * The places of a deployment whose every catalogue path is the first
- * repository's: what a reader uses until it is handed the spaces.
- */
-export function placesOfFirstRepository(defaultWorkspaceId: () => string): CataloguePlaces {
-  return {
-    ask: (path, question) => question(defaultWorkspaceId(), path),
-    judge: (paths, ask) => ask(defaultWorkspaceId(), [...new Set(paths)]),
-    inSpace: () => () => false,
-    isFirst: () => true,
-  };
-}
+export type CataloguePlaces = Pick<ReleasedPlaces, 'ask' | 'judge' | 'inSpace'>;
 
 /** The files of a branch held with no working copy, as the workspace service reads them. */
 export interface StoreTreeFiles extends ITreeWalker, IFsProbe {

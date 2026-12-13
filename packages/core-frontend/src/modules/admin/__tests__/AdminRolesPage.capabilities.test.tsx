@@ -42,7 +42,7 @@ const ADMIN: RoleRosterEntry = {
   groups: [],
   capability: { description: 'Full administrative access.', groupAssignable: true },
   isAdmin: true,
-  referencedBy: [],
+  ruleCount: 0,
 };
 
 // A capability role whose registry entry opts out of group assignment.
@@ -53,7 +53,7 @@ const OPTED_OUT: RoleRosterEntry = {
   groups: [],
   capability: { description: 'Read-only audit access.', groupAssignable: false },
   isAdmin: false,
-  referencedBy: [],
+  ruleCount: 0,
 };
 
 const EDITOR: RoleRosterEntry = {
@@ -63,7 +63,7 @@ const EDITOR: RoleRosterEntry = {
   groups: ['engineering'],
   capability: { description: 'Can edit everything.', groupAssignable: true },
   isAdmin: false,
-  referencedBy: [],
+  ruleCount: 0,
 };
 
 // A legacy people-set role: no capability behind it — gets the Convert action.
@@ -74,7 +74,7 @@ const LEGACY: RoleRosterEntry = {
   groups: [],
   capability: null,
   isAdmin: false,
-  referencedBy: [],
+  ruleCount: 0,
 };
 
 function renderPage() {

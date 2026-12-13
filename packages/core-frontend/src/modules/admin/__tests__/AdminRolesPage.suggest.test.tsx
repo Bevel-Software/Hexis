@@ -27,7 +27,7 @@ const ENGINEERING: RoleRosterEntry = {
   groups: [],
   capability: null,
   isAdmin: false,
-  referencedBy: [],
+  ruleCount: 0,
 };
 
 function renderPage() {

@@ -391,11 +391,7 @@ export class PluginLinksService {
    * is reached by the link.
    */
   private async resolvedSkills(root: string): Promise<string[]> {
-    // Only what can be linked: a skill kept in another repository has its
-    // rules there, and the grant below is written in the first one.
-    const under = (await this.skillService.listSkills(undefined)).filter(
-      (s) => skillUnderRoot(s.path, root) && this.links.linkable(s.path),
-    );
+    const under = (await this.skillService.listSkills(undefined)).filter((s) => skillUnderRoot(s.path, root));
     return under.map((s) => s.path);
   }
 
