@@ -42,7 +42,7 @@ import { AddressableKinds, DbNodeStore, DbNodeVersionStore, type INodeStore } fr
 import { DbAccessRequestStore, DbAccessRules, DbPrincipalStore, FOLDER_KIND, type IAccessRules } from '../modules/access-index/index.js';
 import { importAccessRules } from '../modules/access/access-import.js';
 import { principalNodeKinds } from '../modules/access/principal-node-kinds.js';
-import { NodeProjection, NodesFollow, projectedSpaces } from '../modules/node-projection/index.js';
+import { NodeProjection, NodesFollow, headOf, projectedSpaces } from '../modules/node-projection/index.js';
 import { AccessMirror } from '../modules/access-mirror/index.js';
 import { repositoryConnectionCheck } from '../modules/settings/connection-check.js';
 import { isBlockedHost } from '../shared/ssrf.js';
@@ -1718,7 +1718,8 @@ async function buildCoreServices(
     },
     pluginSource,
     disk,
-    gitRunner,
+    // The head of a branch, read in its own repository as the nodes are.
+    (branch) => headOf(gitRunner, repositoryDirOf(kbRepository.dir, repositoryKeyOfBranch(branch)), gitBranchOf(branch)),
   );
   // Sibling of the workspaces root: one bare repo, one
   // git namespace per caller (see marketplace-repo.service.ts).

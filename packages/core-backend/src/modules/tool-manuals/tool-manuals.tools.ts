@@ -63,6 +63,8 @@ export function registerToolManualsTools(
     kb: Pick<KbContext, 'defaultBranch' | 'defaultWorkspaceId'>;
     /** Where each tool's file is kept and judged. */
     places: Pick<CataloguePlaces, 'ask'>;
+    /** The plugins, so a local tool names the plugin the local server fetches (by id) to run it. */
+    plugins: { catalog(): Promise<Array<{ name: string; folders: string[] }>> };
     /**
      * Where a hidden tool's schema finding comes from (the MCP proxy).
      * Optional: a deployment with no MCP surface has nothing to report, and
@@ -103,11 +105,21 @@ export function registerToolManualsTools(
     toolAuth,
     toolHandler(async (_args, ctx: ToolContext) => {
       const within = ctx.connectionScope?.connectorFilter();
-      return {
-        tools: await (within
-          ? toolManualService.listLocalOnly(ctx.user.email, within)
-          : toolManualService.listLocalOnly(ctx.user.email)),
+      const tools = await (within
+        ? toolManualService.listLocalOnly(ctx.user.email, within)
+        : toolManualService.listLocalOnly(ctx.user.email));
+      // The plugin a tool is in: the one whose folder holds its file most closely.
+      const catalog = await deps.plugins.catalog();
+      const pluginOf = (path: string): string | null => {
+        let best: { name: string; folder: string } | null = null;
+        for (const plugin of catalog) {
+          for (const folder of plugin.folders) {
+            if (path.startsWith(`${folder}/`) && (!best || folder.length > best.folder.length)) best = { name: plugin.name, folder };
+          }
+        }
+        return best?.name ?? null;
       };
+      return { tools: tools.map((tool) => ({ ...tool, plugin: pluginOf(tool.path) })) };
     }, { discovery: true }),
   );
 

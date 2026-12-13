@@ -381,8 +381,8 @@ export interface LocalManualInfo {
    * `.tool` file but not necessarily for every source.
    */
   slug: string;
-  /** The manual's declaring file in the knowledge base, e.g. `Plugins/<folder>/mcp.json`. */
-  path: string;
+  /** The id of the plugin the manual is in, which the archive is fetched by; null when it is in none. */
+  plugin: string | null;
 }
 
 /**
@@ -419,23 +419,16 @@ export async function fetchLocalOnlyManuals(config: HexisMcpConfig): Promise<Map
     );
   }
   const tools = body.tools;
-  // UTCP name → { slug, path }. The path locates the PLUGIN a stdio server
-  // belongs to (`Plugins/<folder>/mcp.json`), which is what gets materialized
-  // locally before the server can spawn; the slug addresses the manual when
-  // asking the deployment to resolve the variables it declares.
+  // UTCP name → { slug, plugin }. The plugin is what gets materialized
+  // locally before a stdio server can spawn; the slug addresses the manual
+  // when asking the deployment to resolve the variables it declares.
   const manuals = new Map<string, LocalManualInfo>();
   for (const t of tools) {
     const name = (t as { name?: unknown })?.name;
-    const path = (t as { path?: unknown })?.path;
+    const plugin = (t as { plugin?: unknown })?.plugin;
     const slug = (t as { slug?: unknown })?.slug;
-    if (typeof name === 'string' && name.length > 0) {
-      manuals.set(name, {
-        // An older deployment predates `slug` on this listing; for a `.tool`
-        // the two are equal, so falling back to the name keeps this server
-        // working against one rather than silently resolving nothing.
-        slug: typeof slug === 'string' && slug.length > 0 ? slug : name,
-        path: typeof path === 'string' ? path : '',
-      });
+    if (typeof name === 'string' && name.length > 0 && typeof slug === 'string' && slug.length > 0) {
+      manuals.set(name, { slug, plugin: typeof plugin === 'string' && plugin.length > 0 ? plugin : null });
     }
   }
   return manuals;
