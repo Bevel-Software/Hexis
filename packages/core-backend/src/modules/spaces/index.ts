@@ -28,3 +28,5 @@ export {
   type UpdateSpaceRequest,
 } from './spaces.service.js';
 export { createSpacesRoutes, type SpacesRoutesDeps } from './spaces.routes.js';
+// Space paths at the edge of the agent tools: in before a handler runs, out in what it reports.
+export { toWorkspaceArgs, withOutwardPaths, type ToWorkspaceArgsOptions, type WorkspaceArgs } from './tool-space-paths.js';

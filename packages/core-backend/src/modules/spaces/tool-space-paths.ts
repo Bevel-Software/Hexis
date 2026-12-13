@@ -1,0 +1,127 @@
+import { partsOfBranchRef } from '../../shared/workspace-id.js';
+import type { ISpaceDirectory } from './space-directory.js';
+import { SpaceRefusedError } from './space-names.js';
+
+/**
+ * Space paths at the edge of the agent tools.
+ *
+ * An agent names a file as `<kbDirName>/<Space>/<rest>` on a branch. A tool's
+ * handler works on a workspace: one branch of one repository, and a path
+ * from that repository's root. {@link toWorkspaceArgs} turns the first into
+ * the second before a handler runs, and the `outward` it answers turns the
+ * paths a handler reports back into what the agent would pass.
+ *
+ * For the first spaces nothing changes on the way: they are named after
+ * their folders, so both forms are the same text.
+ */
+
+/** The tool inputs that carry a workspace path (`kb-fs/repo-path.ts` normalises the same ones). */
+const PATH_INPUTS = ['path', 'src', 'dest', 'destination'] as const;
+
+export interface WorkspaceArgs {
+  /** The arguments as a handler takes them: the branch of the repository, and paths from its root. */
+  readonly args: Record<string, unknown>;
+  /** The branch the call runs on, as a branch reference; null when the call named none. */
+  readonly branch: string | null;
+  /**
+   * The path an agent would pass for the workspace path `path` of that
+   * branch. A path no space holds, in a repository that is all spaces, is
+   * answered as it came.
+   */
+  readonly outward: (path: string) => string;
+  /** Nothing was changed: every path leads where it reads. */
+  readonly same: boolean;
+}
+
+export interface ToWorkspaceArgsOptions {
+  /** A value that is no workspace path (a tmp ref), passed on as written. */
+  readonly skip?: (value: string) => boolean;
+}
+
+const stripPrefix = (path: string, kbDirName: string): string | null =>
+  path === kbDirName ? '' : path.startsWith(`${kbDirName}/`) ? path.slice(kbDirName.length + 1) : null;
+
+const withPrefix = (path: string, kbDirName: string): string => (path === '' ? kbDirName : `${kbDirName}/${path}`);
+
+/**
+ * The arguments of a tool call as its handler takes them. `args` carries
+ * workspace paths already (`normalizePathArgs` ran): each starts with
+ * `kbDirName`. Refuses a call whose paths lead into two repositories: a
+ * workspace is one branch of one repository.
+ */
+export function toWorkspaceArgs(
+  directory: Pick<ISpaceDirectory, 'resolve' | 'spacePathOf'>,
+  kbDirName: string,
+  args: Record<string, unknown>,
+  options: ToWorkspaceArgsOptions = {},
+): WorkspaceArgs {
+  const given = typeof args.branch === 'string' && args.branch !== '' ? args.branch : null;
+  const untouched: WorkspaceArgs = { args, branch: given, outward: (path) => path, same: true };
+  if (given === null) return untouched;
+
+  let branch: string | null = null;
+  let changed = false;
+  const inward = (value: unknown): unknown => {
+    if (typeof value !== 'string' || value === '' || options.skip?.(value)) return value;
+    const spacePath = stripPrefix(value, kbDirName);
+    if (spacePath === null) return value;
+    const address = directory.resolve(given, spacePath);
+    // A space kept in the database only has no workspace: its files are not reached through these tools yet.
+    if (address.repositoryKey === null) {
+      throw new SpaceRefusedError(`The space "${address.space?.name ?? ''}" cannot be reached through this tool yet.`, 400, 'space-not-reachable');
+    }
+    if (branch !== null && address.branch !== branch) {
+      throw new SpaceRefusedError(
+        'These paths are in spaces of two different repositories. One call works in the spaces of one repository.',
+        400,
+        'space-branch-mismatch',
+      );
+    }
+    branch = address.branch;
+    const workspacePath = withPrefix(address.path, kbDirName);
+    if (workspacePath !== value) changed = true;
+    return workspacePath;
+  };
+
+  const out: Record<string, unknown> = { ...args };
+  for (const key of PATH_INPUTS) if (key in out) out[key] = inward(out[key]);
+  if (Array.isArray(out.files)) {
+    out.files = out.files.map((file: unknown) =>
+      file && typeof file === 'object' && 'path' in file
+        ? { ...(file as Record<string, unknown>), path: inward((file as Record<string, unknown>).path) }
+        : file,
+    );
+  }
+
+  const ran: string = branch ?? given;
+  if (ran !== given) changed = true;
+  out.branch = ran;
+  const repositoryKey = partsOfBranchRef(ran).repositoryKey;
+  const outward = (path: string): string => {
+    const repositoryPath = stripPrefix(path, kbDirName);
+    if (repositoryPath === null) return path;
+    const spacePath = directory.spacePathOf(repositoryKey, repositoryPath);
+    return spacePath === null ? path : withPrefix(spacePath, kbDirName);
+  };
+  return { args: out, branch: ran, outward, same: !changed };
+}
+
+/**
+ * `value` with every workspace path in it turned outward: the string values
+ * under the keys in `pathKeys`, at any depth, in objects and lists. Nothing
+ * else is read as a path: a file's content is never rewritten.
+ */
+export function withOutwardPaths<T>(value: T, pathKeys: ReadonlySet<string>, outward: (path: string) => string): T {
+  const walk = (node: unknown, key: string | null): unknown => {
+    if (typeof node === 'string') return key !== null && pathKeys.has(key) ? outward(node) : node;
+    if (Array.isArray(node)) return node.map((item) => walk(item, key));
+    // Plain objects only: a date, a buffer or a stream is passed on as it is.
+    if (node && typeof node === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(node) as object | null)) {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(node)) out[k] = walk(v, k);
+      return out;
+    }
+    return node;
+  };
+  return walk(value, null) as T;
+}
