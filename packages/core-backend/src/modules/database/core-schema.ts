@@ -1267,6 +1267,9 @@ export const spaces = pgTable('spaces', {
   repositoryId: uuid('repository_id').references(() => repositories.id, { onDelete: 'restrict' }),
   folder: text('folder').notNull().default(''),
   formerNames: jsonb('former_names').notNull().default([]).$type<string[]>(),
+  // The commit of the repository's default branch the space's nodes were
+  // last made equal to. Null: never, so the next projection reads the whole folder.
+  nodesCommit: text('nodes_commit'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   createdBy: uuid('created_by').references(() => users.id),
   deletedAt: timestamp('deleted_at'),

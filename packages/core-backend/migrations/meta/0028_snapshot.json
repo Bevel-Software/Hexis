@@ -4090,6 +4090,12 @@
           "notNull": true,
           "default": "'[]'::jsonb"
         },
+        "nodes_commit": {
+          "name": "nodes_commit",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",

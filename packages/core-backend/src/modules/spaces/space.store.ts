@@ -145,6 +145,10 @@ export class DbSpaceStore implements ISpaceStore {
       return true;
     });
   }
+
+  async setNodesCommit(id: string, commit: string | null, tx?: DbExecutor): Promise<void> {
+    await (tx ?? this.db).update(spaces).set({ nodesCommit: commit }).where(eq(spaces.id, id));
+  }
 }
 
 function refuseIf(problem: string | null, kind: string): void {
@@ -176,6 +180,7 @@ function toRecord(row: typeof spaces.$inferSelect): SpaceRecord {
     repositoryId: row.repositoryId,
     folder: row.folder,
     formerNames: row.formerNames,
+    nodesCommit: row.nodesCommit,
     createdAt: row.createdAt,
     createdBy: row.createdBy,
     deletedAt: row.deletedAt,

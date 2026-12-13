@@ -20,6 +20,8 @@ export interface SpaceRecord {
   readonly folder: string;
   /** The names the space had before, oldest first. */
   readonly formerNames: readonly string[];
+  /** The commit of the repository's default branch the space's nodes reflect; null before the first projection. */
+  readonly nodesCommit: string | null;
   readonly createdAt: Date;
   readonly createdBy: string | null;
   readonly deletedAt: Date | null;
@@ -72,4 +74,6 @@ export interface ISpaceStore {
    * Answers whether a live space was there.
    */
   softDelete(id: string, tx?: DbExecutor): Promise<boolean>;
+  /** Record the commit the space's nodes now reflect; null makes the next projection read the whole folder. */
+  setNodesCommit(id: string, commit: string | null, tx?: DbExecutor): Promise<void>;
 }

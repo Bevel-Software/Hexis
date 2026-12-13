@@ -135,6 +135,7 @@ CREATE TABLE "spaces" (
 	"repository_id" uuid,
 	"folder" text DEFAULT '' NOT NULL,
 	"former_names" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"nodes_commit" text,
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	"created_by" uuid,
 	"deleted_at" timestamp,

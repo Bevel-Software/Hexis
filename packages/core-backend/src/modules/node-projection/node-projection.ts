@@ -1,0 +1,319 @@
+import { sql } from 'drizzle-orm';
+import { parse as parseYaml } from 'yaml';
+import { catFileBatchBytes } from '../../shared/cat-file-batch.js';
+import { extractFrontmatter, extractFrontmatterId } from '../../shared/frontmatter-id.js';
+import type { IGitRunner } from '../../shared/git.contract.js';
+import { logger } from '../../shared/logging.js';
+import { isTextBytes } from '../../shared/utf8-text.js';
+import type { DbExecutor } from '../database/index.js';
+import { NodeRefusedError, type INodeStore, type UpsertFileInput } from '../nodes/index.js';
+import { changesBetween, filesAt, hasCommit, headOf, sizesOf, type TreeChange, type TreeFile } from './git-tree-reads.js';
+
+const log = logger('node-projection');
+
+/** A space whose files live in a repository, as the projection needs it. */
+export interface ProjectedSpace {
+  readonly id: string;
+  /** The folder of the repository that is the space; `''` is the whole repository. */
+  readonly folder: string;
+  readonly repositoryKey: string;
+  /** The repository's default branch, as git names it. */
+  readonly gitBranch: string;
+  /** The commit the space's nodes reflect; null before the first projection. */
+  readonly nodesCommit: string | null;
+}
+
+export interface NodeProjectionDeps {
+  git: IGitRunner;
+  /** The folder of the repository with this key, on this machine. */
+  repositoryDir: (repositoryKey: string) => string;
+  /** The live spaces that have a repository, as they are in the database now. */
+  spaces: () => Promise<ProjectedSpace[]>;
+  /** Record the commit a space's nodes now reflect. */
+  setNodesCommit: (spaceId: string, commit: string, tx: DbExecutor) => Promise<void>;
+  nodes: INodeStore;
+  /** Run `fn` in one database transaction. */
+  transact: <T>(fn: (tx: DbExecutor) => Promise<T>) => Promise<T>;
+  /** A text file larger than this keeps no copy of its content in the database. Default 4 MiB. */
+  maxTextBytes?: number;
+}
+
+/** What one projection of one space did. */
+export interface ProjectionOutcome {
+  readonly spaceId: string;
+  /** The commit the nodes reflect now; null when the repository has no such branch yet. */
+  readonly commit: string | null;
+  /** `none`: the nodes already reflected the commit. `changes`: only what changed was applied. `whole`: the whole folder was read. */
+  readonly read: 'none' | 'changes' | 'whole';
+  /** Files written (new, changed or moved). */
+  readonly written: number;
+  /** Files removed. */
+  readonly removed: number;
+}
+
+/** The kind of the node of a folder. */
+export const FOLDER_NODE_KIND = 'folder';
+
+const DEFAULT_MAX_TEXT_BYTES = 4 * 1024 * 1024;
+/** More changes than this between two commits, and reading the whole folder is the cheaper way. */
+const MAX_CHANGES_APPLIED = 2000;
+/** Files written per transaction when a whole folder is read. */
+const WHOLE_READ_CHUNK = 300;
+/** Blobs read per git process, and their bytes together. */
+const BLOBS_PER_READ = 400;
+const BYTES_PER_READ = 48 * 1024 * 1024;
+/** Git's mode for a symbolic link: its content is a path, not text of the knowledge base. */
+const SYMLINK_MODE = '120000';
+
+const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+
+/** The folders a path lies in, nearest last: `a/b/c.md` is in `a` and `a/b`. */
+function foldersOf(path: string): string[] {
+  const out: string[] = [];
+  for (let at = path.indexOf('/'); at !== -1; at = path.indexOf('/', at + 1)) out.push(path.slice(0, at));
+  return out;
+}
+
+/** The kind of the node of a file, from its name alone. */
+export function fileNodeKind(path: string): string {
+  const name = baseName(path);
+  if (name === 'SKILL.md') return 'skill';
+  if (name === 'access.md') return 'access-rules';
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.tool')) return 'tool';
+  if (lower.endsWith('.md')) return 'page';
+  return 'file';
+}
+
+/** What a file's frontmatter says, as plain JSON; null when it has none or it does not parse to a mapping. */
+function frontmatterOf(text: string): Record<string, unknown> | null {
+  const split = extractFrontmatter(text);
+  if (!split) return null;
+  try {
+    const parsed: unknown = parseYaml(split.frontmatter);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    // Through JSON, so a date reads the same before and after the database holds it.
+    return JSON.parse(JSON.stringify(parsed)) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Keeps the nodes of every space equal to the files of its repository's
+ * default branch.
+ *
+ * Git is where a space's files are changed; this reads what a commit holds
+ * and writes it to the `nodes` table, so that listings, search and access
+ * can ask the database. Each space remembers the commit its nodes reflect.
+ * From there to the branch's head only the changed files are read; with no
+ * commit remembered, or one the repository no longer has, the whole folder
+ * is read and whatever the nodes hold beyond it is removed.
+ *
+ * A file keeps its node when it moves: git names a move whose content is the
+ * same, and a Markdown file carries its id with it. Every folder that holds
+ * a file has a node too, so a rule can be attached to it.
+ *
+ * Running it twice, or on two server-workers at once, ends in the same nodes.
+ */
+export class NodeProjection {
+  private readonly maxTextBytes: number;
+
+  constructor(private readonly deps: NodeProjectionDeps) {
+    this.maxTextBytes = deps.maxTextBytes ?? DEFAULT_MAX_TEXT_BYTES;
+  }
+
+  /** Bring every space up to its repository. One space failing does not stop the others. */
+  async projectAll(): Promise<ProjectionOutcome[]> {
+    return this.projectEach(await this.deps.spaces());
+  }
+
+  /** Bring the spaces of one repository up to it. */
+  async projectRepository(repositoryKey: string): Promise<ProjectionOutcome[]> {
+    return this.projectEach((await this.deps.spaces()).filter((space) => space.repositoryKey === repositoryKey));
+  }
+
+  private async projectEach(spaces: ProjectedSpace[]): Promise<ProjectionOutcome[]> {
+    const outcomes: ProjectionOutcome[] = [];
+    for (const space of spaces) {
+      try {
+        outcomes.push(await this.projectSpace(space));
+      } catch (err) {
+        log.error(`the nodes of space ${space.id} could not be brought up to its repository:`, { err });
+      }
+    }
+    return outcomes;
+  }
+
+  /** Bring one space up to the head of its repository's default branch. */
+  async projectSpace(space: ProjectedSpace): Promise<ProjectionOutcome> {
+    const dir = this.deps.repositoryDir(space.repositoryKey);
+    const head = await headOf(this.deps.git, dir, space.gitBranch);
+    if (!head) return { spaceId: space.id, commit: null, read: 'none', written: 0, removed: 0 };
+    if (head === space.nodesCommit) return { spaceId: space.id, commit: head, read: 'none', written: 0, removed: 0 };
+
+    if (space.nodesCommit && (await hasCommit(this.deps.git, dir, space.nodesCommit))) {
+      const changes = await changesBetween(this.deps.git, dir, space.nodesCommit, head, space.folder);
+      if (changes.length <= MAX_CHANGES_APPLIED) return this.applyChanges(space, dir, head, changes);
+    }
+    return this.readWhole(space, dir, head);
+  }
+
+  /** The path inside the space of a path of the repository. */
+  private inSpace(space: ProjectedSpace, repositoryPath: string): string {
+    return space.folder === '' ? repositoryPath : repositoryPath.slice(space.folder.length + 1);
+  }
+
+  private async applyChanges(space: ProjectedSpace, dir: string, head: string, changes: TreeChange[]): Promise<ProjectionOutcome> {
+    const written = changes.flatMap((change) => (change.kind === 'removed' ? [] : [change.file]));
+    const sizes = await sizesOf(this.deps.git, dir, written.map((file) => file.blobId));
+    const sized = written.map((file, i) => ({ ...file, size: sizes[i]! }));
+    const inputs = await this.inputsFor(space, dir, sized);
+    const movedFrom = new Map(changes.flatMap((change) => (change.kind === 'moved' ? [[change.file.path, change.from] as const] : [])));
+    const removedPaths = changes.flatMap((change) => (change.kind === 'removed' ? [this.inSpace(space, change.path)] : []));
+
+    return this.deps.transact(async (tx) => {
+      // One projection of a space at a time, on every server-worker.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`node-projection:${space.id}`}))`);
+      // Moves first, so a file that took the path of a moved one finds it free.
+      for (const [to, from] of movedFrom) {
+        await this.deps.nodes.softDeleteUnder(space.id, this.inSpace(space, to), tx);
+        await this.deps.nodes.move(space.id, this.inSpace(space, from), this.inSpace(space, to), tx);
+      }
+      // A Markdown file that moved AND changed is a removal and a new file to git: its id says it is the same file.
+      const stillRemoved = new Set(removedPaths);
+      for (const input of inputs) {
+        if (!input.publicId) continue;
+        const holder = await this.deps.nodes.byPublicId(input.publicId, tx);
+        if (holder?.spaceId === space.id && holder.path && holder.path !== input.path && stillRemoved.has(holder.path)) {
+          await this.deps.nodes.softDeleteUnder(space.id, input.path, tx);
+          await this.deps.nodes.move(space.id, holder.path, input.path, tx);
+          stillRemoved.delete(holder.path);
+        }
+      }
+      let removed = 0;
+      for (const path of stillRemoved) removed += await this.deps.nodes.softDeleteUnder(space.id, path, tx);
+      for (const input of inputs) await this.write(input, tx);
+      await this.ensureFolders(space.id, inputs.map((input) => input.path), tx);
+      await this.dropEmptyFolders(space.id, [...removedPaths, ...[...movedFrom.values()].map((from) => this.inSpace(space, from))], tx);
+      await this.deps.setNodesCommit(space.id, head, tx);
+      return { spaceId: space.id, commit: head, read: 'changes' as const, written: inputs.length, removed };
+    });
+  }
+
+  private async readWhole(space: ProjectedSpace, dir: string, head: string): Promise<ProjectionOutcome> {
+    const files = await filesAt(this.deps.git, dir, head, space.folder);
+    const kept = new Set<string>();
+    for (let at = 0; at < files.length; at += WHOLE_READ_CHUNK) {
+      const inputs = await this.inputsFor(space, dir, files.slice(at, at + WHOLE_READ_CHUNK));
+      await this.deps.transact(async (tx) => {
+        for (const input of inputs) await this.write(input, tx);
+        await this.ensureFolders(space.id, inputs.map((input) => input.path), tx);
+      });
+      for (const input of inputs) {
+        kept.add(input.path);
+        for (const folder of foldersOf(input.path)) kept.add(folder);
+      }
+    }
+    // Whatever the nodes hold that the commit does not: removed, page by page.
+    const gone: string[] = [];
+    for (let after: string | undefined; ; ) {
+      const page = await this.deps.nodes.listUnder(space.id, '', { recursive: true, limit: 1000, after });
+      for (const node of page.nodes) if (node.path && !kept.has(node.path)) gone.push(node.id);
+      if (page.next === null) break;
+      after = page.next;
+    }
+    return this.deps.transact(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`node-projection:${space.id}`}))`);
+      let removed = 0;
+      for (const id of gone) if (await this.deps.nodes.softDelete(id, tx)) removed += 1;
+      await this.deps.setNodesCommit(space.id, head, tx);
+      return { spaceId: space.id, commit: head, read: 'whole' as const, written: files.length, removed };
+    });
+  }
+
+  /** What each file's node is to hold. The content of a text file is read from the repository. */
+  private async inputsFor(space: ProjectedSpace, dir: string, files: readonly TreeFile[]): Promise<UpsertFileInput[]> {
+    const texts = await this.textsOf(dir, files);
+    return files.map((file) => {
+      const path = this.inSpace(space, file.path);
+      const content = texts.get(file.blobId) ?? null;
+      const markdown = content !== null && path.toLowerCase().endsWith('.md');
+      const frontmatter = markdown ? frontmatterOf(content) : null;
+      return {
+        spaceId: space.id,
+        path,
+        kind: fileNodeKind(path),
+        name: baseName(path),
+        content,
+        blobId: file.blobId,
+        mode: file.mode,
+        sizeBytes: file.size,
+        publicId: markdown ? extractFrontmatterId(content) : null,
+        meta: frontmatter ? { frontmatter } : {},
+      };
+    });
+  }
+
+  /** The text of each blob that is text and small enough to keep, by blob id. */
+  private async textsOf(dir: string, files: readonly TreeFile[]): Promise<Map<string, string>> {
+    const wanted = new Map<string, number>();
+    for (const file of files) {
+      if (file.mode !== SYMLINK_MODE && file.size !== null && file.size <= this.maxTextBytes) wanted.set(file.blobId, file.size);
+    }
+    const texts = new Map<string, string>();
+    let batch: string[] = [];
+    let bytes = 0;
+    const read = async (): Promise<void> => {
+      if (batch.length === 0) return;
+      const answers = await catFileBatchBytes(this.deps.git, dir, batch);
+      answers.forEach((answer, i) => {
+        // Text the database can hold: valid UTF-8 with no NUL character.
+        if (answer.kind === 'blob' && isTextBytes(answer.bytes)) texts.set(batch[i]!, answer.bytes.toString('utf-8'));
+      });
+      batch = [];
+      bytes = 0;
+    };
+    for (const [blobId, size] of wanted) {
+      if (batch.length >= BLOBS_PER_READ || bytes + size > BYTES_PER_READ) await read();
+      batch.push(blobId);
+      bytes += size;
+    }
+    await read();
+    return texts;
+  }
+
+  /** Write one file's node. An id another node already has is not taken: the file is kept without it, and says so. */
+  private async write(input: UpsertFileInput, tx: DbExecutor): Promise<void> {
+    try {
+      // A savepoint, so a refused id leaves the transaction usable.
+      await tx.transaction((inner) => this.deps.nodes.upsertFile(input, inner));
+    } catch (err) {
+      if (!(err instanceof NodeRefusedError) || !input.publicId) throw err;
+      await this.deps.nodes.upsertFile({ ...input, publicId: null, meta: { ...input.meta, idTakenByAnotherNode: input.publicId } }, tx);
+    }
+  }
+
+  /** Give every folder that holds one of these paths its node. */
+  private async ensureFolders(spaceId: string, paths: readonly string[], tx: DbExecutor): Promise<void> {
+    const folders = new Set<string>();
+    for (const path of paths) for (const folder of foldersOf(path)) folders.add(folder);
+    for (const folder of folders) {
+      const there = await this.deps.nodes.byPath(spaceId, folder, tx);
+      if (there?.kind === FOLDER_NODE_KIND) continue;
+      await this.deps.nodes.upsertFile({ spaceId, path: folder, kind: FOLDER_NODE_KIND, name: baseName(folder) }, tx);
+    }
+  }
+
+  /** Remove the node of every folder that held one of these paths and now holds nothing. Deepest first. */
+  private async dropEmptyFolders(spaceId: string, paths: readonly string[], tx: DbExecutor): Promise<void> {
+    const folders = new Set<string>();
+    for (const path of paths) for (const folder of foldersOf(path)) folders.add(folder);
+    for (const folder of [...folders].sort((a, b) => b.length - a.length)) {
+      const inside = await this.deps.nodes.listUnder(spaceId, folder, { limit: 1 }, tx);
+      if (inside.nodes.length > 0) continue;
+      const node = await this.deps.nodes.byPath(spaceId, folder, tx);
+      if (node?.kind === FOLDER_NODE_KIND) await this.deps.nodes.softDelete(node.id, tx);
+    }
+  }
+}
