@@ -1,0 +1,17 @@
+/**
+ * The repositories of a deployment: which exist, where each lives and how
+ * the last exchange with its remote went. Consumers depend on
+ * `IRepositoryStore`; the composition root builds the `DbRepositoryStore`.
+ */
+export type {
+  CreateRepositoryInput,
+  IRepositoryStore,
+  RepositoryCrMirror,
+  RepositoryPatch,
+  RepositoryRecord,
+  RepositorySource,
+  RepositorySyncDirection,
+  RepositorySyncOutcome,
+} from './repositories.contract.js';
+export { RepositoryRefusedError, assertRepositoryKey } from './repository-key.js';
+export { DbRepositoryStore } from './repository.store.js';

@@ -1,0 +1,294 @@
+import { isDeepStrictEqual } from 'node:util';
+import { and, eq, isNotNull, isNull, like, notLike, or, sql, type SQL } from 'drizzle-orm';
+import type { DbExecutor } from '../database/index.js';
+import { nodes, pgErrorCode } from '../database/index.js';
+import { NodeRefusedError, assertNodePath, folderPrefix, likeLiteral } from './node-path.js';
+import type {
+  CreateNodeInput,
+  INodeStore,
+  ListUnderOptions,
+  NodePage,
+  NodePatch,
+  NodeRecord,
+  UpsertFileInput,
+  UpsertFileResult,
+} from './nodes.contract.js';
+
+const UNIQUE_VIOLATION = '23505';
+const DEFAULT_PAGE = 1_000;
+
+type Row = typeof nodes.$inferSelect;
+
+/** The nodes, in the `nodes` table. */
+export class DbNodeStore implements INodeStore {
+  constructor(private readonly db: DbExecutor) {}
+
+  async get(id: string, tx?: DbExecutor): Promise<NodeRecord | null> {
+    const [row] = await (tx ?? this.db).select().from(nodes).where(eq(nodes.id, id)).limit(1);
+    return row ? toRecord(row) : null;
+  }
+
+  async byPublicId(publicId: string, tx?: DbExecutor): Promise<NodeRecord | null> {
+    const [row] = await (tx ?? this.db)
+      .select()
+      .from(nodes)
+      .where(and(eq(nodes.publicId, publicId), isNull(nodes.deletedAt)))
+      .limit(1);
+    return row ? toRecord(row) : null;
+  }
+
+  async byPath(spaceId: string, path: string, tx?: DbExecutor): Promise<NodeRecord | null> {
+    const [row] = await (tx ?? this.db).select().from(nodes).where(liveAt(spaceId, path)).limit(1);
+    return row ? toRecord(row) : null;
+  }
+
+  async listUnder(spaceId: string, prefix: string, options: ListUnderOptions = {}, tx?: DbExecutor): Promise<NodePage> {
+    const folder = folderPrefix(prefix);
+    const limit = Math.max(1, options.limit ?? DEFAULT_PAGE);
+    const below = folder === '' ? '' : `${likeLiteral(folder)}/`;
+    const rows = await (tx ?? this.db)
+      .select()
+      .from(nodes)
+      .where(
+        and(
+          eq(nodes.spaceId, spaceId),
+          isNull(nodes.deletedAt),
+          isNotNull(nodes.path),
+          folder === '' ? undefined : like(nodes.path, `${below}%`),
+          // Directly in the folder: nothing below it has another slash.
+          options.recursive ? undefined : notLike(nodes.path, `${below}%/%`),
+          // Byte order, the order of the path index, so a page starts where the last one ended.
+          options.after === undefined ? undefined : sql`${nodes.path} ~>~ ${options.after}`,
+        ),
+      )
+      .orderBy(sql`${nodes.path} using ~<~`)
+      .limit(limit + 1);
+    const page = rows.slice(0, limit).map(toRecord);
+    return { nodes: page, next: rows.length > limit ? page[page.length - 1].path : null };
+  }
+
+  async foldersUnder(spaceId: string, prefix: string, tx?: DbExecutor): Promise<string[]> {
+    const folder = folderPrefix(prefix);
+    const below = folder === '' ? '' : `${likeLiteral(folder)}/`;
+    // The first part of what follows the folder, for every path with a part after it.
+    const rest = folder === '' ? sql`${nodes.path}` : sql`substr(${nodes.path}, char_length(${folder}::text) + 2)`;
+    // Byte order, as the listing of nodes has it.
+    const name = sql<string>`split_part(${rest}, '/', 1) collate "C"`;
+    const rows = await (tx ?? this.db)
+      .selectDistinct({ name })
+      .from(nodes)
+      .where(and(eq(nodes.spaceId, spaceId), isNull(nodes.deletedAt), like(nodes.path, `${below}%/%`)))
+      .orderBy(sql`1`);
+    return rows.map((r) => r.name);
+  }
+
+  async upsertFile(input: UpsertFileInput, tx?: DbExecutor): Promise<UpsertFileResult> {
+    assertNodePath(input.path);
+    try {
+      return await (tx ?? this.db).transaction(async (t) => {
+        // Twice at most: an insert that met another writer's new row finds that row on the second pass.
+        for (let pass = 0; pass < 2; pass++) {
+          const [live] = await t.select().from(nodes).where(liveAt(input.spaceId, input.path)).for('update').limit(1);
+          if (live) return this.changeFile(t, live, input);
+          const [made] = await t
+            .insert(nodes)
+            .values({
+              spaceId: input.spaceId,
+              path: input.path,
+              kind: input.kind,
+              name: input.name,
+              content: input.content ?? null,
+              blobId: input.blobId ?? null,
+              mode: input.mode ?? null,
+              meta: input.meta ?? {},
+              sizeBytes: input.sizeBytes ?? null,
+              publicId: input.publicId ?? null,
+              storageUrl: input.storageUrl ?? null,
+              extractedText: input.extractedText ?? null,
+              updatedBy: input.updatedBy ?? null,
+            })
+            .onConflictDoNothing({ target: [nodes.spaceId, nodes.path], where: sql`deleted_at is null and path is not null` })
+            .returning();
+          if (made) return { node: toRecord(made), created: true, changed: true, contentChanged: true };
+        }
+        throw new NodeRefusedError('The file was changed by someone else at the same moment. Try again.', 409, 'node-write-raced');
+      });
+    } catch (err) {
+      throw asRefusal(err);
+    }
+  }
+
+  private async changeFile(t: DbExecutor, live: Row, input: UpsertFileInput): Promise<UpsertFileResult> {
+    const next = {
+      kind: input.kind,
+      name: input.name,
+      content: input.content ?? null,
+      blobId: input.blobId ?? null,
+      mode: input.mode ?? null,
+      meta: input.meta ?? {},
+      sizeBytes: input.sizeBytes ?? null,
+      publicId: input.publicId ?? null,
+      storageUrl: input.storageUrl === undefined ? live.storageUrl : input.storageUrl,
+      extractedText: input.extractedText === undefined ? live.extractedText : input.extractedText,
+    };
+    const contentChanged = next.content !== live.content || next.blobId !== live.blobId;
+    const same = (Object.keys(next) as Array<keyof typeof next>).every((k) => isDeepStrictEqual(next[k], live[k]));
+    if (same) return { node: toRecord(live), created: false, changed: false, contentChanged: false };
+    const [row] = await t
+      .update(nodes)
+      .set({ ...next, updatedBy: input.updatedBy ?? null, ...touched() })
+      .where(eq(nodes.id, live.id))
+      .returning();
+    return { node: toRecord(row), created: false, changed: true, contentChanged };
+  }
+
+  async create(input: CreateNodeInput, tx?: DbExecutor): Promise<NodeRecord> {
+    try {
+      const [row] = await (tx ?? this.db)
+        .insert(nodes)
+        .values({
+          kind: input.kind,
+          name: input.name,
+          content: input.content ?? null,
+          meta: input.meta ?? {},
+          publicId: input.publicId ?? null,
+          updatedBy: input.updatedBy ?? null,
+        })
+        .returning();
+      return toRecord(row);
+    } catch (err) {
+      throw asRefusal(err);
+    }
+  }
+
+  async update(id: string, patch: NodePatch, tx?: DbExecutor): Promise<NodeRecord | null> {
+    const set: Partial<typeof nodes.$inferInsert> = {};
+    if (patch.name !== undefined) set.name = patch.name;
+    if (patch.content !== undefined) set.content = patch.content;
+    if (patch.meta !== undefined) set.meta = patch.meta;
+    if (patch.publicId !== undefined) set.publicId = patch.publicId;
+    if (patch.updatedBy !== undefined) set.updatedBy = patch.updatedBy;
+    try {
+      const [row] = await (tx ?? this.db)
+        .update(nodes)
+        .set({ ...set, ...touched() })
+        .where(and(eq(nodes.id, id), isNull(nodes.deletedAt)))
+        .returning();
+      return row ? toRecord(row) : null;
+    } catch (err) {
+      throw asRefusal(err);
+    }
+  }
+
+  async move(spaceId: string, fromPath: string, toPath: string, tx?: DbExecutor): Promise<number> {
+    assertNodePath(fromPath);
+    assertNodePath(toPath);
+    if (toPath === fromPath) return 0;
+    if (toPath.startsWith(`${fromPath}/`)) {
+      throw new NodeRefusedError('A folder cannot be moved into itself.', 400, 'node-move-into-itself');
+    }
+    try {
+      // One statement: the file itself, or every node below the folder, each keeping what follows the folder's path.
+      const moved = await (tx ?? this.db)
+        .update(nodes)
+        .set({
+          path: sql`case when ${nodes.path} = ${fromPath} then ${toPath}::text else ${toPath}::text || substr(${nodes.path}, char_length(${fromPath}::text) + 1) end`,
+          ...touched(),
+        })
+        .where(and(eq(nodes.spaceId, spaceId), isNull(nodes.deletedAt), atOrBelow(fromPath)))
+        .returning({ id: nodes.id });
+      return moved.length;
+    } catch (err) {
+      throw asRefusal(err);
+    }
+  }
+
+  async softDelete(id: string, tx?: DbExecutor): Promise<boolean> {
+    const removed = await (tx ?? this.db)
+      .update(nodes)
+      .set({ deletedAt: sql`now()`, ...touched() })
+      .where(and(eq(nodes.id, id), isNull(nodes.deletedAt)))
+      .returning({ id: nodes.id });
+    return removed.length > 0;
+  }
+
+  async softDeleteUnder(spaceId: string, prefix: string, tx?: DbExecutor): Promise<number> {
+    const folder = folderPrefix(prefix);
+    const removed = await (tx ?? this.db)
+      .update(nodes)
+      .set({ deletedAt: sql`now()`, ...touched() })
+      .where(and(eq(nodes.spaceId, spaceId), isNull(nodes.deletedAt), folder === '' ? undefined : atOrBelow(folder)))
+      .returning({ id: nodes.id });
+    return removed.length;
+  }
+
+  async restore(id: string, tx?: DbExecutor): Promise<NodeRecord | null> {
+    try {
+      const [row] = await (tx ?? this.db)
+        .update(nodes)
+        .set({ deletedAt: null, ...touched() })
+        .where(and(eq(nodes.id, id), isNotNull(nodes.deletedAt)))
+        .returning();
+      return row ? toRecord(row) : null;
+    } catch (err) {
+      throw asRefusal(err);
+    }
+  }
+}
+
+/** The live node at a path of a space. */
+function liveAt(spaceId: string, path: string): SQL | undefined {
+  return and(eq(nodes.spaceId, spaceId), eq(nodes.path, path), isNull(nodes.deletedAt));
+}
+
+/** The node at `path`, and every node below it as a folder. */
+function atOrBelow(path: string): SQL | undefined {
+  return or(eq(nodes.path, path), like(nodes.path, `${likeLiteral(path)}/%`));
+}
+
+/** What every change of a row sets: the next version, and when, by the database's clock. */
+function touched(): { version: SQL; updatedAt: SQL } {
+  return { version: sql`${nodes.version} + 1`, updatedAt: sql`now()` };
+}
+
+/** A unique index's refusal as the refusal a caller can act on; anything else as it came. */
+function asRefusal(err: unknown): unknown {
+  if (pgErrorCode(err) !== UNIQUE_VIOLATION) return err;
+  const constraint = constraintOf(err);
+  if (constraint === 'nodes_public_id_unq') {
+    return new NodeRefusedError('Another node already has this id.', 409, 'node-public-id-taken');
+  }
+  if (constraint === 'nodes_space_path_unq') {
+    return new NodeRefusedError('Another file already has this path.', 409, 'node-path-taken');
+  }
+  return err;
+}
+
+function constraintOf(err: unknown): string | undefined {
+  const read = (e: unknown): unknown => (typeof e === 'object' && e !== null ? (e as { constraint?: unknown }).constraint : undefined);
+  const found = read(err) ?? read((err as { cause?: unknown } | null)?.cause);
+  return typeof found === 'string' ? found : undefined;
+}
+
+function toRecord(row: Row): NodeRecord {
+  return {
+    id: row.id,
+    publicId: row.publicId,
+    kind: row.kind,
+    name: row.name,
+    spaceId: row.spaceId,
+    path: row.path,
+    content: row.content,
+    blobId: row.blobId,
+    mode: row.mode,
+    storageUrl: row.storageUrl,
+    extractedText: row.extractedText,
+    meta: row.meta,
+    sizeBytes: row.sizeBytes,
+    version: row.version,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    updatedBy: row.updatedBy,
+    deletedAt: row.deletedAt,
+  };
+}

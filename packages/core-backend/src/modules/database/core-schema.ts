@@ -20,7 +20,7 @@
  * the statement runs on turns it into the index, under that handle's key.
  */
 import { sql } from 'drizzle-orm';
-import { boolean, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, bigserial, boolean, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import { blindIndexText, encryptedText } from '../../shared/column-crypto.js';
 
 export const users = pgTable('users', {
@@ -267,6 +267,12 @@ export const changeRequests = pgTable('change_requests', {
    * the record of what people asked for.
    */
   closedReason: text('closed_reason'),
+  /**
+   * The repository whose branches the request pairs. Null means the
+   * deployment's first repository, which every request made before a
+   * deployment could hold several belongs to.
+   */
+  repositoryId: uuid('repository_id').references(() => repositories.id),
 }, (t) => ({
   numberUnq: uniqueIndex('change_requests_number_unq').on(t.number),
   // Enforce the "A→B blocks A→B while open" uniqueness rule at the DB level —
@@ -1142,3 +1148,311 @@ export const sharedState = pgTable(
   },
   (t) => [primaryKey({ columns: [t.store, t.key] }), index('shared_state_expires_at_idx').on(t.expiresAt)],
 );
+
+/**
+ * The git repositories of one deployment. A deployment had one; it can now
+ * hold several, and a space names the one its files live in.
+ *
+ *   primary   the repository the deployment had first. Its row has the key
+ *             `primary`; its address and credential stay in the deployment
+ *             settings, so `url` and `credential_ref` are null.
+ *   managed   a bare repository Hexis keeps itself, with no remote.
+ *   external  a repository at `url`, reached with the secret `credential_ref`
+ *             names.
+ *
+ * `key` is the short name a workspace id carries (`~<key>~<branch>`), so it
+ * is lowercase letters, digits and hyphens and never changes. `credential_ref`
+ * is the NAME of a secrets-vault entry, never the secret. The `last_sync_*`
+ * columns say how the last exchange with the remote went.
+ */
+export const repositories = pgTable('repositories', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  key: text('key').notNull(),
+  source: text('source').notNull(),
+  url: text('url'),
+  credentialRef: text('credential_ref'),
+  defaultBranch: text('default_branch').notNull(),
+  /** `hexis`: changes are made in Hexis and pushed. `both`: commits made on the host are taken in too. */
+  syncDirection: text('sync_direction').notNull().default('hexis'),
+  /** The host whose pull requests mirror this repository's change requests; null when none do. */
+  crMirror: text('cr_mirror'),
+  lastSyncCommit: text('last_sync_commit'),
+  lastSyncAt: timestamp('last_sync_at'),
+  lastSyncError: text('last_sync_error'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  createdBy: uuid('created_by').references(() => users.id),
+}, (t) => ({
+  keyUnq: uniqueIndex('repositories_key_unq').on(t.key),
+  sourceCheck: check('repositories_source', sql`${t.source} IN ('primary', 'managed', 'external')`),
+  syncDirectionCheck: check('repositories_sync_direction', sql`${t.syncDirection} IN ('hexis', 'both')`),
+  crMirrorCheck: check(
+    'repositories_cr_mirror',
+    sql`${t.crMirror} IS NULL OR ${t.crMirror} IN ('github', 'gitlab', 'azure-devops')`,
+  ),
+}));
+
+/**
+ * Every piece of content of the default branch: one row per file of every
+ * space, one per space, and one per node that lives in no space. Text is in
+ * `content`; a binary file has its bytes in git or object storage
+ * (`blob_id`, `storage_url`) and what could be read out of it in
+ * `extracted_text`.
+ *
+ * `id` is the internal key and never leaves the database. `public_id` is the
+ * id a page declares for itself, when it declares one. `path` is the path
+ * inside the space, with no leading slash; a node outside any space has
+ * neither a space nor a path.
+ *
+ * A removed node keeps its row with `deleted_at` set, so it can be restored
+ * and its history stays readable. The unique indexes cover live rows only,
+ * so a new file can take the path of a removed one. `version` goes up with
+ * every change of the row.
+ */
+export const nodes = pgTable('nodes', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  publicId: text('public_id'),
+  kind: text('kind').notNull(),
+  name: text('name').notNull(),
+  spaceId: uuid('space_id').references((): AnyPgColumn => spaces.id, { onDelete: 'restrict' }),
+  path: text('path'),
+  content: text('content'),
+  /** The content's object id in the space's repository; null for a node with no repository. */
+  blobId: text('blob_id'),
+  /** The file's git mode (`100644`, `100755`, `120000`); null for a node that is not a file. */
+  mode: text('mode'),
+  storageUrl: text('storage_url'),
+  extractedText: text('extracted_text'),
+  meta: jsonb('meta').notNull().default({}).$type<Record<string, unknown>>(),
+  sizeBytes: integer('size_bytes'),
+  version: integer('version').notNull().default(1),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  updatedBy: uuid('updated_by').references(() => users.id),
+  deletedAt: timestamp('deleted_at'),
+}, (t) => ({
+  // One live node per path of a space.
+  spacePathUnq: uniqueIndex('nodes_space_path_unq')
+    .on(t.spaceId, t.path)
+    .where(sql`${t.deletedAt} IS NULL AND ${t.path} IS NOT NULL`),
+  // One live node per declared id.
+  publicIdUnq: uniqueIndex('nodes_public_id_unq')
+    .on(t.publicId)
+    .where(sql`${t.deletedAt} IS NULL AND ${t.publicId} IS NOT NULL`),
+  // Listing a folder is a prefix match on the path, which needs this operator class.
+  bySpacePath: index('nodes_by_space_path').on(t.spaceId, t.path.op('text_pattern_ops')),
+  byKind: index('nodes_by_kind').on(t.kind),
+  pathNeedsSpace: check('nodes_path_needs_space', sql`${t.path} IS NULL OR ${t.spaceId} IS NOT NULL`),
+}));
+
+/**
+ * A space: a named collection of content in one of the two apps. A space is
+ * itself a node of kind `space` (its `id` is that node's, and that node has
+ * no space of its own), so access rules and links can name it like any other
+ * node.
+ *
+ * A space with a repository is the folder `folder` of it (`''` is the whole
+ * repository). A space with none keeps its content in the database only. A
+ * personal space belongs to one person. A renamed space keeps its earlier
+ * names in `former_names`, so old paths still find it.
+ */
+export const spaces = pgTable('spaces', {
+  id: uuid('id').primaryKey().references((): AnyPgColumn => nodes.id),
+  app: text('app').notNull(),
+  name: text('name').notNull(),
+  kind: text('kind').notNull().default('space'),
+  ownerUserId: uuid('owner_user_id').references(() => users.id),
+  repositoryId: uuid('repository_id').references(() => repositories.id, { onDelete: 'restrict' }),
+  folder: text('folder').notNull().default(''),
+  formerNames: jsonb('former_names').notNull().default([]).$type<string[]>(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  createdBy: uuid('created_by').references(() => users.id),
+  deletedAt: timestamp('deleted_at'),
+}, (t) => ({
+  // Names are compared without case: a space is the first part of a path.
+  nameUnq: uniqueIndex('spaces_name_unq').on(sql`lower(${t.name})`).where(sql`${t.deletedAt} IS NULL`),
+  appCheck: check('spaces_app', sql`${t.app} IN ('knowledge', 'skills')`),
+  kindCheck: check('spaces_kind', sql`${t.kind} IN ('space', 'personal')`),
+  personalHasOwner: check('spaces_personal_has_owner', sql`${t.kind} <> 'personal' OR ${t.ownerUserId} IS NOT NULL`),
+}));
+
+/**
+ * A typed link from one node to another: `kind` says what the link means.
+ * One row per (from, to, kind). A link goes with either of its nodes.
+ */
+export const edges = pgTable('edges', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  fromNode: uuid('from_node').notNull().references(() => nodes.id, { onDelete: 'cascade' }),
+  toNode: uuid('to_node').notNull().references(() => nodes.id, { onDelete: 'cascade' }),
+  kind: text('kind').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (t) => ({
+  // Also serves "what does this node link to".
+  unq: uniqueIndex('edges_from_to_kind_unq').on(t.fromNode, t.toNode, t.kind),
+  // "What links to this node".
+  byTarget: index('edges_by_target').on(t.toNode, t.kind),
+}));
+
+/**
+ * The earlier versions of a node whose history is not in git: one row per
+ * version, holding what the node was. `deleted` marks the version at which
+ * it was removed. Old rows are pruned by `saved_at`.
+ */
+export const nodeVersions = pgTable('node_versions', {
+  nodeId: uuid('node_id').notNull().references(() => nodes.id, { onDelete: 'cascade' }),
+  version: integer('version').notNull(),
+  name: text('name').notNull(),
+  content: text('content'),
+  meta: jsonb('meta').notNull().default({}).$type<Record<string, unknown>>(),
+  deleted: boolean('deleted').notNull().default(false),
+  savedBy: uuid('saved_by').references(() => users.id),
+  savedAt: timestamp('saved_at').defaultNow().notNull(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.nodeId, t.version] }),
+  // The retention sweep: everything saved before a date.
+  bySavedAt: index('node_versions_by_saved_at').on(t.savedAt),
+}));
+
+/**
+ * The queue of changes waiting to be applied, one queue per workspace. An
+ * entry is one unit of change (a save of several files, a merge, a commit
+ * that arrived from the host) and its files are in `change_queue_items`.
+ * Entries of one workspace are applied strictly in the order of `id`.
+ *
+ * `workspace_id` is the repository-qualified workspace the entry belongs to.
+ * For a space with no repository it is `space:<space id>`.
+ *
+ *   waiting    not applied yet
+ *   applying   a runner has taken it
+ *   applied    done; `commit_sha` names the commit when there is one
+ *   conflict   it could not be applied over what is there; a person decides
+ *   failed     an attempt broke; `last_error` says how, `attempts` how often
+ *
+ * The author columns are kept as `pending_commits` keeps them: sealed, with
+ * a blind index for account erasure, and the person behind a bot beside it.
+ */
+export const changeQueue = pgTable('change_queue', {
+  id: bigserial('id', { mode: 'number' }).primaryKey(),
+  workspaceId: text('workspace_id').notNull(),
+  repositoryId: uuid('repository_id').references(() => repositories.id),
+  branch: text('branch').notNull().default(''),
+  kind: text('kind').notNull(),
+  crNumber: integer('cr_number'),
+  /** For a merge or an incoming entry: the commits it brings, as the runner needs them. */
+  commits: text('commits'),
+  message: text('message'),
+  authorEmail: encryptedText('author_email').notNull(), // lowercased at insert
+  /** Blind index of `author_email`, for the erasure lookup. */
+  authorEmailBidx: blindIndexText('author_email_bidx').notNull(),
+  authorName: encryptedText('author_name').notNull(),
+  /**
+   * The person who made the connection, when the author above is a BOT acting
+   * through it (`modules/bots`). Null for a person's own change.
+   */
+  madeByEmail: encryptedText('made_by_email'),
+  /** Blind index of `made_by_email`, for the erasure lookup. */
+  madeByEmailBidx: blindIndexText('made_by_email_bidx'),
+  madeByName: encryptedText('made_by_name'),
+  status: text('status').notNull().default('waiting'),
+  attempts: integer('attempts').notNull().default(0),
+  // Encrypted: git failure output can quote author identities and paths.
+  lastError: encryptedText('last_error'),
+  commitSha: text('commit_sha'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  appliedAt: timestamp('applied_at'),
+}, (t) => ({
+  // The runner's read: the entries of one workspace, in order.
+  byWorkspace: index('change_queue_by_workspace').on(t.workspaceId, t.id),
+  byStatus: index('change_queue_by_status').on(t.status),
+  kindCheck: check('change_queue_kind', sql`${t.kind} IN ('save', 'merge', 'incoming')`),
+  statusCheck: check(
+    'change_queue_status',
+    sql`${t.status} IN ('waiting', 'applying', 'applied', 'conflict', 'failed')`,
+  ),
+}));
+
+/**
+ * The files of one queue entry, in the order they are applied (`seq`).
+ * `path` is a repository path, or a space path for a space with no
+ * repository. A move names where the file goes in `new_path`. Small text
+ * rides in `content`; anything else is already in the repository as
+ * `blob_id`.
+ */
+export const changeQueueItems = pgTable('change_queue_items', {
+  queueId: bigint('queue_id', { mode: 'number' }).notNull().references(() => changeQueue.id, { onDelete: 'cascade' }),
+  seq: integer('seq').notNull(),
+  operation: text('operation').notNull(),
+  path: text('path').notNull(),
+  newPath: text('new_path'),
+  nodeId: uuid('node_id').references(() => nodes.id, { onDelete: 'set null' }),
+  content: text('content'),
+  blobId: text('blob_id'),
+  mode: text('mode'),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.queueId, t.seq] }),
+  operationCheck: check('change_queue_items_operation', sql`${t.operation} IN ('write', 'delete', 'move')`),
+}));
+
+/**
+ * Everyone and everything an access rule can name: a person (by address), a
+ * group, a role, an agent, a plugin, and the two words `everyone` and
+ * `agents`. Part of the access index, which is written from the rules files
+ * and answers listing questions; the access engine's verdict stays the truth.
+ *
+ * A person is keyed by the blind index of their address, as every table that
+ * keys by an address is, and has no name here. Everything else is keyed by
+ * (kind, name). `user_id` links a person to their account once they have one.
+ */
+export const principals = pgTable('principals', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  kind: text('kind').notNull(),
+  name: text('name'),
+  email: encryptedText('email'), // lowercased at insert
+  /** Blind index of `email`: the uniqueness key, the lookup and the erasure delete. */
+  emailBidx: blindIndexText('email_bidx'),
+  userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (t) => ({
+  kindNameUnq: uniqueIndex('principals_kind_name_unq').on(t.kind, t.name).where(sql`${t.name} IS NOT NULL`),
+  // Via the blind index, because the encrypted email is randomized.
+  personUnq: uniqueIndex('principals_person_bidx_unq').on(t.emailBidx).where(sql`${t.kind} = 'person'`),
+  kindCheck: check(
+    'principals_kind',
+    sql`${t.kind} IN ('person', 'group', 'role', 'agent', 'plugin', 'everyone', 'agents')`,
+  ),
+  identityCheck: check(
+    'principals_identity',
+    sql`(${t.kind} = 'person' AND ${t.emailBidx} IS NOT NULL) OR (${t.kind} <> 'person' AND ${t.name} IS NOT NULL)`,
+  ),
+}));
+
+/**
+ * The access index: one row per (node, principal, verb) a rules file states.
+ * `node_id` is the folder or file the rule is on, `source_node_id` the rules
+ * file it was written from, so a changed rules file replaces exactly its own
+ * rows. `deny` marks a rule that takes the verb away.
+ */
+export const accessGrants = pgTable('access_grants', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  nodeId: uuid('node_id').notNull().references(() => nodes.id, { onDelete: 'cascade' }),
+  principalId: uuid('principal_id').notNull().references(() => principals.id, { onDelete: 'cascade' }),
+  verb: text('verb').notNull(),
+  deny: boolean('deny').notNull().default(false),
+  sourceNodeId: uuid('source_node_id').references(() => nodes.id, { onDelete: 'cascade' }),
+}, (t) => ({
+  unq: uniqueIndex('access_grants_unq').on(t.nodeId, t.principalId, t.verb, t.deny),
+  byPrincipal: index('access_grants_by_principal').on(t.principalId),
+  verbCheck: check('access_grants_verb', sql`${t.verb} IN ('read', 'write', 'download', 'owner')`),
+}));
+
+/**
+ * Who is in which group, for the access index: `member_id` is a member of
+ * `group_id`. A member can itself be a group.
+ */
+export const principalMembers = pgTable('principal_members', {
+  groupId: uuid('group_id').notNull().references(() => principals.id, { onDelete: 'cascade' }),
+  memberId: uuid('member_id').notNull().references(() => principals.id, { onDelete: 'cascade' }),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.groupId, t.memberId] }),
+  // "Which groups is this principal in".
+  byMember: index('principal_members_by_member').on(t.memberId),
+}));
