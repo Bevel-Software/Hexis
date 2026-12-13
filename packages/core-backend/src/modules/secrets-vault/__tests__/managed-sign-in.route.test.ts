@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSecretsVaultRoutes } from '../secrets-vault.routes.js';
 import type { ManagedSignInPort } from '../secrets-vault.contract.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { releasedPlacesOf } from '../../../__tests__/released-places.js';
 
 /**
  * The routes' side of a MANAGED sign-in: a sign-in whose `oauth` block names
@@ -118,6 +119,7 @@ async function serve(opts: {
     '/api',
     createSecretsVaultRoutes({
       kb: testKbContext(),
+      places: releasedPlacesOf(testKbContext()),
       secretsVault,
       toolManualService,
       accessControl,
