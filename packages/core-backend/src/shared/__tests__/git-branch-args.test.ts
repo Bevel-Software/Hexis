@@ -23,6 +23,36 @@ describe('gitArgsWithBranchNames', () => {
     for (const [given, expected] of cases) expect(gitArgsWithBranchNames('docs', given)).toEqual(expected);
   });
 
+  it('still converts after -- for the commands whose -- does not start paths', () => {
+    expect(gitArgsWithBranchNames('docs', ['branch', '-D', '--', docs('alice/x')])).toEqual(['branch', '-D', '--', 'alice/x']);
+    expect(gitArgsWithBranchNames('docs', ['merge', '--no-ff', '--', docs('alice/x')])).toEqual(['merge', '--no-ff', '--', 'alice/x']);
+  });
+
+  it('leaves folders and addresses alone: a working copy is named by its workspace id', () => {
+    const folders = [
+      '/data/workspaces/~docs~main/knowledge-base',
+      'C:/data/workspaces/~docs~main/knowledge-base',
+      'C:\\data\\workspaces\\~docs~main\\knowledge-base',
+      '../~docs~main/knowledge-base',
+      './~docs~main',
+      'file:///data/.kb-repositories/docs/~docs~x.git',
+      'https://example.test/~docs~/repo.git',
+    ];
+    for (const folder of folders) {
+      expect(gitArgsWithBranchNames('docs', ['worktree', 'add', '-B', docs('main'), folder, `origin/${docs('main')}`])).toEqual([
+        'worktree', 'add', '-B', 'main', folder, 'origin/main',
+      ]);
+      expect(gitArgsWithBranchNames('docs', ['push', '--quiet', folder, `${docs('a')}:${docs('a')}`])).toEqual(['push', '--quiet', folder, 'a:a']);
+      expect(gitArgsWithBranchNames('docs', ['rev-parse', `--git-dir=${folder}`, docs('a')])).toEqual(['rev-parse', `--git-dir=${folder}`, 'a']);
+    }
+  });
+
+  it('leaves the values of global options alone', () => {
+    expect(gitArgsWithBranchNames('docs', ['-C', '~docs~main', '-c', 'x.y=~docs~z', 'checkout', docs('main')])).toEqual([
+      '-C', '~docs~main', '-c', 'x.y=~docs~z', 'checkout', 'main',
+    ]);
+  });
+
   it('leaves revision arithmetic alone', () => {
     const args = ['rev-parse', 'HEAD~2', 'main~1^2', 'HEAD~2~1', `${docs('main')}~3`];
     expect(gitArgsWithBranchNames('docs', args)).toEqual(['rev-parse', 'HEAD~2', 'main~1^2', 'HEAD~2~1', 'main~3']);

@@ -53,6 +53,15 @@ export interface AddWorktreeOptions {
 }
 
 export interface IKbRepository {
+  /**
+   * Which of the deployment's repositories this is (`shared/workspace-id.ts`):
+   * `primary` for the first, the repository's own key for any other. A branch
+   * name this repository is given may be a branch reference to it
+   * (`~<key>~<branch>`); the git runner gives git the git name. A branch name
+   * it ANSWERS with, read from git, is turned into a reference with
+   * `branchRefFor(key, name)` before it leaves.
+   */
+  readonly key: string;
   /** The bare repository's folder. */
   readonly dir: string;
   /**

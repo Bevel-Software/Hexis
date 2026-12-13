@@ -11,6 +11,7 @@ import { readGitfile, WorkspaceMutex } from '../kb-fs/index.js';
 import type { IKeyedLock, ISharedState, ISharedStore, ISignal, StoreDeclaration } from '../../contracts/state/index.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import { LOCKS } from '../../contracts/locks.js';
+import { PRIMARY_REPOSITORY_KEY } from '../../shared/workspace-id.js';
 import {
   cloneCredentialConfigArgs,
   cloneTrackingConfigArgs,
@@ -156,7 +157,9 @@ async function rewriteFile(file: string, text: string): Promise<void> {
 }
 
 export interface KbRepositoryOptions {
-  /** The bare repository's folder — see {@link repositoryDirFor}. */
+  /** Which of the deployment's repositories this is. Default: the first one. */
+  key?: string;
+  /** The bare repository's folder — see {@link repositoryDirFor}, and `repositoryDirOf` for any repository but the first. */
   dir: string;
   /** The configured remote, read at every use (the setup screen can change it). */
   kbRepoUrl: () => string;
@@ -184,6 +187,7 @@ const FETCH_STAMP_TTL_MS = 60 * 60_000;
 export type { AddWorktreeOptions, FetchOptions, IKbRepository } from './kb-repository.contract.js';
 
 export class KbRepository implements IKbRepository {
+  readonly key: string;
   readonly dir: string;
   private readonly kbRepoUrl: () => string;
   private readonly gitRunner: IGitRunner;
@@ -231,6 +235,7 @@ export class KbRepository implements IKbRepository {
   private configStamped = false;
 
   constructor(opts: KbRepositoryOptions) {
+    this.key = opts.key ?? PRIMARY_REPOSITORY_KEY;
     this.dir = path.resolve(opts.dir);
     this.kbRepoUrl = opts.kbRepoUrl;
     this.gitRunner = opts.gitRunner;

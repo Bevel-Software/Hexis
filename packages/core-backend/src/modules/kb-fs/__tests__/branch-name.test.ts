@@ -36,6 +36,34 @@ describe('assertValidBranchName', () => {
   ])('rejects %s (%s)', (_label, name) => {
     expect(() => assertValidBranchName(name)).toThrow(BranchNameError);
   });
+
+  it.each(['~docs~main', '~docs~alice/x', '~my-skills-2~release-2026.04'])(
+    'accepts %s, a branch of another repository',
+    (ref) => {
+      expect(() => assertValidBranchName(ref)).not.toThrow();
+    },
+  );
+
+  it.each([
+    ['no branch after the key', '~docs~'],
+    ['a key that is none', '~Docs~main'],
+    ['an unclosed key', '~docs'],
+    ['a tilde in the branch', '~docs~ma~in'],
+    ['a bad branch after the key', '~docs~foo..bar'],
+    ['a tilde in a plain name', 'main~1'],
+  ])('rejects %s (%s)', (_label, ref) => {
+    expect(() => assertValidBranchName(ref)).toThrow(BranchNameError);
+  });
+});
+
+describe('assertValidRelativePath and names that look like a branch of another repository', () => {
+  it.each(['~docs~notes.md', 'Docs/~docs~notes.md', '~a~/x.md'])('rejects %s', (p) => {
+    expect(() => assertValidRelativePath(p)).toThrow(VersionControlValidationError);
+  });
+
+  it.each(['~$report.docx', 'Docs/backup~', 'Docs/~notes.md', 'a~docs~b.md'])('accepts %s', (p) => {
+    expect(() => assertValidRelativePath(p)).not.toThrow();
+  });
 });
 
 describe('assertValidRelativePath', () => {

@@ -1,4 +1,6 @@
 import { BranchNameError, VersionControlValidationError } from '../../shared/domain-errors.js';
+import { looksLikeBranchRefPrefix } from '../../shared/git-branch-args.js';
+import { gitBranchOf } from '../../shared/workspace-id.js';
 
 // The protected-branch list is the knowledge base's (`KbContext.protectedBranches`):
 // services ask the context they were built with, so the backend guard and the
@@ -16,8 +18,13 @@ export {
 const VALID_BRANCH_REGEX = /^[A-Za-z0-9][A-Za-z0-9/_\-.]*$/;
 
 /** Throw if `name` cannot safely be passed to `git` as a branch name. */
-export function assertValidBranchName(name: string): void {
-  if (!name) throw new BranchNameError('empty name', name);
+export function assertValidBranchName(ref: string): void {
+  if (!ref) throw new BranchNameError('empty name', ref);
+  // A branch of another repository is named `~<key>~<branch>`
+  // (`shared/workspace-id.ts`): the rules are git's, and apply to the name
+  // git knows it by. A `~` anywhere else is refused below, as it always was.
+  const name = gitBranchOf(ref);
+  if (!name) throw new BranchNameError('empty name', ref);
   if (name.length > 255) throw new BranchNameError('too long', name);
   if (!VALID_BRANCH_REGEX.test(name)) {
     throw new BranchNameError('contains invalid characters', name);
@@ -75,6 +82,13 @@ export function assertValidRelativePath(relativePath: string): void {
   }
   if (relativePath.startsWith('-')) {
     throw new VersionControlValidationError('path must not start with "-"');
+  }
+  // `~<repository key>~` is how a branch of another repository is named
+  // (`shared/workspace-id.ts`), and the git runner takes that prefix out of a
+  // command's arguments. A file or folder named that way could be taken for
+  // one wherever a path stands among them.
+  if (parts.some(looksLikeBranchRefPrefix)) {
+    throw new VersionControlValidationError('a file or folder name must not start with "~<name>~"');
   }
   // Pathspec glob characters (`*`, `?`, `[`, `]`, `!`) and pathspec magic (`:(…)`)
   // would otherwise be interpreted by `git add -- <path>` / `git log -- <path>`

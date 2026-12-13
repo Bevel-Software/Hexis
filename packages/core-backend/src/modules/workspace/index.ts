@@ -24,6 +24,8 @@ export {
   type WorkingCopyShape,
 } from './kb-repository.js';
 export type { AddWorktreeOptions, FetchOptions, IKbRepository } from './kb-repository.contract.js';
+// Every repository of the deployment, by the branch that is in it.
+export { KbRepositories, onlyRepository, type IKbRepositories, type KbRepositoriesOptions } from './kb-repositories.js';
 // The agent-access gate: what a module's agent tools take to tell the
 // deployment's hooks of a read or a write, and the session input they declare.
 export {
