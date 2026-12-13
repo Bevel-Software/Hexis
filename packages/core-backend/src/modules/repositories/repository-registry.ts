@@ -8,9 +8,6 @@ import type { IRepositoryStore, RepositoryRecord } from './repositories.contract
 
 const log = logger('repositories');
 
-/** How long a token read from the vault is used before it is read again. A rotated token is in use within this time. */
-const TOKEN_MAX_AGE_MS = 60_000;
-
 /**
  * The repositories a deployment has BESIDE its first, as every part of a
  * running server needs them: read without waiting, the same on every
@@ -37,7 +34,7 @@ export interface IRepositoryRegistry {
   byKey(repositoryKey: string): RepositoryRecord | null;
   /** The address git fetches from and pushes to; `''` for a repository that is not there. */
   urlOf(repositoryKey: string): string;
-  /** What git authenticates with. The same object for the same key, so a token it holds is read from the vault once. */
+  /** What git authenticates with: the token in the repository's row, read at every call, so a replaced token is the next one used. */
   credentialsOf(repositoryKey: string): GitCredentials;
   /** Say that the table changed: this worker reads it now, the others as soon as they hear. */
   changed(): Promise<void>;
@@ -51,8 +48,13 @@ export interface RepositoryRegistryOptions {
   kb: Pick<KbContext, 'applyRepositories'>;
   /** The address of a repository Hexis keeps itself (`source: 'managed'`): a folder on this deployment's disk. */
   managedUrl: (repositoryKey: string) => string;
-  /** Read a token from the secrets vault by the name a repository's row holds. Null when the vault has none. */
-  readSecret: (credentialRef: string) => Promise<string | null>;
+  /**
+   * Decrypt a token as a repository's row holds it (`credential_sealed`).
+   * Throws, or answers null, for one that cannot be read: a deployment whose
+   * encryption key was changed or taken away. Git then runs without a token
+   * and the host's refusal is what the person is shown.
+   */
+  unseal: (sealed: string) => string | null;
   /** The deployment's signal, so a change made through one server-worker reaches the others. Default: this process only. */
   signal?: ISignal;
 }
@@ -70,40 +72,8 @@ export function gitUsernameForUrl(url: string | null): string {
   return DEFAULT_GIT_USERNAME;
 }
 
-/** The credential of one repository: a token kept in the vault, read when a command is about to need it. */
-class VaultCredentials implements GitCredentials {
-  private value: string | null = null;
-  private readAt = 0;
-
-  constructor(
-    private readonly record: () => RepositoryRecord | null,
-    private readonly readSecret: (credentialRef: string) => Promise<string | null>,
-  ) {}
-
-  username(): string {
-    return gitUsernameForUrl(this.record()?.url ?? null);
-  }
-
-  token(): string | null {
-    return this.value;
-  }
-
-  async prepare(opts?: { refused?: boolean }): Promise<void> {
-    const ref = this.record()?.credentialRef ?? null;
-    if (!ref) {
-      this.value = null;
-      return;
-    }
-    if (!opts?.refused && this.value !== null && Date.now() - this.readAt < TOKEN_MAX_AGE_MS) return;
-    this.value = await this.readSecret(ref);
-    this.readAt = Date.now();
-  }
-}
-
 export class RepositoryRegistry implements IRepositoryRegistry {
   private records: readonly RepositoryRecord[] = [];
-  // eslint-disable-next-line bevel/no-worker-local-state -- the credential objects this worker built, one per repository; each reads its token from the vault
-  private readonly credentials = new Map<string, VaultCredentials>();
   // eslint-disable-next-line bevel/no-worker-local-state -- callbacks into this worker's own services
   private readonly listeners = new Set<() => void>();
   private readonly relay: InvalidationRelay<null>;
@@ -128,9 +98,6 @@ export class RepositoryRegistry implements IRepositoryRegistry {
     const all = await this.opts.store.list();
     this.records = all.filter((record) => record.key !== PRIMARY_REPOSITORY_KEY);
     this.opts.kb.applyRepositories(new Map(this.records.map((record) => [record.key, record.defaultBranch])));
-    for (const key of [...this.credentials.keys()]) {
-      if (!this.records.some((record) => record.key === key)) this.credentials.delete(key);
-    }
     for (const listener of this.listeners) listener();
   }
 
@@ -153,12 +120,20 @@ export class RepositoryRegistry implements IRepositoryRegistry {
   }
 
   credentialsOf(repositoryKey: string): GitCredentials {
-    let credentials = this.credentials.get(repositoryKey);
-    if (!credentials) {
-      credentials = new VaultCredentials(() => this.byKey(repositoryKey), this.opts.readSecret);
-      this.credentials.set(repositoryKey, credentials);
+    return {
+      username: () => gitUsernameForUrl(this.byKey(repositoryKey)?.url ?? null),
+      token: () => this.tokenOf(repositoryKey),
+    };
+  }
+
+  private tokenOf(repositoryKey: string): string | null {
+    const sealed = this.byKey(repositoryKey)?.credentialSealed ?? null;
+    if (!sealed) return null;
+    try {
+      return this.opts.unseal(sealed) || null;
+    } catch {
+      return null;
     }
-    return credentials;
   }
 
   async changed(): Promise<void> {

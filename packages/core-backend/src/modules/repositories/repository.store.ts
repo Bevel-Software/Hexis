@@ -67,7 +67,7 @@ export class DbRepositoryStore implements IRepositoryStore {
           key: input.key,
           source: input.source,
           url: input.url ?? null,
-          credentialRef: input.credentialRef ?? null,
+          credentialSealed: input.credentialSealed ?? null,
           defaultBranch: input.defaultBranch,
           syncDirection: input.syncDirection ?? 'hexis',
           crMirror: input.crMirror ?? null,
@@ -86,7 +86,7 @@ export class DbRepositoryStore implements IRepositoryStore {
   async update(id: string, patch: RepositoryPatch, tx?: DbExecutor): Promise<RepositoryRecord | null> {
     const set: Partial<typeof repositories.$inferInsert> = {};
     if (patch.url !== undefined) set.url = patch.url;
-    if (patch.credentialRef !== undefined) set.credentialRef = patch.credentialRef;
+    if (patch.credentialSealed !== undefined) set.credentialSealed = patch.credentialSealed;
     if (patch.defaultBranch !== undefined) set.defaultBranch = patch.defaultBranch;
     if (patch.syncDirection !== undefined) set.syncDirection = patch.syncDirection;
     if (patch.crMirror !== undefined) set.crMirror = patch.crMirror;
@@ -137,7 +137,7 @@ function toRecord(row: typeof repositories.$inferSelect): RepositoryRecord {
     // The columns are `text` with a CHECK each, which is what makes these casts honest.
     source: row.source as RepositorySource,
     url: row.url,
-    credentialRef: row.credentialRef,
+    credentialSealed: row.credentialSealed,
     defaultBranch: row.defaultBranch,
     syncDirection: row.syncDirection as RepositorySyncDirection,
     crMirror: row.crMirror as RepositoryCrMirror | null,

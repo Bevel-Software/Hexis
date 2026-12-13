@@ -112,7 +112,7 @@ CREATE TABLE "repositories" (
 	"key" text NOT NULL,
 	"source" text NOT NULL,
 	"url" text,
-	"credential_ref" text,
+	"credential_sealed" text,
 	"default_branch" text NOT NULL,
 	"sync_direction" text DEFAULT 'hexis' NOT NULL,
 	"cr_mirror" text,

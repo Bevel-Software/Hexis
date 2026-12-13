@@ -7,7 +7,7 @@ const record = (over: Partial<RepositoryRecord> & { key: string }): RepositoryRe
   id: `id-${over.key}`,
   source: 'external',
   url: `https://github.com/acme/${over.key}.git`,
-  credentialRef: `repository/${over.key}`,
+  credentialSealed: `sealed:tok-${over.key}`,
   defaultBranch: 'main',
   syncDirection: 'hexis',
   crMirror: null,
@@ -19,16 +19,21 @@ const record = (over: Partial<RepositoryRecord> & { key: string }): RepositoryRe
   ...over,
 });
 
-const build = (rows: RepositoryRecord[], secrets: Record<string, string | null> = {}) => {
+/** A seal that is only a prefix: what this suite needs of the encryption is that the registry goes through it. */
+const unseal = (sealed: string): string | null => {
+  if (!sealed.startsWith('sealed:')) throw new Error('not sealed with this key');
+  return sealed.slice('sealed:'.length);
+};
+
+const build = (rows: RepositoryRecord[]) => {
   const kb = testKbContext({ branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } });
-  const readSecret = vi.fn(async (ref: string) => secrets[ref] ?? null);
   const registry = new RepositoryRegistry({
     store: { list: async () => rows },
     kb,
     managedUrl: (key) => `/data/managed-repositories/${key}/knowledge-base.git`,
-    readSecret,
+    unseal,
   });
-  return { kb, registry, readSecret, secrets };
+  return { kb, registry };
 };
 
 describe('RepositoryRegistry', () => {
@@ -42,42 +47,42 @@ describe('RepositoryRegistry', () => {
   });
 
   it('answers a host address for a mirrored repository and a folder for one Hexis keeps', async () => {
-    const { registry } = build([record({ key: 'docs' }), record({ key: 'notes', source: 'managed', url: null, credentialRef: null })]);
+    const { registry } = build([record({ key: 'docs' }), record({ key: 'notes', source: 'managed', url: null, credentialSealed: null })]);
     await registry.load();
     expect(registry.urlOf('docs')).toBe('https://github.com/acme/docs.git');
     expect(registry.urlOf('notes')).toBe('/data/managed-repositories/notes/knowledge-base.git');
     expect(registry.urlOf('gone')).toBe('');
   });
 
-  it('reads a repository\'s token from the vault when a command is about to need it, and not again at once', async () => {
-    const { registry, readSecret } = build([record({ key: 'docs' })], { 'repository/docs': 'tok-1' });
+  it('gives git the token of a repository\'s own row, and the username its host expects', async () => {
+    const { registry } = build([record({ key: 'docs' }), record({ key: 'lab', url: 'https://gitlab.com/acme/lab.git' })]);
     await registry.load();
-    const credentials = registry.credentialsOf('docs');
-    expect(credentials.token()).toBeNull();
-    await credentials.prepare!();
-    await credentials.prepare!();
-    expect(credentials.token()).toBe('tok-1');
-    expect(readSecret).toHaveBeenCalledTimes(1);
-    expect(registry.credentialsOf('docs')).toBe(credentials);
+    expect(registry.credentialsOf('docs').token()).toBe('tok-docs');
+    expect(registry.credentialsOf('docs').username()).toBe('x-access-token');
+    expect(registry.credentialsOf('lab').token()).toBe('tok-lab');
+    expect(registry.credentialsOf('lab').username()).toBe('oauth2');
   });
 
-  it('reads the token again when the host refused the one in hand', async () => {
-    const { registry, secrets } = build([record({ key: 'docs' })], { 'repository/docs': 'tok-1' });
+  it('uses a replaced token from the next read of the table on', async () => {
+    const rows = [record({ key: 'docs' })];
+    const { registry } = build(rows);
     await registry.load();
     const credentials = registry.credentialsOf('docs');
-    await credentials.prepare!();
-    secrets['repository/docs'] = 'tok-2';
-    await credentials.prepare!({ refused: true });
+    rows[0] = record({ key: 'docs', credentialSealed: 'sealed:tok-2' });
+    expect(credentials.token()).toBe('tok-docs');
+    await registry.changed();
     expect(credentials.token()).toBe('tok-2');
   });
 
-  it('has no token for a repository that names none', async () => {
-    const { registry, readSecret } = build([record({ key: 'notes', source: 'managed', url: null, credentialRef: null })]);
+  it('has no token for a repository that holds none, is not there, or whose token cannot be read', async () => {
+    const { registry } = build([
+      record({ key: 'notes', source: 'managed', url: null, credentialSealed: null }),
+      record({ key: 'old', credentialSealed: 'written-with-another-key' }),
+    ]);
     await registry.load();
-    const credentials = registry.credentialsOf('notes');
-    await credentials.prepare!();
-    expect(credentials.token()).toBeNull();
-    expect(readSecret).not.toHaveBeenCalled();
+    expect(registry.credentialsOf('notes').token()).toBeNull();
+    expect(registry.credentialsOf('old').token()).toBeNull();
+    expect(registry.credentialsOf('gone').token()).toBeNull();
   });
 
   it('follows the table when told it changed', async () => {

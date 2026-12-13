@@ -16,8 +16,8 @@ export interface RepositoryRecord {
   readonly key: string;
   readonly source: RepositorySource;
   readonly url: string | null;
-  /** The name of the secrets-vault entry that holds the credential. Never the secret. */
-  readonly credentialRef: string | null;
+  /** The access token, encrypted (`TokenCrypto`). Never the token itself, and never sent to a client. */
+  readonly credentialSealed: string | null;
   readonly defaultBranch: string;
   readonly syncDirection: RepositorySyncDirection;
   readonly crMirror: RepositoryCrMirror | null;
@@ -33,7 +33,7 @@ export interface CreateRepositoryInput {
   /** `managed` or `external`. The first repository is made by `ensurePrimary` only. */
   readonly source: RepositorySource;
   readonly url?: string | null;
-  readonly credentialRef?: string | null;
+  readonly credentialSealed?: string | null;
   readonly defaultBranch: string;
   readonly syncDirection?: RepositorySyncDirection;
   readonly crMirror?: RepositoryCrMirror | null;
@@ -43,7 +43,7 @@ export interface CreateRepositoryInput {
 /** What may change on a repository after it was made. A field left out stays as it is. */
 export interface RepositoryPatch {
   readonly url?: string | null;
-  readonly credentialRef?: string | null;
+  readonly credentialSealed?: string | null;
   readonly defaultBranch?: string;
   readonly syncDirection?: RepositorySyncDirection;
   readonly crMirror?: RepositoryCrMirror | null;

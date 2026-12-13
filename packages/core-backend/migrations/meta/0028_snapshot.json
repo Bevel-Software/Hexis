@@ -3665,8 +3665,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "credential_ref": {
-          "name": "credential_ref",
+        "credential_sealed": {
+          "name": "credential_sealed",
           "type": "text",
           "primaryKey": false,
           "notNull": false

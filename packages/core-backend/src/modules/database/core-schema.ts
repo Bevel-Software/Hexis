@@ -1155,22 +1155,25 @@ export const sharedState = pgTable(
  *
  *   primary   the repository the deployment had first. Its row has the key
  *             `primary`; its address and credential stay in the deployment
- *             settings, so `url` and `credential_ref` are null.
+ *             settings, so `url` and `credential_sealed` are null.
  *   managed   a bare repository Hexis keeps itself, with no remote.
- *   external  a repository at `url`, reached with the secret `credential_ref`
- *             names.
+ *   external  a repository at `url`, reached with the token in
+ *             `credential_sealed`.
  *
  * `key` is the short name a workspace id carries (`~<key>~<branch>`), so it
- * is lowercase letters, digits and hyphens and never changes. `credential_ref`
- * is the NAME of a secrets-vault entry, never the secret. The `last_sync_*`
- * columns say how the last exchange with the remote went.
+ * is lowercase letters, digits and hyphens and never changes.
+ * `credential_sealed` is the access token, encrypted with the deployment's
+ * `SECRETS_ENC_KEY` (`TokenCrypto`). In this row and not in the secrets
+ * vault: a vault entry is read by any tool that declares a variable of its
+ * name. The `last_sync_*` columns say how the last exchange with the remote
+ * went.
  */
 export const repositories = pgTable('repositories', {
   id: uuid('id').defaultRandom().primaryKey(),
   key: text('key').notNull(),
   source: text('source').notNull(),
   url: text('url'),
-  credentialRef: text('credential_ref'),
+  credentialSealed: text('credential_sealed'),
   defaultBranch: text('default_branch').notNull(),
   /** `hexis`: changes are made in Hexis and pushed. `both`: commits made on the host are taken in too. */
   syncDirection: text('sync_direction').notNull().default('hexis'),

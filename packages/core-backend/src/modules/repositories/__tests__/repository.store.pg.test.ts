@@ -35,7 +35,7 @@ describe.skipIf(!PG_ADMIN_URL)('DbRepositoryStore', () => {
       key: 'team-docs',
       source: 'external',
       url: 'https://git.example/team/docs.git',
-      credentialRef: 'team_docs_token',
+      credentialSealed: 'sealed-token',
       defaultBranch: 'main',
       syncDirection: 'both',
       crMirror: 'gitlab',
@@ -46,7 +46,7 @@ describe.skipIf(!PG_ADMIN_URL)('DbRepositoryStore', () => {
     expect(await store.byKey('nobody')).toBeNull();
 
     const changed = await store.update(made.id, { defaultBranch: 'trunk', crMirror: null });
-    expect(changed).toMatchObject({ defaultBranch: 'trunk', crMirror: null, url: 'https://git.example/team/docs.git', credentialRef: 'team_docs_token' });
+    expect(changed).toMatchObject({ defaultBranch: 'trunk', crMirror: null, url: 'https://git.example/team/docs.git', credentialSealed: 'sealed-token' });
     // Nothing to change answers the row as it is.
     expect(await store.update(made.id, {})).toEqual(changed);
     expect(await store.update('00000000-0000-4000-8000-000000000000', { url: 'x' })).toBeNull();
