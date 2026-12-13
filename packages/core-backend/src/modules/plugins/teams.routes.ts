@@ -60,10 +60,10 @@ export function createTeamsRoutes(
   pluginIndex: IPluginIndexService,
   skillService: Pick<ISkillService, 'listSkills'>,
   toolManuals: Pick<IToolManualService, 'listAllSummaries'>,
-  /** The released branch's clone the verdicts are read from, and the layout that names the plugins root. */
+  /** Where the roles and groups are asked, and the layout that names the personal plugins. */
   kb: Pick<KbContext, 'defaultWorkspaceId' | 'layout'>,
-  /** Which catalogue paths are the first repository's. Absent: all. */
-  places: Pick<CataloguePlaces, 'isFirst'> = { isFirst: () => true },
+  /** Where each catalogue path is kept and judged. */
+  places: Pick<CataloguePlaces, 'judge'>,
 ): express.Router {
   const router = express.Router();
 
@@ -87,21 +87,16 @@ export function createTeamsRoutes(
       // One rule for the plugin and for its contents, so the two cannot
       // disagree.
       const layout = kb.layout;
-      //
-      // The groups are the first repository's, and so are the verdicts below.
-      // What a space kept in another repository holds is judged by that
-      // repository's rules, so it is not on this lens.
-      const plugins = catalog.filter(
-        (g) => !g.folders.every((f) => isPersonalPluginDir(f, layout)) && g.folders.every((f) => places.isFirst(f)),
-      );
-      const skills = allSkills.filter((s) => !inPersonalPlugin(s.path, layout) && places.isFirst(s.path));
-      const tools = allTools.filter((t) => !inPersonalPlugin(t.path, layout) && places.isFirst(t.path));
+      const plugins = catalog.filter((g) => !g.folders.every((f) => isPersonalPluginDir(f, layout)));
+      const skills = allSkills.filter((s) => !inPersonalPlugin(s.path, layout));
+      const tools = allTools.filter((t) => !inPersonalPlugin(t.path, layout));
       const folderProbes = plugins.flatMap((g) => g.folders);
       const skillProbes = skills.map((s) => skillMdOf(s.path));
       const toolProbes = tools.map((t) => t.path);
       const probes = [...new Set([...folderProbes, ...skillProbes, ...toolProbes])];
 
-      const caller = await accessControl.canReadBatch(wsId, email, probes);
+      // Each path is judged in the repository that holds it.
+      const caller = await places.judge(probes, (at, paths) => accessControl.canReadBatch(at, email, paths));
       const callerReads = (p: string) => caller.get(p) === true;
       const callerSeesPlugin = (g: PluginCatalogEntry) =>
         !g.isPrivate || g.folders.some((f) => callerReads(f));
@@ -131,11 +126,16 @@ export function createTeamsRoutes(
       const listed = await accessControl.visibleGroups(email, groups);
 
       const teams: TeamAccess[] = [
-        slice(EVERYONE_TEAM, await accessControl.canReadAsEveryoneBatch(wsId, probes)),
+        slice(EVERYONE_TEAM, await places.judge(probes, (at, paths) => accessControl.canReadAsEveryoneBatch(at, paths))),
       ];
       for (const name of listed) {
-        const team = await accessControl.canReadAsGroupBatch(wsId, name, probes);
-        if (team === null) continue; // gone between the two reads — nothing to say
+        let gone = false;
+        const team = await places.judge(probes, async (at, paths) => {
+          const verdicts = await accessControl.canReadAsGroupBatch(at, name, paths);
+          if (verdicts === null) gone = true;
+          return verdicts ?? new Map<string, boolean>();
+        });
+        if (gone) continue; // gone between the two reads — nothing to say
         teams.push(slice(name, team));
       }
       res.json({ teams });

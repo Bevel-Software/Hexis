@@ -1,7 +1,7 @@
 import type { Router, RequestHandler } from 'express';
 import type { IToolRegistry, UtcpTool } from '../tool-registry/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
-import { placesOfFirstRepository, type CataloguePlaces } from '../spaces/index.js';
+import type { CataloguePlaces } from '../spaces/index.js';
 import type { ToolContext, ToolHandlerFactory } from '../tool-helpers/index.js';
 import { toolDef, declareRouteTool } from '../tool-helpers/index.js';
 import type { IAccessControl } from '../access/index.js';
@@ -61,8 +61,8 @@ export function registerToolManualsTools(
     variableStatus: VariableStatusPort;
     /** Which branch tools are served from, and its clone. */
     kb: Pick<KbContext, 'defaultBranch' | 'defaultWorkspaceId'>;
-    /** Where each tool's file is kept and judged. Absent: every tool is the first repository's. */
-    places?: Pick<CataloguePlaces, 'ask'>;
+    /** Where each tool's file is kept and judged. */
+    places: Pick<CataloguePlaces, 'ask'>;
     /**
      * Where a hidden tool's schema finding comes from (the MCP proxy).
      * Optional: a deployment with no MCP surface has nothing to report, and
@@ -111,11 +111,7 @@ export function registerToolManualsTools(
     }, { discovery: true }),
   );
 
-  // A FUNCTION, not a constant — this factory runs at boot, and on a
-  // setup-screen deployment the branch model is applied AFTER boot. Only a
-  // read inside a handler body sees the configured default branch; a
-  // construction-time capture would hold the empty pre-setup id until restart.
-  const places = deps.places ?? placesOfFirstRepository(() => deps.kb.defaultWorkspaceId());
+  const { places } = deps;
   const varKey = (manualName: string, varName: string) => utcpNamespacedKey(manualName, varName);
 
   const listSetupDef = toolDef({

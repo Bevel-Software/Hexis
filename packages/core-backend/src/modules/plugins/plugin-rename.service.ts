@@ -13,7 +13,8 @@ import { PushNeedsAgentResolutionError } from '../../shared/domain-errors.js';
 import { repositoryKeyOfWorkspaceId } from '../../shared/workspace-id.js';
 import { mayChangeRules, type IAccessControl } from '../access/index.js';
 import type { IAccessRules } from '../access-index/index.js';
-import { spaceHolding, type SpaceView } from '../spaces/index.js';
+import { spaceHolding, type ReleasedPlaces, type SpaceView } from '../spaces/index.js';
+import { discoverInSpaces } from './discovery/space-plugins.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import type { PluginSource } from './discovery/plugin-source.js';
@@ -61,6 +62,8 @@ export class PluginRenameService {
     private readonly accessControl: Pick<IAccessControl, 'canWrite' | 'canRead' | 'isAdmin' | 'rulesChanged'>,
     private readonly rules: Pick<IAccessRules, 'write'>,
     private readonly spaces: () => readonly SpaceView[],
+    /** Which spaces hold plugins. */
+    private readonly places: Pick<ReleasedPlaces, 'skillsSpaces'>,
     private readonly source: PluginSource,
     private readonly kb: KbContext,
     private readonly events?: {
@@ -73,8 +76,8 @@ export class PluginRenameService {
     return this.kb.kbDirName;
   }
 
-  private noteChanged(wsId: string): void {
-    noteChangedFor(this.events, this.onChanged, wsId, this.kb.defaultBranch);
+  private noteChanged(wsId: string, branch: string): void {
+    noteChangedFor(this.events, this.onChanged, wsId, branch);
   }
 
   /** The READ phase must have seen everything it needed; a hole refuses the rename before any write. */
@@ -92,20 +95,21 @@ export class PluginRenameService {
     current: string,
     patch: { name?: unknown; displayName?: unknown },
   ): Promise<RenameResult> {
-    const wsId = this.kb.defaultWorkspaceId();
-    const kbRoot = path.join(await this.workspaceService.getWorkspacePath(wsId), this.kbDirName);
-    // The plugins there are. Listing is all that happens here, so it can run
-    // before authorization without telling anyone anything.
-    const discovery = await this.source.discover(kbRoot);
-    const { plugins } = discovery;
-    const unreadable = [...new Set(discovery.unreadable)];
+    // The plugins of every space. Listing is all that happens here, so it can
+    // run before authorization without telling anyone anything.
+    const { found, complete } = await discoverInSpaces({ source: this.source, workspace: this.workspaceService, places: this.places });
+    const plugins = found.flatMap((f) => f.discovery.plugins);
+    const unreadable = [...new Set(found.flatMap((f) => f.discovery.unreadable)), ...(complete ? [] : ['a space'])];
     // Three phases: READ everything, DECIDE, then WRITE. Nothing about the
     // tree — not even that part of it could not be read — reaches a caller
     // before they are known to manage the plugin they name.
     const plugin = plugins.find((p) => p.name === current.trim() && !p.personal);
+    const home = found.find((f) => plugin !== undefined && f.discovery.plugins.includes(plugin));
+    const wsId = home?.tree.wsId ?? '';
+    const branch = home?.space.branch ?? '';
     // Fail closed, like every plugin surface: unknown and not-yours answer alike.
     const manages =
-      plugin !== undefined && (await mayChangeRules(this.accessControl, wsId, user.email, plugin.folder));
+      plugin !== undefined && home !== undefined && (await mayChangeRules(this.accessControl, wsId, user.email, plugin.folder));
     if (!plugin || !manages) {
       throw new PluginRenameError('Unknown plugin', 404, { kind: 'unknown-plugin' });
     }
@@ -205,7 +209,7 @@ export class PluginRenameService {
       // since the tree DID change, every cache keyed on the old identity is
       // dropped before the error goes up, exactly as on success.
       if (err instanceof PushNeedsAgentResolutionError) {
-        this.noteChanged(wsId);
+        this.noteChanged(wsId, branch);
       } else {
         for (const w of writes) {
           if (w.before !== null) await this.workspaceService.writeFile(wsId, w.rel, w.before).catch(() => undefined);
@@ -215,7 +219,7 @@ export class PluginRenameService {
       }
       throw err;
     }
-    this.noteChanged(wsId);
+    this.noteChanged(wsId, branch);
     // Exactly what was persisted, read back through the shared rule — the
     // response and the file can never say two different things.
     return {

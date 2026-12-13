@@ -33,8 +33,6 @@ export async function readNativePlugin(
   unreadable: string[],
   /** Names the plugins root a personal folder sits directly under. */
   layout: KbLayout,
-  /** The plugin is in a space kept outside the first repository, where no folder is a personal one. */
-  inAnotherRepository = false,
 ): Promise<DiscoveredPlugin | null> {
   const folderName = path.posix.basename(relFolder);
   // Through the reader the walk used: a tree with no working copy has no files on the disk.
@@ -94,7 +92,7 @@ export async function readNativePlugin(
     folder,
     relFolder,
     // The one structural rule: a direct child of the root with the prefix.
-    personal: !inAnotherRepository && isPersonalPluginDir(folder, layout),
+    personal: isPersonalPluginDir(folder, layout),
     manifest,
     manifestText,
     linkedRoots: linkedSkillRoots(manifest),

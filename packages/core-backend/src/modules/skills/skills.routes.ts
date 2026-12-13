@@ -1,7 +1,6 @@
 import express from 'express';
 import '../auth/index.js'; // Express Request.userId / userEmail augmentation
-import type { KbContext } from '../../shared/kb-context.js';
-import { placesOfFirstRepository, type CataloguePlaces } from '../spaces/index.js';
+import type { CataloguePlaces } from '../spaces/index.js';
 import type { IPendingSkillService, ISkillService, PluginMembership } from './skills.contract.js';
 import type { IAllowedToolsChecker } from './allowed-tools-check.js';
 
@@ -37,8 +36,8 @@ export interface SkillMembershipGate {
  */
 export function createSkillsRoutes(
   skillService: ISkillService,
-  /** The released branch's clone — where the discoverability verdicts are read. */
-  kb: Pick<KbContext, 'defaultWorkspaceId'>,
+  /** Where each catalogue path is kept and judged, and which space it is in. */
+  places: Pick<CataloguePlaces, 'judge' | 'inSpace'>,
   pendingSkills?: IPendingSkillService,
   links?: SkillMembershipSource,
   /**
@@ -53,11 +52,8 @@ export function createSkillsRoutes(
    * so the skill page can say so when it opens, not only after a save.
    */
   allowedTools?: IAllowedToolsChecker,
-  /** Where each catalogue path is kept and judged, and which space it is in. Absent: every path is the first repository's. */
-  placesGiven?: Pick<CataloguePlaces, 'judge' | 'inSpace'>,
 ): express.Router {
   const router = express.Router();
-  const places = placesGiven ?? placesOfFirstRepository(() => kb.defaultWorkspaceId());
 
   router.get('/skills', async (req, res) => {
     const email = req.userEmail;

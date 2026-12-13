@@ -5,6 +5,8 @@ import type { ISkillService } from '../../skills/index.js';
 import type { KbContext } from '../../../shared/kb-context.js';
 import type { PluginLinkIndex } from '../plugin-links.js';
 import type { PluginSource } from '../discovery/plugin-source.js';
+import { discoverInSpaces } from '../discovery/space-plugins.js';
+import type { ReleasedPlaces } from '../../spaces/index.js';
 import type { ITreeWalker } from '../../../shared/fs.contract.js';
 import type { IGitRunner } from '../../../shared/git.contract.js';
 import { compileMarketplace, type VirtualTree } from './compile-marketplace.js';
@@ -43,6 +45,19 @@ export class MarketplaceCompilerService {
     /** How git is run — see `shared/git.contract.ts`. */
     private readonly gitRunner: IGitRunner,
   ) {}
+
+  /** Where a catalogue path is kept, and which spaces hold plugins. Until told: none. */
+  private places: Pick<ReleasedPlaces, 'of' | 'skillsSpaces'> = {
+    of: () => {
+      throw new Error('the spaces are not known yet');
+    },
+    skillsSpaces: () => [],
+  };
+
+  /** Say where the Skills & Tools spaces are. The spaces are built after this service. */
+  setSpaces(places: Pick<ReleasedPlaces, 'of' | 'skillsSpaces'>): void {
+    this.places = places;
+  }
 
   private get kbDirName(): string {
     return this.kb.kbDirName;
@@ -89,12 +104,15 @@ export class MarketplaceCompilerService {
     // the rescan is cheap where it matters.
     this.skillService.invalidate();
     this.links.invalidate();
-    // The marketplace is compiled from the first repository's checkout, at
-    // the commit stamped on it. A skill of a space kept in another repository
-    // is not in that tree, so it is not in the marketplace yet.
-    const skills = (await this.skillService.listSkills(undefined)).filter((s) => this.links.linkable(s.path));
+    // The marketplace is compiled from one checkout, at the commit stamped
+    // on it. What the spaces of other repositories hold is not in that tree,
+    // so it is not in the marketplace yet.
+    const inCheckout = (path: string) => this.places.of(path).wsId === wsId;
+    const skills = (await this.skillService.listSkills(undefined)).filter((s) => inCheckout(s.path));
     const membership = await this.links.membership();
-    const { plugins, warnings: discoveryWarnings } = await this.source.discover(kbRoot);
+    const { found } = await discoverInSpaces({ source: this.source, workspace: this.workspaceService, places: this.places });
+    const plugins = found.filter((f) => f.tree.wsId === wsId).flatMap((f) => f.discovery.plugins);
+    const discoveryWarnings = found.filter((f) => f.tree.wsId === wsId).flatMap((f) => f.discovery.warnings);
     const readable = await this.readPredicate(wsId, audience, skills.map((s) => `${s.path}/SKILL.md`));
     const tree = await compileMarketplace({
       disk: this.disk,

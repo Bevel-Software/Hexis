@@ -1,4 +1,4 @@
-import type { IFsProbe, ITreeWalker, WalkListener } from '../../../shared/fs.contract.js';
+import type { IFsProbe, ITreeWalker } from '../../../shared/fs.contract.js';
 
 /**
  * Plugin DISCOVERY as an interface — the one seam between "what a plugin is
@@ -97,18 +97,10 @@ export interface Discovery {
   claimed: string[];
 }
 
-/** What one walk yields when discovery shares it: the plugins, and every hole the walk met anywhere. */
-export interface PluginSourceWalk {
-  discovery: Discovery;
-  /** Every folder the walk could not list, repo-relative — under the plugins root or anywhere else. */
-  holes: string[];
-}
-
 /**
- * A space kept outside the first repository, as a place to look for plugins.
- * Such a space has no plugins root: its whole folder is walked, and a plugin
- * is any folder below it that carries a manifest. Nothing in it is a
- * personal folder, and only this platform's own manifest is read there.
+ * A space, as a place to look for plugins. A space has no plugins root: its
+ * whole folder is walked, and a plugin is any folder below it that carries
+ * a manifest.
  */
 export interface SpaceToDiscover {
   /** The space's folder from the repository's root; `''` is the whole repository. */
@@ -121,17 +113,9 @@ export interface PluginSource {
   /** A short name for logs and the settings screen. */
   readonly dialect: string;
   /**
-   * Enumerate the plugins in a KB checkout: those under the plugins root, or,
-   * with `space`, those of a space of another repository whose tree is at
-   * `kbRoot`. Paths are from the repository's root either way. Never throws:
-   * a broken tree yields warnings.
+   * Enumerate the plugins of a space whose repository's tree is at `kbRoot`.
+   * Paths are from the repository's root. Never throws: a broken tree yields
+   * warnings.
    */
-  discover(kbRoot: string, space?: SpaceToDiscover): Promise<Discovery>;
-  /**
-   * Discover while driving other listeners from the SAME walk — a writer
-   * that needs plugins and grant files alike reads the tree once, and sees
-   * one set of holes. Optional: a source that cannot share its walk is
-   * discovered on its own and the caller walks separately.
-   */
-  walkWith?(kbRoot: string, listeners: readonly WalkListener[]): Promise<PluginSourceWalk>;
+  discover(kbRoot: string, space: SpaceToDiscover): Promise<Discovery>;
 }

@@ -474,6 +474,7 @@ export async function createCoreServer(
     publicBackendUrl: core.config.publicBackendUrl,
     publicFrontendUrl: core.config.publicFrontendUrl,
     kb: core.kb,
+    places: core.spaces.released,
     // Read at request time: the overlay binds the port after core is built.
     managedSignIns: () => core.managedSignIns,
   };
@@ -573,9 +574,6 @@ export async function createCoreServer(
   const skillReads = registerSkillsTools(core.toolRegistry, toolsRouter, ta, th, core.skillService, allowedToolsChecker, {
     accessControl: core.accessControl,
     defaultWorkspaceId: () => core.kb.defaultWorkspaceId(),
-    // A skill's files as committed on the default branch, for the whole-skill
-    // verdict: the same clone and the same git the skill's history is read from.
-    committedFiles: core.gitService,
   }, core.spaces.released);
   // The hosted MCP endpoint serves skills as prompts. It reads them by calling
   // the two reads above as functions, and not by sending this server a
@@ -851,12 +849,11 @@ export async function createCoreServer(
     core.authMiddleware,
     createSkillsRoutes(
       core.skillService,
-      core.kb,
+      core.spaces.released,
       core.pendingSkillsService,
       core.pluginLinkIndex,
       core.accessControl,
       allowedToolsChecker,
-      core.spaces.released,
     ),
   );
   // Asking for write on a shared skill. Same JWT gate, same fail-closed shape.
@@ -869,7 +866,6 @@ export async function createCoreServer(
       resolveUser: async (req) =>
         req.userId ? ((await core.authService.getUserById(req.userId)) ?? null) : null,
       places: core.spaces.released,
-      defaultWorkspaceId: () => core.kb.defaultWorkspaceId(),
     }),
   );
   // Plugin enumeration + join requests. Browser-only (JWT), and fail-closed
@@ -882,10 +878,9 @@ export async function createCoreServer(
     core.accessRequests,
     core.pluginProvisionService,
     async (req) => (req.userId ? ((await core.authService.getUserById(req.userId)) ?? null) : null),
-    core.kb,
+    core.spaces.released,
     core.pluginLinksService,
     core.pluginRenameService,
-    core.spaces.released,
   ));
   // The Library's "Your teams" lens: what each group can use, sliced from
   // the catalogs the caller already sees. Same JWT gate, same fail-closed

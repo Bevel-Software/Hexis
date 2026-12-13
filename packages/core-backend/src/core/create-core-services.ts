@@ -1688,6 +1688,8 @@ async function buildCoreServices(
     accessControl,
     accessRules,
     liveSpaces,
+    // Built further down, with the spaces; asked only once a rename runs.
+    { skillsSpaces: (repositoryKey) => releasedPlaces.skillsSpaces(repositoryKey) },
     pluginSource,
     kb,
     eventBus,
@@ -2037,6 +2039,7 @@ async function buildCoreServices(
   toolManualService.setSpaces(releasedPlaces);
   pluginLinkIndex.setSpaces(releasedPlaces);
   pluginIndexService.setSpaces(releasedPlaces);
+  marketplaceCompiler.setSpaces(releasedPlaces);
   // And a default branch moved: a commit landed on it (a save, a merge), or
   // its tree was rewritten (a pull, a sync, a recovery). On the worker the
   // change happened on, since the read is an effect and one is enough.
@@ -2059,6 +2062,7 @@ async function buildCoreServices(
     kb,
     disk,
   );
+  mcpServerEditService.setSpaces(releasedPlaces);
 
   // Plugin provisioning — the one privileged door that brings `Plugins/<name>/`
   // folders into existence (named plugins and personal folders alike). Commits
@@ -2070,6 +2074,7 @@ async function buildCoreServices(
     accessControl,
     accessRules,
     liveSpaces,
+    releasedPlaces,
     kb,
     eventBus,
     pluginSource,
@@ -2208,6 +2213,7 @@ async function buildCoreServices(
     kb,
     disk,
   );
+  toolDeleteService.setSpaces(releasedPlaces);
 
   // The credential probe: whether a tool's stored credential actually WORKS, as
   // distinct from whether one is stored. Built here — after the vault and the

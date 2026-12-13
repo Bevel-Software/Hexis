@@ -25,11 +25,11 @@ import {
   holdsLiteralGoogleServiceAccountKey,
 } from '@bevel-software/platform-mcp-core';
 import { descriptorsFromMcpJson } from './mcp-json-discovery.js';
-import { discoverInSpacesElsewhere, type DiscoveredPlugin, type PluginSource } from '../plugins/index.js';
-import { ReleasedPlaces } from '../spaces/index.js';
+import { discoverInSpaces, type DiscoveredPlugin, type PluginSource } from '../plugins/index.js';
+import type { ReleasedPlaces, SkillsSpace, StoreTreeFiles } from '../spaces/index.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
-import { PRIMARY_REPOSITORY_KEY, repositoryKeyOfBranch, workspaceIdForBranch } from '../../shared/workspace-id.js';
+import { repositoryKeyOfBranch, workspaceIdForBranch } from '../../shared/workspace-id.js';
 import type { IAccessControl } from '../access/index.js';
 import { assertSafeFetchUrl } from '../../shared/ssrf.js';
 import { redactSecret } from '../../shared/redact-secret.js';
@@ -325,23 +325,25 @@ export class ToolManualService implements IToolManualService {
       () => this.invalidateLocal(),
       () => this.invalidateLocal(),
     );
-    this.places = new ReleasedPlaces(kb);
   }
 
   /** Tells the other server-workers when this one drops the catalog. */
   private readonly dropped: InvalidationRelay<null>;
 
-  /**
-   * Where a manual's path is kept and judged, and which spaces hold tools
-   * outside the first repository. Until told: the first repository only.
-   */
-  private places: Pick<ReleasedPlaces, 'of' | 'judge' | 'skillsSpacesElsewhere'>;
+  /** Where a manual's path is kept and judged, and which spaces hold tools. Until told: none. */
+  private places: Pick<ReleasedPlaces, 'of' | 'judge' | 'skillsSpaces'> = {
+    of: () => {
+      throw new Error('the spaces are not known yet');
+    },
+    judge: async () => new Map(),
+    skillsSpaces: () => [],
+  };
 
   /**
    * Say where the Skills & Tools spaces are. The spaces are built after this
    * service, so the composition root hands them over here.
    */
-  setSpaces(places: Pick<ReleasedPlaces, 'of' | 'judge' | 'skillsSpacesElsewhere'>): void {
+  setSpaces(places: Pick<ReleasedPlaces, 'of' | 'judge' | 'skillsSpaces'>): void {
     this.places = places;
   }
 
@@ -463,9 +465,6 @@ export class ToolManualService implements IToolManualService {
     within?: ConnectorScope,
   ): Promise<{ name: string; path: string; type: ToolManualType }[]> {
     if (!branch || branch === this.kb.defaultBranch) return [];
-    // A draft of another repository is not looked into: the scan below reads
-    // the first repository's plugins root, which such a branch does not have.
-    if (repositoryKeyOfBranch(branch) !== PRIMARY_REPOSITORY_KEY) return [];
     // Only a draft this process already holds a clone of — the one the caller
     // wrote the declaration on. `scanDisk` would otherwise BOOTSTRAP any branch
     // name a caller sends, before the read gate below has had a say: a clone
@@ -618,9 +617,8 @@ export class ToolManualService implements IToolManualService {
     let mayRead: boolean;
     try {
       mayRead = await this.accessControl.canRead(at.wsId, userEmail, at.path);
-    } catch (err) {
-      // Another repository that cannot be asked denies, as in the listing (`ReleasedPlaces.judge`).
-      if (at.first) throw err;
+    } catch {
+      // A repository that cannot be asked denies, as in the listing (`ReleasedPlaces.judge`).
       mayRead = false;
     }
     if (!mayRead) return null;
@@ -1096,42 +1094,35 @@ export class ToolManualService implements IToolManualService {
     const refused: RefusedManual[] = [];
     const invalid: InvalidToolManual[] = [];
     const layout = this.kb.layout;
-    // A `.tool` sits under `Plugins/`, beside the skills that use it.
-    await this.readManualsOf(
-      {
-        dir: path.join(kbRoot, layout.pluginsDir),
-        listed: layout.pluginsDir,
-        walker: this.disk,
-        read: (abs) => fs.readFile(abs, 'utf-8'),
-        plugins: (await this.source.discover(kbRoot)).plugins,
-        layout,
-      },
-      { parsed, refused, invalid },
-    );
-    // The released catalog also holds every other Skills & Tools space, each
-    // read on the default branch of its own repository, after the first
-    // repository and by space name: on a namespace clash the manual people
-    // already use keeps its secrets. Such a space has no fixed structure, so
-    // its whole folder is walked for the same two file shapes.
+    // Every Skills & Tools space, by space name: on a namespace clash the
+    // first keeps its secrets. A space has no fixed structure, so its whole
+    // folder is walked for the two file shapes. The released catalog reads
+    // each space on the default branch of its own repository; a draft holds
+    // changes to one repository, so its catalog is the spaces kept in it.
     let incomplete = false;
+    const read = async (space: SkillsSpace, repoDir: string, store: StoreTreeFiles | null, plugins: DiscoveredPlugin[]) => {
+      const listed = space.outward(space.space.folder);
+      await this.readManualsOf(
+        {
+          dir: path.join(repoDir, ...space.space.folder.split('/')),
+          listed,
+          walker: store ?? this.disk,
+          read: (abs) => (store ? store.readTextFile(abs) : fs.readFile(abs, 'utf-8')),
+          plugins,
+          // A plugin's path in the catalogue is the space's name and its folder below the space.
+          layout: { ...layout, pluginsDir: listed },
+        },
+        { parsed, refused, invalid },
+      );
+    };
     if (branch === this.kb.defaultBranch) {
-      const spaces = await discoverInSpacesElsewhere({ source: this.source, workspace: this.workspaceService, places: this.places });
+      const spaces = await discoverInSpaces({ source: this.source, workspace: this.workspaceService, places: this.places });
       incomplete = !spaces.complete;
-      for (const { elsewhere, tree, discovery } of spaces.found) {
-        const store = tree.store;
-        const listed = elsewhere.outward(elsewhere.space.folder);
-        await this.readManualsOf(
-          {
-            dir: path.join(tree.repoDir, ...elsewhere.space.folder.split('/')),
-            listed,
-            walker: store ?? this.disk,
-            read: (abs) => (store ? store.readTextFile(abs) : fs.readFile(abs, 'utf-8')),
-            plugins: discovery.plugins,
-            // A plugin's path in the catalogue is the space's name and its folder below the space.
-            layout: { ...layout, pluginsDir: listed },
-          },
-          { parsed, refused, invalid },
-        );
+      for (const { space, tree, discovery } of spaces.found) await read(space, tree.repoDir, tree.store, discovery.plugins);
+    } else {
+      for (const space of this.places.skillsSpaces(repositoryKeyOfBranch(branch))) {
+        const discovery = await this.source.discover(kbRoot, { folder: space.space.folder });
+        await read(space, kbRoot, null, discovery.plugins);
       }
     }
     // The manual name (= its id) is the UTCP variable namespace secrets bind to, so
