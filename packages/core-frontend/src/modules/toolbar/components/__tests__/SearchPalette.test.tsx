@@ -165,7 +165,8 @@ function renderPalette({
   );
 }
 
-const trigger = () => screen.getByRole('button', { name: /search or run a command/i });
+// The closed box says what a search reaches. The open palette keeps "Search or run a command".
+const trigger = () => screen.getByRole('button', { name: /search every space/i });
 const input = () => screen.getByRole('combobox', { name: /search or run a command/i });
 const options = () => within(screen.getByRole('listbox')).queryAllByRole('option');
 const group = (name: string) => screen.queryByRole('group', { name });
@@ -219,7 +220,7 @@ describe('SearchPalette', () => {
   it('is reachable by Ctrl+K on a compact toolbar, where the box itself is not drawn', async () => {
     const user = userEvent.setup();
     renderPalette({ compact: true });
-    expect(screen.queryByRole('button', { name: /search or run a command/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /search every space/i })).toBeNull();
     await user.keyboard('{Control>}k{/Control}');
     expect(input()).toHaveFocus();
   });

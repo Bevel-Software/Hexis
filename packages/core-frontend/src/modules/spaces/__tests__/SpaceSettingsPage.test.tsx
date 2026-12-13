@@ -51,7 +51,7 @@ describe('SpaceSettingsPage', () => {
       await screen.findByLabelText('Sync direction');
       expect([...direction().options].map((o) => [o.value, o.textContent])).toEqual([
         ['hexis', 'Edited in Hexis: the repository is a backup'],
-        ['both', 'Both ways'],
+        ['both', 'Both ways: edits made in the repository come in too'],
       ]);
       expect(direction().value).toBe('hexis');
     });
@@ -68,10 +68,29 @@ describe('SpaceSettingsPage', () => {
       expect(selected(changeRequests())).toBe('Not mirrored (recommended)');
       expect([...changeRequests().options].map((o) => [o.value, o.textContent])).toEqual([
         ['', 'Not mirrored (recommended)'],
-        ['github', 'GitHub'],
-        ['gitlab', 'GitLab'],
-        ['azure-devops', 'Azure DevOps'],
+        ['github', 'Mirrored to GitHub'],
+        ['gitlab', 'Mirrored to GitLab'],
+        ['azure-devops', 'Mirrored to Azure DevOps'],
       ]);
+    });
+
+    it('says under each choice what it means, in the words of the mock', async () => {
+      renderSettings(spacesServer({ list: [MIRROR], mayManage: true }), MIRROR.id);
+      await screen.findByLabelText('Sync direction');
+      expect(document.body).toHaveTextContent(
+        'Every edit made here is pushed to the repository. Commits made in the repository itself are not brought in.',
+      );
+      await userEvent.selectOptions(direction(), 'both');
+      expect(document.body).toHaveTextContent(
+        'Every edit made here is pushed to the repository, and Hexis looks at the repository every 5 minutes and brings in new commits. Nothing to set up in the repository.',
+      );
+      expect(document.body).toHaveTextContent(
+        'Change requests stay in Hexis, where the access rules apply to them. The repository only receives what is merged.',
+      );
+      await userEvent.selectOptions(changeRequests(), 'gitlab');
+      expect(document.body).toHaveTextContent(
+        'Each change request is also a merge request on GitLab, one to one: same title, same text, same branch names, same state. A merge request merged on GitLab closes the change request here as merged. The access token must be allowed to open merge requests.',
+      );
     });
 
     it('goes back to not mirrored when the direction goes back to "Edited in Hexis"', async () => {
@@ -151,13 +170,14 @@ describe('SpaceSettingsPage', () => {
     it('replaces the token only when one was typed', async () => {
       const server = spacesServer({ list: [MIRROR], mayManage: true, answer: () => json({ space: MIRROR }) });
       renderSettings(server, MIRROR.id);
-      await screen.findByText('A token is stored.');
-      // The stored token is never on screen.
-      expect(screen.queryByLabelText('Access token')).toBeNull();
-
-      await userEvent.click(screen.getByRole('button', { name: 'Replace token' }));
+      const token = (await screen.findByLabelText('Access token')) as HTMLInputElement;
+      // The stored token is never on screen: the field is empty and only says one is stored.
+      expect(token).toHaveValue('');
+      expect(token).toHaveAttribute('type', 'password');
+      expect(token.placeholder).toMatch(/^•+$/);
+      expect(document.body).toHaveTextContent('Stored encrypted. Never shown again, only replaced.');
       expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-      await userEvent.type(screen.getByLabelText('Access token'), 'new-token');
+      await userEvent.type(token, 'new-token');
       await userEvent.click(screen.getByRole('button', { name: 'Save' }));
 
       await waitFor(() => expect(server.sent).toHaveLength(1));
@@ -178,20 +198,177 @@ describe('SpaceSettingsPage', () => {
     });
   });
 
+  describe('the header', () => {
+    it.each([
+      ['a space kept by Hexis', KEPT_BY_HEXIS, 'Managed'],
+      ['a mirror edited in Hexis', MIRROR, 'Git backup'],
+      ['a mirror synced both ways', mirrorWith({ syncDirection: 'both' }), 'Git · both ways'],
+      ['a mirror whose last sync failed', mirrorWith({ lastSyncError: 'The branch "main" is no longer in the repository.' }), 'Sync failed'],
+    ])('says where %s is kept in a pill beside Share', async (_case, space, pill) => {
+      renderSettings(spacesServer({ list: [space], mayManage: true }), space.id);
+      expect(await screen.findByTestId('space-source-pill')).toHaveTextContent(pill);
+      expect(screen.getByText('Space settings')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 1, name: space.name })).toBeInTheDocument();
+    });
+  });
+
+  describe('About', () => {
+    it('shows the name, the description and the app, under the sentence of the mock', async () => {
+      renderSettings(spacesServer({ list: [KEPT_BY_HEXIS], mayManage: true }), KEPT_BY_HEXIS.id);
+      expect(await screen.findByLabelText('Name')).toHaveValue('Sales Playbook');
+      expect(screen.getByLabelText('Description')).toHaveValue('Pitch, pricing and objection handling.');
+      const app = screen.getByLabelText('App') as HTMLSelectElement;
+      expect([...app.options].map((o) => o.textContent)).toEqual(['Knowledge', 'Skills & Tools']);
+      expect(selected(app)).toBe('Knowledge');
+      expect(document.body).toHaveTextContent(
+        "A space is a record in the platform's database. Its name and app can change without touching any file.",
+      );
+    });
+
+    it('saves a new description and a new app, and nothing else', async () => {
+      const server = spacesServer({
+        list: [KEPT_BY_HEXIS],
+        mayManage: true,
+        answer: (request) => json({ space: { ...KEPT_BY_HEXIS, ...(request.body as object) } }),
+      });
+      renderSettings(server, KEPT_BY_HEXIS.id);
+      const description = await screen.findByLabelText('Description');
+      await userEvent.clear(description);
+      await userEvent.type(description, ' How we sell. ');
+      await userEvent.selectOptions(screen.getByLabelText('App'), 'skills');
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(server.sent).toHaveLength(1));
+      expect(server.sent[0]).toEqual({
+        method: 'PATCH',
+        url: `/api/spaces/${KEPT_BY_HEXIS.id}`,
+        body: { description: 'How we sell.', app: 'skills' },
+      });
+      expect(await screen.findByRole('status')).toHaveTextContent('Saved.');
+      expect(screen.getByLabelText('Description')).toHaveValue('How we sell.');
+    });
+
+    it('reads a space from a server that says no description as one with none', async () => {
+      const old: Partial<SpaceSummary> = { ...KEPT_BY_HEXIS };
+      delete old.description;
+      delete old.owned;
+      renderSettings(spacesServer({ list: [old as SpaceSummary], mayManage: true }), KEPT_BY_HEXIS.id);
+      expect(await screen.findByLabelText('Description')).toHaveValue('');
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    });
+
+    it('keeps a space the deployment was set up with in its app', async () => {
+      renderSettings(spacesServer({ list: [FIRST_KNOWLEDGE], mayManage: true }), FIRST_KNOWLEDGE.id);
+      expect(await screen.findByLabelText('App')).toBeDisabled();
+    });
+  });
+
   describe('where the content is kept', () => {
+    const kept = () => screen.getByRole('radio', { name: /Kept by Hexis/ });
+    const mirrored = () => screen.getByRole('radio', { name: /Mirror a git repository/ });
+
+    it('offers both ways of keeping the content, with the one in use chosen', async () => {
+      renderSettings(spacesServer({ list: [MIRROR], mayManage: true }), MIRROR.id);
+      await screen.findByRole('radiogroup', { name: 'Where the content is kept' });
+      expect(document.body).toHaveTextContent('Readers and agents see no difference between the two. You can change this later.');
+      expect(kept()).toHaveTextContent("Nothing to set up. History, drafts and backups are the platform's job.");
+      expect(mirrored()).toHaveTextContent('The space shows a repository, or one folder of it, and stays synced with it.');
+      expect(mirrored()).toBeChecked();
+      expect(kept()).not.toBeChecked();
+      expect(kept()).toBeEnabled();
+    });
+
     it('shows a mirror its address, branch and folder to read, not to edit', async () => {
       renderSettings(spacesServer({ list: [MIRROR], mayManage: true }), MIRROR.id);
-      expect(await screen.findByText('https://github.com/example-org/docs.git')).toBeInTheDocument();
-      expect(screen.getByText('content')).toBeInTheDocument();
-      // Only the name is a text field: the rest of where it is kept is fixed.
-      expect(screen.getAllByRole('textbox')).toEqual([screen.getByLabelText('Name')]);
+      const url = await screen.findByLabelText('Repository URL');
+      expect(url).toHaveValue('https://github.com/example-org/docs.git');
+      expect(url).toHaveAttribute('readonly');
+      expect(screen.getByLabelText('Branch')).toHaveValue('main');
+      expect(screen.getByLabelText('Branch')).toHaveAttribute('readonly');
+      expect(screen.getByLabelText(/^Folder/)).toHaveValue('content');
+      expect(screen.getByLabelText(/^Folder/)).toHaveAttribute('readonly');
+      expect(document.body).toHaveTextContent('Only this folder of the repository becomes the space.');
     });
 
     it('has no repository fields for a space kept by Hexis', async () => {
       renderSettings(spacesServer({ list: [KEPT_BY_HEXIS], mayManage: true }), KEPT_BY_HEXIS.id);
-      expect(await screen.findByText(/Kept by Hexis\./)).toBeInTheDocument();
+      await screen.findByLabelText('Name');
+      expect(kept()).toBeChecked();
+      expect(screen.queryByLabelText('Repository URL')).toBeNull();
       expect(screen.queryByLabelText('Sync direction')).toBeNull();
       expect(screen.queryByRole('button', { name: /Sync now/ })).toBeNull();
+    });
+
+    it('connects a space kept by Hexis to a repository', async () => {
+      const server = spacesServer({ list: [KEPT_BY_HEXIS], mayManage: true, answer: () => json({ space: { ...MIRROR, id: KEPT_BY_HEXIS.id } }) });
+      renderSettings(server, KEPT_BY_HEXIS.id);
+      await screen.findByLabelText('Name');
+      await userEvent.click(mirrored());
+      // A mirror needs its address before it can be saved.
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+      await userEvent.type(screen.getByLabelText('Repository URL'), 'https://github.com/example-org/docs.git');
+      await userEvent.type(screen.getByLabelText('Access token'), 'token-1');
+      await userEvent.type(screen.getByLabelText('Branch'), 'main');
+      await userEvent.selectOptions(direction(), 'both');
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(server.sent).toHaveLength(1));
+      expect(server.sent[0]!.body).toEqual({
+        source: {
+          kind: 'mirror',
+          url: 'https://github.com/example-org/docs.git',
+          token: 'token-1',
+          branch: 'main',
+          syncDirection: 'both',
+          crMirror: null,
+        },
+      });
+      // The page now shows the mirror the server answered.
+      expect(await screen.findByTestId('space-source-pill')).toHaveTextContent('Git backup');
+      expect(screen.getByRole('button', { name: 'Disconnect' })).toBeInTheDocument();
+    });
+
+    it('stops mirroring: the space is kept by Hexis from then on', async () => {
+      const server = spacesServer({
+        list: [MIRROR],
+        mayManage: true,
+        answer: () => json({ space: { ...MIRROR, source: 'hexis', mirror: null } }),
+      });
+      renderSettings(server, MIRROR.id);
+      await screen.findByLabelText('Sync direction');
+      await userEvent.click(kept());
+      // The repository's fields leave with the choice.
+      expect(screen.queryByLabelText('Repository URL')).toBeNull();
+      expect(screen.queryByTestId('space-sync-line')).toBeNull();
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(server.sent).toHaveLength(1));
+      expect(server.sent[0]!.body).toEqual({ source: { kind: 'hexis' } });
+      expect(await screen.findByTestId('space-source-pill')).toHaveTextContent('Managed');
+      expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+    });
+
+    it("shows the server's refusal to connect as it wrote it", async () => {
+      const refusal = 'The repository already has content, and so has this space.';
+      const server = spacesServer({
+        list: [KEPT_BY_HEXIS],
+        mayManage: true,
+        answer: () => json({ error: refusal, kind: 'repository-not-empty' }, 409),
+      });
+      renderSettings(server, KEPT_BY_HEXIS.id);
+      await screen.findByLabelText('Name');
+      await userEvent.click(mirrored());
+      await userEvent.type(screen.getByLabelText('Repository URL'), 'https://github.com/example-org/docs.git');
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(refusal);
+    });
+
+    it('says a mirror picked from the connected organisation uses that connection, with no token to replace', async () => {
+      const picked = mirrorWith({ hasToken: false, usesConnection: true });
+      renderSettings(spacesServer({ list: [picked], mayManage: true }), MIRROR.id);
+      await screen.findByLabelText('Sync direction');
+      expect(document.body).toHaveTextContent('Uses the GitHub connection.');
+      expect(screen.queryByLabelText('Access token')).toBeNull();
     });
 
     it('never shows the string a branch of another repository is passed around as', async () => {
@@ -206,25 +383,67 @@ describe('SpaceSettingsPage', () => {
       renderSettings(spacesServer({ list: [MIRROR], mayManage: true }), MIRROR.id);
       const line = await screen.findByTestId('space-sync-line');
       expect(line).toHaveTextContent('In sync');
-      expect(line).toHaveTextContent(/Last synced .+\./);
+      // When, and the commit it ended on, by its first seven characters.
+      expect(line).toHaveTextContent(/Synced .+ · commit a41f9c2$|Synced .+ · commit a41f9c2Sync now/);
+      expect(line).not.toHaveTextContent('a41f9c2d');
+      expect(within(line).getByRole('button', { name: 'Sync now' })).toBeInTheDocument();
     });
 
-    it('says why the last sync failed', async () => {
-      const failed = mirrorWith({ lastSyncError: 'The repository refused the access token.' });
+    it('leaves the commit out when the server does not say it', async () => {
+      renderSettings(spacesServer({ list: [mirrorWith({ lastSyncCommit: undefined })], mayManage: true }), MIRROR.id);
+      const line = await screen.findByTestId('space-sync-line');
+      expect(line).toHaveTextContent('In sync');
+      expect(line).not.toHaveTextContent('commit');
+    });
+
+    it('says why the last sync failed, in the words of the server, and offers to try again', async () => {
+      const failed = mirrorWith({ lastSyncError: 'The branch "main" is no longer in the repository.' });
       renderSettings(spacesServer({ list: [failed], mayManage: true }), MIRROR.id);
       const line = await screen.findByTestId('space-sync-line');
-      expect(line).toHaveTextContent('Sync failed');
-      expect(line).toHaveTextContent('The repository refused the access token.');
+      expect(line).toHaveTextContent('The branch "main" is no longer in the repository.');
       expect(line).not.toHaveTextContent('In sync');
+      expect(within(line).getByRole('button', { name: 'Sync now' })).toBeInTheDocument();
+      // The token is not what failed: its field stays as it is.
+      expect(screen.getByLabelText('Access token')).not.toHaveAttribute('aria-invalid');
+    });
+
+    it('says a refused token once, on the token field, with no sync line', async () => {
+      const failed = mirrorWith({ lastSyncError: 'The repository refused the access token.' });
+      renderSettings(spacesServer({ list: [failed], mayManage: true }), MIRROR.id);
+      const token = await screen.findByLabelText('Access token');
+      expect(token).toHaveAttribute('aria-invalid', 'true');
+      expect(document.body).toHaveTextContent('The repository refused this token. Paste a new one.');
+      expect(document.body).not.toHaveTextContent('Stored encrypted. Never shown again, only replaced.');
+      expect(screen.queryByTestId('space-sync-line')).toBeNull();
+      expect(screen.getByTestId('space-source-pill')).toHaveTextContent('Sync failed');
+    });
+
+    it('tries a new token at once, so the page says whether it worked', async () => {
+      const failed = mirrorWith({ lastSyncError: 'The repository refused the access token.' });
+      const server = spacesServer({
+        list: [failed],
+        mayManage: true,
+        answer: (request) => json({ space: request.method === 'PATCH' ? failed : MIRROR }),
+      });
+      renderSettings(server, MIRROR.id);
+      await userEvent.type(await screen.findByLabelText('Access token'), 'new-token');
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      expect(await screen.findByTestId('space-sync-line')).toHaveTextContent('In sync');
+      expect(server.sent).toEqual([
+        { method: 'PATCH', url: `/api/spaces/${MIRROR.id}`, body: { token: 'new-token' } },
+        { method: 'POST', url: `/api/spaces/${MIRROR.id}/sync`, body: undefined },
+      ]);
+      expect(screen.getByTestId('space-source-pill')).toHaveTextContent('Git backup');
     });
 
     it('says a mirror that never synced has not', async () => {
       renderSettings(spacesServer({ list: [mirrorWith({ lastSyncAt: null })], mayManage: true }), MIRROR.id);
-      expect(await screen.findByTestId('space-sync-line')).toHaveTextContent('Not synced yet.');
+      expect(await screen.findByTestId('space-sync-line')).toHaveTextContent('Not synced yet');
     });
 
     it('syncs now and shows what the server answered', async () => {
-      const failed = mirrorWith({ lastSyncError: 'The repository refused the access token.' });
+      const failed = mirrorWith({ lastSyncError: 'The branch "main" is no longer in the repository.' });
       const server = spacesServer({ list: [failed], mayManage: true, answer: () => json({ space: MIRROR }) });
       renderSettings(server, MIRROR.id);
       const line = await screen.findByTestId('space-sync-line');
@@ -255,29 +474,68 @@ describe('SpaceSettingsPage', () => {
     it('is not offered for a space the deployment was set up with', async () => {
       renderSettings(spacesServer({ list: [FIRST_KNOWLEDGE], mayManage: true }), FIRST_KNOWLEDGE.id);
       await screen.findByLabelText('Name');
-      expect(screen.queryByRole('button', { name: 'Remove space' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull();
+    });
+
+    it('offers to delete a space kept by Hexis, and says it goes to the bin', async () => {
+      renderSettings(spacesServer({ list: [KEPT_BY_HEXIS], mayManage: true }), KEPT_BY_HEXIS.id);
+      expect(await screen.findByText('Delete this space')).toBeInTheDocument();
+      expect(document.body).toHaveTextContent('The space and its content are deleted after 30 days in the bin.');
+      expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull();
+    });
+
+    it('offers to disconnect a mirror, and says the repository stays', async () => {
+      renderSettings(spacesServer({ list: [MIRROR], mayManage: true }), MIRROR.id);
+      expect(await screen.findByText('Disconnect this space')).toBeInTheDocument();
+      expect(document.body).toHaveTextContent('The space leaves Hexis. The repository and everything in it stay as they are.');
+      expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
     });
 
     it('asks first, and does nothing on Cancel', async () => {
       const server = spacesServer({ list: [KEPT_BY_HEXIS], mayManage: true, answer: () => json(null, 204) });
       const { onRemoved } = renderSettings(server, KEPT_BY_HEXIS.id);
-      await userEvent.click(await screen.findByRole('button', { name: 'Remove space' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Delete' }));
       const question = await screen.findByRole('dialog');
-      expect(question).toHaveTextContent('Remove the space "Sales Playbook"?');
+      expect(question).toHaveTextContent('Delete the space "Sales Playbook"?');
       await userEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
       expect(server.sent).toEqual([]);
       expect(onRemoved).not.toHaveBeenCalled();
     });
 
-    it('removes the space once confirmed', async () => {
+    it('deletes the space once confirmed', async () => {
       const server = spacesServer({ list: [KEPT_BY_HEXIS], mayManage: true, answer: () => json(null, 204) });
       const { onRemoved } = renderSettings(server, KEPT_BY_HEXIS.id);
-      await userEvent.click(await screen.findByRole('button', { name: 'Remove space' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Delete' }));
       const question = await screen.findByRole('dialog');
       server.setList([]);
-      await userEvent.click(within(question).getByRole('button', { name: 'Remove space' }));
+      await userEvent.click(within(question).getByRole('button', { name: 'Delete' }));
       await waitFor(() => expect(onRemoved).toHaveBeenCalled());
       expect(server.sent).toEqual([{ method: 'DELETE', url: `/api/spaces/${KEPT_BY_HEXIS.id}`, body: undefined }]);
+    });
+
+    it('disconnects a mirror once confirmed', async () => {
+      const server = spacesServer({ list: [MIRROR], mayManage: true, answer: () => json(null, 204) });
+      const { onRemoved } = renderSettings(server, MIRROR.id);
+      await userEvent.click(await screen.findByRole('button', { name: 'Disconnect' }));
+      const question = await screen.findByRole('dialog');
+      expect(question).toHaveTextContent('Disconnect the space "Product Docs"?');
+      server.setList([]);
+      await userEvent.click(within(question).getByRole('button', { name: 'Disconnect' }));
+      await waitFor(() => expect(onRemoved).toHaveBeenCalled());
+      expect(server.sent).toEqual([{ method: 'DELETE', url: `/api/spaces/${MIRROR.id}`, body: undefined }]);
+    });
+  });
+
+  describe('leaving', () => {
+    it('offers Cancel and Save, and Cancel leaves without sending anything', async () => {
+      const server = spacesServer({ list: [KEPT_BY_HEXIS], mayManage: true });
+      const { onClose } = renderSettings(server, KEPT_BY_HEXIS.id);
+      await screen.findByLabelText('Name');
+      expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(onClose).toHaveBeenCalled();
+      expect(server.sent).toEqual([]);
     });
   });
 

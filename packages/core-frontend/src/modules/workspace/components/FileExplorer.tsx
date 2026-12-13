@@ -310,6 +310,12 @@ export interface TreeNav {
    * (The Library's Plugins tree adds "New plugin" on folders this way.)
    */
   menuItems?(entry: FileTreeEntry): TreeMenuItem[];
+  /**
+   * A small icon before a row's name, decided by the SURFACE for the entry
+   * at hand. Skills & Tools says with it what a row is: a skill, a tool, a
+   * folder or a plain file. Absent, rows carry no icon, as in Knowledge.
+   */
+  iconFor?(entry: FileTreeEntry): ReactNode;
 }
 
 /** One injected context-menu item — see `TreeNav.menuItems`. */
@@ -1144,9 +1150,12 @@ export function FileTreeNode({
   privateMark = false,
   mark,
   actions,
+  current = false,
 }: {
   entry: FileTreeEntry;
   depth: number;
+  /** For a row that stands for a space: its settings are on screen, so the row is drawn as the current one. */
+  current?: boolean;
   /**
    * For a folder row that stands for more than a folder (a space): what is
    * drawn before its name, and the controls at the row's right edge, shown
@@ -1666,7 +1675,7 @@ export function FileTreeNode({
         <div
           className={cn(
             ROW_CLASS,
-            ROW_TONE(false),
+            ROW_TONE(current),
             'group',
             dragOver && 'bg-hover text-ink ring-1 ring-accent/40',
           )}
@@ -1689,6 +1698,7 @@ export function FileTreeNode({
           >
             <CaretSlot open={isExpanded} show />
             {mark}
+            {mark === undefined && nav.iconFor?.(entry)}
             {renaming ? (
               <RenameInput
                 currentName={entry.name}
@@ -1697,7 +1707,8 @@ export function FileTreeNode({
                 onCancel={() => setRenaming(false)}
               />
             ) : (
-              <span className="truncate">{entry.name}</span>
+              // A space's name is the heading of its tree.
+              <span className={cn('truncate', mark !== undefined && 'font-semibold text-ink')}>{entry.name}</span>
             )}
             {privateMark && (
               <span
@@ -1940,6 +1951,7 @@ export function FileTreeNode({
         ) : (
           <CaretSlot show={false} />
         )}
+        {nav.iconFor?.(entry)}
         {renaming ? (
           <RenameInput
             currentName={entry.name}
@@ -2857,6 +2869,7 @@ export function FileExplorer({
               collapseChildren
               mark={parts.mark}
               actions={parts.actions}
+              current={parts.current}
             />
           ) : null;
         }}
@@ -3034,7 +3047,9 @@ export function FileExplorer({
             {sections.roots.map((root) => (
               <FileTreeNode key={root.relativePath} entry={root} depth={0} collapseChildren />
             ))}
-            {sections.looseFiles.length > 0 && (
+            {/* With spaces, what a person reads is in a space: a loose file at the
+                repository's root (`.bevelignore`) is in none and is not listed. */}
+            {sections.looseFiles.length > 0 && listedSpaces.length === 0 && (
               <>
                 <div className="mx-3 my-2 border-t border-line" />
                 {sections.looseFiles.map((c) => (

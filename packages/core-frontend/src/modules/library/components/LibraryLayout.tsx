@@ -40,6 +40,7 @@ import {
 import { SpaceList, type SpaceRowParts } from '../../spaces/components/SpaceList';
 import { NewSpaceDialog } from '../../spaces/components/NewSpaceDialog';
 import { SpaceSettingsRoute } from '../../spaces/components/SpaceSettingsRoute';
+import { SpaceFilesTree } from './SpaceFilesTree';
 import { PluginsSidebarMenu } from './PluginsSidebarMenu';
 import { NewPluginDialog } from './NewPluginDialog';
 
@@ -157,9 +158,11 @@ export function LibraryLayout() {
   );
   /** The open space's tree, when its folder is one this sidebar's tree can draw. */
   const spaceTree = (space: ReachableSpace, parts: SpaceRowParts) => {
+    // Kept in a repository of its own: its files are read on its own branch.
+    if (!isInFirstRepository(space)) return <SpaceFilesTree key={space.id} space={space} parts={parts} />;
     // The trees read the checked-out content the deployment was set up with: one top-level folder of it.
-    if (!isInFirstRepository(space) || space.folder === '' || space.folder.includes('/')) return null;
-    const row: RootRow = { label: space.name, mark: parts.mark, actions: parts.actions };
+    if (space.folder === '' || space.folder.includes('/')) return null;
+    const row: RootRow = { label: space.name, mark: parts.mark, actions: parts.actions, current: parts.current };
     if (space.folder === SKILLS_DIR) return <SkillsTree row={row} />;
     if (space.folder === PLUGINS_DIR) return pluginsTree(row);
     return <RootFolderTree dir={space.folder} testId={`space-tree-${space.id}`} row={row} />;
@@ -209,7 +212,8 @@ export function LibraryLayout() {
         <PluginsSidebar
           filter={filter}
           onSelect={(next) => navigate(pathForLibraryFilter(next))}
-          ownedCount={ownedCount}
+          // Owned by me lists the person's own spaces too.
+          ownedCount={ownedCount + skillSpaces.filter((space) => space.owned).length}
           ownedAttention={ownedAttention}
           teams={teamRows}
           onCreatePlugin={() => setNewPlugin({ parent: '' })}

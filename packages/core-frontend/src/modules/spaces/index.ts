@@ -6,9 +6,20 @@
  * Components are not here: a module's index never re-exports components.
  * Import them by file (`modules/spaces/components/...`).
  */
-export { SpaceRefusal, createSpace, listSpaces, removeSpace, syncSpace, updateSpace } from './services/spaces.api';
+export {
+  SpaceRefusal,
+  createSpace,
+  listConnectedRepositories,
+  listSpaces,
+  removeSpace,
+  syncSpace,
+  updateSpace,
+} from './services/spaces.api';
 export type {
+  ConnectedRepositories,
+  ConnectedRepository,
   CreateSpaceRequest,
+  SpaceSourceChange,
   SpaceApp,
   SpaceCrMirror,
   SpaceMirror,
@@ -26,7 +37,7 @@ export {
   repositoryOfBranch,
   siblingBranch,
 } from './utils/branch-label';
-export { cataloguePlaceOf, cataloguePrefixOf, type CataloguePlace } from './utils/catalogue-place';
+export { cataloguePlaceOf, cataloguePrefixOf, spaceOfCataloguePath, type CataloguePlace } from './utils/catalogue-place';
 export {
   defaultBranchOfRepository,
   folderHolds,

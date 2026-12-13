@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Settings } from 'lucide-react';
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
@@ -6,24 +6,26 @@ import '../library.css';
 import { Banner, Button, TextField } from '../../../shared/components';
 import { cn } from '../../../lib/utils';
 import { HEADER_BAND, PAGE_HEADER_TESTID, TITLE_INK_ROOM } from '../../../shared/theme/header';
-import { checkoutRoot, findEntryByPath, getOrCreateWorkspace, kbFileUrl, useWorkspace } from '../../workspace';
+import { kbFileUrl, useWorkspace } from '../../workspace';
 import {
   cataloguePrefixOf,
   folderHolds,
   isInFirstRepository,
-  spaceRootPath,
   useSpaceSettingsLink,
   useSpaces,
   type ReachableSpace,
 } from '../../spaces';
-import { SpaceMark, SpaceSyncMark } from '../../spaces/components/SpaceList';
+import { SpaceMark } from '../../spaces/components/SpaceList';
+import { SpaceSourcePill } from '../../spaces/components/space-parts';
 import { useLibrary, type LibraryItem } from '../state/library-data';
 import { decodePluginSegment, urlForLibraryItem } from '../routes/library-paths';
 import { filterLibraryItems } from '../utils/status';
 import { pluginEntriesFor } from '../utils/plugin-entries';
 import { personalPluginName } from '../utils/personal-plugin';
-import { PluginItemSections } from './plugin-page-parts';
+import { kindOfEntry } from '../utils/row-kind';
+import { useSpaceFiles } from '../hooks/useSpaceFiles';
 import { PluginRows } from './PluginRows';
+import { ItemRow, KindIcon, ListHeading } from './space-rows';
 
 /**
  * One space of Skills & Tools: what is in it.
@@ -58,20 +60,21 @@ export function SpacePage() {
         <h1 className={`min-w-0 truncate text-display font-semibold ${TITLE_INK_ROOM}`} title={space.name}>
           {space.name}
         </h1>
-        <SpaceSyncMark space={space} />
+        <SpaceSourcePill space={space} mirrorsOnly />
         <TextField
-          className="ml-auto w-64 flex-none"
+          className="ml-auto h-[34px] w-60 flex-none py-0"
           placeholder="Search"
           aria-label="Search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
         {mayManage && (
-          <Button variant="outline" leadingIcon={<Settings size={14} />} onClick={() => settings.open(space.id)}>
+          <Button variant="outline" size="sm" leadingIcon={<Settings size={14} />} onClick={() => settings.open(space.id)}>
             Space settings
           </Button>
         )}
       </div>
+      {space.description && <p className="mt-0.5 max-w-prose text-ui text-ink-muted">{space.description}</p>}
       <CatalogueSlice space={space} query={query} />
       {!isInFirstRepository(space) && (
         // Keyed by the space: another space's files are another request.
@@ -125,21 +128,19 @@ function CatalogueSlice({ space, query }: { space: ReachableSpace; query: string
   return (
     <>
       <p className="mt-0.5 text-ui text-ink-muted">{`${count} ${count === 1 ? 'item' : 'items'}`}</p>
-      <div className="mt-5 pb-14">
+      <div className="mt-5 pb-8">
         <PluginRows entries={plugins} />
-        {count === 0 ? (
-          <div className="py-16 text-center text-ui text-ink-faint">
-            {query.trim() ? 'Nothing here matches yet.' : 'This space has no skills or tools yet.'}
-          </div>
-        ) : (
-          <PluginItemSections
-            skillItems={items.filter((i) => i.kind === 'skill')}
-            toolItems={items.filter((i) => i.kind === 'integration')}
-            onOpen={open}
-            hideEmpty
-            emptySkills=""
-          />
-        )}
+        <section aria-label="Skills and tools">
+          <ListHeading count={items.length}>Skills and tools</ListHeading>
+          {items.length === 0 ? (
+            <p className="text-ui text-ink-muted">
+              {query.trim() ? 'Nothing here matches yet.' : 'This space has no skills or tools yet.'}
+            </p>
+          ) : (
+            // Every row is in this space: only what it is needs saying.
+            items.map((item) => <ItemRow key={item.id} item={item} spaceName={null} onOpen={open} />)
+          )}
+        </section>
       </div>
     </>
   );
@@ -150,45 +151,16 @@ function filesBelow(entry: FileTreeEntry): FileTreeEntry[] {
   return (entry.children ?? []).flatMap((child) => (child.type === 'directory' ? filesBelow(child) : [child]));
 }
 
-type Files = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; root: string; files: FileTreeEntry[] };
-
-/** The files of a space the catalogue does not read yet, each opening as a file. */
+/** The files of a space kept in a repository of its own, each opening as a file. */
 function SpaceFiles({ space, query }: { space: ReachableSpace; query: string }) {
-  const [files, setFiles] = useState<Files>({ state: 'loading' });
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    getOrCreateWorkspace(space.defaultBranch)
-      .then(({ workspace, fileTree }) => {
-        if (cancelled) return;
-        const checkout = checkoutRoot(fileTree, workspace.kbDirName);
-        const root = spaceRootPath(space, workspace.kbDirName);
-        const folder = checkout ? findEntryByPath(checkout, root) : null;
-        setFiles({ state: 'ready', root, files: folder ? filesBelow(folder) : [] });
-      })
-      .catch(() => {
-        if (!cancelled) setFiles({ state: 'failed' });
-      });
-    return () => {
-      cancelled = true;
-    };
-    // Read again when the list of spaces was (a change, or the person came back to the tab) and on a retry.
-  }, [space, attempt]);
+  const files = useSpaceFiles(space);
 
   if (files.state === 'loading') return <div className="py-16 text-center text-ui text-ink-faint">Loading the space…</div>;
   if (files.state === 'failed') {
     return (
       <Banner role="alert" tone="danger" className="mt-5">
         The files of this space could not be read.
-        <button
-          type="button"
-          className="ml-3 font-semibold underline"
-          onClick={() => {
-            setFiles({ state: 'loading' });
-            setAttempt((n) => n + 1);
-          }}
-        >
+        <button type="button" className="ml-3 font-semibold underline" onClick={files.retry}>
           Try again
         </button>
       </Banner>
@@ -196,30 +168,26 @@ function SpaceFiles({ space, query }: { space: ReachableSpace; query: string }) 
   }
   const q = query.trim().toLowerCase();
   const below = (file: FileTreeEntry) => file.relativePath.slice(files.root.length + 1);
-  const shown = files.files.filter((file) => !q || below(file).toLowerCase().includes(q));
+  const all = files.folder ? filesBelow(files.folder) : [];
+  const shown = all.filter((file) => !q || below(file).toLowerCase().includes(q));
   return (
-    <>
-      <h2 className="text-ui font-semibold text-ink">Files</h2>
-      <p className="mt-0.5 text-ui text-ink-muted">
-        {`${shown.length} ${shown.length === 1 ? 'file' : 'files'}. A space has no fixed folders: add a skill or a tool anywhere in it.`}
-      </p>
-      <div className="mt-3 flex flex-col gap-1 pb-14">
-        {shown.length === 0 ? (
-          <div className="py-16 text-center text-ui text-ink-faint">
-            {q ? 'Nothing here matches yet.' : 'This space is empty.'}
-          </div>
-        ) : (
-          shown.map((file) => (
-            <Link
-              key={file.relativePath}
-              to={kbFileUrl(space.defaultBranch, file.relativePath)}
-              className="truncate rounded-md border border-line bg-surface px-3.5 py-2 text-ui text-ink transition-colors hover:border-line-strong hover:bg-surface-hover"
-            >
-              {below(file)}
-            </Link>
-          ))
-        )}
-      </div>
-    </>
+    <section aria-label="Files" className="pb-14">
+      <ListHeading count={shown.length}>Files</ListHeading>
+      <p className="mb-3 text-detail text-ink-muted">A space has no fixed folders: add a skill or a tool anywhere in it.</p>
+      {shown.length === 0 ? (
+        <p className="text-ui text-ink-muted">{q ? 'Nothing here matches yet.' : 'This space is empty.'}</p>
+      ) : (
+        shown.map((file) => (
+          <Link
+            key={file.relativePath}
+            to={kbFileUrl(space.defaultBranch, file.relativePath)}
+            className="mb-1 flex items-center gap-3 rounded-lg border border-line bg-surface px-3.5 py-2 text-ui text-ink transition-colors hover:border-line-strong hover:bg-surface-hover"
+          >
+            <KindIcon kind={kindOfEntry(file)} />
+            <span className="min-w-0 flex-1 truncate">{below(file)}</span>
+          </Link>
+        ))
+      )}
+    </section>
   );
 }

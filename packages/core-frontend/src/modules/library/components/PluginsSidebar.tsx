@@ -297,6 +297,8 @@ export function PluginsSidebar({
         // A space's row and tree answer their own right-click: it must not
         // reach the nav behind them.
         <div onContextMenu={(e) => e.stopPropagation()}>
+          {spaces}
+          {/* Below the spaces: the lenses are followed by the spaces, and the first plugin is a later step. */}
           {canCreatePlugin && (
             <button
               type="button"
@@ -310,7 +312,6 @@ export function PluginsSidebar({
               <span className="truncate">Create a plugin</span>
             </button>
           )}
-          {spaces}
         </div>
       ) : (
       <>

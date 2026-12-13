@@ -51,6 +51,8 @@ const NO_ROW = -1;
 
 /** The box's own words, and the input's (which ends on an ellipsis: it is waiting for you). */
 const TRIGGER_LABEL = 'Search or run a command';
+/** What the closed box in the top bar says: a search reaches every space. The open palette keeps its own words. */
+const TRIGGER_TEXT = 'Search every space';
 const PLACEHOLDER = 'Search or run a command…';
 
 const byName = (r: SearchResult) => r.name;
@@ -253,7 +255,7 @@ export function SearchPalette({ compact }: { compact: boolean }) {
           aria-keyshortcuts={COMMAND_MENU_SHORTCUT_ARIA}
         >
           <Search aria-hidden size={14} className="flex-none" />
-          <span className="min-w-0 flex-1 truncate">{TRIGGER_LABEL}</span>
+          <span className="min-w-0 flex-1 truncate">{TRIGGER_TEXT}</span>
           <kbd
             aria-hidden
             className="flex-none rounded-xs border border-line-strong px-[5px] font-mono text-meta text-ink-faint"

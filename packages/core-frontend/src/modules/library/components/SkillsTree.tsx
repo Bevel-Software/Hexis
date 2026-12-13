@@ -13,6 +13,8 @@ import {
 } from '../../workspace/components/FileExplorer';
 import { LIBRARY_ROOT } from '../routes/library-paths';
 import { useLibraryReload } from '../state/library-context';
+import { kindOfEntry } from '../utils/row-kind';
+import { KindIcon } from './space-rows';
 
 /**
  * One of the Library's two reserved roots — `Skills/` or `Plugins/` — as a
@@ -106,6 +108,7 @@ export function RootFolderTree({
       onScreenRef.current = null;
     };
   }, [onScreen]);
+  const asSpace = row !== undefined;
   const nav = useMemo<TreeNav>(
     () => ({
       activePath: onScreen,
@@ -119,8 +122,10 @@ export function RootFolderTree({
         navigate(LIBRARY_ROOT, { replace: true });
       },
       menuItems,
+      // Drawn as a space, each row says what it is. The two roots on their own keep their plain rows.
+      iconFor: asSpace ? (entry) => <KindIcon kind={kindOfEntry(entry)} size={13} /> : undefined,
     }),
-    [onScreen, navigate, menuItems, reloadLibrary],
+    [onScreen, navigate, menuItems, reloadLibrary, asSpace],
   );
 
   // No checkout: no root row to draw, and `EmptyTreeNotice` says why — the
@@ -155,6 +160,7 @@ export function RootFolderTree({
           collapseChildren
           mark={row?.mark}
           actions={row?.actions}
+          current={row?.current}
         />
         {/* The same listing as Knowledge's explorer, so the same answer when
             it shows nothing — judged on THIS root, with it as where a first
@@ -173,6 +179,8 @@ export interface RootRow {
   label?: string;
   mark?: ReactNode;
   actions?: ReactNode;
+  /** The space's settings are on screen: its row is the current one. */
+  current?: boolean;
 }
 
 /** The shared `Skills/` root. */

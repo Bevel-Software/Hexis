@@ -1,0 +1,133 @@
+import { useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { ChevronRight } from 'lucide-react';
+import type { FileTreeEntry } from '@bevel-software/platform-shared';
+import { cn } from '../../../lib/utils';
+import { kbFileUrl, safeDecode } from '../../workspace';
+import type { ReachableSpace } from '../../spaces';
+import type { SpaceRowParts } from '../../spaces/components/SpaceList';
+import { useSpaceFiles } from '../hooks/useSpaceFiles';
+import { kindOfEntry } from '../utils/row-kind';
+import { KindIcon } from './space-rows';
+
+const ROW = 'flex w-full items-center gap-1.5 rounded-sm px-2.5 py-1.5 text-left text-ui transition-colors';
+const TONE = (current: boolean) =>
+  current ? 'bg-hover font-semibold text-ink' : 'text-ink-muted hover:bg-hover hover:text-ink';
+/** The tree's indent, as the file tree's: `10 + depth * 13`. */
+const indent = (depth: number) => 10 + depth * 13;
+
+function Caret({ open, show = true }: { open?: boolean; show?: boolean }) {
+  return (
+    <span className="flex h-3.5 w-3.5 flex-none items-center justify-center text-ink-faint">
+      {show && <ChevronRight size={13} className={cn('transition-transform duration-150', open && 'rotate-90')} />}
+    </span>
+  );
+}
+
+/**
+ * The open space of Skills & Tools as a tree, for a space kept in a
+ * repository of its own: its folders and files as they lie, each with an
+ * icon for what it is (a skill, a tool, a folder, a plain file). A file
+ * opens on the space's own branch, where reading and editing reach the
+ * right repository.
+ *
+ * It only reads. Files are added on the file's page and through an agent:
+ * the sidebar's create and upload controls write to the first repository's
+ * workspace, which is not where this space is kept.
+ */
+export function SpaceFilesTree({ space, parts }: { space: ReachableSpace; parts: SpaceRowParts }) {
+  const files = useSpaceFiles(space);
+  const [open, setOpen] = useState(true);
+  const children = files.state === 'ready' ? (files.folder?.children ?? []) : [];
+
+  return (
+    <div data-testid={`space-tree-${space.id}`}>
+      <div className={cn(ROW, TONE(parts.current), 'group')}>
+        <button
+          type="button"
+          aria-expanded={open}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          onClick={() => setOpen((was) => !was)}
+        >
+          <Caret open={open} />
+          {parts.mark}
+          <span className="truncate font-semibold text-ink">{space.name}</span>
+        </button>
+        <span className="flex shrink-0 items-center gap-0.5">{parts.actions}</span>
+      </div>
+      {open &&
+        (files.state === 'loading' ? (
+          <Note>Loading…</Note>
+        ) : files.state === 'failed' ? (
+          <div className={cn(ROW, 'text-ink-faint')} style={{ paddingLeft: indent(1) }}>
+            <Caret show={false} />
+            <span className="min-w-0 flex-1 truncate">The files could not be read.</span>
+            <button type="button" className="flex-none font-semibold underline" onClick={files.retry}>
+              Try again
+            </button>
+          </div>
+        ) : children.length === 0 ? (
+          <Note>Empty</Note>
+        ) : (
+          children.map((child) => <Node key={child.relativePath} entry={child} depth={1} branch={space.defaultBranch} />)
+        ))}
+    </div>
+  );
+}
+
+function Note({ children }: { children: string }) {
+  return (
+    <div className={cn(ROW, 'text-ink-faint')} style={{ paddingLeft: indent(1) }}>
+      <Caret show={false} />
+      <span className="truncate">{children}</span>
+    </div>
+  );
+}
+
+function Node({ entry, depth, branch }: { entry: FileTreeEntry; depth: number; branch: string }) {
+  const location = useLocation();
+  const [open, setOpen] = useState<boolean | null>(null);
+  const kind = kindOfEntry(entry);
+
+  if (entry.type === 'directory') {
+    const within = safeDecode(location.pathname).startsWith(`${safeDecode(kbFileUrl(branch, entry.relativePath))}/`);
+    // Until the person folds it one way or the other, the folder that holds the page on screen is open.
+    const shown = open ?? within;
+    return (
+      <div>
+        <button
+          type="button"
+          aria-expanded={shown}
+          title={kind === 'skill' ? 'Skill' : undefined}
+          className={cn(ROW, TONE(false))}
+          style={{ paddingLeft: indent(depth) }}
+          onClick={() => setOpen(!shown)}
+        >
+          <Caret open={shown} />
+          <KindIcon kind={kind} size={13} />
+          <span className="truncate">{entry.name}</span>
+        </button>
+        {shown &&
+          (entry.children ?? []).map((child) => (
+            <Node key={child.relativePath} entry={child} depth={depth + 1} branch={branch} />
+          ))}
+      </div>
+    );
+  }
+
+  const to = kbFileUrl(branch, entry.relativePath);
+  const current = safeDecode(location.pathname) === safeDecode(to);
+  return (
+    <Link
+      to={to}
+      aria-current={current ? 'page' : undefined}
+      title={kind === 'tool' ? 'Tool' : undefined}
+      className={cn(ROW, TONE(current))}
+      style={{ paddingLeft: indent(depth) }}
+    >
+      <Caret show={false} />
+      <KindIcon kind={kind} size={13} />
+      <span className="truncate">{entry.name}</span>
+    </Link>
+  );
+}

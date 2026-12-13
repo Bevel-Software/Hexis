@@ -61,9 +61,17 @@ export interface SpaceMirror {
   url: string;
   branch: string;
   hasToken: boolean;
+  /**
+   * The mirror has no token of its own: it was picked from the connected
+   * GitHub organisation and uses that connection. Missing from a server that
+   * does not say it yet, which reads as false.
+   */
+  usesConnection?: boolean;
   syncDirection: SpaceSyncDirection;
   crMirror: SpaceCrMirror | null;
   lastSyncAt: string | null;
+  /** The commit the last sync ended on. Missing from a server that does not say it yet. */
+  lastSyncCommit?: string | null;
   lastSyncError: string | null;
 }
 
@@ -71,6 +79,10 @@ export interface SpaceSummary {
   id: string;
   app: SpaceApp;
   name: string;
+  /** One line on what the space is for. `''` when nobody wrote one. */
+  description: string;
+  /** Whether the person asking is an owner of the space. */
+  owned: boolean;
   kind: string;
   /**
    * Where the content is kept. `first`: a folder of the repository the
@@ -106,24 +118,95 @@ export interface CreateSpaceRequest {
   };
 }
 
+/**
+ * Where a space's content is kept from now on. `hexis`: stop mirroring, the
+ * space keeps its content and Hexis keeps it. `mirror`: connect a space kept
+ * by Hexis to a git repository.
+ */
+export type SpaceSourceChange =
+  | { kind: 'hexis' }
+  | {
+      kind: 'mirror';
+      url: string;
+      token?: string;
+      branch?: string;
+      syncDirection?: SpaceSyncDirection;
+      crMirror?: SpaceCrMirror | null;
+    };
+
 export interface UpdateSpaceRequest {
   name?: string;
+  description?: string;
+  /** Show the space in the other app. */
+  app?: SpaceApp;
   /** Replace the mirror's token. */
   token?: string;
   syncDirection?: SpaceSyncDirection;
   crMirror?: SpaceCrMirror | null;
+  source?: SpaceSourceChange;
+}
+
+/** A repository of the connected GitHub organisation, for the New space dialog's list. */
+export interface ConnectedRepository {
+  /** `owner/name`. */
+  fullName: string;
+  url: string;
+  /** How many spaces mirror it already. */
+  spaces: number;
+}
+
+export interface ConnectedRepositories {
+  /** False when no GitHub organisation is connected: the dialog then asks for an address and a token. */
+  connected: boolean;
+  repositories: ConnectedRepository[];
 }
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
+/**
+ * A space as the rest of the app reads it. A server from before the
+ * description and the owner flag leaves them out: they read as `''` and
+ * `false`, so no surface has to ask whether they are there.
+ */
+function spaceOf(raw: SpaceSummary): SpaceSummary {
+  return {
+    ...raw,
+    description: typeof raw.description === 'string' ? raw.description : '',
+    owned: raw.owned === true,
+  };
+}
+
 /** The spaces this person may read, in both apps. */
 export async function listSpaces(): Promise<SpacesList> {
-  return handleApiResponse<SpacesList>(await authFetch('/api/spaces'));
+  const list = await handleApiResponse<SpacesList>(await authFetch('/api/spaces'));
+  return { ...list, spaces: (list.spaces ?? []).map(spaceOf) };
+}
+
+/**
+ * The repositories of the connected GitHub organisation. Never throws: a
+ * server without the route, a failed call and an unreadable answer are all
+ * "no organisation is connected", and the dialog goes on without the list.
+ */
+export async function listConnectedRepositories(): Promise<ConnectedRepositories> {
+  try {
+    const res = await authFetch('/api/spaces/repositories');
+    if (!res.ok) return { connected: false, repositories: [] };
+    const body = (await res.json()) as Partial<ConnectedRepositories> | null;
+    if (!body || body.connected !== true || !Array.isArray(body.repositories)) {
+      return { connected: false, repositories: [] };
+    }
+    const repositories = body.repositories
+      .filter((r) => r && typeof r.fullName === 'string' && typeof r.url === 'string')
+      .map((r) => ({ fullName: r.fullName, url: r.url, spaces: typeof r.spaces === 'number' ? r.spaces : 0 }));
+    return { connected: true, repositories };
+  } catch {
+    return { connected: false, repositories: [] };
+  }
 }
 
 export async function createSpace(request: CreateSpaceRequest): Promise<SpaceSummary> {
   const res = await authFetch('/api/spaces', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(request) });
-  return (await handleApiResponse<{ space: SpaceSummary }>(res)).space;
+  return spaceOf((await handleApiResponse<{ space: SpaceSummary }>(res)).space);
 }
 
 export async function updateSpace(id: string, request: UpdateSpaceRequest): Promise<SpaceSummary> {
@@ -132,10 +215,13 @@ export async function updateSpace(id: string, request: UpdateSpaceRequest): Prom
     headers: JSON_HEADERS,
     body: JSON.stringify(request),
   });
-  return (await handleApiResponse<{ space: SpaceSummary }>(res)).space;
+  return spaceOf((await handleApiResponse<{ space: SpaceSummary }>(res)).space);
 }
 
-/** Remove a space. Its files stay where they are. */
+/**
+ * Remove a space. One kept by Hexis goes to the bin for 30 days. A mirror is
+ * disconnected: its repository stays as it is.
+ */
 export async function removeSpace(id: string): Promise<void> {
   const res = await authFetch(`/api/spaces/${encodeURIComponent(id)}`, { method: 'DELETE' });
   // A removal answers with no body: only a refusal has one to read.
@@ -145,5 +231,5 @@ export async function removeSpace(id: string): Promise<void> {
 /** Sync a mirror with its repository now. Answers the space as it is after the sync. */
 export async function syncSpace(id: string): Promise<SpaceSummary> {
   const res = await authFetch(`/api/spaces/${encodeURIComponent(id)}/sync`, { method: 'POST' });
-  return (await handleApiResponse<{ space: SpaceSummary }>(res)).space;
+  return spaceOf((await handleApiResponse<{ space: SpaceSummary }>(res)).space);
 }

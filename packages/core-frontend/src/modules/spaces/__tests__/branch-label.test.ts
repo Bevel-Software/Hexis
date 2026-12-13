@@ -58,6 +58,8 @@ const space = (id: string, defaultBranch: string, folder: string): ReachableSpac
   id,
   app: 'knowledge',
   name: id,
+  description: '',
+  owned: false,
   kind: 'space',
   source: defaultBranch.startsWith('~') ? 'hexis' : 'first',
   repositoryKey: null,

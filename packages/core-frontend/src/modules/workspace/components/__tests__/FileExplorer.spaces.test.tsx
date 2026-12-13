@@ -33,6 +33,8 @@ const FIRST: SpaceSummary = {
   id: 'sp-kb',
   app: 'knowledge',
   name: 'KnowledgeBase',
+  description: '',
+  owned: false,
   kind: 'space',
   source: 'first',
   repositoryKey: 'primary',
@@ -250,8 +252,33 @@ describe('FileExplorer: the spaces of Knowledge', () => {
     await renderSidebar();
     await userEvent.click(screen.getAllByRole('button', { name: 'New space' })[0]!);
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('New space')).toBeInTheDocument();
-    expect(within(dialog).getByLabelText('Name')).toBeInTheDocument();
+    expect(dialog).toHaveTextContent('New space in Bevel');
+    expect(dialog).toHaveTextContent('This space is added to Knowledge.');
+  });
+
+  describe('a loose file at the root of the repository', () => {
+    const WITH_LOOSE_FILE = workspaceTree([
+      dir('KnowledgeBase', [file('KnowledgeBase/handbook.md')]),
+      dir('Data'),
+      file('notes.txt'),
+    ]);
+
+    it('is not listed under the spaces: it is in none', async () => {
+      serveSpaces(() => json({ spaces: [FIRST], mayManage: false }));
+      await renderSidebar({ tree: WITH_LOOSE_FILE });
+      await screen.findByTestId('space-list');
+      expect(document.querySelector('[data-tree-path="knowledge-base/notes.txt"]')).toBeNull();
+      // What is in the space is still there.
+      expect(document.querySelector('[data-tree-path="knowledge-base/KnowledgeBase/handbook.md"]')).not.toBeNull();
+    });
+
+    it('is listed as before when there are no spaces', async () => {
+      const asked = serveSpaces(() => json({ spaces: [], mayManage: false }));
+      await renderSidebar({ tree: WITH_LOOSE_FILE });
+      await waitFor(() => expect(asked).toHaveBeenCalled());
+      expect(document.querySelector('[data-tree-path="knowledge-base/notes.txt"]')).not.toBeNull();
+      expect(screen.queryByTestId('space-list')).toBeNull();
+    });
   });
 
   it("opens a space's settings from its row", async () => {

@@ -838,6 +838,8 @@ describe('LibraryRoutes: spaces', () => {
     id: 'sp-skills',
     app: 'skills',
     name: 'Skills',
+    description: '',
+    owned: false,
     kind: 'space',
     source: 'first',
     repositoryKey: 'primary',
@@ -911,19 +913,84 @@ describe('LibraryRoutes: spaces', () => {
       expect([...group.options].map((o) => o.textContent)).toEqual(['All groups', 'Everyone', 'GTM Team', 'Everyone Else']),
     );
     // The search box is the next control: the filter sits beside it.
+    expect(group.nextElementSibling).toContainElement(screen.getByRole('textbox', { name: /Search/ }));
     expect(group.parentElement).toBe(screen.getByRole('textbox', { name: /Search/ }).closest(`[data-testid="${PAGE_HEADER_TESTID}"]`));
-    expect(screen.getByTestId('library-card-skill-outreach')).toBeInTheDocument();
-    expect(screen.getByTestId('library-card-skill-scratch')).toBeInTheDocument();
-    expect(within(main()).getByRole('region', { name: 'Spaces' })).toBeInTheDocument();
+    expect(screen.getByTestId('library-row-skill-outreach')).toBeInTheDocument();
+    expect(screen.getByTestId('library-row-skill-scratch')).toBeInTheDocument();
+    const spaces = () => within(main()).getByRole('region', { name: 'Spaces' });
+    expect(within(spaces()).getByRole('link', { name: /Skills/ })).toBeInTheDocument();
+    expect(within(spaces()).getByRole('link', { name: /Plugins/ })).toBeInTheDocument();
 
     fireEvent.change(group, { target: { value: 'GTM Team' } });
-    expect(screen.getByTestId('library-card-skill-outreach')).toBeInTheDocument();
-    expect(screen.queryByTestId('library-card-skill-scratch')).toBeNull();
-    // A group is not a property of a space: a chosen group lists none.
-    expect(within(main()).queryByRole('region', { name: 'Spaces' })).toBeNull();
+    expect(screen.getByTestId('library-row-skill-outreach')).toBeInTheDocument();
+    expect(screen.queryByTestId('library-row-skill-scratch')).toBeNull();
+    // Only the space that holds something the group can use is listed.
+    expect(within(spaces()).getByRole('link', { name: /Plugins/ })).toBeInTheDocument();
+    expect(within(spaces()).queryByRole('link', { name: /Skills/ })).toBeNull();
 
     fireEvent.change(group, { target: { value: '' } });
-    expect(screen.getByTestId('library-card-skill-scratch')).toBeInTheDocument();
+    expect(screen.getByTestId('library-row-skill-scratch')).toBeInTheDocument();
+  });
+
+  it('lists Everything as the mock draws it: the spaces as cards, then every skill and tool as one flat list', async () => {
+    renderWithSpaces('/skills-and-tools', [
+      firstSpace({ description: 'Skills every employee gets.', owned: true }),
+      firstSpace({
+        id: 'sp-plugins',
+        name: 'Plugins',
+        folder: 'Plugins',
+        mirror: {
+          url: 'https://github.com/example-org/engineering-skills.git',
+          branch: 'main',
+          hasToken: true,
+          syncDirection: 'both',
+          crMirror: null,
+          lastSyncAt: '2026-12-01T10:00:00.000Z',
+          lastSyncError: null,
+        },
+      }),
+    ]);
+    await screen.findByRole('heading', { name: 'Everything', level: 1 });
+    const spaces = within(main()).getByRole('region', { name: 'Spaces' });
+    await waitFor(() => expect(within(spaces).getAllByRole('link')).toHaveLength(2));
+    const [skills, plugins] = within(spaces).getAllByRole('link');
+    // A card: the name, what the space is for, the owner pill, and what it holds.
+    expect(skills).toHaveTextContent('Skills');
+    expect(skills).toHaveTextContent('Skills every employee gets.');
+    expect(skills).toHaveTextContent('Owner');
+    expect(skills).toHaveTextContent('1 skills · 0 tools');
+    expect(skills).toHaveAttribute('href', '/skills-and-tools/spaces/sp-skills');
+    // A mirror says how it syncs in place of the owner pill.
+    expect(plugins).toHaveTextContent('Git · both ways');
+    expect(plugins).not.toHaveTextContent('Owner');
+    expect(plugins).toHaveTextContent('2 skills · 1 tools');
+
+    // One flat list, each row saying what it is and the space it is in.
+    const list = within(main()).getByRole('region', { name: 'Skills and tools' });
+    expect(within(list).getByTestId('library-row-skill-outreach')).toHaveTextContent('Skill · Plugins');
+    expect(within(list).getByTestId('library-row-skill-scratch')).toHaveTextContent('Skill · Skills');
+    expect(within(list).getByTestId('library-row-integration-heyreach')).toHaveTextContent('Tool · Plugins');
+    // No card grid on this page.
+    expect(within(main()).queryByTestId('library-card-skill-outreach')).toBeNull();
+  });
+
+  it('lists on Owned by me the spaces the person owns, and counts them in the sidebar', async () => {
+    renderWithSpaces('/skills-and-tools/owned', [firstSpace({ owned: true }), PLUGINS_SPACE]);
+    await screen.findByRole('heading', { name: 'Owned by me', level: 1 });
+    const spaces = within(main()).getByRole('region', { name: 'Spaces' });
+    await waitFor(() => expect(within(spaces).getAllByRole('link')).toHaveLength(1));
+    expect(within(spaces).getByRole('link', { name: /Skills/ })).toBeInTheDocument();
+    // What lies in a space the person owns is theirs to look after, and what they own elsewhere stays listed.
+    expect(await screen.findByTestId('library-row-skill-scratch')).toBeInTheDocument();
+    expect(screen.getByTestId('library-row-skill-outreach')).toBeInTheDocument();
+    expect(screen.queryByTestId('library-row-skill-roadmap')).toBeNull();
+  });
+
+  it('says so when no space matches the search', async () => {
+    renderWithSpaces('/skills-and-tools', [SKILLS, PLUGINS_SPACE]);
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Search' }), { target: { value: 'outreach' } });
+    expect(within(main()).getByRole('region', { name: 'Spaces' })).toHaveTextContent('No space matches.');
+    expect(screen.getByTestId('library-row-skill-outreach')).toBeInTheDocument();
   });
 
   it("opens a space's page from the sidebar, listing what is in that space wherever it lies", async () => {
@@ -934,11 +1001,11 @@ describe('LibraryRoutes: spaces', () => {
     await waitFor(() => expect(pathname()).toBe('/skills-and-tools/spaces/sp-plugins'));
     expect(await screen.findByRole('heading', { name: 'Plugins', level: 1 })).toBeInTheDocument();
     // Skills and tools below the space's folder, at any depth, and its plugins.
-    expect(await within(main()).findByTestId('library-card-skill-outreach')).toBeInTheDocument();
-    expect(within(main()).getByTestId('library-card-skill-roadmap')).toBeInTheDocument();
+    expect(await within(main()).findByTestId('library-row-skill-outreach')).toBeInTheDocument();
+    expect(within(main()).getByTestId('library-row-skill-roadmap')).toBeInTheDocument();
     expect(within(main()).getByRole('button', { name: /^GTM/ })).toBeInTheDocument();
     // What lies in the other space is not here.
-    expect(within(main()).queryByTestId('library-card-skill-scratch')).toBeNull();
+    expect(within(main()).queryByTestId('library-row-skill-scratch')).toBeNull();
     // Everything is no longer the page on screen.
     expect(within(nav()).getByRole('button', { name: /^Everything/ })).toHaveAttribute('aria-current', 'false');
   });
@@ -957,8 +1024,9 @@ describe('LibraryRoutes: spaces', () => {
     await waitFor(() => expect(pathname()).toBe('/skills-and-tools/spaces/sp-skills?space-settings=sp-skills'));
     // The settings take the page's place.
     expect(await within(main()).findByLabelText('Name')).toHaveValue('Skills');
-    // A space the deployment was set up with cannot be removed.
-    expect(within(main()).queryByRole('button', { name: 'Remove space' })).toBeNull();
+    // A space the deployment was set up with cannot be removed, and stays in its app.
+    expect(within(main()).queryByRole('button', { name: 'Delete' })).toBeNull();
+    expect(within(main()).getByLabelText('App')).toBeDisabled();
   });
 
   it('opens the dialog for a new space of Skills & Tools', async () => {

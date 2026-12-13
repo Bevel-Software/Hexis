@@ -1,15 +1,33 @@
-import { useId, useState, type ReactNode } from 'react';
-import { Box, GitBranch } from 'lucide-react';
-import { Banner, Button, Dialog, TextField } from '../../../shared/components';
+import { useEffect, useId, useState, type KeyboardEvent } from 'react';
+import { Box, Check, ChevronRight, GitBranch } from 'lucide-react';
+import { Badge, Banner, Button, Dialog, TextField } from '../../../shared/components';
 import { cn } from '../../../lib/utils';
-import { createSpace, type CreateSpaceRequest, type SpaceApp, type SpaceSummary } from '../services/spaces.api';
+import {
+  createSpace,
+  listConnectedRepositories,
+  type ConnectedRepositories,
+  type CreateSpaceRequest,
+  type SpaceApp,
+  type SpaceSummary,
+  type SpaceSyncDirection,
+} from '../services/spaces.api';
 import { useSpaces } from '../state/spaces-context';
-import { MirrorSyncFields, SpaceFieldRow } from './MirrorSyncFields';
-import { DEFAULT_MIRROR_SYNC, type MirrorSync } from '../utils/mirror-sync';
+import { Optional, SPACE_INPUT, SpaceFieldRow, SyncDirectionField } from './MirrorSyncFields';
+import { DEFAULT_MIRROR_SYNC, lastSegment, repositoryLabel } from '../utils/mirror-sync';
+import { ChoiceCard, SpaceLine } from './space-parts';
 
 const APP_NAMES: Record<SpaceApp, string> = { knowledge: 'Knowledge', skills: 'Skills & Tools' };
 
-type Source = 'hexis' | 'mirror';
+/**
+ * The steps of the dialog. `kind`: where the content lives. `name`: a space
+ * kept by Hexis needs only a name. `repository`: which repository a mirror
+ * shows, picked from the connected organisation or pasted. `what`: which
+ * folder of it becomes the space, and how it syncs.
+ */
+type Step = 'kind' | 'name' | 'repository' | 'what';
+
+const HINT = 'mb-3 text-detail text-ink-muted';
+const LINK = 'text-left text-detail text-accent hover:underline disabled:cursor-not-allowed disabled:opacity-50';
 
 export interface NewSpaceDialogProps {
   /** The app the space is added to. */
@@ -20,19 +38,31 @@ export interface NewSpaceDialogProps {
 }
 
 /**
- * Make a space: kept by Hexis, which needs only a name, or a mirror of a git
- * repository. The server checks everything (the name, the address, the
- * token) and its refusal is shown as it wrote it.
+ * Make a space, in a few short steps. First where its content lives. A
+ * space kept by Hexis then needs only a name. A mirror picks a repository of
+ * the connected GitHub organisation, or takes a pasted address and a token,
+ * and then says which folder of it becomes the space.
+ *
+ * The server checks everything (the name, the address, the token) and its
+ * refusal is shown as it wrote it.
  */
 export function NewSpaceDialog({ app, onClose, onCreated }: NewSpaceDialogProps) {
   const { refresh, put } = useSpaces();
-  const [name, setName] = useState('');
-  const [source, setSource] = useState<Source>('hexis');
+  const [step, setStep] = useState<Step>('kind');
+  const [mirror, setMirror] = useState(false);
+  // Null until the server has said which repositories the connected organisation has.
+  const [connected, setConnected] = useState<ConnectedRepositories | null>(null);
+  // The person chose to paste an address though an organisation is connected.
+  const [pasting, setPasting] = useState(false);
   const [url, setUrl] = useState('');
+  // Whether the repository was picked from the organisation: it then needs no token.
+  const [picked, setPicked] = useState(false);
   const [token, setToken] = useState('');
   const [branch, setBranch] = useState('');
   const [folder, setFolder] = useState('');
-  const [sync, setSync] = useState<MirrorSync>(DEFAULT_MIRROR_SYNC);
+  const [direction, setDirection] = useState<SpaceSyncDirection>(DEFAULT_MIRROR_SYNC.syncDirection);
+  // Null until the person types a name: a mirror is then named after its folder or its repository.
+  const [typedName, setTypedName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const nameId = useId();
@@ -41,8 +71,26 @@ export function NewSpaceDialog({ app, onClose, onCreated }: NewSpaceDialogProps)
   const branchId = useId();
   const folderId = useId();
 
-  const mirror = source === 'mirror';
+  useEffect(() => {
+    let gone = false;
+    void listConnectedRepositories().then((answer) => {
+      if (!gone) setConnected(answer);
+    });
+    return () => {
+      gone = true;
+    };
+  }, []);
+
+  const name = typedName ?? (mirror ? lastSegment(folder.trim() || url) : '');
+  const manual = connected !== null && (!connected.connected || pasting);
+  const organisation = connected?.repositories[0]?.fullName.split('/')[0] ?? '';
   const canCreate = !busy && name.trim() !== '' && (!mirror || url.trim() !== '');
+
+  const go = (next: Step) => {
+    setRefusal(null);
+    setStep(next);
+  };
+  const back = () => go(step === 'what' ? 'repository' : 'kind');
 
   async function create() {
     if (!canCreate) return;
@@ -50,12 +98,11 @@ export function NewSpaceDialog({ app, onClose, onCreated }: NewSpaceDialogProps)
     if (mirror) {
       request.mirror = {
         url: url.trim(),
-        // Left out when empty: a repository this deployment mirrors already needs no second token.
-        ...(token ? { token } : {}),
+        // Left out when empty: a repository of the connected organisation needs no token of its own.
+        ...(!picked && token ? { token } : {}),
         ...(branch.trim() ? { branch: branch.trim() } : {}),
         ...(folder.trim() ? { folder: folder.trim() } : {}),
-        syncDirection: sync.syncDirection,
-        crMirror: sync.crMirror,
+        syncDirection: direction,
       };
     }
     setBusy(true);
@@ -72,123 +119,248 @@ export function NewSpaceDialog({ app, onClose, onCreated }: NewSpaceDialogProps)
     }
   }
 
-  const option = (value: Source, icon: ReactNode, title: string, text: string) => (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={source === value}
-      disabled={busy}
-      onClick={() => setSource(value)}
-      className={cn(
-        'flex items-start gap-2.5 rounded-lg border bg-surface p-3 text-left transition-colors hover:bg-surface-hover',
-        source === value ? 'border-accent ring-1 ring-accent' : 'border-line-strong',
-      )}
-    >
-      <span className={cn('mt-0.5 flex-none', source === value ? 'text-accent' : 'text-ink-muted')}>{icon}</span>
-      <span className="min-w-0">
-        <span className="block text-ui font-semibold text-ink">{title}</span>
-        <span className="block text-detail text-ink-muted">{text}</span>
-      </span>
-    </button>
-  );
+  const stepNumber = step === 'kind' ? 1 : step === 'what' ? 3 : 2;
+  const createOnEnter = (e: KeyboardEvent) => {
+    if (e.key === 'Enter') void create();
+  };
+
+  let body;
+  let action = null;
+  if (step === 'kind') {
+    body = (
+      <>
+        <p className={HINT}>
+          This space is added to <span className="font-semibold text-ink">{APP_NAMES[app]}</span>. Where should its
+          content live? You can change it later.
+        </p>
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <ChoiceCard
+            icon={<Box size={16} />}
+            title="Start an empty space"
+            text="Kept by Hexis. Nothing to set up: history, drafts and backups are the platform's job."
+            onClick={() => {
+              setMirror(false);
+              go('name');
+            }}
+          />
+          <ChoiceCard
+            icon={<GitBranch size={16} />}
+            title="Connect a git repository"
+            text="The space shows a repository, or one folder of it, and stays synced with it."
+            onClick={() => {
+              setMirror(true);
+              go('repository');
+            }}
+          />
+        </div>
+      </>
+    );
+  } else if (step === 'name') {
+    body = (
+      <>
+        <SpaceFieldRow label="Name" htmlFor={nameId}>
+          <TextField
+            id={nameId}
+            className={SPACE_INPUT}
+            autoFocus
+            placeholder="For example: Customer Success"
+            value={name}
+            disabled={busy}
+            onChange={(e) => setTypedName(e.target.value)}
+            onKeyDown={createOnEnter}
+          />
+        </SpaceFieldRow>
+        <p className={HINT}>You can connect a repository to this space later, in its settings.</p>
+      </>
+    );
+    action = (
+      <Button variant="primary" size="sm" onClick={() => void create()} disabled={!canCreate}>
+        {busy ? 'Creating…' : 'Create space'}
+      </Button>
+    );
+  } else if (step === 'repository' && connected === null) {
+    body = <p className={HINT}>Looking for connected repositories…</p>;
+  } else if (step === 'repository' && !manual) {
+    body = (
+      <>
+        <SpaceLine className="mb-3">
+          <Badge tone="ok" size="xs" className="flex-none gap-1 uppercase">
+            <Check size={10} aria-hidden="true" />
+            Connected
+          </Badge>
+          <span className="min-w-0 flex-1">
+            GitHub organisation{organisation && <span className="font-semibold text-ink"> {organisation}</span>}
+          </span>
+        </SpaceLine>
+        <p className={HINT}>Pick the repository to show as a space.</p>
+        <div
+          aria-label="Repositories"
+          role="group"
+          className="mb-3 flex max-h-[230px] flex-col gap-px overflow-auto rounded-md border border-line p-1"
+        >
+          {connected?.repositories.length === 0 && (
+            <p className="px-2.5 py-1.5 text-ui text-ink-faint">The organisation has no repositories this connection can see.</p>
+          )}
+          {connected?.repositories.map((repository) => (
+            <button
+              key={repository.url}
+              type="button"
+              className="flex w-full items-center gap-1.5 rounded-sm px-2.5 py-1.5 text-left text-ui text-ink-muted transition-colors hover:bg-hover hover:text-ink"
+              onClick={() => {
+                setUrl(repository.url);
+                setPicked(true);
+                setFolder('');
+                go('what');
+              }}
+            >
+              <GitBranch size={14} className="flex-none text-ink-faint" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate">{repository.fullName}</span>
+              {repository.spaces > 0 && (
+                <span className="flex-none whitespace-nowrap text-meta text-ink-faint">
+                  {`${repository.spaces} space${repository.spaces > 1 ? 's' : ''} already`}
+                </span>
+              )}
+              <ChevronRight size={14} className="flex-none text-ink-faint" aria-hidden="true" />
+            </button>
+          ))}
+        </div>
+        <button type="button" className={LINK} onClick={() => setPasting(true)}>
+          The repository is somewhere else: paste its URL and a token
+        </button>
+      </>
+    );
+  } else if (step === 'repository') {
+    body = (
+      <>
+        <SpaceFieldRow label="Repository URL" htmlFor={urlId}>
+          <TextField
+            id={urlId}
+            className={cn(SPACE_INPUT, 'font-mono')}
+            autoFocus
+            placeholder="https://gitlab.example.com/your-org/your-repo.git"
+            value={picked ? '' : url}
+            onChange={(e) => {
+              setUrl(e.target.value);
+              setPicked(false);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !picked && url.trim() !== '') go('what');
+            }}
+          />
+        </SpaceFieldRow>
+        <SpaceFieldRow label="Access token" htmlFor={tokenId} help="Stored encrypted. Never shown again, only replaced.">
+          <TextField
+            id={tokenId}
+            type="password"
+            autoComplete="off"
+            className={cn(SPACE_INPUT, 'font-mono')}
+            placeholder="Paste a token that may read and write the repository"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+          />
+        </SpaceFieldRow>
+        {connected?.connected && (
+          <button type="button" className={LINK} onClick={() => setPasting(false)}>
+            Pick from the connected GitHub organisation instead
+          </button>
+        )}
+      </>
+    );
+    action = (
+      <Button variant="primary" size="sm" onClick={() => go('what')} disabled={picked || url.trim() === ''}>
+        Continue
+      </Button>
+    );
+  } else {
+    body = (
+      <>
+        <SpaceLine className="mb-1">
+          <GitBranch size={14} className="flex-none" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate font-semibold text-ink">{repositoryLabel(url)}</span>
+          <Button variant="outline" size="sm" className="bg-surface" onClick={back} disabled={busy}>
+            Change
+          </Button>
+        </SpaceLine>
+        <h3 className="mb-1 mt-4 text-body font-semibold leading-normal text-ink">What becomes the space</h3>
+        <p className={HINT}>One repository can feed several spaces, one per folder.</p>
+        <SpaceFieldRow
+          label={
+            <>
+              Folder
+              <Optional />
+            </>
+          }
+          htmlFor={folderId}
+        >
+          <TextField
+            id={folderId}
+            className={cn(SPACE_INPUT, 'font-mono')}
+            autoFocus
+            placeholder="Leave empty to mirror the whole repository"
+            value={folder}
+            disabled={busy}
+            onChange={(e) => setFolder(e.target.value)}
+          />
+        </SpaceFieldRow>
+        <SpaceFieldRow label="Branch" htmlFor={branchId}>
+          <TextField
+            id={branchId}
+            className={cn(SPACE_INPUT, 'font-mono')}
+            placeholder="main"
+            value={branch}
+            disabled={busy}
+            onChange={(e) => setBranch(e.target.value)}
+          />
+        </SpaceFieldRow>
+        <SyncDirectionField value={direction} onChange={setDirection} disabled={busy} />
+        <SpaceFieldRow label="Space name" htmlFor={nameId}>
+          <TextField
+            id={nameId}
+            className={SPACE_INPUT}
+            value={name}
+            disabled={busy}
+            onChange={(e) => setTypedName(e.target.value)}
+            onKeyDown={createOnEnter}
+          />
+        </SpaceFieldRow>
+      </>
+    );
+    action = (
+      <Button variant="primary" size="sm" onClick={() => void create()} disabled={!canCreate}>
+        {busy ? 'Connecting…' : 'Connect and create'}
+      </Button>
+    );
+  }
 
   return (
     <Dialog
       open
       onClose={onClose}
-      title="New space"
+      title={
+        <>
+          New space in Bevel{' '}
+          {step !== 'kind' && (
+            <span className="ml-1.5 text-meta font-normal text-ink-faint">{`Step ${stepNumber} of ${mirror ? 3 : 2}`}</span>
+          )}
+        </>
+      }
       size="xl"
       busy={busy}
       footer={
         <>
-          <Button variant="quiet" onClick={onClose} disabled={busy}>
+          {step !== 'kind' && (
+            <Button variant="outline" size="sm" className="mr-auto" onClick={back} disabled={busy}>
+              Back
+            </Button>
+          )}
+          <Button variant="outline" size="sm" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button variant="primary" onClick={() => void create()} disabled={!canCreate}>
-            {busy ? (mirror ? 'Connecting…' : 'Creating…') : mirror ? 'Connect and create' : 'Create space'}
-          </Button>
+          {action}
         </>
       }
     >
-      <p className="mb-3.5 text-ui text-ink-muted">
-        This space is added to <span className="font-semibold text-ink">{APP_NAMES[app]}</span>.
-      </p>
-
-      <SpaceFieldRow label="Name" htmlFor={nameId}>
-        <TextField
-          id={nameId}
-          className="w-full"
-          autoFocus
-          placeholder="For example: Customer Success"
-          value={name}
-          disabled={busy}
-          onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') void create();
-          }}
-        />
-      </SpaceFieldRow>
-
-      <div role="radiogroup" aria-label="Where the content is kept" className="mb-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-        {option('hexis', <Box size={16} />, 'Kept by Hexis', 'Nothing to set up. History, drafts and backups are kept for you.')}
-        {option(
-          'mirror',
-          <GitBranch size={16} />,
-          'Mirror a git repository',
-          'The space shows a repository, or one folder of it, and stays synced with it.',
-        )}
-      </div>
-
-      {mirror && (
-        <>
-          <SpaceFieldRow label="Repository address" htmlFor={urlId}>
-            <TextField
-              id={urlId}
-              className="w-full font-mono"
-              placeholder="https://github.com/your-org/your-repo.git"
-              value={url}
-              disabled={busy}
-              onChange={(e) => setUrl(e.target.value)}
-            />
-          </SpaceFieldRow>
-          <SpaceFieldRow label="Access token" htmlFor={tokenId} help="Stored encrypted. Never shown again, only replaced.">
-            <TextField
-              id={tokenId}
-              type="password"
-              autoComplete="off"
-              className="w-full font-mono"
-              placeholder="A token that may read and write the repository"
-              value={token}
-              disabled={busy}
-              onChange={(e) => setToken(e.target.value)}
-            />
-          </SpaceFieldRow>
-          <SpaceFieldRow label="Branch (optional)" htmlFor={branchId} help="Leave empty to use the repository's own default.">
-            <TextField
-              id={branchId}
-              className="w-full font-mono"
-              value={branch}
-              disabled={busy}
-              onChange={(e) => setBranch(e.target.value)}
-            />
-          </SpaceFieldRow>
-          <SpaceFieldRow
-            label="Folder (optional)"
-            htmlFor={folderId}
-            help="Only this folder of the repository becomes the space. Leave empty to mirror the whole repository."
-          >
-            <TextField
-              id={folderId}
-              className="w-full font-mono"
-              value={folder}
-              disabled={busy}
-              onChange={(e) => setFolder(e.target.value)}
-            />
-          </SpaceFieldRow>
-          <MirrorSyncFields value={sync} onChange={setSync} disabled={busy} />
-        </>
-      )}
-
+      {body}
       {refusal && (
         <Banner role="alert" tone="danger" className="mt-2">
           {refusal}

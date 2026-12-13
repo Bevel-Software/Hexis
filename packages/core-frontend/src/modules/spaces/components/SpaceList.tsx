@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
 import { AlertTriangle, ChevronRight, GitBranch, Plus, Settings } from 'lucide-react';
 import { IconButton } from '../../../shared/components';
-import { cn } from '../../../lib/utils';
+import { cn, formatRelativeTime } from '../../../lib/utils';
 import type { SpaceSummary } from '../services/spaces.api';
+import { repositoryLabel } from '../utils/mirror-sync';
 import type { ReachableSpace } from '../utils/space-location';
 
 /** A space's mark: its first letter on a tile. */
@@ -12,7 +13,7 @@ export function SpaceMark({ name, size = 'sm' }: { name: string; size?: 'sm' | '
       aria-hidden="true"
       className={cn(
         'inline-flex flex-none items-center justify-center border border-line-strong bg-surface font-bold text-ink-muted',
-        size === 'lg' ? 'h-12 w-12 rounded-lg text-xl' : 'h-4.5 w-4.5 rounded-xs text-micro',
+        size === 'lg' ? 'h-12 w-12 rounded-lg text-xl' : 'h-[22px] w-[22px] rounded-xs text-meta',
       )}
     >
       {(name.trim()[0] ?? '?').toUpperCase()}
@@ -22,12 +23,19 @@ export function SpaceMark({ name, size = 'sm' }: { name: string; size?: 'sm' | '
 
 /** For a mirror: a small sign that the space is synced with a repository, red when the last sync failed. */
 export function SpaceSyncMark({ space }: { space: Pick<SpaceSummary, 'mirror'> }) {
-  if (!space.mirror) return null;
-  const failed = space.mirror.lastSyncError !== null;
+  const mirror = space.mirror;
+  if (!mirror) return null;
+  const failed = mirror.lastSyncError !== null;
+  const repository = repositoryLabel(mirror.url);
+  const state = failed
+    ? `Sync failed: ${mirror.lastSyncError}`
+    : mirror.lastSyncAt
+      ? `Synced ${formatRelativeTime(mirror.lastSyncAt)}`
+      : 'Not synced yet';
   return (
     <span
       className={cn('inline-flex flex-none', failed ? 'text-danger' : 'text-ink-faint')}
-      title={failed ? `Sync failed: ${space.mirror.lastSyncError}` : 'Synced with a git repository'}
+      title={`${state} · ${repository}`}
     >
       {failed ? <AlertTriangle size={13} aria-label="Sync failed" /> : <GitBranch size={13} aria-hidden="true" />}
     </span>
@@ -38,6 +46,8 @@ export function SpaceSyncMark({ space }: { space: Pick<SpaceSummary, 'mirror'> }
 export interface SpaceRowParts {
   mark: ReactNode;
   actions: ReactNode;
+  /** The space's settings are on screen: its row is the current one. */
+  current: boolean;
 }
 
 export interface SpaceListProps {
@@ -89,14 +99,21 @@ export function SpaceList({
 }: SpaceListProps) {
   const partsOf = (space: ReachableSpace): SpaceRowParts => ({
     mark: <SpaceMark name={space.name} />,
+    current: settingsId === space.id,
     actions: (
       <>
         <SpaceSyncMark space={space} />
         {mayManage && (
           <IconButton
-            size={18}
+            size={22}
             title="Space settings"
             aria-label={`Settings of ${space.name}`}
+            // Only while the row is pointed at or holds the focus, and while the settings are open.
+            // Out of the row otherwise, so a long name has the room.
+            className={cn(
+              'group-focus-within:inline-flex group-hover:inline-flex',
+              settingsId === space.id ? 'inline-flex' : 'hidden',
+            )}
             onClick={(e) => {
               e.stopPropagation();
               onSettings(space);
@@ -115,7 +132,7 @@ export function SpaceList({
         <span className="text-label uppercase text-ink-faint">Spaces</span>
         {mayManage && (
           <span className="ml-auto flex items-center">
-            <IconButton size={18} title="New space" aria-label="New space" onClick={onNew}>
+            <IconButton size={22} title="New space" aria-label="New space" onClick={onNew}>
               <Plus size={13} />
             </IconButton>
           </span>
@@ -137,7 +154,7 @@ export function SpaceList({
             key={space.id}
             data-space-row={space.id}
             data-space-open={open ? 'true' : 'false'}
-            className={cn(ROW, ROW_TONE(settingsId === space.id || open))}
+            className={cn(ROW, ROW_TONE(parts.current))}
           >
             <button
               type="button"
@@ -149,7 +166,7 @@ export function SpaceList({
                 <ChevronRight size={13} className={cn('transition-transform duration-150', open && 'rotate-90')} />
               </span>
               {parts.mark}
-              <span className="truncate">{space.name}</span>
+              <span className="truncate font-semibold text-ink">{space.name}</span>
               {!open && currentId === space.id && (
                 <span
                   className="h-1.5 w-1.5 flex-none rounded-full bg-accent"
@@ -162,7 +179,7 @@ export function SpaceList({
         );
       })}
       {mayManage && (
-        <button type="button" className={cn(ROW, ROW_TONE(false), 'text-ink-faint')} onClick={onNew}>
+        <button type="button" className={cn(ROW, ROW_TONE(false), 'mt-1')} onClick={onNew}>
           <span className="flex h-3.5 w-3.5 flex-none items-center justify-center">
             <Plus size={13} aria-hidden="true" />
           </span>

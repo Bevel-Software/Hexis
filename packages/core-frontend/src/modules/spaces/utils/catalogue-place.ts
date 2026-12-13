@@ -1,4 +1,4 @@
-import { isInFirstRepository, type ReachableSpace } from './space-location';
+import { folderHolds, isInFirstRepository, type ReachableSpace } from './space-location';
 
 /**
  * Where a catalogue path is kept, when that is not the repository the
@@ -33,6 +33,25 @@ export function configureCatalogueSpaces(spaces: readonly ReachableSpace[]): voi
 /** The catalogue path prefix of a space kept outside the first repository: its name. */
 export function cataloguePrefixOf(space: Pick<ReachableSpace, 'name'>): string {
   return space.name;
+}
+
+/**
+ * The space a catalogue path lies in, or null when it lies in none. A space
+ * of the first repository holds the paths inside its folder, and the deepest
+ * folder wins. A space kept elsewhere holds the paths that start with its name.
+ */
+export function spaceOfCataloguePath<T extends ReachableSpace>(spaces: readonly T[], cataloguePath: string): T | null {
+  let best: T | null = null;
+  for (const space of spaces) {
+    if (isInFirstRepository(space)) {
+      if (!folderHolds(space.folder, cataloguePath)) continue;
+      if (!best || (isInFirstRepository(best) && space.folder.length > best.folder.length)) best = space;
+      continue;
+    }
+    // A name is said in full: it wins over a folder of the first repository that happens to hold the path.
+    if (cataloguePath.startsWith(`${cataloguePrefixOf(space)}/`)) return space;
+  }
+  return best;
 }
 
 /** Where a catalogue path is kept, or null when it is the first repository's. */
