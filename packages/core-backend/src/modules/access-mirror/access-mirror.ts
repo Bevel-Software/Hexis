@@ -83,8 +83,6 @@ export class AccessMirror {
     deps.signal?.on(WANTED, 'every-worker', ({ repositoryKey }, origin) => {
       if (!origin.local) this.wanted.add(repositoryKey);
     });
-    // Announcements may have been missed: every repository is looked at.
-    deps.signal?.onGap(() => this.wanted.add(ALL));
   }
 
   /** The rules of these nodes changed. */

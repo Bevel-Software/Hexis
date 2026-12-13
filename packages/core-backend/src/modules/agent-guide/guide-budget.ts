@@ -35,9 +35,11 @@ export const INSTRUCTIONS_TOKEN_BUDGET = 2_000;
  * every registrar the root mounts, the change-request readers and `open_page`
  * included: 46 tools, 17,278 tokens at 0.35.0 (an earlier figure of 15,710
  * left those five out). 18,000 since `merge_change_request` came back
- * (about 430: 47 tools).
+ * (about 430: 47 tools). 19,000 since `get_access` and `set_access`: access
+ * rules left the files, so agents read and change them through these two
+ * (about 800: 49 tools).
  */
-export const TOOL_LIST_TOKEN_BUDGET = 18_000;
+export const TOOL_LIST_TOKEN_BUDGET = 19_000;
 
 /** The ceiling for a section a distribution adds, which core's checks cannot see: the same as core's own. */
 export const SECTION_TOKEN_BUDGET = 2_500;

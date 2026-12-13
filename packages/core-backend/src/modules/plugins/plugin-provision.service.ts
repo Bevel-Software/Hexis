@@ -331,7 +331,9 @@ export class PluginProvisionService {
     if (isPersonalPluginDir(place.folder, this.kb.layout) || place.folder.split('/').some(isPersonalPluginFolder)) {
       throw new PluginProvisionError('A plugin cannot be made inside a personal space.', 422);
     }
-    if (!(await this.exactFolderExists(place, place.folder))) {
+    // The top of a space is there even before git holds a file in it.
+    const top = this.places.of(listed).space?.folder === place.folder;
+    if (!top && !(await this.exactFolderExists(place, place.folder))) {
       throw new PluginProvisionError(`There is no folder "${listed}".`, 404);
     }
     // Judged against every folder discovery CLAIMS, not only the plugins it

@@ -2923,10 +2923,8 @@ export function registerWorkspaceTools(
       everyBranch: true,
       description:
         'Who may read, write, download and own a file, a folder, or every node of a kind (`Nodes/<Kind>`). ' +
-        'Each holder is `{ principal, from, path? }`: `principal` is spelled `role/<Name>`, `group/<Name>`, `Name <email>`, ' +
-        '`plugin/<id>/<verb>`, `everyone` or `Agents`; `from` is `this item`, `folder above` (with its `path`) or `implied` ' +
-        '(held through a verb that includes this one). `mayChange` says whether you may change it with `set_access`. ' +
-        'A path you cannot read is refused with the same words whether it exists or not.',
+        'Each holder is `{ principal, from, path? }`: `from` is `this item`, `folder above` (with its `path`) or `implied`. ' +
+        '`mayChange` says whether you may change it with `set_access`.',
       inputs: {
         type: 'object',
         properties: { path: accessPath, sessionId: SESSION_ID_INPUT },
@@ -2945,15 +2943,18 @@ export function registerWorkspaceTools(
       description:
         'Grant, revoke or deny one verb for one principal on a file, a folder, or every node of a kind (`Nodes/<Kind>`). ' +
         'It applies at once on every branch, is not part of a draft or a change request, and is recorded. ' +
-        'The same rules as the Share dialog: you may change it when you may write the item, or are an Admin who may read it. ' +
-        'A grant on a folder reaches everything in it; `deny` here takes the verb away for this item and what is in it. ' +
-        'Revoking a grant that comes from a folder above is refused with that folder\'s path: revoke it there, or deny it here. ' +
-        'Answers the access afterwards, as `get_access` does, with `changed`.',
+        'You may change it when you may write the item, or are an Admin who may read it. ' +
+        'Answers as `get_access` does, with `changed`.',
       inputs: {
         type: 'object',
         properties: {
           path: accessPath,
-          action: { type: 'string', enum: ['grant', 'revoke', 'deny'], description: '`grant` adds the verb, `revoke` takes a rule here away, `deny` refuses the verb here even when a folder above grants it.' },
+          action: {
+            type: 'string',
+            enum: ['grant', 'revoke', 'deny'],
+            description:
+              '`grant` adds the verb (on a folder, for everything in it); `revoke` takes a rule here away (a grant from a folder above is refused with that folder\'s path); `deny` refuses the verb here even when a folder above grants it.',
+          },
           verb: {
             type: 'string',
             enum: ['read', 'write', 'download', 'owner'],
