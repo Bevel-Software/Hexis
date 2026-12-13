@@ -1,0 +1,176 @@
+import express from 'express';
+import { VersionControlDomainError } from '../../shared/domain-errors.js';
+import { sendError } from '../access/index.js';
+import type { RepositoryCrMirror, RepositorySyncDirection } from '../repositories/index.js';
+import type { SpaceApp } from './spaces.contract.js';
+import type { CreateSpaceRequest, SpaceSummary, SpacesService, UpdateSpaceRequest } from './spaces.service.js';
+import '../auth/index.js'; // Express Request augmentation
+
+/** What the routes need beside the service: who may see a space, and who may make, change or remove one. */
+export interface SpacesRoutesDeps {
+  spaces: Pick<SpacesService, 'list' | 'get' | 'create' | 'update' | 'remove'>;
+  /** Whether this person holds the "Create Spaces" capability. */
+  mayManage(userEmail: string): Promise<boolean>;
+  /** Whether this person may read the space at all: one they may not is not listed. */
+  maySee(userEmail: string, space: SpaceSummary): Promise<boolean>;
+}
+
+const APPS: readonly SpaceApp[] = ['knowledge', 'skills'];
+const SYNC_DIRECTIONS: readonly RepositorySyncDirection[] = ['hexis', 'both'];
+const CR_MIRRORS: readonly RepositoryCrMirror[] = ['github', 'gitlab', 'azure-devops'];
+
+function bad(message: string): never {
+  throw new VersionControlDomainError(message, 400, { kind: 'space-request-invalid' });
+}
+
+function optionalString(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string') bad(`${field} must be text.`);
+  return value;
+}
+
+function syncDirectionOf(value: unknown): RepositorySyncDirection | undefined {
+  if (value === undefined) return undefined;
+  if (!SYNC_DIRECTIONS.includes(value as RepositorySyncDirection)) bad(`syncDirection must be one of: ${SYNC_DIRECTIONS.join(', ')}.`);
+  return value as RepositorySyncDirection;
+}
+
+/** `undefined`: not given. `null`: change requests are not mirrored. */
+function crMirrorOf(value: unknown): RepositoryCrMirror | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (!CR_MIRRORS.includes(value as RepositoryCrMirror)) bad(`crMirror must be null or one of: ${CR_MIRRORS.join(', ')}.`);
+  return value as RepositoryCrMirror;
+}
+
+function appOf(value: unknown): SpaceApp {
+  if (!APPS.includes(value as SpaceApp)) bad(`app must be one of: ${APPS.join(', ')}.`);
+  return value as SpaceApp;
+}
+
+function createRequestOf(body: unknown, createdBy: string): CreateSpaceRequest {
+  if (!body || typeof body !== 'object') bad('The request has no body.');
+  const b = body as Record<string, unknown>;
+  const name = optionalString(b.name, 'name');
+  if (!name) bad('name is required.');
+  const m = b.mirror;
+  if (m === undefined || m === null) return { app: appOf(b.app), name, createdBy };
+  if (typeof m !== 'object') bad('mirror must be an object.');
+  const mirror = m as Record<string, unknown>;
+  const url = optionalString(mirror.url, 'mirror.url');
+  if (!url) bad('mirror.url is required.');
+  return {
+    app: appOf(b.app),
+    name,
+    createdBy,
+    mirror: {
+      url,
+      token: optionalString(mirror.token, 'mirror.token'),
+      branch: optionalString(mirror.branch, 'mirror.branch'),
+      folder: optionalString(mirror.folder, 'mirror.folder'),
+      syncDirection: syncDirectionOf(mirror.syncDirection),
+      crMirror: crMirrorOf(mirror.crMirror),
+    },
+  };
+}
+
+function updateRequestOf(body: unknown): UpdateSpaceRequest {
+  if (!body || typeof body !== 'object') bad('The request has no body.');
+  const b = body as Record<string, unknown>;
+  return {
+    name: optionalString(b.name, 'name'),
+    token: optionalString(b.token, 'token'),
+    syncDirection: syncDirectionOf(b.syncDirection),
+    crMirror: crMirrorOf(b.crMirror),
+  };
+}
+
+/**
+ * The spaces of the deployment over HTTP.
+ *
+ *   GET    /            the spaces this person may read, and whether they may manage spaces
+ *   POST   /            make a space (kept by Hexis, or a mirror of a git repository)
+ *   PATCH  /:id         rename a space, or change its mirror's token and settings
+ *   DELETE /:id         remove a space; its files stay in their repository
+ *
+ * Everything but the list needs the "Create Spaces" capability. A token goes
+ * in and never comes out: a space answers only whether one is stored.
+ */
+export function createSpacesRoutes(deps: SpacesRoutesDeps): express.Router {
+  const router = express.Router();
+
+  /** The signed-in person's address, or null with a 401 written. */
+  function userOf(req: express.Request, res: express.Response): string | null {
+    if (!req.userEmail) {
+      res.status(401).json({ error: 'Unauthenticated' });
+      return null;
+    }
+    return req.userEmail;
+  }
+
+  /** As `userOf`, and a 403 for a person who may not manage spaces. */
+  async function managerOf(req: express.Request, res: express.Response): Promise<string | null> {
+    const email = userOf(req, res);
+    if (!email) return null;
+    if (!(await deps.mayManage(email))) {
+      res.status(403).json({
+        error: 'Making and changing spaces needs the "Create Spaces" role. An admin can give it to you under App roles.',
+        kind: 'space-role-missing',
+      });
+      return null;
+    }
+    return email;
+  }
+
+  router.get('/', async (req, res) => {
+    try {
+      const email = userOf(req, res);
+      if (!email) return;
+      const app = req.query.app === undefined ? undefined : appOf(req.query.app);
+      const all = await deps.spaces.list(app);
+      const seen = await Promise.all(all.map((space) => deps.maySee(email, space)));
+      res.json({ spaces: all.filter((_, i) => seen[i]), mayManage: await deps.mayManage(email) });
+    } catch (err) {
+      sendError(res, err, 'spaces');
+    }
+  });
+
+  router.post('/', async (req, res) => {
+    try {
+      const email = await managerOf(req, res);
+      if (!email) return;
+      res.status(201).json({ space: await deps.spaces.create(createRequestOf(req.body, email)) });
+    } catch (err) {
+      sendError(res, err, 'spaces');
+    }
+  });
+
+  router.patch('/:id', async (req, res) => {
+    try {
+      if (!(await managerOf(req, res))) return;
+      const space = await deps.spaces.update(req.params.id, updateRequestOf(req.body));
+      if (!space) {
+        res.status(404).json({ error: 'There is no such space.', kind: 'space-not-found' });
+        return;
+      }
+      res.json({ space });
+    } catch (err) {
+      sendError(res, err, 'spaces');
+    }
+  });
+
+  router.delete('/:id', async (req, res) => {
+    try {
+      if (!(await managerOf(req, res))) return;
+      if (!(await deps.spaces.remove(req.params.id))) {
+        res.status(404).json({ error: 'There is no such space.', kind: 'space-not-found' });
+        return;
+      }
+      res.status(204).end();
+    } catch (err) {
+      sendError(res, err, 'spaces');
+    }
+  });
+
+  return router;
+}

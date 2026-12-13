@@ -32,7 +32,8 @@ export type Capability =
   | 'manage-accounts'
   | 'manage-roles'
   | 'manage-groups'
-  | 'manage-directory';
+  | 'manage-directory'
+  | 'manage-spaces';
 
 export interface CapabilityRole {
   canonical: string;
@@ -50,6 +51,10 @@ export interface CapabilityRole {
   groupAssignable: boolean;
 }
 
+/** The role that may make, change and remove spaces. One role for both apps. */
+export const CREATE_SPACES_ROLE = 'Create Spaces';
+const CREATE_SPACES_CANONICAL = canonicalRoleName(CREATE_SPACES_ROLE);
+
 export const CAPABILITY_ROLES: readonly CapabilityRole[] = [
   {
     canonical: ADMIN_CANONICAL,
@@ -62,7 +67,16 @@ export const CAPABILITY_ROLES: readonly CapabilityRole[] = [
       'manage-roles',
       'manage-groups',
       'manage-directory',
+      'manage-spaces',
     ],
+    groupAssignable: true,
+  },
+  {
+    canonical: CREATE_SPACES_CANONICAL,
+    displayName: CREATE_SPACES_ROLE,
+    description:
+      'Create spaces in Knowledge and in Skills & Tools, connect a space to a git repository, and change or remove a space.',
+    capabilities: ['manage-spaces'],
     groupAssignable: true,
   },
   // Planned next (lands with its feature gates, not before):
@@ -132,6 +146,11 @@ export function capabilityRoles(appRoles: readonly AppRole[] = []): readonly Cap
 export function capabilityRoleFor(roleName: string, appRoles: readonly AppRole[] = []): CapabilityRole | null {
   const canonical = canonicalRoleName(roleName);
   return capabilityRoles(appRoles).find((r) => r.canonical === canonical) ?? null;
+}
+
+/** The roles, by canonical name, that carry `capability`. */
+export function rolesWithCapability(capability: Capability): readonly string[] {
+  return CAPABILITY_ROLES.filter((r) => r.capabilities.includes(capability)).map((r) => r.canonical);
 }
 
 /** A roles.yaml role that is NOT a capability role (core's or the app's) — a pre-split people-set. */

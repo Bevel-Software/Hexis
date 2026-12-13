@@ -211,7 +211,7 @@ describe('/api/access/roles routes', () => {
     const res = await fetch(`${h.baseUrl}/api/access/roles`);
     expect(res.status).toBe(200);
     const body = (await res.json()) as { roles: { canonical: string; isAdmin: boolean }[] };
-    expect(body.roles.map((r) => r.canonical)).toEqual(['admin', 'sales']);
+    expect(body.roles.map((r) => r.canonical)).toEqual(['admin', 'sales', 'create spaces']);
     expect(body.roles.find((r) => r.canonical === 'admin')!.isAdmin).toBe(true);
   });
 
@@ -273,7 +273,7 @@ describe('/api/access/roles routes', () => {
     // The roster is untouched by the dead endpoints.
     const roster = await fetch(`${h.baseUrl}/api/access/roles`);
     const body = (await roster.json()) as { roles: { canonical: string }[] };
-    expect(body.roles.map((r) => r.canonical)).toEqual(['admin', 'sales']);
+    expect(body.roles.map((r) => r.canonical)).toEqual(['admin', 'sales', 'create spaces']);
   });
 
   it('removing own last Admin membership → 409 { kind: self-admin-removal }', async () => {

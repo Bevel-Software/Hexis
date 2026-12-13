@@ -7,7 +7,7 @@ import type {
   RepositorySyncDirection,
 } from '../repositories/index.js';
 import { gitUsernameForUrl } from '../repositories/index.js';
-import { PRIMARY_REPOSITORY_KEY, isRepositoryKey } from '../../shared/workspace-id.js';
+import { PRIMARY_REPOSITORY_KEY, branchRefFor, isRepositoryKey } from '../../shared/workspace-id.js';
 import { logger } from '../../shared/logging.js';
 import { SpaceRefusedError, spaceNameProblem } from './space-names.js';
 import type { ISpaceDirectory } from './space-directory.js';
@@ -38,6 +38,12 @@ export interface SpaceSummary {
   readonly source: 'first' | 'hexis' | 'mirror' | 'database';
   /** The key of the repository, as branch references carry it; null for `database`. */
   readonly repositoryKey: string | null;
+  /**
+   * The branch people read the space on, as the application names it: the
+   * default branch of its repository, as a branch reference. The file routes
+   * take it as their branch. Null for `database`.
+   */
+  readonly defaultBranch: string | null;
   /** The folder of the repository that is the space; `''` is the whole repository. */
   readonly folder: string;
   /** For a mirror: its address, branch and settings. Never the token: only whether one is stored. */
@@ -323,6 +329,10 @@ export class SpacesService {
    * Answers whether a live space was there.
    */
   async remove(id: string): Promise<boolean> {
+    // The first spaces are the folders the deployment itself reads its knowledge, skills and plugins from.
+    if ((await this.get(id))?.source === 'first') {
+      refuse('This space is one the deployment was set up with and cannot be removed.', 'space-is-first', 409);
+    }
     const removed = await this.deps.spaces.softDelete(id);
     if (removed) await this.deps.directory.changed();
     return removed;
@@ -399,6 +409,7 @@ function summaryOf(record: SpaceRecord, repository: RepositoryRecord | null): Sp
     kind: record.kind,
     source,
     repositoryKey: repository?.key ?? null,
+    defaultBranch: repository ? branchRefFor(repository.key, repository.defaultBranch) : null,
     folder: record.folder,
     mirror:
       repository && repository.source === 'external'

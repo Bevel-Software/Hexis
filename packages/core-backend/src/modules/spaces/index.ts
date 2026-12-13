@@ -27,3 +27,4 @@ export {
   type SpacesServiceDeps,
   type UpdateSpaceRequest,
 } from './spaces.service.js';
+export { createSpacesRoutes, type SpacesRoutesDeps } from './spaces.routes.js';

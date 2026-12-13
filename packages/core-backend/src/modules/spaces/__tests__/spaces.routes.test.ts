@@ -1,0 +1,204 @@
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import express from 'express';
+import { afterEach, describe, expect, it } from 'vitest';
+import { SpaceRefusedError } from '../space-names.js';
+import { createSpacesRoutes } from '../spaces.routes.js';
+import type { CreateSpaceRequest, SpaceSummary, UpdateSpaceRequest } from '../spaces.service.js';
+
+/**
+ * The spaces over HTTP: who is shown which space, who may make and change
+ * one, and what a refused or malformed request is answered with. The service
+ * is a table here; what it does with a request is its own suite.
+ */
+
+const MANAGER = 'mira@example.com';
+const READER = 'ali@example.com';
+
+const space = (over: Partial<SpaceSummary>): SpaceSummary => ({
+  id: 'space-1',
+  app: 'knowledge',
+  name: 'Handbook',
+  kind: 'space',
+  source: 'hexis',
+  repositoryKey: 'handbook',
+  defaultBranch: '~handbook~main',
+  folder: '',
+  mirror: null,
+  ...over,
+});
+
+const servers: Server[] = [];
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map((s) => new Promise<void>((r) => s.close(() => r()))));
+});
+
+async function harness(opts: { email?: string | null; hidden?: string[] } = {}) {
+  const table: SpaceSummary[] = [
+    space({}),
+    space({ id: 'space-2', name: 'Finance', repositoryKey: 'finance' }),
+    space({ id: 'space-3', app: 'skills', name: 'Skills', source: 'first', repositoryKey: 'primary', folder: 'Skills' }),
+  ];
+  const created: CreateSpaceRequest[] = [];
+  const updated: Array<{ id: string; request: UpdateSpaceRequest }> = [];
+  const removed: string[] = [];
+  const email = opts.email === undefined ? MANAGER : opts.email;
+  const app = express();
+  app.use(express.json());
+  app.use('/api/spaces', (req, _res, next) => {
+    if (email) req.userEmail = email;
+    next();
+  });
+  app.use(
+    '/api/spaces',
+    createSpacesRoutes({
+      spaces: {
+        list: async (only) => table.filter((s) => !only || s.app === only),
+        get: async (id) => table.find((s) => s.id === id) ?? null,
+        create: async (request) => {
+          if (request.name === 'Nodes') throw new SpaceRefusedError('"Nodes" cannot be the name of a space.', 400, 'space-name-invalid');
+          created.push(request);
+          return space({ id: 'space-new', name: request.name, app: request.app });
+        },
+        update: async (id, request) => {
+          const found = table.find((s) => s.id === id);
+          if (!found) return null;
+          updated.push({ id, request });
+          return { ...found, name: request.name ?? found.name };
+        },
+        remove: async (id) => {
+          if (!table.some((s) => s.id === id)) return false;
+          removed.push(id);
+          return true;
+        },
+      },
+      mayManage: async (who) => who === MANAGER,
+      maySee: async (_who, s) => !(opts.hidden ?? []).includes(s.name),
+    }),
+  );
+  const server = await new Promise<Server>((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  servers.push(server);
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/spaces`;
+  const call = async (method: string, path = '', body?: unknown) => {
+    const res = await fetch(`${base}${path}`, {
+      method,
+      headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await res.text();
+    return { status: res.status, body: text ? (JSON.parse(text) as Record<string, unknown>) : null };
+  };
+  return { call, created, updated, removed };
+}
+
+const names = (body: Record<string, unknown> | null) => (body!.spaces as SpaceSummary[]).map((s) => s.name);
+
+describe('GET /api/spaces', () => {
+  it('lists the spaces a person may read, and says whether they may manage spaces', async () => {
+    const manager = await harness();
+    const all = await manager.call('GET');
+    expect(all.status).toBe(200);
+    expect(names(all.body)).toEqual(['Handbook', 'Finance', 'Skills']);
+    expect(all.body!.mayManage).toBe(true);
+
+    const reader = await harness({ email: READER, hidden: ['Finance'] });
+    const some = await reader.call('GET');
+    expect(names(some.body)).toEqual(['Handbook', 'Skills']);
+    expect(some.body!.mayManage).toBe(false);
+  });
+
+  it('lists one app when asked, and refuses an app there is not', async () => {
+    const { call } = await harness();
+    expect(names((await call('GET', '?app=skills')).body)).toEqual(['Skills']);
+    const bad = await call('GET', '?app=agents');
+    expect(bad.status).toBe(400);
+    expect(bad.body!.kind).toBe('space-request-invalid');
+  });
+
+  it('answers 401 to a request with nobody signed in', async () => {
+    const { call } = await harness({ email: null });
+    expect((await call('GET')).status).toBe(401);
+    expect((await call('POST', '', { app: 'knowledge', name: 'X' })).status).toBe(401);
+  });
+});
+
+describe('making, changing and removing a space', () => {
+  it('needs the "Create Spaces" role', async () => {
+    const { call, created, updated, removed } = await harness({ email: READER });
+    for (const res of [
+      await call('POST', '', { app: 'knowledge', name: 'Sales' }),
+      await call('PATCH', '/space-1', { name: 'Guide' }),
+      await call('DELETE', '/space-1'),
+    ]) {
+      expect(res.status).toBe(403);
+      expect(res.body!.kind).toBe('space-role-missing');
+    }
+    expect([created, updated, removed]).toEqual([[], [], []]);
+  });
+
+  it('makes a space kept by Hexis, in the name of the person who asked', async () => {
+    const { call, created } = await harness();
+    const res = await call('POST', '', { app: 'knowledge', name: 'Sales' });
+    expect(res.status).toBe(201);
+    expect((res.body!.space as SpaceSummary).name).toBe('Sales');
+    expect(created).toEqual([{ app: 'knowledge', name: 'Sales', createdBy: MANAGER }]);
+  });
+
+  it('makes a mirror with the address, token, branch, folder and settings given', async () => {
+    const { call, created } = await harness();
+    const mirror = {
+      url: 'https://github.com/acme/docs',
+      token: 'tkn',
+      branch: 'main',
+      folder: 'guides',
+      syncDirection: 'both',
+      crMirror: 'github',
+    };
+    expect((await call('POST', '', { app: 'skills', name: 'Guides', mirror })).status).toBe(201);
+    expect(created).toEqual([{ app: 'skills', name: 'Guides', createdBy: MANAGER, mirror }]);
+  });
+
+  it('refuses a request it cannot read, before the service sees it', async () => {
+    const { call, created } = await harness();
+    for (const body of [
+      { app: 'knowledge' },
+      { app: 'agents', name: 'Sales' },
+      { app: 'knowledge', name: 'Sales', mirror: {} },
+      { app: 'knowledge', name: 'Sales', mirror: { url: 'https://github.com/acme/docs', syncDirection: 'read-only' } },
+      { app: 'knowledge', name: 'Sales', mirror: { url: 'https://github.com/acme/docs', crMirror: 'bitbucket' } },
+      { app: 'knowledge', name: 'Sales', mirror: { url: 'https://github.com/acme/docs', token: 12 } },
+    ]) {
+      const res = await call('POST', '', body);
+      expect(res.status).toBe(400);
+      expect(res.body!.kind).toBe('space-request-invalid');
+    }
+    expect(created).toEqual([]);
+  });
+
+  it('answers a refusal of the service with its status, message and kind', async () => {
+    const { call } = await harness();
+    const res = await call('POST', '', { app: 'knowledge', name: 'Nodes' });
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ error: '"Nodes" cannot be the name of a space.', kind: 'space-name-invalid' });
+  });
+
+  it('changes a space, and turns change-request mirroring off with null', async () => {
+    const { call, updated } = await harness();
+    const res = await call('PATCH', '/space-1', { name: 'Guide', crMirror: null });
+    expect(res.status).toBe(200);
+    expect((res.body!.space as SpaceSummary).name).toBe('Guide');
+    expect(updated).toEqual([{ id: 'space-1', request: { name: 'Guide', token: undefined, syncDirection: undefined, crMirror: null } }]);
+  });
+
+  it('removes a space, and answers 404 for one there is not', async () => {
+    const { call, removed } = await harness();
+    expect((await call('DELETE', '/space-2')).status).toBe(204);
+    expect(removed).toEqual(['space-2']);
+    for (const res of [await call('DELETE', '/space-9'), await call('PATCH', '/space-9', { name: 'X' })]) {
+      expect(res.status).toBe(404);
+      expect(res.body!.kind).toBe('space-not-found');
+    }
+  });
+});

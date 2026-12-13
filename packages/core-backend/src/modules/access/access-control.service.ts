@@ -89,6 +89,7 @@ import { TreeIndexer, type CommitPaths, type ITreeIndexer } from './tree-index.j
 import { visitTreeListing } from './commit-listing.js';
 import { frontmatterHead, frontmatterHeadByStarts } from './frontmatter-head.js';
 import { mapPooled } from '../../shared/map-pooled.js';
+import { rolesWithCapability, type Capability } from './capability-registry.js';
 
 /**
  * What one spec of a batched read came back as: a blob's text, nothing at
@@ -2927,6 +2928,19 @@ export class AccessControlService implements IAccessControl {
   async holdsAdminRootWrite(workspaceId: string, userEmail: string): Promise<boolean> {
     const model = await this.loadModel(workspaceId);
     return isAdminEmail(model, canonicalEmail(userEmail));
+  }
+
+  async holdsCapability(workspaceId: string, userEmail: string, capability: Capability): Promise<boolean> {
+    const model = await this.loadModel(workspaceId);
+    const email = canonicalEmail(userEmail);
+    // A bot holds no app role, as it is never an admin.
+    if (model.bots.isBot(email)) return false;
+    // The deployment owner holds every capability, as it holds Admin.
+    if (model.deploymentOwners.has(email)) return true;
+    const held = model.roles.byEmail.get(email);
+    if (!held) return false;
+    // The explicit `role/<name>` key: a group of the same name confers nothing.
+    return rolesWithCapability(capability).some((role) => held.has(`${ROLE_TOKEN_PREFIX}${role}`));
   }
 
   async adminEmails(workspaceId: string): Promise<string[]> {

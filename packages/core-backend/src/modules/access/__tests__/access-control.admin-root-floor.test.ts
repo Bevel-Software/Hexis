@@ -196,6 +196,26 @@ describe('Admin write floor at the repository root', () => {
       expect(await svc.holdsAdminRootWrite(WS, OWNER)).toBe(true);
       expect(await svc.holdsAdminRootWrite(WS, ENGINEER)).toBe(false);
     });
+
+    it('gives the spaces capability to an Admin, the deployment owner and a holder of "Create Spaces", directly or through a group', async () => {
+      const GROUPED = 'mira@bevel.software';
+      await write(
+        repo,
+        'roles.yaml',
+        `${ROLES_YAML}  Create Spaces:\n    - ${ENGINEER}\n    - group:Editors\n  Create Spaces Team:\n    - other@bevel.software\n`,
+      );
+      await write(repo, 'groups.yaml', `groups:\n  Editors:\n    - ${GROUPED}\n  Create Spaces:\n    - named@bevel.software\n`);
+      const svc = service();
+      for (const who of [ADMIN, OWNER, ENGINEER, GROUPED]) {
+        expect(await svc.holdsCapability(WS, who, 'manage-spaces')).toBe(true);
+      }
+      // A role of another name, a group that only shares the role's name, and a stranger hold nothing.
+      for (const who of ['other@bevel.software', 'named@bevel.software', 'nobody@bevel.software']) {
+        expect(await svc.holdsCapability(WS, who, 'manage-spaces')).toBe(false);
+      }
+      // The role opens spaces and nothing of Admin's.
+      expect(await svc.holdsCapability(WS, ENGINEER, 'manage-roles')).toBe(false);
+    });
   });
 
   describe('denial message', () => {

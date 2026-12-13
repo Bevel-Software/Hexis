@@ -80,13 +80,13 @@ describe('GET /api/access/roles with roles the app defines', () => {
     const res = await fetch(`${base}/api/access/roles`);
     expect(res.status).toBe(200);
     const { roles } = (await res.json()) as { roles: Array<{ canonical: string; members: string[]; capability: { description: string } | null }> };
-    expect(roles.map((r) => r.canonical)).toEqual(['admin', 'infrastructure engineer']);
+    expect(roles.map((r) => r.canonical)).toEqual(['admin', 'create spaces', 'infrastructure engineer']);
     expect(roles[1]).toMatchObject({ members: [], capability: { description: INFRA.description } });
   });
 
   it('lists only core\'s roles when the app defines none', async () => {
     const base = await serve([]);
     const { roles } = (await (await fetch(`${base}/api/access/roles`)).json()) as { roles: Array<{ canonical: string }> };
-    expect(roles.map((r) => r.canonical)).toEqual(['admin']);
+    expect(roles.map((r) => r.canonical)).toEqual(['admin', 'create spaces']);
   });
 });

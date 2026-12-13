@@ -93,15 +93,14 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       expect((await service.list('knowledge')).map((s) => s.name)).toEqual(['Dashboards', 'KnowledgeBase']);
     });
 
-    it('are made once: a second start, and a start after one was removed, make nothing', async () => {
+    it('are made once, and cannot be removed', async () => {
       const { service } = build();
       await service.seedFirstSpaces();
       await service.seedFirstSpaces();
       expect(await service.list()).toHaveLength(3);
       const [first] = await service.list();
-      await service.remove(first!.id);
-      await service.seedFirstSpaces();
-      expect(await service.list()).toHaveLength(2);
+      await expect(service.remove(first!.id)).rejects.toMatchObject({ payload: { kind: 'space-is-first' } });
+      expect(await service.list()).toHaveLength(3);
     });
   });
 
@@ -110,7 +109,16 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       const { service, registry, directory, kb } = build();
       await service.seedFirstSpaces();
       const space = await service.create({ app: 'knowledge', name: 'Team Handbook' });
-      expect(space).toMatchObject({ name: 'Team Handbook', source: 'hexis', repositoryKey: 'team-handbook', folder: '', mirror: null });
+      expect(space).toMatchObject({
+        name: 'Team Handbook',
+        source: 'hexis',
+        repositoryKey: 'team-handbook',
+        defaultBranch: '~team-handbook~main',
+        folder: '',
+        mirror: null,
+      });
+      // A first space is read on the deployment's own default branch.
+      expect((await service.list('knowledge')).find((s) => s.source === 'first')?.defaultBranch).toBe('main');
       expect(ensureManagedRepository).toHaveBeenCalledWith('team-handbook', 'main');
       expect(registry.otherKeys()).toEqual(['team-handbook']);
       expect(registry.urlOf('team-handbook')).toBe('/managed/team-handbook.git');

@@ -188,7 +188,7 @@ describe('RolesAdminService', () => {
 
   it('getRoster lists roles, marks Admin, dedupes members', async () => {
     const roster = await svc.getRoster(ADMIN.email);
-    expect(roster.map((r) => r.canonical)).toEqual(['admin', 'sales']);
+    expect(roster.map((r) => r.canonical)).toEqual(['admin', 'sales', 'create spaces']);
     expect(roster.find((r) => r.canonical === 'admin')!.isAdmin).toBe(true);
     expect(roster.find((r) => r.canonical === 'sales')!.members).toEqual(['felix@example.com']);
   });
@@ -202,7 +202,7 @@ describe('RolesAdminService', () => {
     const late = new RolesAdminService(ws, versionControl.svc, access, realDisk(), KB, () => branch, bus.bus);
     branch = DEFAULT_BRANCH;
     const roster = await late.getRoster(ADMIN.email);
-    expect(roster.map((r) => r.canonical)).toEqual(['admin', 'sales']);
+    expect(roster.map((r) => r.canonical)).toEqual(['admin', 'sales', 'create spaces']);
   });
 
   it('getHealth reports ok for a valid file and corrupted for a broken one', async () => {
@@ -830,7 +830,7 @@ describe('roles the app defines', () => {
 
   it('lists an app role nobody holds, after the roles the file names, with its description', async () => {
     const roster = await svc.getRoster(ADMIN.email);
-    expect(roster.map((r) => r.canonical)).toEqual(['admin', 'sales', 'infrastructure engineer']);
+    expect(roster.map((r) => r.canonical)).toEqual(['admin', 'sales', 'create spaces', 'infrastructure engineer']);
     expect(roster[2]).toMatchObject({
       displayName: 'Infrastructure Engineer',
       members: [],
