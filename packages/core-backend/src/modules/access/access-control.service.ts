@@ -1,5 +1,10 @@
 import { refAtCommit } from '../../shared/ref-at-commit.js';
-import { canonicalWorkspaceId, workspaceIdForBranch } from '../../shared/workspace-id.js';
+import {
+  PRIMARY_REPOSITORY_KEY,
+  canonicalWorkspaceId,
+  repositoryKeyOfWorkspaceId,
+  workspaceIdForBranch,
+} from '../../shared/workspace-id.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -1611,6 +1616,25 @@ interface BranchHolder {
   snapshot: string | null;
   /** Whether that snapshot held a save that changed access rules. */
   accessSaved: boolean;
+  /** For a branch of another repository: the home sources its state was derived with. */
+  homeStamp: string | null;
+}
+
+/**
+ * The first repository's `roles.yaml` and groups files as its default branch
+ * holds them, by name, and a stamp that changes when any of them does.
+ */
+interface HomeSources {
+  readonly texts: ReadonlyMap<string, RuleText>;
+  readonly stamp: string;
+}
+
+/** `texts` with its roles and groups sources replaced by `home`'s. */
+function withHomeSources(texts: ReadonlyMap<string, RuleText>, home: HomeSources): Map<string, RuleText> {
+  const out = new Map(texts);
+  for (const name of FIXED_NAME_SOURCES) out.delete(name);
+  for (const [name, text] of home.texts) out.set(name, text);
+  return out;
 }
 
 /**
@@ -1776,7 +1800,9 @@ export class AccessControlService implements IAccessControl {
      * `deploymentOwners`: the fixtures that construct this service directly
      * run on the default layout.
      */
-    private readonly kb: Pick<KbContext, 'layout'> = { layout: DEFAULT_KB_LAYOUT },
+    private readonly kb: Pick<KbContext, 'layout'> & Partial<Pick<KbContext, 'defaultBranch'>> = {
+      layout: DEFAULT_KB_LAYOUT,
+    },
     /**
      * How much of the commits' trees the at-ref models may hold (see
      * `TREE_INDEX_MAX_PATHS`, `TREE_INDEX_BUDGET`). The defaults are the
@@ -1955,7 +1981,44 @@ export class AccessControlService implements IAccessControl {
    * it was. A build or an update that fails drops the holder, so the next
    * question builds in full; a partial model is never kept.
    */
-  private rulesNow(asked: string, place: AccessPlace): Promise<BranchRules> {
+  private async rulesNow(asked: string, place: AccessPlace): Promise<BranchRules> {
+    return this.rulesWith(asked, place, await this.homeSources(asked));
+  }
+
+  /**
+   * Who holds which role and who is in which group is one answer for the
+   * whole deployment: `roles.yaml` and the groups files of the first
+   * repository's default branch. A branch of any other repository takes
+   * those texts from there and only its `access.md` files and plugin
+   * manifests from its own files. Null for a branch of the first repository,
+   * which reads its own. Throws when the first repository's rules cannot be
+   * read: the other repository is then refused, not opened.
+   */
+  private async homeSources(asked: string): Promise<HomeSources | null> {
+    if (repositoryKeyOfWorkspaceId(branchKey(asked)) === PRIMARY_REPOSITORY_KEY) return null;
+    // Fixtures that build this service with a layout alone run on `main`.
+    const home = workspaceIdForBranch(this.kb.defaultBranch ?? 'main');
+    const rules = await this.rulesWith(home, await this.place(home), null);
+    let sources = this.homeSourcesOf.get(rules);
+    if (!sources) {
+      const texts = new Map<string, RuleText>();
+      const stamp = createHash('sha256');
+      for (const name of FIXED_NAME_SOURCES) {
+        const text = rules.texts.get(name);
+        if (text === undefined) continue;
+        texts.set(name, text);
+        stamp.update(`${name}\0${typeof text === 'string' ? text : '\0unreadable'}\0`);
+      }
+      sources = { texts, stamp: stamp.digest('hex') };
+      this.homeSourcesOf.set(rules, sources);
+    }
+    return sources;
+  }
+
+  /** The home sources each state of the first repository's rules gives, made once per state. */
+  private readonly homeSourcesOf = new WeakMap<BranchRules, HomeSources>();
+
+  private rulesWith(asked: string, place: AccessPlace, home: HomeSources | null): Promise<BranchRules> {
     const workspaceId = branchKey(asked);
     let holder = this.branches.get(workspaceId);
     if (holder) {
@@ -1963,7 +2026,13 @@ export class AccessControlService implements IAccessControl {
       this.branches.delete(workspaceId);
       this.branches.set(workspaceId, holder);
     } else {
-      holder = { state: this.buildRules(place), pending: [], snapshot: place.snapshot, accessSaved: place.fromFiles };
+      holder = {
+        state: this.buildRules(place, home),
+        pending: [],
+        snapshot: place.snapshot,
+        accessSaved: place.fromFiles,
+        homeStamp: home?.stamp ?? null,
+      };
       this.branches.set(workspaceId, holder);
       while (this.branches.size > AccessControlService.MAX_BRANCHES) {
         const oldest = this.branches.keys().next().value;
@@ -1991,7 +2060,17 @@ export class AccessControlService implements IAccessControl {
     }
     if (holder.pending.length > 0) {
       const changes = holder.pending.splice(0);
-      holder.state = holder.state.then((rules) => this.applyChanges(workspaceId, rules, place, changes));
+      holder.state = holder.state.then((rules) => this.applyChanges(workspaceId, rules, place, changes, home));
+      this.dropOnFailure(workspaceId, holder);
+    }
+    // The first repository's roles or groups changed since this branch's
+    // model was made: the same rule files, derived again with the new texts.
+    if (home !== null && holder.homeStamp !== home.stamp) {
+      holder.homeStamp = home.stamp;
+      holder.state = holder.state.then((rules) => {
+        const texts = withHomeSources(rules.texts, home);
+        return { texts, model: this.deriveModel(texts) };
+      });
       this.dropOnFailure(workspaceId, holder);
     }
     return holder.state;
@@ -2022,16 +2101,17 @@ export class AccessControlService implements IAccessControl {
     rules: BranchRules,
     place: AccessPlace,
     changes: readonly BranchChange[],
+    home: HomeSources | null,
   ): Promise<BranchRules> {
     const paths = new Set<string>();
     for (const change of changes) {
-      if (change.kind === 'unknown') return this.buildRules(place);
+      if (change.kind === 'unknown') return this.buildRules(place, home);
       if (change.kind === 'paths') {
         for (const p of change.paths) paths.add(p);
         continue;
       }
       const moved = await this.pathsBetween(place.gitDir, change.from, change.to);
-      if (moved === null) return this.buildRules(place);
+      if (moved === null) return this.buildRules(place, home);
       this.ownEntriesMemo.forget(workspaceId, moved);
       for (const p of moved) paths.add(p);
     }
@@ -2043,7 +2123,10 @@ export class AccessControlService implements IAccessControl {
       for (const held of rules.texts.keys()) {
         if (held.startsWith(`${p}/`) && (await this.readRuleInto(texts, place, held))) changed = true;
       }
-      if (this.ruleSourceOf(p) !== null && (await this.readRuleInto(texts, place, p))) changed = true;
+      const source = this.ruleSourceOf(p);
+      // A roles or groups file in another repository is not a rule file there.
+      if (source === null || (home !== null && source === 'fixed-name')) continue;
+      if (await this.readRuleInto(texts, place, p)) changed = true;
     }
     if (!changed) return rules;
     return { texts, model: this.deriveModel(texts) };
@@ -3131,23 +3214,25 @@ export class AccessControlService implements IAccessControl {
    * Throws as the model has always thrown: `AccessConfigError` for a missing
    * or malformed `roles.yaml`, and whatever a failed read throws.
    */
-  private async buildRules(place: AccessPlace): Promise<BranchRules> {
+  private async buildRules(place: AccessPlace, home: HomeSources | null): Promise<BranchRules> {
     const { repoDir, files } = place;
     const pluginsDir = this.kb.layout.pluginsDir;
-    const texts = new Map<string, RuleText>();
-    try {
-      texts.set('roles.yaml', await files.readText(path.join(repoDir, 'roles.yaml')));
-    } catch {
-      throw new AccessConfigError([`roles.yaml not found in ${this.kbDirName}/`]);
-    }
-    // Groups are read forgivingly (`deriveModel`): a groups source that is
-    // there but cannot be read is kept as a failure, which degrades to
-    // "groups contribute nothing" exactly as a malformed one does.
-    for (const name of [SYNCED_GROUPS_YAML, GROUPS_YAML]) {
+    const texts = new Map<string, RuleText>(home?.texts);
+    if (home === null) {
       try {
-        texts.set(name, await files.readText(path.join(repoDir, name)));
-      } catch (err) {
-        if (!isAbsence(err)) texts.set(name, { unreadable: err instanceof Error ? err.message : String(err) });
+        texts.set('roles.yaml', await files.readText(path.join(repoDir, 'roles.yaml')));
+      } catch {
+        throw new AccessConfigError([`roles.yaml not found in ${this.kbDirName}/`]);
+      }
+      // Groups are read forgivingly (`deriveModel`): a groups source that is
+      // there but cannot be read is kept as a failure, which degrades to
+      // "groups contribute nothing" exactly as a malformed one does.
+      for (const name of [SYNCED_GROUPS_YAML, GROUPS_YAML]) {
+        try {
+          texts.set(name, await files.readText(path.join(repoDir, name)));
+        } catch (err) {
+          if (!isAbsence(err)) texts.set(name, { unreadable: err instanceof Error ? err.message : String(err) });
+        }
       }
     }
     await files.walkKb(repoDir, [
@@ -3607,6 +3692,9 @@ export class AccessControlService implements IAccessControl {
   private async loadModelAtRef(workspaceId: string, ref: string): Promise<AtRefModel | null> {
     const place = await this.place(workspaceId);
     const repoDir = place.gitDir;
+    // A branch of another repository: roles and groups as the first
+    // repository's default branch holds them now, whatever commit is asked.
+    const home = await this.homeSources(workspaceId);
 
     // Refresh remote-tracking refs so a PR branch we've never personally
     // checked out is resolvable. Best-effort — a fetch failure shouldn't
@@ -3622,7 +3710,7 @@ export class AccessControlService implements IAccessControl {
       const asked = place.commit === null ? candidate : refAtCommit(candidate, place.commit);
       const commit = asked !== null && asked === place.commit ? asked : await this.revParseCommit(repoDir, asked);
       if (!commit) continue;
-      const key = `${workspaceId}\0${commit}`;
+      const key = home === null ? `${workspaceId}\0${commit}` : `${workspaceId}\0${commit}\0${home.stamp}`;
       const hit = this.atRefCache.get(key);
       if (hit) return hit;
       // A commit known to carry no roles.yaml: the next candidate, without a
@@ -3633,7 +3721,7 @@ export class AccessControlService implements IAccessControl {
       // an empty in-flight check together.
       let pending = this.atRefInFlight.get(key);
       if (!pending) {
-        pending = this.buildModelAtCommit(repoDir, commit, candidate)
+        pending = this.buildModelAtCommit(repoDir, commit, candidate, home)
           .then((built) => {
             if (typeof built !== 'string') this.rememberAtRef(key, built);
             else if (built === 'no-roles') this.rememberNoRolesAtRef(key);
@@ -3755,6 +3843,7 @@ export class AccessControlService implements IAccessControl {
     repoDir: string,
     commit: string,
     label: string,
+    home: HomeSources | null,
   ): Promise<AtRefBuild> {
     // Every read below tells "absent" apart from "git failed". A failure
     // refuses the whole build: a model missing one access.md could grant what
@@ -3772,10 +3861,15 @@ export class AccessControlService implements IAccessControl {
       listed.all.length <= this.treeIndexMaxPaths ? this.treeIndexer.index(listed.all) : null;
     // The same sources as a commit already cached: the same rules, so the
     // model that commit holds is this one's too, and nothing more is read.
-    const shared = this.modelsBySources.get(listed.sourcesKey);
-    if (shared) return { model: shared.model, resolvedRef: commit, tree: treeOf(), sourcesKey: listed.sourcesKey };
+    // With home sources, the roles and groups are theirs: part of what the
+    // model is derived from, and never read from this repository, which may
+    // carry files of those names that mean nothing here.
+    const sourcesKey = home === null ? listed.sourcesKey : `${listed.sourcesKey}\0${home.stamp}`;
+    const named = home === null ? listed.named : new Set(home.texts.keys());
+    const shared = this.modelsBySources.get(sourcesKey);
+    if (shared) return { model: shared.model, resolvedRef: commit, tree: treeOf(), sourcesKey };
     const wanted = [
-      ...FIXED_NAME_SOURCES,
+      ...(home === null ? FIXED_NAME_SOURCES : []),
       ...listed.accessFiles,
       ...listed.pluginDirs.map((dir) => `${dir}/${PLUGIN_MANIFEST_FILE}`),
     ];
@@ -3796,6 +3890,14 @@ export class AccessControlService implements IAccessControl {
       logger(`access@${tag}`).warn(`${relativePath} ${why}; refusing to decide from a partial tree`);
       throw new AccessUnreadableError(label, relativePath);
     };
+    if (home !== null) {
+      for (const name of FIXED_NAME_SOURCES) {
+        const text = home.texts.get(name);
+        // A source the first repository could not read stays "in the tree
+        // but unreadable": the build refuses below, as it does for its own.
+        fetched.set(name, typeof text === 'string' ? { kind: 'blob', text } : { kind: 'missing' });
+      }
+    }
     // What the build reads. "Missing" from the batch is "absent" only for a
     // groups source the tree does not name. A path the tree names — an
     // access.md, a plugin manifest, or a groups file the listing carried —
@@ -3805,7 +3907,7 @@ export class AccessControlService implements IAccessControl {
     // would deny. A path the build did not prefetch (none today) is read on
     // its own, told apart from a git failure as before.
     const inTree = (relativePath: string) =>
-      listed.named.has(relativePath) || !(relativePath === SYNCED_GROUPS_YAML || relativePath === GROUPS_YAML);
+      named.has(relativePath) || !(relativePath === SYNCED_GROUPS_YAML || relativePath === GROUPS_YAML);
     const read = async (relativePath: string): Promise<string | null> => {
       const got = fetched.get(relativePath);
       if (got === undefined) {
@@ -3829,7 +3931,7 @@ export class AccessControlService implements IAccessControl {
     // this one does not).
     const roles = fetched.get('roles.yaml') ?? { kind: 'missing' as const };
     if (roles.kind === 'missing') {
-      if (listed.named.has('roles.yaml')) refuse('roles.yaml', 'is in the tree but its blob could not be read');
+      if (named.has('roles.yaml')) refuse('roles.yaml', 'is in the tree but its blob could not be read');
       return 'no-roles';
     }
     if (roles.kind === 'non-blob') return 'malformed';
@@ -3907,7 +4009,7 @@ export class AccessControlService implements IAccessControl {
       // can tell absence from a lost blob, unless the tree is too large to
       // hold for every cached commit (then absence is simply not remembered).
       tree: treeOf(),
-      sourcesKey: listed.sourcesKey,
+      sourcesKey,
     };
   }
 }
