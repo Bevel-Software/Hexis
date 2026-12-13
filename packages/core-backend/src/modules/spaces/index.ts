@@ -6,3 +6,24 @@
 export type { CreateSpaceInput, ISpaceStore, SpaceApp, SpaceByName, SpaceKind, SpaceRecord } from './spaces.contract.js';
 export { RESERVED_SPACE_NAME, SpaceRefusedError, spaceFolderProblem, spaceFoldersOverlap, spaceNameProblem } from './space-names.js';
 export { DbSpaceStore } from './space.store.js';
+// Space paths (`<Space>/<rest>` on a branch) and the repository paths behind them.
+export {
+  branchInRepository,
+  resolveSpacePath,
+  spaceHolding,
+  spacePathOf,
+  type DefaultBranches,
+  type SpaceAddress,
+  type SpaceView,
+} from './space-paths.js';
+// The spaces as every request reads them, the same on every server-worker.
+export { SpaceDirectory, type ISpaceDirectory, type SpaceDirectoryOptions } from './space-directory.js';
+// Making, changing and removing spaces, and the repositories behind them.
+export {
+  SpacesService,
+  type CreateSpaceRequest,
+  type SpaceConnectionCheck,
+  type SpaceSummary,
+  type SpacesServiceDeps,
+  type UpdateSpaceRequest,
+} from './spaces.service.js';

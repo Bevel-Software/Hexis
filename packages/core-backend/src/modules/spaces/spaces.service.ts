@@ -1,0 +1,416 @@
+import type { DbExecutor } from '../database/index.js';
+import type {
+  IRepositoryRegistry,
+  IRepositoryStore,
+  RepositoryCrMirror,
+  RepositoryRecord,
+  RepositorySyncDirection,
+} from '../repositories/index.js';
+import { gitUsernameForUrl } from '../repositories/index.js';
+import { PRIMARY_REPOSITORY_KEY, isRepositoryKey } from '../../shared/workspace-id.js';
+import { logger } from '../../shared/logging.js';
+import { SpaceRefusedError, spaceNameProblem } from './space-names.js';
+import type { ISpaceDirectory } from './space-directory.js';
+import type { ISpaceStore, SpaceApp, SpaceRecord } from './spaces.contract.js';
+
+const log = logger('spaces');
+
+/** The default branch of a repository Hexis makes for a space it keeps. */
+const MANAGED_DEFAULT_BRANCH = 'main';
+
+/** What asking a git host about an address and a token answered: the part of the setup screen's check a space needs. */
+export type SpaceConnectionCheck =
+  | { outcome: 'connected'; branches: string[]; defaultBranch: string | null; empty: boolean }
+  | { outcome: 'read-only'; error: string }
+  | { outcome: 'rejected'; error: string };
+
+/** A space as people see it: where its content is kept, and how the last exchange with its repository went. */
+export interface SpaceSummary {
+  readonly id: string;
+  readonly app: SpaceApp;
+  readonly name: string;
+  readonly kind: SpaceRecord['kind'];
+  /**
+   * Where the content is kept. `first`: a folder of the repository the
+   * deployment was set up with. `hexis`: a repository Hexis keeps for this
+   * space. `mirror`: a git repository on a host. `database`: no repository.
+   */
+  readonly source: 'first' | 'hexis' | 'mirror' | 'database';
+  /** The key of the repository, as branch references carry it; null for `database`. */
+  readonly repositoryKey: string | null;
+  /** The folder of the repository that is the space; `''` is the whole repository. */
+  readonly folder: string;
+  /** For a mirror: its address, branch and settings. Never the token: only whether one is stored. */
+  readonly mirror: {
+    readonly url: string;
+    readonly branch: string;
+    readonly hasToken: boolean;
+    readonly syncDirection: RepositorySyncDirection;
+    readonly crMirror: RepositoryCrMirror | null;
+    readonly lastSyncAt: string | null;
+    readonly lastSyncError: string | null;
+  } | null;
+}
+
+export interface CreateSpaceRequest {
+  readonly app: SpaceApp;
+  readonly name: string;
+  /** Leave out for a space kept by Hexis. */
+  readonly mirror?: {
+    readonly url: string;
+    /** Required for a repository this deployment does not mirror yet. */
+    readonly token?: string;
+    /** The branch to mirror. Default: the one the host calls its default. */
+    readonly branch?: string;
+    /** The folder of the repository that is the space. Default: the whole repository. */
+    readonly folder?: string;
+    readonly syncDirection?: RepositorySyncDirection;
+    readonly crMirror?: RepositoryCrMirror | null;
+  };
+  readonly createdBy?: string | null;
+}
+
+export interface UpdateSpaceRequest {
+  readonly name?: string;
+  /** Replace the mirror's token. */
+  readonly token?: string;
+  readonly syncDirection?: RepositorySyncDirection;
+  readonly crMirror?: RepositoryCrMirror | null;
+}
+
+export interface SpacesServiceDeps {
+  spaces: ISpaceStore;
+  repositories: IRepositoryStore;
+  registry: Pick<IRepositoryRegistry, 'changed'>;
+  directory: Pick<ISpaceDirectory, 'changed'>;
+  /** Run `fn` in one database transaction. */
+  transact: <T>(fn: (tx: DbExecutor) => Promise<T>) => Promise<T>;
+  /** Encrypt a token for `repositories.credential_sealed`; null on a deployment with no encryption key. */
+  seal: ((token: string) => string) | null;
+  /** What is wrong with `url` as a repository address (https only, no internal host), or null. */
+  addressProblem: (url: string) => string | null;
+  /** Ask the host whether this address and token can read AND push. */
+  checkConnection: (connection: { url: string; token: string; username: string }) => Promise<SpaceConnectionCheck>;
+  /** Make the repository Hexis keeps under this key, empty, with this default branch. Does nothing when it is there. */
+  ensureManagedRepository: (repositoryKey: string, defaultBranch: string) => Promise<void>;
+  /** The first repository's layout and default branch, for the first spaces. */
+  first: {
+    defaultBranch: () => string;
+    /** The folders the first spaces are: knowledge, skills, plugins, and the dashboards folder. */
+    folders: () => { knowledge: string; skills: string; plugins: string; dashboards: string };
+    /** The names of the files and folders at the root of the first repository's default branch. */
+    rootNames: () => Promise<readonly string[]>;
+  };
+}
+
+const refuse = (message: string, kind: string, status = 400): never => {
+  throw new SpaceRefusedError(message, status, kind);
+};
+
+/** The same repository address, however it was typed: no trailing slash or `.git`, host in lower case. */
+export function normalizedRepositoryUrl(url: string): string {
+  const trimmed = url.trim().replace(/\/+$/, '').replace(/\.git$/i, '');
+  try {
+    const parsed = new URL(trimmed);
+    return `${parsed.protocol}//${parsed.host.toLowerCase()}${parsed.pathname}`;
+  } catch {
+    return trimmed;
+  }
+}
+
+/** A repository key made from a space's name: lowercase letters, digits and hyphens, at most 32 characters. */
+export function repositoryKeyFromName(name: string): string {
+  const slug = name
+    .normalize('NFKD')
+    // The accents NFKD split off their letters: `Ü` is `u` here, not `u-`.
+    .replace(/\p{M}+/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32)
+    .replace(/-+$/g, '');
+  return slug === '' || slug === PRIMARY_REPOSITORY_KEY ? 'space' : slug;
+}
+
+/**
+ * Making, changing and removing spaces, and the repositories behind them.
+ *
+ * A space is one of:
+ *  - a folder of the first repository (the first spaces, made by {@link seedFirstSpaces});
+ *  - the whole of a repository Hexis keeps for it ("Kept by Hexis");
+ *  - a folder, or the whole, of a git repository on a host ("mirror").
+ *
+ * Every change ends by telling the repository registry and the space
+ * directory, so every server-worker sees it.
+ */
+export class SpacesService {
+  constructor(private readonly deps: SpacesServiceDeps) {}
+
+  /** Every live space, with where its content is kept. */
+  async list(app?: SpaceApp): Promise<SpaceSummary[]> {
+    const [records, repositories] = await Promise.all([this.deps.spaces.list(app ? { app } : undefined), this.deps.repositories.list()]);
+    const byId = new Map(repositories.map((repository) => [repository.id, repository]));
+    return records.map((record) => summaryOf(record, record.repositoryId ? (byId.get(record.repositoryId) ?? null) : null));
+  }
+
+  async get(id: string): Promise<SpaceSummary | null> {
+    const record = await this.deps.spaces.byId(id);
+    if (!record || record.deletedAt) return null;
+    const repository = record.repositoryId ? await this.deps.repositories.byId(record.repositoryId) : null;
+    return summaryOf(record, repository);
+  }
+
+  /**
+   * The spaces a deployment that had one repository starts with: its
+   * knowledge, skills and plugins folders, and its dashboards folder when
+   * there is one. Each is named after its folder, so every path written
+   * before spaces existed still leads where it led. Run at every start; does
+   * nothing once any space exists, and nothing before the first repository
+   * has a default branch.
+   */
+  async seedFirstSpaces(): Promise<void> {
+    const defaultBranch = this.deps.first.defaultBranch();
+    if (!defaultBranch) return;
+    const primary = await this.deps.repositories.ensurePrimary(defaultBranch);
+    if ((await this.deps.spaces.list({ includeDeleted: true })).length > 0) return;
+    const folders = this.deps.first.folders();
+    const rootNames = new Set(await this.deps.first.rootNames());
+    const wanted: Array<{ app: SpaceApp; folder: string }> = [
+      { app: 'knowledge', folder: folders.knowledge },
+      { app: 'skills', folder: folders.skills },
+      { app: 'skills', folder: folders.plugins },
+    ];
+    if (rootNames.has(folders.dashboards)) wanted.push({ app: 'knowledge', folder: folders.dashboards });
+    try {
+      await this.deps.transact(async (tx) => {
+        for (const { app, folder } of wanted) {
+          await this.deps.spaces.create({ app, name: folder, repositoryId: primary.id, folder }, tx);
+        }
+      });
+    } catch (err) {
+      // Another server-worker starting at the same moment made them: the names are unique.
+      if (err instanceof SpaceRefusedError && (await this.deps.spaces.list()).length > 0) return;
+      throw err;
+    }
+    log.info(`made the first spaces: ${wanted.map((space) => space.folder).join(', ')}`);
+    await this.deps.directory.changed();
+  }
+
+  /** Make a space: kept by Hexis, or a mirror of a git repository. */
+  async create(request: CreateSpaceRequest): Promise<SpaceSummary> {
+    // Refused before anything is made for it; the store checks the name again, inside its transaction.
+    const nameProblem = spaceNameProblem(request.name);
+    if (nameProblem) refuse(nameProblem, 'space-name-invalid');
+    await this.refuseNameOfFirstRepositoryEntry(request.name);
+    if ((await this.deps.spaces.byName(request.name))?.viaFormerName === false) {
+      refuse(`A space named "${request.name}" already exists.`, 'space-name-taken', 409);
+    }
+    const record = request.mirror ? await this.createMirror(request, request.mirror) : await this.createKeptByHexis(request);
+    await this.deps.registry.changed();
+    await this.deps.directory.changed();
+    return (await this.get(record.id))!;
+  }
+
+  private async createKeptByHexis(request: CreateSpaceRequest): Promise<SpaceRecord> {
+    const key = await this.freeRepositoryKey(request.name);
+    // The folder first: a row with no repository behind it would fail every read. A folder with no row is found again by its key.
+    await this.deps.ensureManagedRepository(key, MANAGED_DEFAULT_BRANCH);
+    return this.deps.transact(async (tx) => {
+      const repository = await this.deps.repositories.create(
+        { key, source: 'managed', defaultBranch: MANAGED_DEFAULT_BRANCH, syncDirection: 'hexis', createdBy: request.createdBy ?? null },
+        tx,
+      );
+      return this.deps.spaces.create(
+        { app: request.app, name: request.name, repositoryId: repository.id, folder: '', createdBy: request.createdBy ?? null },
+        tx,
+      );
+    });
+  }
+
+  private async createMirror(request: CreateSpaceRequest, mirror: NonNullable<CreateSpaceRequest['mirror']>): Promise<SpaceRecord> {
+    const url = mirror.url.trim();
+    const problem = this.deps.addressProblem(url);
+    if (problem) refuse(problem, 'repository-address-invalid');
+    const syncDirection = mirror.syncDirection ?? 'hexis';
+    const crMirror = mirror.crMirror ?? null;
+    refuseCrMirrorWithoutBothWays(syncDirection, crMirror);
+    const folder = (mirror.folder ?? '').trim().replace(/^\/+|\/+$/g, '');
+
+    // A second space of a repository this deployment already mirrors: another folder of the same repository.
+    const existing = (await this.deps.repositories.list()).find(
+      (repository) => repository.source === 'external' && repository.url !== null && normalizedRepositoryUrl(repository.url) === normalizedRepositoryUrl(url),
+    );
+    if (existing) {
+      if (mirror.branch && mirror.branch !== existing.defaultBranch) {
+        refuse(
+          `This deployment already mirrors that repository on the branch "${existing.defaultBranch}". A repository is mirrored on one branch.`,
+          'repository-branch-differs',
+          409,
+        );
+      }
+      return this.deps.transact(async (tx) => {
+        if (mirror.token) await this.deps.repositories.update(existing.id, { credentialSealed: this.sealed(mirror.token) }, tx);
+        return this.deps.spaces.create(
+          { app: request.app, name: request.name, repositoryId: existing.id, folder, createdBy: request.createdBy ?? null },
+          tx,
+        );
+      });
+    }
+
+    const token = mirror.token ?? '';
+    if (!token) refuse('An access token is needed to mirror a repository: Hexis writes to it.', 'repository-token-missing');
+    const sealed = this.sealed(token);
+    const check = await this.deps.checkConnection({ url, token, username: gitUsernameForUrl(url) });
+    if (check.outcome === 'rejected') return refuse(check.error, 'repository-rejected');
+    if (check.outcome === 'read-only') {
+      return refuse(
+        `${check.error} Hexis saves changes into the repository, so a repository it may only read cannot be mirrored.`,
+        'repository-read-only',
+      );
+    }
+    const branch = mirror.branch?.trim() || check.defaultBranch || MANAGED_DEFAULT_BRANCH;
+    if (!check.empty && !check.branches.includes(branch)) {
+      refuse(`The repository has no branch "${branch}".`, 'repository-branch-unknown');
+    }
+    const key = await this.freeRepositoryKey(repositoryNameOf(url) || request.name);
+    return this.deps.transact(async (tx) => {
+      const repository = await this.deps.repositories.create(
+        { key, source: 'external', url, credentialSealed: sealed, defaultBranch: branch, syncDirection, crMirror, createdBy: request.createdBy ?? null },
+        tx,
+      );
+      return this.deps.spaces.create(
+        { app: request.app, name: request.name, repositoryId: repository.id, folder, createdBy: request.createdBy ?? null },
+        tx,
+      );
+    });
+  }
+
+  /** Change a space: its name, and for a mirror its token and how it syncs. */
+  async update(id: string, request: UpdateSpaceRequest): Promise<SpaceSummary | null> {
+    const record = await this.deps.spaces.byId(id);
+    if (!record || record.deletedAt) return null;
+    const repository = record.repositoryId ? await this.deps.repositories.byId(record.repositoryId) : null;
+    const changesMirror = request.token !== undefined || request.syncDirection !== undefined || request.crMirror !== undefined;
+    if (changesMirror && repository?.source !== 'external') {
+      refuse('Only a space that mirrors a git repository has a token and sync settings.', 'space-not-a-mirror');
+    }
+    if (request.name !== undefined && request.name !== record.name) await this.refuseNameOfFirstRepositoryEntry(request.name, record);
+    if (changesMirror && repository) {
+      const syncDirection = request.syncDirection ?? repository.syncDirection;
+      // Going back to "edited in Hexis" ends change-request mirroring, unless the same request says otherwise (and is then refused).
+      const crMirror = request.crMirror !== undefined ? request.crMirror : syncDirection === 'hexis' ? null : repository.crMirror;
+      refuseCrMirrorWithoutBothWays(syncDirection, crMirror);
+      if (request.token !== undefined) {
+        if (!request.token) refuse('The access token cannot be empty.', 'repository-token-missing');
+        const check = await this.deps.checkConnection({ url: repository.url ?? '', token: request.token, username: gitUsernameForUrl(repository.url) });
+        if (check.outcome !== 'connected') refuse(check.error, check.outcome === 'read-only' ? 'repository-read-only' : 'repository-rejected');
+      }
+      await this.deps.repositories.update(repository.id, {
+        syncDirection,
+        crMirror,
+        ...(request.token !== undefined ? { credentialSealed: this.sealed(request.token) } : {}),
+      });
+    }
+    if (request.name !== undefined && request.name !== record.name) await this.deps.spaces.rename(id, request.name);
+    await this.deps.registry.changed();
+    await this.deps.directory.changed();
+    return this.get(id);
+  }
+
+  /**
+   * Remove a space. Its files stay where they are: in the repository, which
+   * is kept, with its row, for as long as nothing else is decided about it.
+   * Answers whether a live space was there.
+   */
+  async remove(id: string): Promise<boolean> {
+    const removed = await this.deps.spaces.softDelete(id);
+    if (removed) await this.deps.directory.changed();
+    return removed;
+  }
+
+  private sealed(token: string | undefined): string {
+    if (!this.deps.seal) {
+      return refuse(
+        'This deployment cannot store an access token yet: its encryption key (SECRETS_ENC_KEY) is not set. Ask whoever runs the deployment to set it.',
+        'repository-token-unstorable',
+      );
+    }
+    return this.deps.seal(token ?? '');
+  }
+
+  /**
+   * A space's name is the first part of every path into it. While the first
+   * repository still has files outside its spaces, a new space must not take
+   * the name of one of them, or their paths would lead into the space.
+   */
+  private async refuseNameOfFirstRepositoryEntry(name: string, renaming?: SpaceRecord): Promise<void> {
+    const wanted = name.toLowerCase();
+    const first = await this.deps.repositories.byKey(PRIMARY_REPOSITORY_KEY);
+    const ownFolder = renaming && first && renaming.repositoryId === first.id ? renaming.folder.toLowerCase() : null;
+    if (ownFolder === wanted) return;
+    const firstSpaceFolders = first
+      ? (await this.deps.spaces.list()).filter((space) => space.repositoryId === first.id).map((space) => space.folder.toLowerCase())
+      : [];
+    const taken = (await this.deps.first.rootNames()).some((entry) => entry.toLowerCase() === wanted);
+    if (taken || firstSpaceFolders.includes(wanted)) {
+      refuse(`"${name}" is already the name of a file or folder of this deployment. Choose another name for the space.`, 'space-name-taken', 409);
+    }
+  }
+
+  /** A key no repository has yet, made from `name`. */
+  private async freeRepositoryKey(name: string): Promise<string> {
+    const base = repositoryKeyFromName(name);
+    for (let n = 1; n < 1000; n += 1) {
+      const key = n === 1 ? base : `${base.slice(0, 32)}-${n}`;
+      if (isRepositoryKey(key) && !(await this.deps.repositories.byKey(key))) return key;
+    }
+    return refuse('No repository key could be made for that name.', 'repository-key-taken', 409);
+  }
+}
+
+function refuseCrMirrorWithoutBothWays(syncDirection: RepositorySyncDirection, crMirror: RepositoryCrMirror | null): void {
+  if (crMirror && syncDirection !== 'both') {
+    refuse('Change requests can be mirrored only when the repository syncs both ways.', 'cr-mirror-needs-both-ways');
+  }
+}
+
+/** The repository's own name, from its address: the last part of the path, without `.git`. */
+function repositoryNameOf(url: string): string {
+  try {
+    const parts = new URL(url).pathname.split('/').filter(Boolean);
+    return (parts[parts.length - 1] ?? '').replace(/\.git$/i, '');
+  } catch {
+    return '';
+  }
+}
+
+function summaryOf(record: SpaceRecord, repository: RepositoryRecord | null): SpaceSummary {
+  const source: SpaceSummary['source'] = !repository
+    ? 'database'
+    : repository.source === 'primary'
+      ? 'first'
+      : repository.source === 'managed'
+        ? 'hexis'
+        : 'mirror';
+  return {
+    id: record.id,
+    app: record.app,
+    name: record.name,
+    kind: record.kind,
+    source,
+    repositoryKey: repository?.key ?? null,
+    folder: record.folder,
+    mirror:
+      repository && repository.source === 'external'
+        ? {
+            url: repository.url ?? '',
+            branch: repository.defaultBranch,
+            hasToken: repository.credentialSealed !== null,
+            syncDirection: repository.syncDirection,
+            crMirror: repository.crMirror,
+            lastSyncAt: repository.lastSyncAt ? repository.lastSyncAt.toISOString() : null,
+            lastSyncError: repository.lastSyncError,
+          }
+        : null,
+  };
+}

@@ -1,0 +1,293 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../../__tests__/pg-scratch.js';
+import { testKbContext } from '../../../__tests__/kb-context.js';
+import { repositories as repositoriesTable, spaces as spacesTable, nodes as nodesTable, type Database } from '../../database/index.js';
+import { DbNodeStore } from '../../nodes/index.js';
+import { DbRepositoryStore, RepositoryRegistry } from '../../repositories/index.js';
+import { DbSpaceStore, SpaceRefusedError } from '../index.js';
+import { SpaceDirectory } from '../space-directory.js';
+import { SpacesService, normalizedRepositoryUrl, repositoryKeyFromName, type SpaceConnectionCheck } from '../spaces.service.js';
+
+/**
+ * Making and changing spaces, over the real stores. The git host and the
+ * disk are the two things stood in for: what the host answers about an
+ * address and a token, and the making of a repository Hexis keeps.
+ * Runs where `TEST_DATABASE_URL` names a server.
+ */
+describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
+  let db: Database;
+  let close: () => Promise<void>;
+
+  /** What the host answers next. */
+  let host: SpaceConnectionCheck;
+  const checkConnection = vi.fn(async () => host);
+  const ensureManagedRepository = vi.fn(async () => undefined);
+  let rootNames: string[];
+
+  const build = (opts: { seal?: boolean } = {}) => {
+    const kb = testKbContext({ branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } });
+    const repositories = new DbRepositoryStore(db);
+    const spaces = new DbSpaceStore(db, new DbNodeStore(db));
+    const registry = new RepositoryRegistry({
+      store: repositories,
+      kb,
+      managedUrl: (key) => `/managed/${key}.git`,
+      unseal: (sealed) => sealed.replace(/^sealed:/, ''),
+    });
+    const directory = new SpaceDirectory({ spaces, repositories, defaults: kb });
+    const service = new SpacesService({
+      spaces,
+      repositories,
+      registry,
+      directory,
+      transact: (fn) => db.transaction((tx) => fn(tx)),
+      seal: opts.seal === false ? null : (token) => `sealed:${token}`,
+      addressProblem: (url) => (url.startsWith('https://') ? null : 'The address must start with https://.'),
+      checkConnection,
+      ensureManagedRepository,
+      first: {
+        defaultBranch: () => 'main',
+        folders: () => ({ knowledge: 'KnowledgeBase', skills: 'Skills', plugins: 'Plugins', dashboards: 'Dashboards' }),
+        rootNames: async () => rootNames,
+      },
+    });
+    return { kb, repositories, spaces, registry, directory, service };
+  };
+
+  beforeAll(async () => {
+    ({ db, close } = await openMigratedScratchDb('spaces_service'));
+  }, PG_TEST_TIMEOUT);
+  afterAll(async () => {
+    await close?.();
+    await dropScratchDatabases();
+  }, PG_TEST_TIMEOUT);
+
+  beforeEach(async () => {
+    await db.delete(spacesTable);
+    await db.delete(nodesTable);
+    await db.delete(repositoriesTable);
+    checkConnection.mockClear();
+    ensureManagedRepository.mockClear();
+    host = { outcome: 'connected', branches: ['main', 'release'], defaultBranch: 'main', empty: false };
+    rootNames = ['KnowledgeBase', 'Skills', 'Plugins', 'Data', 'Agents', 'roles.yaml'];
+  });
+
+  describe('the first spaces', () => {
+    it('are the folders the deployment had, each named after its folder', async () => {
+      const { service, directory } = build();
+      await service.seedFirstSpaces();
+      const made = await service.list();
+      expect(made.map((s) => [s.app, s.name, s.source, s.folder, s.repositoryKey])).toEqual([
+        ['knowledge', 'KnowledgeBase', 'first', 'KnowledgeBase', 'primary'],
+        ['skills', 'Plugins', 'first', 'Plugins', 'primary'],
+        ['skills', 'Skills', 'first', 'Skills', 'primary'],
+      ]);
+      // Every path written before spaces existed leads where it led.
+      expect(directory.resolve('main', 'KnowledgeBase/a.md')).toMatchObject({ repositoryKey: 'primary', branch: 'main', path: 'KnowledgeBase/a.md' });
+    });
+
+    it('include the dashboards folder when the deployment has one', async () => {
+      rootNames.push('Dashboards');
+      const { service } = build();
+      await service.seedFirstSpaces();
+      expect((await service.list('knowledge')).map((s) => s.name)).toEqual(['Dashboards', 'KnowledgeBase']);
+    });
+
+    it('are made once: a second start, and a start after one was removed, make nothing', async () => {
+      const { service } = build();
+      await service.seedFirstSpaces();
+      await service.seedFirstSpaces();
+      expect(await service.list()).toHaveLength(3);
+      const [first] = await service.list();
+      await service.remove(first!.id);
+      await service.seedFirstSpaces();
+      expect(await service.list()).toHaveLength(2);
+    });
+  });
+
+  describe('a space kept by Hexis', () => {
+    it('gets a repository of its own, and every server-worker is told', async () => {
+      const { service, registry, directory, kb } = build();
+      await service.seedFirstSpaces();
+      const space = await service.create({ app: 'knowledge', name: 'Team Handbook' });
+      expect(space).toMatchObject({ name: 'Team Handbook', source: 'hexis', repositoryKey: 'team-handbook', folder: '', mirror: null });
+      expect(ensureManagedRepository).toHaveBeenCalledWith('team-handbook', 'main');
+      expect(registry.otherKeys()).toEqual(['team-handbook']);
+      expect(registry.urlOf('team-handbook')).toBe('/managed/team-handbook.git');
+      expect(kb.isDefaultBranch('~team-handbook~main')).toBe(true);
+      expect(directory.resolve('main', 'Team Handbook/intro.md')).toMatchObject({
+        repositoryKey: 'team-handbook',
+        branch: '~team-handbook~main',
+        path: 'intro.md',
+      });
+    });
+
+    it('gets another key when the one its name makes is taken', async () => {
+      const { service, repositories } = build();
+      await repositories.create({ key: 'notes', source: 'managed', defaultBranch: 'main' });
+      const space = await service.create({ app: 'knowledge', name: 'Notes' });
+      expect(space.repositoryKey).toBe('notes-2');
+    });
+
+    it('cannot take the name of a file or folder the first repository still has, nor of another space', async () => {
+      const { service } = build();
+      await service.seedFirstSpaces();
+      for (const name of ['Data', 'agents', 'roles.yaml', 'KnowledgeBase', 'Nodes']) {
+        await expect(service.create({ app: 'knowledge', name })).rejects.toBeInstanceOf(SpaceRefusedError);
+      }
+      expect(ensureManagedRepository).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a mirror', () => {
+    const mirror = { url: 'https://github.com/acme/docs.git', token: 'tok-1' };
+
+    it('is checked with the host, and keeps its token encrypted', async () => {
+      const { service, registry, repositories } = build();
+      const space = await service.create({ app: 'knowledge', name: 'Docs', mirror });
+      expect(checkConnection).toHaveBeenCalledWith({ url: mirror.url, token: 'tok-1', username: 'x-access-token' });
+      expect(space).toMatchObject({
+        source: 'mirror',
+        repositoryKey: 'docs',
+        folder: '',
+        mirror: { url: mirror.url, branch: 'main', hasToken: true, syncDirection: 'hexis', crMirror: null },
+      });
+      expect(JSON.stringify(space)).not.toContain('tok-1');
+      expect((await repositories.byKey('docs'))!.credentialSealed).toBe('sealed:tok-1');
+      expect(registry.credentialsOf('docs').token()).toBe('tok-1');
+    });
+
+    it('mirrors the branch asked for, and a folder of the repository', async () => {
+      const { service, directory } = build();
+      const space = await service.create({ app: 'skills', name: 'Team Skills', mirror: { ...mirror, branch: 'release', folder: '/skills/team/' } });
+      expect(space).toMatchObject({ folder: 'skills/team', mirror: { branch: 'release' } });
+      expect(directory.resolve('main', 'Team Skills/pdf/SKILL.md')).toMatchObject({ branch: '~docs~release', path: 'skills/team/pdf/SKILL.md' });
+    });
+
+    it('is refused when the host lets Hexis read but not push', async () => {
+      host = { outcome: 'read-only', error: 'The token cannot push.' };
+      const { service, repositories } = build();
+      await expect(service.create({ app: 'knowledge', name: 'Docs', mirror })).rejects.toMatchObject({ payload: { kind: 'repository-read-only' } });
+      expect(await repositories.byKey('docs')).toBeNull();
+    });
+
+    it('is refused when the host rejects the address or the token, a branch it does not have, or a bad address', async () => {
+      const { service } = build();
+      host = { outcome: 'rejected', error: 'The host rejected the credentials.' };
+      await expect(service.create({ app: 'knowledge', name: 'Docs', mirror })).rejects.toMatchObject({ payload: { kind: 'repository-rejected' } });
+      host = { outcome: 'connected', branches: ['main'], defaultBranch: 'main', empty: false };
+      await expect(service.create({ app: 'knowledge', name: 'Docs', mirror: { ...mirror, branch: 'nope' } })).rejects.toMatchObject({
+        payload: { kind: 'repository-branch-unknown' },
+      });
+      await expect(service.create({ app: 'knowledge', name: 'Docs', mirror: { ...mirror, url: 'http://10.0.0.1/x.git' } })).rejects.toMatchObject({
+        payload: { kind: 'repository-address-invalid' },
+      });
+      await expect(service.create({ app: 'knowledge', name: 'Docs', mirror: { url: mirror.url } })).rejects.toMatchObject({
+        payload: { kind: 'repository-token-missing' },
+      });
+      expect(await service.list()).toEqual([]);
+    });
+
+    it('needs the deployment\'s encryption key to store a token', async () => {
+      const { service } = build({ seal: false });
+      await expect(service.create({ app: 'knowledge', name: 'Docs', mirror })).rejects.toMatchObject({ payload: { kind: 'repository-token-unstorable' } });
+      expect(checkConnection).not.toHaveBeenCalled();
+    });
+
+    it('lets two spaces be two folders of one repository, on its one branch', async () => {
+      const { service, repositories } = build();
+      await service.create({ app: 'knowledge', name: 'Guides', mirror: { ...mirror, folder: 'guides' } });
+      checkConnection.mockClear();
+      const second = await service.create({ app: 'skills', name: 'Team Skills', mirror: { url: 'https://GitHub.com/acme/docs', folder: 'skills' } });
+      expect(second).toMatchObject({ repositoryKey: 'docs', folder: 'skills' });
+      expect(checkConnection).not.toHaveBeenCalled();
+      expect((await repositories.list()).filter((r) => r.source === 'external')).toHaveLength(1);
+      await expect(service.create({ app: 'skills', name: 'Other', mirror: { url: mirror.url, folder: 'other', branch: 'release' } })).rejects.toMatchObject({
+        payload: { kind: 'repository-branch-differs' },
+      });
+      await expect(service.create({ app: 'skills', name: 'Overlap', mirror: { url: mirror.url, folder: 'skills/deep' } })).rejects.toBeInstanceOf(
+        SpaceRefusedError,
+      );
+    });
+
+    it('mirrors change requests only when it syncs both ways', async () => {
+      const { service } = build();
+      await expect(service.create({ app: 'knowledge', name: 'Docs', mirror: { ...mirror, crMirror: 'github' } })).rejects.toMatchObject({
+        payload: { kind: 'cr-mirror-needs-both-ways' },
+      });
+      const space = await service.create({ app: 'knowledge', name: 'Docs', mirror: { ...mirror, syncDirection: 'both', crMirror: 'github' } });
+      expect(space.mirror).toMatchObject({ syncDirection: 'both', crMirror: 'github' });
+      // Back to "edited in Hexis": change requests are no longer mirrored.
+      expect((await service.update(space.id, { syncDirection: 'hexis' }))!.mirror).toMatchObject({ syncDirection: 'hexis', crMirror: null });
+      await expect(service.update(space.id, { crMirror: 'gitlab' })).rejects.toMatchObject({ payload: { kind: 'cr-mirror-needs-both-ways' } });
+    });
+
+    it('takes a new token only when the host accepts it', async () => {
+      const { service, registry } = build();
+      const space = await service.create({ app: 'knowledge', name: 'Docs', mirror });
+      host = { outcome: 'rejected', error: 'The host rejected the credentials.' };
+      await expect(service.update(space.id, { token: 'tok-bad' })).rejects.toMatchObject({ payload: { kind: 'repository-rejected' } });
+      expect(registry.credentialsOf('docs').token()).toBe('tok-1');
+      host = { outcome: 'connected', branches: ['main'], defaultBranch: 'main', empty: false };
+      await service.update(space.id, { token: 'tok-2' });
+      expect(registry.credentialsOf('docs').token()).toBe('tok-2');
+    });
+  });
+
+  describe('changing and removing', () => {
+    it('renames a space; the old name still leads to it', async () => {
+      const { service, directory } = build();
+      const space = await service.create({ app: 'knowledge', name: 'Docs', mirror: { url: 'https://github.com/acme/docs.git', token: 't' } });
+      const renamed = await service.update(space.id, { name: 'Documentation' });
+      expect(renamed!.name).toBe('Documentation');
+      expect(directory.resolve('main', 'Documentation/a.md')).toMatchObject({ repositoryKey: 'docs', viaFormerName: false });
+      expect(directory.resolve('main', 'Docs/a.md')).toMatchObject({ repositoryKey: 'docs', viaFormerName: true });
+      await expect(service.update(space.id, { name: 'Data' })).rejects.toMatchObject({ payload: { kind: 'space-name-taken' } });
+    });
+
+    it('lets a first space be renamed and get its own folder\'s name back', async () => {
+      const { service, directory } = build();
+      await service.seedFirstSpaces();
+      const knowledge = (await service.list('knowledge'))[0]!;
+      await service.update(knowledge.id, { name: 'Knowledge' });
+      expect(directory.resolve('main', 'Knowledge/a.md')).toMatchObject({ path: 'KnowledgeBase/a.md' });
+      await service.update(knowledge.id, { name: 'KnowledgeBase' });
+      expect(directory.resolve('main', 'KnowledgeBase/a.md')).toMatchObject({ path: 'KnowledgeBase/a.md', viaFormerName: false });
+    });
+
+    it('has no token or sync settings on a space that is not a mirror', async () => {
+      const { service } = build();
+      const space = await service.create({ app: 'knowledge', name: 'Notes' });
+      await expect(service.update(space.id, { syncDirection: 'both' })).rejects.toMatchObject({ payload: { kind: 'space-not-a-mirror' } });
+    });
+
+    it('removes a space and keeps its repository', async () => {
+      const { service, repositories, directory } = build();
+      const space = await service.create({ app: 'knowledge', name: 'Notes' });
+      expect(await service.remove(space.id)).toBe(true);
+      expect(await service.remove(space.id)).toBe(false);
+      expect(await service.get(space.id)).toBeNull();
+      expect(await repositories.byKey('notes')).not.toBeNull();
+      expect(directory.spaces()).toEqual([]);
+      expect(await service.update(space.id, { name: 'X' })).toBeNull();
+    });
+  });
+});
+
+describe('repositoryKeyFromName', () => {
+  it('makes a key of lowercase letters, digits and hyphens', () => {
+    expect(repositoryKeyFromName('Team Handbook')).toBe('team-handbook');
+    expect(repositoryKeyFromName('  Über/Docs (2026)! ')).toBe('uber-docs-2026');
+    expect(repositoryKeyFromName('a'.repeat(60))).toBe('a'.repeat(32));
+    expect(repositoryKeyFromName('日本語')).toBe('space');
+    expect(repositoryKeyFromName('Primary')).toBe('space');
+  });
+});
+
+describe('normalizedRepositoryUrl', () => {
+  it('reads the same repository however its address was typed', () => {
+    const same = ['https://github.com/acme/docs.git', 'https://GitHub.com/acme/docs', 'https://github.com/acme/docs/', ' https://github.com/acme/docs.GIT '];
+    expect(new Set(same.map(normalizedRepositoryUrl)).size).toBe(1);
+    expect(normalizedRepositoryUrl('https://github.com/acme/Docs')).not.toBe(normalizedRepositoryUrl('https://github.com/acme/docs'));
+  });
+});
