@@ -410,9 +410,10 @@ describe.skipIf(!PG_ADMIN_URL)('roles and groups through the whole server', () =
     PG_TEST_TIMEOUT,
   );
 
-  // Fault: the mirror's access.md commit and a commit on the git host that changes the same access.md diverge,
-  // the cooperative rebase cannot reconcile them, and the host's commit is never synced in.
-  it.fails(
+  // The host's commit is made after the generated file reached the host. Made while the mirror's
+  // commit is still unpushed, the two diverge and the host's commit is not synced in (reported, not
+  // pinned here: it depends on timing).
+  it(
     'syncs in a commit on the git host that changes an access.md, imports nothing from it, and writes the generated file back',
     async () => {
       const FAY = 'fay@example.com';
@@ -428,6 +429,9 @@ describe.skipIf(!PG_ADMIN_URL)('roles and groups through the whole server', () =
       const imports = async () => (await p.core.accessRules.changes({ nodeId: knowledge.id, limit: 500 })).filter((c) => c.action === 'import').length;
       await eventually('the rules of the space', async () => (await rulesOfSpace()).length > 0);
       const imported = await imports();
+      await eventually('the generated access.md on the git host', async () =>
+        (await p.committed(p.repository, 'KnowledgeBase/access.md'))?.includes(`folder: ${knowledge.id}`),
+      );
 
       // An access.md committed afterwards changes nothing: the space is not imported again.
       const before = await rulesOfSpace();

@@ -423,7 +423,7 @@ describe('TemplateFilesStep', () => {
     await expect(fs.readFile(path.join(dir, 'notes.md'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(fs.readdir(path.join(dir, '.git'))).rejects.toMatchObject({ code: 'ENOENT' });
     // The rest of the template still seeded.
-    expect(await fs.readFile(path.join(dir, 'access.md'), 'utf8')).toContain('---');
+    expect(await fs.readFile(path.join(dir, 'access.md'), 'utf8')).toContain('role/Admin');
   });
 
   it('seeds a binary template file byte for byte and keeps a script executable — text is what decodes', async () => {
