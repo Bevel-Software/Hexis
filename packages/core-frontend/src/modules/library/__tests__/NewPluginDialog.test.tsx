@@ -33,7 +33,7 @@ function LocationProbe() {
 const SPACES = firstSpaces();
 
 function spacesState(spaces: readonly ReachableSpace[]): SpacesState {
-  return { spaces, mayManage: false, loading: false, refresh: async () => {}, put: () => {} };
+  return { spaces, personal: [], mayManage: false, loading: false, refresh: async () => {}, put: () => {} };
 }
 
 function renderDialog(existing: string[] = ['GTM', 'Finance'], where?: string, spaces: readonly ReachableSpace[] = SPACES) {
