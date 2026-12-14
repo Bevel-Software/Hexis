@@ -798,7 +798,8 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect(await failedEntries()).toEqual([]);
       const checkout = await checkoutOf(p.workspacesRoot, s.remote);
       expect(checkout, 'a checkout of the repository').not.toBeNull();
-      expect((await git(checkout!, 'status', '--porcelain')).trim()).toBe('');
+      // Right after a start the access mirror may be writing an access.md in this checkout; it commits it a moment later.
+      await eventually('a clean checkout', async () => (await git(checkout!, 'status', '--porcelain')).trim() === '', 20_000);
     }, PG_TEST_TIMEOUT);
   });
 
