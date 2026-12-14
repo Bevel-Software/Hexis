@@ -1,4 +1,4 @@
-import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';

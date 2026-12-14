@@ -23,8 +23,8 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
   const checkConnection = vi.fn(async () => host);
   const ensureManagedRepository = vi.fn(async () => undefined);
   /** Where the creator's rule on the top of a new space is written, in the transaction that makes the space. */
-  const grantOwner = vi.fn(async (_spaceId: string, _creator: { userId: string | null; email: string }, _tx: unknown) => undefined);
-  const ownerGranted = vi.fn((_spaceId: string) => undefined);
+  const grantOwner = vi.fn(async () => undefined);
+  const ownerGranted = vi.fn(() => undefined);
   let rootNames: string[];
   /** The first repository's default branch; `''` on a deployment that has not been set up. */
   let firstDefaultBranch: string;

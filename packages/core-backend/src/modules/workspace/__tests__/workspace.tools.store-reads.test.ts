@@ -1,5 +1,5 @@
 import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
-import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import type { Server as HttpServer } from 'node:http';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';

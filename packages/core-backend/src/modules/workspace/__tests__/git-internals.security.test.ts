@@ -136,7 +136,7 @@ afterEach(async () => {
 function makeVersionControl() {
   return {
     getLock: vi.fn(async () => null),
-    acquireLock: vi.fn(async (_w: string, _b: string, _p: string) => ({ acquired: true, lock: { holderUserId: USER.id, holderName: USER.name } })),
+    acquireLock: vi.fn(async () => ({ acquired: true, lock: { holderUserId: USER.id, holderName: USER.name } })),
     // A batch's ownership check answers the lock the acquire granted.
     heartbeatLock: vi.fn(async () => ({ holderUserId: USER.id, holderName: USER.name })),
     releaseLock: vi.fn(async () => null),

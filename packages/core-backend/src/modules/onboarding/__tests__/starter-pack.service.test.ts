@@ -113,15 +113,27 @@ function harness({
     },
     pluginNamed: vi.fn(async (name: string) => otherPlugins.get(name.toLowerCase()) ?? null),
   };
+  /** The paths a commit holds, as `<workspace id>:<path>`: HEAD, as far as a reset cares. */
+  const committed = new Set<string>();
   const versionControl = {
     acquireLock: vi.fn(async () => ({ acquired: true, lock: GRANTED })),
     // A batch's ownership check answers the lock the acquire granted: the
     // same holder and the same `acquiredAt`, which is what makes it that lock.
     heartbeatLock: vi.fn(async () => GRANTED),
     releaseLock: vi.fn(async () => null),
-    releaseLockNoCommit: vi.fn(async () => undefined),
+    // Resets a path to HEAD: a no-op for a path a commit holds, and for a file
+    // HEAD never had (every file a pack writes is new to its space), the
+    // reset takes it away, as `git checkout` of such a path does. This is
+    // how a batch's own failed writes are discarded.
+    releaseLockNoCommit: vi.fn(async (workspaceId: string, _branch: string, inputPath: string) => {
+      if (committed.has(`${workspaceId}:${inputPath}`)) return;
+      await fs.rm(path.join(wsDir(workspaceId), ...inputPath.split('/')), { force: true });
+    }),
     releaseLockUntouched: vi.fn(async () => undefined),
-    commitChanges: vi.fn(async () => ({ sha: 'abc' })),
+    commitChanges: vi.fn(async (workspaceId: string, _author: AuthUser, _subject: string, paths: string[]) => {
+      for (const p of paths) committed.add(`${workspaceId}:${p}`);
+      return { sha: 'abc' };
+    }),
   };
   const commits = () => versionControl.commitChanges.mock.calls as unknown as Commit[];
   const events = { emit: vi.fn() };
@@ -336,7 +348,10 @@ describe('choosing a pack', () => {
       `${KB}/sales-starter/skills/call-prep/SKILL.md`,
       `${KB}/sales-starter/skills/forecast/SKILL.md`,
     ]);
-    expect(await fs.readFile(path.join(repoOf(SALES_BRANCH), 'About us.md'), 'utf8')).toBe('# About us\n\nAsk your agent: _Draft this_\n');
+    expect(await fs.readFile(path.join(repoOf(SALES_BRANCH), 'About us.md'), 'utf8')).toBe(
+      // Written with the id the platform would give it (D87), so no commit of the id follows.
+      '---\nid: about-us\n---\n# About us\n\nAsk your agent: _Draft this_\n',
+    );
     expect(await fs.readdir(firstRepo())).toEqual([]);
     expect(events.emit.mock.calls).toEqual([
       [{ kind: 'fs-tree-changed', workspaceId: SALES_WS, branch: SALES_BRANCH }],
@@ -368,7 +383,7 @@ describe('choosing a pack', () => {
     const { svc } = harness();
     await svc.choose(ADMIN, 'sales');
     expect(await fs.readFile(path.join(repoOf(SALES_BRANCH), 'Customers.md'), 'utf8')).toBe(
-      '# Customers\n\nSee Sales/About us.md and Sales Skills and Tools/sales-starter.\n',
+      '---\nid: customers\n---\n# Customers\n\nSee Sales/About us.md and Sales Skills and Tools/sales-starter.\n',
     );
   });
 
@@ -710,8 +725,12 @@ describe('choosing a pack', () => {
     expect(committed).toEqual(['after the creation released the lock']);
   });
 
-  it('adds the pack even when recording the choice fails afterwards: its spaces close the question', async () => {
-    const { svc, store, commits, settings } = harness();
+  // The question stays open until an answer is recorded (2161b6d50): the
+  // spaces the pack made do not close it, and choosing the pack again
+  // completes it, with nothing more to make or write.
+  it('adds the pack even when recording the choice fails afterwards, and the same choice again completes it', async () => {
+    const { svc, store, commits, settings, spaceService } = harness();
+    const recordIfAbsent = settings.recordIfAbsent.getMockImplementation()!;
     settings.recordIfAbsent.mockImplementation(async (key: string, value: string) => {
       if (key === 'starterPack') throw new Error('database unreachable');
       if (key in store) return false;
@@ -722,8 +741,20 @@ describe('choosing a pack', () => {
     expect(commits()).toHaveLength(2);
     expect(store.starterPack).toBeUndefined();
     expect(store.starterPackClaim).toBeUndefined();
+    expect((await svc.status(ADMIN)).offered).toBe(true);
+
+    settings.recordIfAbsent.mockImplementation(recordIfAbsent);
+    await expect(svc.choose(ADMIN, 'sales')).resolves.toMatchObject({
+      id: 'sales',
+      pages: 0,
+      skills: 0,
+      summary: 'Everything in this pack was already here.',
+    });
+    expect(store.starterPack).toBe('sales');
+    expect(store.starterPackClaim).toBeUndefined();
+    expect(commits()).toHaveLength(2);
+    expect(spaceService.create).toHaveBeenCalledTimes(2);
     expect((await svc.status(ADMIN)).offered).toBe(false);
-    await expect(svc.choose(ADMIN, 'sales')).rejects.toMatchObject({ status: 409 });
   });
 
   it('refuses a member (403) and a pack that does not exist (404), recording and making nothing', async () => {
@@ -745,15 +776,7 @@ describe('choosing a pack', () => {
     expect(store.starterPackClaim).toBeUndefined();
   });
 
-  // Production fault: a try whose commit fails releases its claim "so the
-  // question is asked again", and "a space of that name the pack made on an
-  // earlier, interrupted try is used again" (starter-pack.service.ts, module
-  // doc). But the Knowledge space the try made before its commit failed is a
-  // team space kept by Hexis, and `stillNew` answers false as soon as there is
-  // one: status says offered: false, and choose answers 409 "This knowledge
-  // base already has pages, so starter pages are no longer offered." The
-  // question is closed for good with nothing recorded, and the pack half made.
-  it.fails('uses again the space an interrupted try made, and asks the question again', async () => {
+  it('uses again the space an interrupted try made, and asks the question again', async () => {
     const { svc, spaces, spaceService, versionControl, commits } = harness();
     versionControl.commitChanges.mockRejectedValueOnce(new Error('disk full'));
     await expect(svc.choose(ADMIN, 'sales')).rejects.toThrow('disk full');

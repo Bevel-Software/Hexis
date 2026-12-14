@@ -289,7 +289,9 @@ describe('FileExplorer: the spaces of Knowledge', () => {
    * first one is made, and not the first repository's own files.
    */
   describe('a new deployment, which has no space', () => {
-    const NEW_DEPLOYMENT = workspaceTree([file('access.md'), file('mcp-description.md'), file('notes.txt')]);
+    // What the tree shows of a new deployment's first repository: its rules
+    // file and its dot-files (`.bevelignore` hides `mcp-description.md`).
+    const NEW_DEPLOYMENT = workspaceTree([file('.bevelignore'), file('access.md')]);
 
     it('draws the list of spaces with nothing in it, and not the first repository\'s files', async () => {
       serveSpaces(() => json({ spaces: [], mayManage: true }));
@@ -297,8 +299,8 @@ describe('FileExplorer: the spaces of Knowledge', () => {
       const list = await screen.findByTestId('space-list');
       expect(list.querySelectorAll('[data-space-row]')).toHaveLength(0);
       expect(within(list).getAllByRole('button', { name: 'New space' }).length).toBeGreaterThan(0);
-      expect(document.querySelector('[data-tree-path="knowledge-base/notes.txt"]')).toBeNull();
-      expect(screen.queryByText('notes.txt')).toBeNull();
+      expect(document.querySelector('[data-tree-path="knowledge-base/access.md"]')).toBeNull();
+      expect(screen.queryByText('access.md')).toBeNull();
       // Nor the notice about an empty tree: the list says where to begin.
       expect(screen.queryByTestId('tree-empty-notice')).toBeNull();
     });
@@ -308,7 +310,15 @@ describe('FileExplorer: the spaces of Knowledge', () => {
       await renderSidebar({ tree: NEW_DEPLOYMENT });
       const list = await screen.findByTestId('space-list');
       expect(list.querySelectorAll('[data-space-row]')).toHaveLength(0);
-      expect(screen.queryByText('notes.txt')).toBeNull();
+      expect(screen.queryByText('access.md')).toBeNull();
+    });
+
+    // 864690236: only a repository with nothing outside the spaces loses its tree.
+    it('keeps the tree of a first repository with other files at its top, beside the empty list', async () => {
+      serveSpaces(() => json({ spaces: [], mayManage: true }));
+      await renderSidebar({ tree: workspaceTree([file('.bevelignore'), file('access.md'), file('notes.txt')]) });
+      await screen.findByTestId('space-list');
+      expect(document.querySelector('[data-tree-path="knowledge-base/notes.txt"]')).not.toBeNull();
     });
 
     it.each([
@@ -318,7 +328,7 @@ describe('FileExplorer: the spaces of Knowledge', () => {
       serveSpaces(answer);
       await renderSidebar({ tree: NEW_DEPLOYMENT });
       expect(screen.queryByTestId('space-list')).toBeNull();
-      expect(document.querySelector('[data-tree-path="knowledge-base/notes.txt"]')).not.toBeNull();
+      expect(document.querySelector('[data-tree-path="knowledge-base/access.md"]')).not.toBeNull();
     });
 
     it('lists the first space once there is one', async () => {

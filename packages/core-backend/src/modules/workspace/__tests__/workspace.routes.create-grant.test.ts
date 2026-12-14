@@ -52,18 +52,18 @@ async function makeHarness(opts: { extracted?: string[]; changeGate?: IChangeRea
   const writeFileMock = vi.fn(async (_id: string, p: string, content: string) => {
     writes.push({ path: p, content });
   });
-  const unzipFileMock = vi.fn(async (..._args: unknown[]) => ({ extracted: opts.extracted ?? [] }));
+  const unzipFileMock = vi.fn(async () => ({ extracted: opts.extracted ?? [] }));
   const workspaceService = {
     writeFile: writeFileMock,
     writeFileBinary: vi.fn(async (_id: string, p: string, data: Uint8Array) => {
       writes.push({ path: p, content: Buffer.from(data).toString('utf8') });
       binaryWrites.push({ path: p, bytes: Buffer.from(data) });
     }),
-    createDirectory: vi.fn(async (..._args: unknown[]) => undefined),
+    createDirectory: vi.fn(async () => undefined),
     unzipFile: unzipFileMock,
     // Where `POST /unzip` roots the landing it hands the extraction; the
     // stand-in extraction above never lands anything there.
-    getWorkspacePath: vi.fn(async (..._args: unknown[]) => '/nonexistent/workspace'),
+    getWorkspacePath: vi.fn(async () => '/nonexistent/workspace'),
     // `PUT /file` runs its precondition, plan and write inside one turn for
     // the target path. Straight through here: what this file asserts is the
     // ORDER of the plan's writes and locks, which the real turn preserves.
@@ -72,18 +72,18 @@ async function makeHarness(opts: { extracted?: string[]; changeGate?: IChangeRea
   } as unknown as WorkspaceService;
 
   const versionControlService = {
-    getLock: vi.fn(async (..._args: unknown[]) => null),
+    getLock: vi.fn(async () => null),
     acquireLock: vi.fn(async (_w: string, _b: string, p: string) => {
       lockedPaths.push(p);
       return { acquired: true, lock: { holderUserId: USER_ID, holderName: 'Alice' } };
     }),
-    releaseLock: vi.fn(async (..._args: unknown[]) => null),
-    releaseLockNoCommit: vi.fn(async (..._args: unknown[]) => undefined),
+    releaseLock: vi.fn(async () => null),
+    releaseLockNoCommit: vi.fn(async () => undefined),
   } as unknown as IVersionControlService;
 
-  const creatorAccess = { grantForCreate: vi.fn(async (..._args: unknown[]) => undefined) };
+  const creatorAccess = { grantForCreate: vi.fn(async () => undefined) };
 
-  const authService = { getUserById: vi.fn(async (..._args: unknown[]) => USER) } as unknown as AuthService;
+  const authService = { getUserById: vi.fn(async () => USER) } as unknown as AuthService;
   const eventBus = { emit: vi.fn() } as unknown as VersionControlEventBus;
 
   const app = express();
@@ -222,7 +222,7 @@ describe('POST /unzip hands the extraction the archive judge, which asks the rea
   });
 
   function gateThat(verdict: ChangeReadVerdict) {
-    const judge = vi.fn(async (..._args: unknown[]) => verdict);
+    const judge = vi.fn(async () => verdict);
     const gate: IChangeReadGate = {
       judge,
       assertMayChange: async (...args) => {

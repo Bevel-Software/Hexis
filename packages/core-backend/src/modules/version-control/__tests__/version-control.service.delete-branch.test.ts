@@ -1,4 +1,4 @@
-import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
 import { execFile } from 'node:child_process';
@@ -717,7 +717,7 @@ describe('a change request that proposes nothing never blocks a deletion', () =>
     // #21 is empty and #25 live; the caller can see neither.
     const rows = [open(21, primaryBranch('bob/sync'), DEFAULT), open(25, primaryBranch('ali/secret'), primaryBranch('bob/sync'))];
     const h = harness({ rows, branches: { [primaryBranch('bob/sync')]: clean('s1') }, changes: { [primaryBranch('bob/sync')]: [] } });
-    const maySee = vi.fn(async (_number: number) => false);
+    const maySee = vi.fn(async () => false);
     const preview = (await h.svc.deleteBranchChecked(BOB, primaryBranch('bob/sync'), { dryRun: true, maySee })) as DeleteBranchPreview;
     // The same answer as for a branch with no request on it, live or empty:
     // the preview tells nothing about a request the caller cannot see.

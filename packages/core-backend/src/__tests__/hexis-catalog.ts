@@ -3,7 +3,6 @@ import { codeModeMetaTools } from '@bevel-software/platform-mcp-core';
 import { testKbContext } from './kb-context.js';
 import { EXTERNAL_KB_MANUAL_NAME, registerToolManualsTools } from '../modules/tool-manuals/index.js';
 import { ToolRegistry, guideFirstDescription, type UtcpTool } from '../modules/tool-registry/index.js';
-import type { ToolAuth } from '../modules/tool-auth/index.js';
 import { RipgrepPatternMatcher, ToolDescriptionNotes } from '../modules/workspace/index.js';
 import { registerPluginsTools } from '../modules/plugins/index.js';
 import { registerSkillsTools } from '../modules/skills/index.js';

@@ -307,7 +307,7 @@ describe('ConnectionProbeService: what the probe concludes', () => {
     });
 
     it('leaves a `$ref` string alone, exactly as UTCP does', async () => {
-      const resolve = vi.fn(async (..._args: unknown[]) => 'sk-live-abc');
+      const resolve = vi.fn(async () => 'sk-live-abc');
       const svc = build({ type: 'http', healthCheck: { url: 'https://api.acme.test/me', headers: { X: '{"$ref": "#/x"}' } } }, resolve);
       vi.mocked(fetch).mockResolvedValue(new Response('{}', { status: 200 }));
 
@@ -360,7 +360,7 @@ describe('ConnectionProbeService: what the probe concludes', () => {
       // The failure case is the one that leaks: the client never saves a manual
       // it couldn't register, so `client.deregisterManual` finds nothing, while
       // the session — created before `listTools` was attempted — stays open.
-      const deregisterManual = vi.fn(async (..._args: unknown[]) => {});
+      const deregisterManual = vi.fn(async () => {});
       const previous = CommunicationProtocol.communicationProtocols.mcp;
       CommunicationProtocol.communicationProtocols.mcp = { deregisterManual } as never;
       try {
@@ -384,7 +384,7 @@ describe('ConnectionProbeService: what the probe concludes', () => {
     it('a 401 that only appears inside a URL accuses nobody', async () => {
       // `fetch failed: https://mcp.example.com/v1/401/stream` carries the
       // digits in a PATH — the provider said nothing about the credential.
-      const deregisterManual = vi.fn(async (..._args: unknown[]) => {});
+      const deregisterManual = vi.fn(async () => {});
       const previous = CommunicationProtocol.communicationProtocols.mcp;
       CommunicationProtocol.communicationProtocols.mcp = { deregisterManual } as never;
       try {
@@ -489,7 +489,7 @@ describe('ConnectionProbeService: what the probe concludes', () => {
      */
     it('closes the session a slow handshake opens AFTER the probe gave up', async () => {
       vi.useFakeTimers();
-      const deregisterManual = vi.fn(async (..._args: unknown[]) => {});
+      const deregisterManual = vi.fn(async () => {});
       const previous = CommunicationProtocol.communicationProtocols.mcp;
       CommunicationProtocol.communicationProtocols.mcp = { deregisterManual } as never;
       try {
