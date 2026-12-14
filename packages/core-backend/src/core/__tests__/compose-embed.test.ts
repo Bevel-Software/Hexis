@@ -3,6 +3,7 @@ import { testKbContext, TEST_BRANCH_MODEL } from '../../__tests__/kb-context.js'
 import { createFileReaderRegistry } from '../../modules/workspace/file-readers/file-reader.registry.js';
 import type { DocExtractOutcome, DocExtractService } from '../../modules/workspace/file-readers/doc-extract.service.js';
 import { composeEmbedService, type EmbedComposition } from '../compose-embed.js';
+import { firstRepositorySpaces, releasedPlacesOf } from '../../__tests__/released-places.js';
 import { EmbedRefParseError } from '../../modules/embed/embed-link.js';
 
 const KB = 'knowledge-base';
@@ -15,7 +16,11 @@ function deps(): EmbedComposition {
   const extract = async (): Promise<DocExtractOutcome> => ({ ok: false, message: 'no documents here' });
   return {
     config: { jwtSecret: 'test-jwt-secret', embedSharedSecret: '', publicFrontendUrl: 'https://hexis.example', kbDirName: KB },
-    kb: testKbContext({ kbDirName: KB }),
+    // Where pages are kept: the first spaces and the Knowledge space `Data` these pages are in.
+    places: releasedPlacesOf(testKbContext({ kbDirName: KB }), [
+      ...firstRepositorySpaces(),
+      { id: 'space-Data', app: 'knowledge', name: 'Data', kind: 'space', repositoryKey: 'primary', folder: 'Data', formerNames: [] },
+    ]),
     workspaceService: {
       getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: encodeURIComponent(branch), kbDirName: KB })),
       isFile: vi.fn(async (_id: string, wsPath: string) => wsPath === `${KB}/${REPO}`),
