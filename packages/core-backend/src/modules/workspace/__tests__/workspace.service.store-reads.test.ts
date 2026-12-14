@@ -15,7 +15,7 @@ import { NodeGitRunner } from '../../version-control/index.js';
 import { GitDraftStore, GitStoreObjects, type DraftSaveRecord } from '../index.js';
 import { GitRunError } from '../../../shared/git.contract.js';
 import { gitBlobSha } from '../../../shared/git-blob-sha.js';
-import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import { newWorkspaceService, testStagedFilesRoot } from '../../../__tests__/workspace-service.js';
 import type { WorkspaceService } from '../workspace.service.js';
 
 /**
@@ -282,13 +282,15 @@ describe('the workspace service reads a draft with no checkout from the reposito
     expect(fromStore).toEqual(await downloads());
   }, 120_000);
 
-  it('stages a file beside the draft under either spelling of its id, where its reads look', async () => {
+  it('stages a file for its owner outside every workspace directory, and makes no checkout to do it', async () => {
     const svc = service();
-    // A route stages under the id as Express decodes it.
-    await svc.stageTmpFile(DRAFT, 'owner-1', 'note.txt', Buffer.from('staged'));
-    expect(await exists(path.join(root, 'workspaces', WS, 'tmp', 'owner-1', 'note.txt'))).toBe(true);
+    const ref = await svc.stageTmpFile('owner-1', 'note.txt', Buffer.from('staged'));
+    expect(ref).toBe('__tmp__/note.txt');
+    expect(await exists(path.join(testStagedFilesRoot(path.join(root, 'workspaces')), 'tmp', 'owner-1', 'note.txt'))).toBe(true);
+    expect(await exists(path.join(root, 'workspaces', WS, 'tmp'))).toBe(false);
     expect(await exists(path.join(root, 'workspaces', 'ann'))).toBe(false);
-    expect(JSON.stringify(await svc.listFiles(WS))).toContain('note.txt');
+    expect(JSON.stringify(await svc.listFiles(WS))).not.toContain('note.txt');
+    expect((await svc.readTmpFile('owner-1', ref)).toString()).toBe('staged');
     expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);
 

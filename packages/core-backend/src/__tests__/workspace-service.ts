@@ -50,6 +50,7 @@ export function newWorkspaceService(
   setAsideRoot?: string,
   aroundSetAside?: (workspaceId: string, move: () => Promise<void>) => Promise<void>,
   repository?: IKbRepository | IKbRepositories,
+  stagedFilesRoot: string = testStagedFilesRoot(workspacesRoot),
 ): WorkspaceService {
   const given = repository ?? testKbRepository(workspacesRoot, kb.kbDirName, kbRepoUrl, gitRunner);
   return new WorkspaceService(
@@ -74,7 +75,22 @@ export function newWorkspaceService(
     aroundSetAside,
     // One repository, as every suite has but the ones about several.
     'ofBranch' in given ? given : onlyRepository(given),
+    undefined,
+    stagedFilesRoot,
   );
+}
+
+/**
+ * Where a suite's service keeps the files people stage: beside the
+ * workspaces root, one folder per root, removed with the suite's
+ * repositories (see `test-repositories.ts`). Never the constructor's default
+ * (`<root>/../staged-files`), which for a root made in the system's temp
+ * folder is one folder every suite on the machine would share.
+ */
+export function testStagedFilesRoot(workspacesRoot: string): string {
+  const dir = `${path.resolve(workspacesRoot)}.staged-files`;
+  recordTestRepositoryRoot(dir);
+  return dir;
 }
 
 /** A KbStartupRunner as a suite builds it — the repository made here when the suite passes none. */
