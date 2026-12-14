@@ -260,8 +260,8 @@ describe.skipIf(!PG_ADMIN_URL)('drafts, change requests and merges in a second r
       // Approved and applied: the default branch of the second repository holds the change, on its remote.
       await p.tool('merge_change_request', { number: opened.number });
       expect(await eventually('the merge on the remote of the second repository', () => fileOf(docs, 'main', 'Handbook.md'))).toBe(HANDBOOK_PAGE);
-      // The nodes of its default branch follow the merge: read once they have it (a moment after the remote, under load).
-      expect(await eventually('the merge in the nodes of the second repository', () => read(DOCS_MAIN, 'Handbook.md'))).toBe(HANDBOOK_PAGE);
+      // The nodes of its default branch hold the merge when it answers (2982f5ee9): read by the very next call.
+      expect(await read(DOCS_MAIN, 'Handbook.md')).toBe(HANDBOOK_PAGE);
       const after = (await p.ok('GET', `/workflow/change-requests/${opened.number}`)) as { state: string };
       expect(after.state).toBe('merged');
 

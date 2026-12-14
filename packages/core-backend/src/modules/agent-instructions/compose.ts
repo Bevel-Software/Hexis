@@ -12,8 +12,8 @@
  * the four knowledge-base tools (the one pre-call channel every client shows
  * the model). Both are capped, because both land in every conversation.
  *
- * Pure: no IO, no clock. The reader beside it (`read-preamble.ts`) does the
- * file access; the hosted proxy, the agent-facing route and the local bridge
+ * Pure: no IO, no clock. The description beside it (`description.ts`) reads
+ * what the deployment saved; the hosted proxy, the agent-facing route and the local bridge
  * all read this one composer's output.
  */
 

@@ -722,7 +722,7 @@ describe('McpService — agent instructions', () => {
     expect(client.getInstructions()).toBe(PLATFORM);
     // The error itself rides along, so a terminal shows its stack.
     expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining('mcp-description.md'),
+      expect.stringContaining('could not read the agent description'),
       expect.objectContaining({ message: 'disk' }),
     );
     // And the four tools carry the fixed line alone — behind the call line,

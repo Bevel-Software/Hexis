@@ -8,7 +8,7 @@ import type { IAccessControl } from '../../access/index.js';
 import { assertAgentWriteAllowed, notifyAgentRead, SESSION_ID_INPUT, type AgentAccessGate } from '../../workspace/index.js';
 import { readablePaths, assertReadableOnBranch, workspaceInRepositoryOf } from '../read-on-branch.js';
 import type { KbContext } from '../../../shared/kb-context.js';
-import { gitBranchOf, repositoryKeyOfBranch, workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { gitBranchOf, isBranchRef, repositoryKeyOfBranch, siblingBranchRef, workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { ANSWERED_PATH_KEYS, toWorkspaceArgs, withBranchesInSpace, withOutwardPaths, type ISpaceDirectory } from '../../spaces/index.js';
 import { assertInsideRepo, normalizePathArgs } from '../../kb-fs/index.js';
 import {
@@ -1205,11 +1205,13 @@ export function registerVersionControlTools(
         if (!isCommitSha(args.at)) throw new ToolError('`at` must be a full commit sha.', 400);
         return { path: rel, diff: await ctx.versionControlService.showFileAtChange(workspaceId, path, args.at) };
       }
-      const from = args.from;
-      const to = args.to;
-      if (typeof from !== 'string' || from.length === 0 || typeof to !== 'string' || to.length === 0) {
+      if (typeof args.from !== 'string' || args.from.length === 0 || typeof args.to !== 'string' || args.to.length === 0) {
         throw new ToolError('Give `from` and `to` (two branches), or `at` (one commit).', 400);
       }
+      // A branch named plainly is one of the repository the file is in, as `branch` is.
+      const inRepository = (name: string): string => (isBranchRef(name) ? name : siblingBranchRef(branch, name));
+      const from = inRepository(args.from);
+      const to = inRepository(args.to);
       const compared = await ctx.versionControlService.compareFile(workspaceId, path, from, to, async (sides) => {
         await requireReadAtCommits(ctx, workspaceId, rel, sides.from, from);
         await requireReadAtCommits(ctx, workspaceId, rel, sides.to, to);

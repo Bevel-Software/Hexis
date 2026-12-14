@@ -1233,6 +1233,11 @@ export class VersionControlService implements IVersionControlService {
   // to discard.
 
   async shareCurrentBranch(workspaceId: string, user: AuthUser): Promise<void> {
+    // A draft: its saves are made its commits now and published, by the bundler.
+    if (await this.writesToStore(workspaceId)) {
+      await this.bundleDraft(branchForWorkspaceId(workspaceId));
+      return;
+    }
     await this.pushWithRecovery(workspaceId, branchForWorkspaceId(workspaceId), '(share)', user);
   }
 
@@ -1290,6 +1295,11 @@ export class VersionControlService implements IVersionControlService {
   }
 
   async updateFromRemote(workspaceId: string, user?: AuthUser): Promise<void> {
+    // A draft is read at its tip on the remote: the fetch is the whole update.
+    if (await this.writesToStore(workspaceId)) {
+      await this.git.fetch(workspaceId);
+      return;
+    }
     try {
       await this.pullWorkspace(workspaceId);
     } catch (err) {

@@ -732,6 +732,11 @@ export class WorkspaceService implements IWorkspaceService {
     return repositoryKeyOfBranch(branch) === PRIMARY_REPOSITORY_KEY ? this.kb.defaultBranch : '';
   }
 
+  /** Whether `branch` is a draft: any branch but its repository's default. A draft has no working copy. */
+  private isDraft(branch: string): boolean {
+    return this.defaultBranchOf(branch) !== branch;
+  }
+
   /** The repository's objects for workspaces read without a checkout, by branch; null until `readCheckoutlessFromStore`. */
   private storeObjects: ((branchRef: string) => StoreObjects) | null = null;
   /** The tree each checkout-less branch was last read at, kept while its tip does not move. */
@@ -1027,16 +1032,21 @@ export class WorkspaceService implements IWorkspaceService {
     // The repository the branch is in. One the deployment does not have: the branch does not exist.
     const repository = this.repositories.ofBranch(branch);
     const objects = objectsOf(branch);
-    if (this.branchDirs.has(branch)) return null;
-    await this.awaitBootstrapOrEvict(branch).catch(() => undefined);
-    if (this.branchDirs.has(branch)) return null;
+    // Only a default branch has a working copy that can decide. A draft is
+    // always answered from the repository, whatever an earlier release left on disk.
+    const draft = this.isDraft(branch);
+    if (!draft) {
+      if (this.branchDirs.has(branch)) return null;
+      await this.awaitBootstrapOrEvict(branch).catch(() => undefined);
+      if (this.branchDirs.has(branch)) return null;
+    }
     // The branch's own folder name, whichever spelling of its id arrived (a
     // route's decoded `alice/feature`, a tool's `alice%2Ffeature`): the one a
     // checkout of it is made in (`getOrCreateForBranch`).
     const workspaceDir = this.workspaceDirWithinRoot(workspaceIdForBranch(branch));
     const repoDir = this.repoRoot(workspaceDir);
     // Anything at the checkout's path (only absence is no; a probe that fails otherwise is said).
-    if (await besideDisk.exists(repoDir)) return null;
+    if (!draft && (await besideDisk.exists(repoDir))) return null;
     // As fresh as any other read of the remote's refs: one fetch for every
     // workspace, within the window (a repository not made yet is made by it).
     // One that fails is said, as making the checkout would say it (it asks
@@ -1061,7 +1071,7 @@ export class WorkspaceService implements IWorkspaceService {
     // what the files cannot say, and once for the tree of a commit this
     // worker has not read the draft at before.
     const fromFiles = await readRefSha(repository.dir, tip);
-    // Not on the remote: the checkout path answers it, as it always has.
+    // Not on the remote: a draft does not exist then, and a default branch's working copy answers.
     if (fromFiles === 'missing') return null;
     let commit: string;
     let tree: string | undefined;
@@ -1102,7 +1112,7 @@ export class WorkspaceService implements IWorkspaceService {
     // A write may have made the checkout while the refs were read: from then
     // on the checkout answers, as it does for every later read. Looked at
     // last, after everything this read waited for.
-    if (this.branchDirs.has(branch) || (await besideDisk.exists(repoDir))) return null;
+    if (!draft && (this.branchDirs.has(branch) || (await besideDisk.exists(repoDir)))) return null;
     this.storeTrees.set(branch, read);
     const saved = await this.withSavesOf(workspaceId, branch, read);
     return { workspaceDir, view: new StoreWorkspaceView(saved.tree, besideDisk, saved.savesKey, commit) };
@@ -1554,6 +1564,13 @@ export class WorkspaceService implements IWorkspaceService {
     const id = workspaceIdForBranch(branch);
     const workspaceDir = path.join(this.workspacesRoot, id);
     const repoDir = path.join(workspaceDir, this.kbDirName);
+    // A draft has no working copy: it is read from the repository, and a
+    // write to it is a save. The draft itself is answered, and nothing is made.
+    if (this.isDraft(branch)) {
+      const read = await this.storeViewOf(id);
+      if (!read) throw new BranchNotFoundError(branch);
+      return this.buildWorkspaceInfo(branch, read.workspaceDir);
+    }
 
     // Fast path: we've already bootstrapped this branch in this process.
     // Wait for any in-flight bootstrap before returning so we never hand
@@ -2513,7 +2530,21 @@ export class WorkspaceService implements IWorkspaceService {
     const relativePath = normalizeWorkspacePath(wsPath, this.kbDirName);
     const absolutePath = path.resolve(workspaceDir, relativePath);
     assertWithinDirectory(absolutePath, this.repoRoot(workspaceDir));
+    // Every file is in a space: what a repository holds beside its spaces'
+    // folders is not there for anyone. The repository's own folder is the
+    // one place with no space, where the spaces are listed from.
+    const inRepository = relativePath.startsWith(`${this.kbDirName}/`) ? relativePath.slice(this.kbDirName.length + 1) : '';
+    if (inRepository !== '' && this.inSpace && !this.inSpace(workspaceId, inRepository)) throw new PathNotFoundError(wsPath);
     return { workspaceDir, relativePath, absolutePath };
+  }
+
+  /**
+   * Late-bound by the composition root: whether a path from a repository's
+   * root, in the repository of this workspace, lies in a space.
+   */
+  private inSpace: ((workspaceId: string, repositoryPath: string) => boolean) | null = null;
+  onlyInSpaces(inSpace: (workspaceId: string, repositoryPath: string) => boolean): void {
+    this.inSpace = inSpace;
   }
 
   /**
@@ -4403,6 +4434,9 @@ export class WorkspaceService implements IWorkspaceService {
   private async resolveWorkspaceDir(workspaceId: string): Promise<string> {
     if (!workspaceId) throw new Error('Invalid workspace ID');
     const branch = branchForWorkspaceId(workspaceId);
+    // Asked of a draft, this is a fault in the caller: a draft is read through
+    // `readOnlyFilesystemFromStore` and written through `storeWritePlaceOf`.
+    if (this.isDraft(branch)) throw new Error(`"${gitBranchOf(branch)}" is a draft: it has no working copy on disk`);
     if (this.branchDirs.has(branch)) {
       return this.branchDirs.get(branch)!;
     }

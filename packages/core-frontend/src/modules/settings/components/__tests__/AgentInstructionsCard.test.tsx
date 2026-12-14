@@ -13,7 +13,7 @@ import type { AgentInstructions } from '../../services/agent-instructions.api';
  * The card shows what the server SENDS, organised around what the admin can
  * change: their description with its count, the fixed platform message
  * folded away, and no repository/file-format implementation copy. The Edit
- * action belongs to admins, and only once the KB dir name is known.
+ * action belongs to admins, whatever workspace context is mounted.
  */
 
 const { fetchMock, fetchEditableMock, saveMock } = vi.hoisted(() => ({
@@ -80,7 +80,6 @@ beforeEach(() => {
   fetchMock.mockResolvedValue(composed());
   fetchEditableMock.mockReset();
   fetchEditableMock.mockResolvedValue({
-    workspaceId: 'target-company-state',
     source: '<!-- private starter notes -->\n',
     description: '',
   });
@@ -148,7 +147,7 @@ describe('the Edit action', () => {
     expect(editor).toHaveAttribute('rows', '1');
     expect(editor.className).toContain('[field-sizing:content]');
     expect(editor.className).not.toContain('min-h-40');
-    expect(fetchEditableMock).toHaveBeenCalledWith('knowledge-base');
+    expect(fetchEditableMock).toHaveBeenCalledWith();
 
     await user.type(editor, 'Acme builds solar farms.');
     expect(screen.getByTestId('preamble-count')).toHaveTextContent('24 / 6,000 characters');
@@ -156,8 +155,6 @@ describe('the Edit action', () => {
 
     await waitFor(() => {
       expect(saveMock).toHaveBeenCalledWith(
-        'target-company-state',
-        'knowledge-base',
         '<!-- private starter notes -->\n',
         'Acme builds solar farms.',
       );
@@ -178,7 +175,6 @@ describe('the Edit action', () => {
     });
     fetchMock.mockReturnValueOnce(initialLoad).mockResolvedValueOnce(after);
     fetchEditableMock.mockResolvedValue({
-      workspaceId: 'target-company-state',
       source: 'Before.',
       description: 'Before.',
     });
@@ -199,7 +195,6 @@ describe('the Edit action', () => {
 
   it('keeps the inline editor open and shows the save error', async () => {
     fetchEditableMock.mockResolvedValue({
-      workspaceId: 'target-company-state',
       source: 'Before.',
       description: 'Before.',
     });
@@ -220,7 +215,6 @@ describe('the Edit action', () => {
   it('still opens the editor when the composed preview could not load', async () => {
     fetchMock.mockRejectedValue(new Error('Preview unavailable.'));
     fetchEditableMock.mockResolvedValue({
-      workspaceId: 'target-company-state',
       source: 'Editable source.',
       description: 'Editable source.',
     });
@@ -240,16 +234,12 @@ describe('the Edit action', () => {
     expect(screen.queryByText(/mcp-description\.md at the repository root/)).toBeNull();
   });
 
-  it('waits for the KB dir name: no edit action with a missing save path, ever', async () => {
-    mount({ admin: asAdmin, kbDirName: null });
-    await screen.findByRole('heading', { name: 'Your description' });
-    expect(screen.queryByRole('button', { name: /Edit/ })).toBeNull();
-  });
-
-  it('offers no edit action for an empty KB dir name either — a button that could not save', async () => {
-    mount({ admin: asAdmin, kbDirName: '' });
-    await screen.findByRole('heading', { name: 'Your description' });
-    expect(screen.queryByRole('button', { name: /Edit/ })).toBeNull();
+  it('is offered to an admin whether or not a workspace context is mounted, or names a KB dir', async () => {
+    for (const kbDirName of [null, '', 'no-provider'] as const) {
+      const { unmount } = mount({ admin: asAdmin, kbDirName });
+      expect(await screen.findByRole('button', { name: 'Edit description' }), String(kbDirName)).toBeInTheDocument();
+      unmount();
+    }
   });
 
   it('tolerates absent providers: no admin context and no workspace context still render the card', async () => {
@@ -310,7 +300,6 @@ describe('warnings', () => {
     // Save used to be disabled while the VISIBLE text was unchanged, so the
     // one repair for an open comment was unreachable.
     fetchEditableMock.mockResolvedValue({
-      workspaceId: 'target-company-state',
       source: 'Public text.\n<!-- a note that was never closed',
       description: 'Public text.',
     });
@@ -326,8 +315,6 @@ describe('warnings', () => {
 
     await waitFor(() => {
       expect(saveMock).toHaveBeenCalledWith(
-        'target-company-state',
-        'knowledge-base',
         'Public text.\n<!-- a note that was never closed',
         'Public text.',
       );
@@ -336,7 +323,6 @@ describe('warnings', () => {
 
   it('keeps Save disabled when there is genuinely nothing to save', async () => {
     fetchEditableMock.mockResolvedValue({
-      workspaceId: 'target-company-state',
       source: 'Public text.',
       description: 'Public text.',
     });

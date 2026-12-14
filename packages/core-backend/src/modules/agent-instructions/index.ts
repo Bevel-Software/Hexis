@@ -21,5 +21,4 @@ export {
   type SharedFileRule,
 } from './shared-file-rules.js';
 export { AgentDescription, type AgentPreambleReader } from './description.js';
-export { readFormerDescriptionFile, type PreambleWorkspace } from './read-preamble.js';
 export { createAgentDescriptionRoutes, createAgentInstructionsRoutes } from './agent-instructions.routes.js';
