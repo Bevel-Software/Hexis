@@ -1,3 +1,5 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { describe, it, expect, vi, beforeEach, type Mock, type MockInstance } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import type { AuthUser, Change } from '@bevel-software/platform-shared';
@@ -13,7 +15,6 @@ import { VersionControlService, syncConflictMessage } from '../version-control.s
 import { openChangeGate } from '../../../__tests__/open-change-gate.js';
 import type { Database } from '../../database/index.js';
 import {
-  PullRebaseConflictError,
   PullRebaseConflictError,
   PushNeedsAgentResolutionError,
   VersionControlValidationError,
@@ -819,7 +820,7 @@ describe('VersionControlService — git-sync visibility events', () => {
 
 describe('VersionControlService.updateFromRemote — pull-conflict recovery dispatch', () => {
   const CONFLICT = new PullRebaseConflictError(
-    'main',
+    primaryBranch('main'),
     ['PR-Overviews/PR-7.html', 'other.md'],
     'git rebase failed: could not apply 0d7b463',
   );
@@ -836,12 +837,12 @@ describe('VersionControlService.updateFromRemote — pull-conflict recovery disp
       makeConflictingGit(CONFLICT), makeFileLocks(USER.id), pending, new VersionControlEventBus(),
     );
 
-    await expect(svc.updateFromRemote('main', USER)).rejects.toBe(CONFLICT);
+    await expect(svc.updateFromRemote(primaryBranch('main'), USER)).rejects.toBe(CONFLICT);
 
     expect(pending.enqueueIfAbsent).toHaveBeenCalledTimes(1);
     expect(pending.enqueueIfAbsent).toHaveBeenCalledWith({
-      workspaceId: 'main',
-      branch: 'main',
+      workspaceId: primaryBranch('main'),
+      branch: primaryBranch('main'),
       path: 'PR-Overviews/PR-7.html',
       authorEmail: USER.email,
       authorName: USER.name,
@@ -857,7 +858,7 @@ describe('VersionControlService.updateFromRemote — pull-conflict recovery disp
       makeConflictingGit(CONFLICT), makeFileLocks(USER.id), pending, new VersionControlEventBus(),
     );
 
-    await expect(svc.updateFromRemote('main')).rejects.toBe(CONFLICT);
+    await expect(svc.updateFromRemote(primaryBranch('main'))).rejects.toBe(CONFLICT);
 
     const input = (pending.enqueueIfAbsent as ReturnType<typeof vi.fn>).mock.calls[0][0];
     expect(input.authorEmail).toContain('recovery-bot@');
@@ -870,7 +871,7 @@ describe('VersionControlService.updateFromRemote — pull-conflict recovery disp
       makeConflictingGit(transient), makeFileLocks(USER.id), pending, new VersionControlEventBus(),
     );
 
-    await expect(svc.updateFromRemote('main', USER)).rejects.toBe(transient);
+    await expect(svc.updateFromRemote(primaryBranch('main'), USER)).rejects.toBe(transient);
     expect(pending.enqueueIfAbsent).not.toHaveBeenCalled();
   });
 
@@ -883,7 +884,7 @@ describe('VersionControlService.updateFromRemote — pull-conflict recovery disp
       makeConflictingGit(CONFLICT), makeFileLocks(USER.id), pending, new VersionControlEventBus(),
     );
 
-    await expect(svc.updateFromRemote('main', USER)).rejects.toBe(CONFLICT);
+    await expect(svc.updateFromRemote(primaryBranch('main'), USER)).rejects.toBe(CONFLICT);
   });
 });
 
@@ -896,7 +897,7 @@ describe('VersionControlService.updateFromRemote — the tree-change announcemen
    * HEAD, on the default branch, after the pull resolved. Asserted through
    * `updateFromRemote`, the public verb that wraps `pullWorkspace`.
    */
-  const DEFAULT_WS = 'target-company-state'; // == the test env's DEFAULT_BRANCH
+  const DEFAULT_WS = primaryBranch('target-company-state'); // == the test env's DEFAULT_BRANCH
 
   function makePullingGit(result: { treeChanged: boolean } | Error): {
     git: GitService;
@@ -927,7 +928,7 @@ describe('VersionControlService.updateFromRemote — the tree-change announcemen
     const emitSpy = vi.spyOn(events, 'emit');
     const { git, pullSettled } = makePullingGit({ treeChanged: true });
     let settledAtEmit: boolean | undefined;
-    emitSpy.mockImplementation(() => {
+    emitSpy.mockImplementation(async () => {
       settledAtEmit = pullSettled();
     });
     const svc = makeFacade(git, makeFileLocks(USER.id), makePending(), events);

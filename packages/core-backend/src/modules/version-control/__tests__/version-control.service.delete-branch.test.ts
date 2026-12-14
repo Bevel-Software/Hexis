@@ -1,3 +1,5 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -98,7 +100,7 @@ function fakeDb(rows: CrRow[]): Database {
 
 const ADMIN: AuthUser = { id: 'u-ana', email: 'ana@example.com', name: 'Ana' };
 const BOB: AuthUser = { id: 'u-bob', email: 'bob@example.com', name: 'Bob' };
-const DEFAULT = 'target-company-state';
+const DEFAULT = primaryBranch('target-company-state');
 
 type State = { exists: boolean; lastCommit: string | null; unmergedCommits: number };
 
@@ -153,7 +155,7 @@ function harness(opts: {
       branches[name] ?? { exists: false, lastCommit: null, unmergedCommits: 0 },
     ),
     mayDeleteBranch: vi.fn(async (_ws: string, name: string, user: AuthUser) =>
-      (opts.admins ?? [ADMIN.email]).includes(user.email) || name.startsWith(`${user.email.split('@')[0]}/`),
+      (opts.admins ?? [ADMIN.email]).includes(user.email) || name.replace(/^~primary~/, '').startsWith(`${user.email.split('@')[0]}/`),
     ),
     isAncestor: vi.fn(async (_ws: string, a: string, d: string) =>
       (opts.ancestry ?? []).some(([x, y]) => x === a && y === d),
@@ -253,47 +255,47 @@ async function refusal(p: Promise<unknown>): Promise<Error> {
 
 describe('deleteBranchChecked — an agent deletes a branch', () => {
   it("deletes a colleague's merged draft for an Admin, from the default branch's workspace, and answers its last commit", async () => {
-    const h = harness({ branches: { 'ali/old-draft': clean('a1') } });
-    const result = (await h.svc.deleteBranchChecked(ADMIN, 'ali/old-draft')) as DeleteBranchResult;
-    expect(result).toEqual({ kind: 'deleted', branch: 'ali/old-draft', lastCommit: 'a1', discardedCommits: 0, closedChangeRequests: [] });
+    const h = harness({ branches: { [primaryBranch('ali/old-draft')]: clean('a1') } });
+    const result = (await h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/old-draft'))) as DeleteBranchResult;
+    expect(result).toEqual({ kind: 'deleted', branch: primaryBranch('ali/old-draft'), lastCommit: 'a1', discardedCommits: 0, closedChangeRequests: [] });
     // Fetched strictly and freshly first, and acted from the default branch's
     // workspace — never the caller's, never the branch's own.
     expect(h.fetch).toHaveBeenCalledWith(workspaceIdForBranch(DEFAULT), { strict: true, force: true });
-    expect(h.git.deleteBranch).toHaveBeenCalledWith(workspaceIdForBranch(DEFAULT), 'ali/old-draft', ADMIN, {
+    expect(h.git.deleteBranch).toHaveBeenCalledWith(workspaceIdForBranch(DEFAULT), primaryBranch('ali/old-draft'), ADMIN, {
       expectTip: 'a1',
     });
   });
 
   it('refuses anyone who is neither the author nor an Admin, with the existing message, and deletes nothing', async () => {
-    const h = harness({ branches: { 'ali/old-draft': clean('a1') } });
-    const err = await refusal(h.svc.deleteBranchChecked(BOB, 'ali/old-draft'));
+    const h = harness({ branches: { [primaryBranch('ali/old-draft')]: clean('a1') } });
+    const err = await refusal(h.svc.deleteBranchChecked(BOB, primaryBranch('ali/old-draft')));
     expect(err).toBeInstanceOf(BranchAuthorshipError);
     expect(err.message).toBe('Only the author of "ali/old-draft" can delete it.');
     expect(h.deleted).toEqual([]);
   });
 
   it("lets the author delete their own draft", async () => {
-    const h = harness({ branches: { 'bob/draft': clean('b1') } });
-    await expect(h.svc.deleteBranchChecked(BOB, 'bob/draft')).resolves.toMatchObject({ kind: 'deleted' });
-    expect(h.deleted).toEqual(['bob/draft']);
+    const h = harness({ branches: { [primaryBranch('bob/draft')]: clean('b1') } });
+    await expect(h.svc.deleteBranchChecked(BOB, primaryBranch('bob/draft'))).resolves.toMatchObject({ kind: 'deleted' });
+    expect(h.deleted).toEqual([primaryBranch('bob/draft')]);
   });
 
   it('refuses a protected branch', async () => {
-    const h = harness({ branches: { [DEFAULT]: clean('m1'), 'current-company-state': clean('c1') } });
+    const h = harness({ branches: { [DEFAULT]: clean('m1'), [primaryBranch('current-company-state')]: clean('c1') } });
     await expect(h.svc.deleteBranchChecked(ADMIN, DEFAULT)).rejects.toBeInstanceOf(ProtectedBranchError);
-    await expect(h.svc.deleteBranchChecked(ADMIN, 'current-company-state')).rejects.toBeInstanceOf(
+    await expect(h.svc.deleteBranchChecked(ADMIN, primaryBranch('current-company-state'))).rejects.toBeInstanceOf(
       ProtectedBranchError,
     );
     expect(h.deleted).toEqual([]);
   });
 
   it('withdraws a change request open FROM the branch, though it still proposes something, and says which it closed', async () => {
-    const rows = [open(12, 'ali/draft', DEFAULT)];
-    const h = harness({ rows, branches: { 'ali/draft': clean('a1') } });
+    const rows = [open(12, primaryBranch('ali/draft'), DEFAULT)];
+    const h = harness({ rows, branches: { [primaryBranch('ali/draft')]: clean('a1') } });
     const lines: string[] = [];
     const spy = vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)));
     try {
-      await expect(h.svc.deleteBranchChecked(ADMIN, 'ali/draft')).resolves.toMatchObject({
+      await expect(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft'))).resolves.toMatchObject({
         kind: 'deleted',
         closedChangeRequests: [12],
       });
@@ -301,7 +303,7 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
       spy.mockRestore();
     }
     expect(rows[0]!.state).toBe('closed');
-    expect(h.deleted).toEqual(['ali/draft']);
+    expect(h.deleted).toEqual([primaryBranch('ali/draft')]);
     // Logged as a withdrawal, not as an empty request.
     expect(lines.filter((l) => l.includes('closed change request #'))).toEqual([
       '[cr] closed change request #12 ("ali/draft" into "target-company-state") by u-ana: withdrawn when "ali/draft" was deleted',
@@ -309,22 +311,22 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
   });
 
   it('a request FROM the branch that cannot be read is not promised a withdrawal: the preview and the delete both refuse on it', async () => {
-    const rows = [open(12, 'ali/draft', DEFAULT)];
-    const h = harness({ rows, branches: { 'ali/draft': clean('a1') }, unreadable: [12] });
-    const preview = (await h.svc.deleteBranchChecked(ADMIN, 'ali/draft', { dryRun: true })) as DeleteBranchPreview;
+    const rows = [open(12, primaryBranch('ali/draft'), DEFAULT)];
+    const h = harness({ rows, branches: { [primaryBranch('ali/draft')]: clean('a1') }, unreadable: [12] });
+    const preview = (await h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft'), { dryRun: true })) as DeleteBranchPreview;
     expect(preview.canDelete).toBe(false);
     expect(preview.openChangeRequests).toMatchObject([{ number: 12, end: 'source', proposesNothing: false, withdrawn: false }]);
     expect(preview.refusals.join(' ')).toContain('#12');
     expect(preview.refusals.join(' ')).toContain('It could not be withdrawn just now');
-    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/draft'));
+    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft')));
     expect((err as BranchDeleteBlockedError).payload).toMatchObject({ reason: 'open-change-request', number: 12 });
     expect(rows[0]!.state).toBe('open');
     expect(h.deleted).toEqual([]);
   });
 
   it('refuses while a change request is open INTO the branch, naming it and saying who can act on it', async () => {
-    const h = harness({ rows: [open(13, 'ali/other', 'ali/draft')], branches: { 'ali/draft': clean('a1') } });
-    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/draft'));
+    const h = harness({ rows: [open(13, primaryBranch('ali/other'), primaryBranch('ali/draft'))], branches: { [primaryBranch('ali/draft')]: clean('a1') } });
+    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft')));
     expect(err).toBeInstanceOf(BranchDeleteBlockedError);
     expect((err as BranchDeleteBlockedError).status).toBe(409);
     expect((err as BranchDeleteBlockedError).payload).toMatchObject({
@@ -341,8 +343,8 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
   });
 
   it('refuses a branch holding commits not on the default branch, saying how many', async () => {
-    const h = harness({ branches: { 'ali/draft': { exists: true, lastCommit: 'a3', unmergedCommits: 3 } } });
-    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/draft'));
+    const h = harness({ branches: { [primaryBranch('ali/draft')]: { exists: true, lastCommit: 'a3', unmergedCommits: 3 } } });
+    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft')));
     expect(err).toBeInstanceOf(BranchDeleteBlockedError);
     expect((err as BranchDeleteBlockedError).payload).toMatchObject({ reason: 'unmerged-commits', unmergedCommits: 3 });
     expect(err.message).toContain('3 commits');
@@ -351,10 +353,10 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
   });
 
   it('with discardUnmerged, deletes it anyway and reports the discarded commits', async () => {
-    const h = harness({ branches: { 'ali/draft': { exists: true, lastCommit: 'a3', unmergedCommits: 3 } } });
-    await expect(h.svc.deleteBranchChecked(ADMIN, 'ali/draft', { discardUnmerged: true })).resolves.toEqual({
+    const h = harness({ branches: { [primaryBranch('ali/draft')]: { exists: true, lastCommit: 'a3', unmergedCommits: 3 } } });
+    await expect(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft'), { discardUnmerged: true })).resolves.toEqual({
       kind: 'deleted',
-      branch: 'ali/draft',
+      branch: primaryBranch('ali/draft'),
       lastCommit: 'a3',
       discardedCommits: 3,
       closedChangeRequests: [],
@@ -363,11 +365,11 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
 
   it('refuses a branch with saves still landing, with or without discardUnmerged', async () => {
     const h = harness({
-      branches: { 'ali/draft': { exists: true, lastCommit: 'a3', unmergedCommits: 3 } },
-      savesLanding: ['ali/draft'],
+      branches: { [primaryBranch('ali/draft')]: { exists: true, lastCommit: 'a3', unmergedCommits: 3 } },
+      savesLanding: [primaryBranch('ali/draft')],
     });
     for (const discardUnmerged of [false, true]) {
-      const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/draft', { discardUnmerged }));
+      const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft'), { discardUnmerged }));
       expect((err as BranchDeleteBlockedError).payload).toMatchObject({ reason: 'saves-landing' });
       expect(err.message).toContain('Try again once they have landed');
     }
@@ -375,7 +377,7 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
   });
 
   it("makes a draft's saves held in the database its commits before reading it: the commit they make counts as unmerged", async () => {
-    const h = harness({ branches: { 'ali/draft': clean('a1') } });
+    const h = harness({ branches: { [primaryBranch('ali/draft')]: clean('a1') } });
     const bundled: string[] = [];
     let held = true;
     h.svc.bundleDraftsWith({
@@ -385,41 +387,41 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
         held = false;
         // The bundle commits the saves: the branch moves on by one commit of its own.
         await h.git.branchState.mockImplementation(async (_ws: string, name: string) =>
-          name === 'ali/draft' ? { exists: true, lastCommit: 'a2', unmergedCommits: 1 } : { exists: false, lastCommit: null, unmergedCommits: 0 },
+          name === primaryBranch('ali/draft') ? { exists: true, lastCommit: 'a2', unmergedCommits: 1 } : { exists: false, lastCommit: null, unmergedCommits: 0 },
         );
       },
       pending: async () => held,
     });
-    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/draft'));
-    expect(bundled).toEqual(['ali/draft']);
+    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft')));
+    expect(bundled).toEqual([primaryBranch('ali/draft')]);
     expect(err.message).toContain('1');
     expect(h.deleted).toEqual([]);
     // With discardUnmerged, the deletion goes ahead and reports the saves' commit as discarded.
-    const result = (await h.svc.deleteBranchChecked(ADMIN, 'ali/draft', { discardUnmerged: true })) as DeleteBranchResult;
+    const result = (await h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft'), { discardUnmerged: true })) as DeleteBranchResult;
     expect(result).toMatchObject({ kind: 'deleted', discardedCommits: 1 });
     // The deletion is guarded on the tip the saves' commit made.
-    expect(h.git.deleteBranch).toHaveBeenCalledWith(workspaceIdForBranch(DEFAULT), 'ali/draft', ADMIN, { expectTip: 'a2' });
+    expect(h.git.deleteBranch).toHaveBeenCalledWith(workspaceIdForBranch(DEFAULT), primaryBranch('ali/draft'), ADMIN, { expectTip: 'a2' });
   });
 
   it('refuses, and deletes nothing, when the saves held in the database cannot be made commits', async () => {
-    const h = harness({ branches: { 'ali/draft': clean('a1') } });
+    const h = harness({ branches: { [primaryBranch('ali/draft')]: clean('a1') } });
     h.svc.bundleDraftsWith({
       bundle: async () => {
         throw new Error('the shared repository refused the push');
       },
       pending: async () => true,
     });
-    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/draft', { discardUnmerged: true }));
+    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft'), { discardUnmerged: true }));
     expect(err.message).toContain('refused the push');
     expect(h.deleted).toEqual([]);
     expect(h.git.deleteBranch).not.toHaveBeenCalled();
   });
 
   it('commits nothing for a preview: the saves stay saves, and the draft is judged as its commits stand', async () => {
-    const h = harness({ branches: { 'ali/draft': clean('a1') } });
+    const h = harness({ branches: { [primaryBranch('ali/draft')]: clean('a1') } });
     const bundle = vi.fn(async () => {});
     h.svc.bundleDraftsWith({ bundle, pending: async () => true });
-    await h.svc.deleteBranchChecked(ADMIN, 'ali/draft', { dryRun: true });
+    await h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft'), { dryRun: true });
     expect(bundle).not.toHaveBeenCalled();
     expect(h.deleted).toEqual([]);
   });
@@ -434,21 +436,21 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
 
   it('refuses a branch with a commit still queued and no file held, with or without discardUnmerged', async () => {
     const h = harness({
-      branches: { 'ali/draft': { exists: true, lastCommit: 'a3', unmergedCommits: 3 } },
-      commitsQueued: ['ali/draft'],
+      branches: { [primaryBranch('ali/draft')]: { exists: true, lastCommit: 'a3', unmergedCommits: 3 } },
+      commitsQueued: [primaryBranch('ali/draft')],
     });
     for (const discardUnmerged of [false, true]) {
-      const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/draft', { discardUnmerged }));
+      const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft'), { discardUnmerged }));
       expect((err as BranchDeleteBlockedError).payload).toMatchObject({ reason: 'saves-landing' });
     }
     expect(h.deleted).toEqual([]);
   });
 
   it('refuses a save whose lock was taken after the first check, and grants no lock while it deletes', async () => {
-    const h = harness({ branches: { 'ali/draft': clean('a1') } });
+    const h = harness({ branches: { [primaryBranch('ali/draft')]: clean('a1') } });
     // Nothing held at the first check; a save takes its lock before the delete.
     h.hasAnyActive.mockResolvedValueOnce(false).mockResolvedValue(true);
-    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/draft'));
+    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft')));
     expect((err as BranchDeleteBlockedError).payload).toMatchObject({ reason: 'saves-landing' });
     expect(h.deleted).toEqual([]);
 
@@ -456,17 +458,17 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
     h.hasAnyActive.mockResolvedValue(false);
     let during: unknown = null;
     h.git.deleteBranch.mockImplementationOnce(async () => {
-      during = await h.svc.acquireLock(workspaceIdForBranch('ali/draft'), 'ali/draft', 'KnowledgeBase/f.md', BOB).catch((e: unknown) => e);
+      during = await h.svc.acquireLock(workspaceIdForBranch(primaryBranch('ali/draft')), primaryBranch('ali/draft'), 'KnowledgeBase/f.md', BOB).catch((e: unknown) => e);
       return { lastCommit: 'a1' };
     });
-    await h.svc.deleteBranchChecked(ADMIN, 'ali/draft');
+    await h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft'));
     expect(during).toBeInstanceOf(Error);
     expect((during as { payload?: unknown }).payload).toMatchObject({ kind: 'branch-being-deleted' });
   });
 
   it('answers "no branch named …" for a name that is not a branch, never a success', async () => {
     const h = harness({});
-    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/no-such-branch'));
+    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/no-such-branch')));
     expect(err).toBeInstanceOf(BranchNotFoundError);
     expect((err as BranchNotFoundError).status).toBe(404);
     expect(err.message).toContain('no branch named ali/no-such-branch');
@@ -474,8 +476,8 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
   });
 
   it('refuses, and deletes nothing, when the shared repository cannot be reached', async () => {
-    const h = harness({ branches: { 'ali/draft': clean('a1') }, fetchFails: true });
-    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/draft'));
+    const h = harness({ branches: { [primaryBranch('ali/draft')]: clean('a1') }, fetchFails: true });
+    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft')));
     expect(err).toBeInstanceOf(BranchDeleteBlockedError);
     expect((err as BranchDeleteBlockedError).status).toBe(503);
     expect(err.message).toContain('nothing was deleted');
@@ -485,13 +487,13 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
 
   it('dryRun changes nothing and reports existence, permission and why not, unmerged commits, open requests and the last commit', async () => {
     const h = harness({
-      rows: [open(12, 'ali/draft', DEFAULT), open(14, 'ali/other', 'ali/draft')],
-      branches: { 'ali/draft': { exists: true, lastCommit: 'a2', unmergedCommits: 2 } },
+      rows: [open(12, primaryBranch('ali/draft'), DEFAULT), open(14, primaryBranch('ali/other'), primaryBranch('ali/draft'))],
+      branches: { [primaryBranch('ali/draft')]: { exists: true, lastCommit: 'a2', unmergedCommits: 2 } },
     });
-    const preview = (await h.svc.deleteBranchChecked(BOB, 'ali/draft', { dryRun: true })) as DeleteBranchPreview;
+    const preview = (await h.svc.deleteBranchChecked(BOB, primaryBranch('ali/draft'), { dryRun: true })) as DeleteBranchPreview;
     expect(preview).toMatchObject({
       kind: 'preview',
-      branch: 'ali/draft',
+      branch: primaryBranch('ali/draft'),
       exists: true,
       canDelete: false,
       unmergedCommits: 2,
@@ -511,10 +513,10 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
   });
 
   it('dryRun of a deletable branch says it can be deleted; of a missing one, that it does not exist', async () => {
-    const h = harness({ branches: { 'ali/draft': clean('a1') } });
-    await expect(h.svc.deleteBranchChecked(ADMIN, 'ali/draft', { dryRun: true })).resolves.toEqual({
+    const h = harness({ branches: { [primaryBranch('ali/draft')]: clean('a1') } });
+    await expect(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft'), { dryRun: true })).resolves.toEqual({
       kind: 'preview',
-      branch: 'ali/draft',
+      branch: primaryBranch('ali/draft'),
       exists: true,
       canDelete: true,
       refusals: [],
@@ -522,21 +524,21 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
       openChangeRequests: [],
       lastCommit: 'a1',
     });
-    const missing = (await h.svc.deleteBranchChecked(ADMIN, 'ali/gone', { dryRun: true })) as DeleteBranchPreview;
+    const missing = (await h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/gone'), { dryRun: true })) as DeleteBranchPreview;
     expect(missing).toMatchObject({ exists: false, canDelete: false, lastCommit: null });
     expect(missing.refusals[0]).toContain('no branch named ali/gone');
     expect(h.deleted).toEqual([]);
   });
 
   it('a preview grants nothing: a commit pushed after it is refused at deletion', async () => {
-    const branches: Record<string, State> = { 'ali/draft': clean('a1') };
+    const branches: Record<string, State> = { [primaryBranch('ali/draft')]: clean('a1') };
     const h = harness({ branches });
-    const preview = (await h.svc.deleteBranchChecked(ADMIN, 'ali/draft', { dryRun: true })) as DeleteBranchPreview;
+    const preview = (await h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft'), { dryRun: true })) as DeleteBranchPreview;
     expect(preview.canDelete).toBe(true);
     // A colleague pushes before the delete.
-    branches['ali/draft'] = { exists: true, lastCommit: 'a2', unmergedCommits: 1 };
+    branches[primaryBranch('ali/draft')] = { exists: true, lastCommit: 'a2', unmergedCommits: 1 };
     h.git.branchState.mockImplementation(async (_ws: string, name: string) => branches[name]);
-    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/draft'));
+    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft')));
     expect((err as BranchDeleteBlockedError).payload).toMatchObject({ reason: 'unmerged-commits', unmergedCommits: 1 });
     expect(h.fetch).toHaveBeenCalledTimes(2);
     expect(h.deleted).toEqual([]);
@@ -549,18 +551,18 @@ describe('a change request that proposes nothing never blocks a deletion', () =>
   });
 
   it('closes an empty request FROM the branch and one INTO it, then deletes — without waiting on its own lock', async () => {
-    const rows = [open(21, 'ali/sync', DEFAULT), open(22, 'ali/feature', 'ali/sync')];
-    const h = harness({ rows, branches: { 'ali/sync': clean('s1') }, changes: { 'ali/sync': [], 'ali/feature': [] } });
+    const rows = [open(21, primaryBranch('ali/sync'), DEFAULT), open(22, primaryBranch('ali/feature'), primaryBranch('ali/sync'))];
+    const h = harness({ rows, branches: { [primaryBranch('ali/sync')]: clean('s1') }, changes: { [primaryBranch('ali/sync')]: [], [primaryBranch('ali/feature')]: [] } });
     const lines: string[] = [];
     const spy = vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)));
     try {
       // The request's source IS the branch being deleted: a self-wait would hang here.
-      await expect(h.svc.deleteBranchChecked(ADMIN, 'ali/sync')).resolves.toMatchObject({ kind: 'deleted', lastCommit: 's1' });
+      await expect(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/sync'))).resolves.toMatchObject({ kind: 'deleted', lastCommit: 's1' });
     } finally {
       spy.mockRestore();
     }
     expect(rows.map((r) => r.state)).toEqual(['closed', 'closed']);
-    expect(h.deleted).toEqual(['ali/sync']);
+    expect(h.deleted).toEqual([primaryBranch('ali/sync')]);
     // Recorded as today's empty-close: closed, with a closing time.
     expect(closes.map((c) => c.number)).toEqual([21, 22]);
     const isTime = (v: unknown) => v instanceof Date || (typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v));
@@ -574,9 +576,9 @@ describe('a change request that proposes nothing never blocks a deletion', () =>
   });
 
   it('a request that still proposes something refuses, with the link, and closes nothing — not even the empty one beside it', async () => {
-    const rows = [open(21, 'ali/sync', DEFAULT), open(23, 'ali/other', 'ali/sync')];
-    const h = harness({ rows, branches: { 'ali/sync': clean('s1') }, changes: { 'ali/sync': [] } });
-    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/sync'));
+    const rows = [open(21, primaryBranch('ali/sync'), DEFAULT), open(23, primaryBranch('ali/other'), primaryBranch('ali/sync'))];
+    const h = harness({ rows, branches: { [primaryBranch('ali/sync')]: clean('s1') }, changes: { [primaryBranch('ali/sync')]: [] } });
+    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/sync')));
     expect((err as BranchDeleteBlockedError).payload).toMatchObject({ reason: 'open-change-request', number: 23 });
     expect(err.message).toContain('https://hexis.test/change-requests/23');
     expect(err.message).toContain('Its author withdraws it by deleting its own source branch, or an Admin can decline it');
@@ -585,9 +587,9 @@ describe('a change request that proposes nothing never blocks a deletion', () =>
   });
 
   it('a request INTO the branch whose changes cannot be determined counts as proposing something', async () => {
-    const rows = [open(21, 'ali/other', 'ali/sync')];
-    const h = harness({ rows, branches: { 'ali/sync': clean('s1') }, changes: { 'ali/other': 'error' } });
-    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/sync'));
+    const rows = [open(21, primaryBranch('ali/other'), primaryBranch('ali/sync'))];
+    const h = harness({ rows, branches: { [primaryBranch('ali/sync')]: clean('s1') }, changes: { [primaryBranch('ali/other')]: 'error' } });
+    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/sync')));
     expect((err as BranchDeleteBlockedError).payload).toMatchObject({ reason: 'open-change-request', number: 21 });
     expect(rows[0]!.state).toBe('open');
     expect(h.deleted).toEqual([]);
@@ -595,30 +597,30 @@ describe('a change request that proposes nothing never blocks a deletion', () =>
 
   it('a request with a save still landing on its branch counts as proposing something', async () => {
     // The request comes INTO the branch being deleted; the save lands on its source.
-    const rows = [open(22, 'ali/feature', 'ali/sync')];
+    const rows = [open(22, primaryBranch('ali/feature'), primaryBranch('ali/sync'))];
     const h = harness({
       rows,
-      branches: { 'ali/sync': clean('s1') },
-      changes: { 'ali/feature': [] },
-      savesLanding: ['ali/feature'],
+      branches: { [primaryBranch('ali/sync')]: clean('s1') },
+      changes: { [primaryBranch('ali/feature')]: [] },
+      savesLanding: [primaryBranch('ali/feature')],
     });
-    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/sync'));
+    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/sync')));
     expect((err as BranchDeleteBlockedError).payload).toMatchObject({ reason: 'open-change-request', number: 22 });
     expect(rows[0]!.state).toBe('open');
     expect(h.deleted).toEqual([]);
   });
 
   it('a deletion refused for another reason closes nothing', async () => {
-    const rows = [open(21, 'ali/sync', DEFAULT)];
-    const h = harness({ rows, branches: { 'ali/sync': clean('s1') }, changes: { 'ali/sync': [] } });
-    await expect(h.svc.deleteBranchChecked(BOB, 'ali/sync')).rejects.toBeInstanceOf(BranchAuthorshipError);
+    const rows = [open(21, primaryBranch('ali/sync'), DEFAULT)];
+    const h = harness({ rows, branches: { [primaryBranch('ali/sync')]: clean('s1') }, changes: { [primaryBranch('ali/sync')]: [] } });
+    await expect(h.svc.deleteBranchChecked(BOB, primaryBranch('ali/sync'))).rejects.toBeInstanceOf(BranchAuthorshipError);
     expect(rows[0]!.state).toBe('open');
   });
 
   it('the preview reports an empty request as one the delete would close, and closes nothing', async () => {
-    const rows = [open(21, 'ali/sync', DEFAULT)];
-    const h = harness({ rows, branches: { 'ali/sync': clean('s1') }, changes: { 'ali/sync': [] } });
-    await expect(h.svc.deleteBranchChecked(ADMIN, 'ali/sync', { dryRun: true })).resolves.toMatchObject({
+    const rows = [open(21, primaryBranch('ali/sync'), DEFAULT)];
+    const h = harness({ rows, branches: { [primaryBranch('ali/sync')]: clean('s1') }, changes: { [primaryBranch('ali/sync')]: [] } });
+    await expect(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/sync'), { dryRun: true })).resolves.toMatchObject({
       canDelete: true,
       refusals: [],
       openChangeRequests: [{ number: 21, end: 'source', url: 'https://hexis.test/change-requests/21', proposesNothing: true }],
@@ -628,11 +630,11 @@ describe('a change request that proposes nothing never blocks a deletion', () =>
   });
 
   it('closes empty requests only after the last saves check: a save landing by then closes nothing', async () => {
-    const rows = [open(21, 'ali/sync', DEFAULT)];
-    const h = harness({ rows, branches: { 'ali/sync': clean('s1') }, changes: { 'ali/sync': [] } });
+    const rows = [open(21, primaryBranch('ali/sync'), DEFAULT)];
+    const h = harness({ rows, branches: { [primaryBranch('ali/sync')]: clean('s1') }, changes: { [primaryBranch('ali/sync')]: [] } });
     // Clear at the first check; landing by the one made inside the lock gate.
     h.hasAnyActive.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValue(true);
-    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/sync'));
+    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/sync')));
     expect((err as BranchDeleteBlockedError).payload).toMatchObject({ reason: 'saves-landing' });
     expect(rows[0]!.state).toBe('open');
     expect(closes).toEqual([]);
@@ -641,14 +643,14 @@ describe('a change request that proposes nothing never blocks a deletion', () =>
 
   it('reopens the empty requests it closed when the deletion itself then fails', async () => {
     reopens.length = 0;
-    const rows = [open(21, 'ali/sync', DEFAULT), open(22, 'ali/feature', 'ali/sync')];
+    const rows = [open(21, primaryBranch('ali/sync'), DEFAULT), open(22, primaryBranch('ali/feature'), primaryBranch('ali/sync'))];
     const h = harness({
       rows,
-      branches: { 'ali/sync': clean('s1') },
-      changes: { 'ali/sync': [], 'ali/feature': [] },
-      deleteFails: ['ali/sync'],
+      branches: { [primaryBranch('ali/sync')]: clean('s1') },
+      changes: { [primaryBranch('ali/sync')]: [], [primaryBranch('ali/feature')]: [] },
+      deleteFails: [primaryBranch('ali/sync')],
     });
-    await expect(h.svc.deleteBranchChecked(ADMIN, 'ali/sync')).rejects.toThrow(/stale info/);
+    await expect(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/sync'))).rejects.toThrow(/stale info/);
     expect(closes.map((c) => c.number)).toEqual([21, 22]);
     expect(reopens.sort()).toEqual([21, 22]);
     expect(rows.map((r) => r.state)).toEqual(['open', 'open']);
@@ -656,33 +658,33 @@ describe('a change request that proposes nothing never blocks a deletion', () =>
     const told = (kind: string) => h.emitted.filter((e) => e.kind === kind).map((e) => e.number).sort();
     expect(told('change-request-rejected')).toEqual([21, 22]);
     expect(h.emitted.filter((e) => e.kind === 'change-request-opened')).toEqual([
-      expect.objectContaining({ number: 21, source: 'ali/sync', target: DEFAULT }),
-      expect.objectContaining({ number: 22, source: 'ali/feature', target: 'ali/sync' }),
+      expect.objectContaining({ number: 21, source: primaryBranch('ali/sync'), target: DEFAULT }),
+      expect.objectContaining({ number: 22, source: primaryBranch('ali/feature'), target: primaryBranch('ali/sync') }),
     ]);
     // A reopened request was opened once already: the deployment's
     // change-request-opened listeners are not told again.
     expect(h.changeRequestHooks.runChangeRequestOpened).not.toHaveBeenCalled();
     // The app's path, the same.
     reopens.length = 0;
-    await expect(h.svc.deleteBranch(workspaceIdForBranch(DEFAULT), 'ali/sync', ADMIN)).rejects.toThrow(/stale info/);
+    await expect(h.svc.deleteBranch(workspaceIdForBranch(DEFAULT), primaryBranch('ali/sync'), ADMIN)).rejects.toThrow(/stale info/);
     expect(reopens.sort()).toEqual([21, 22]);
     expect(rows.map((r) => r.state)).toEqual(['open', 'open']);
   });
 
   it('names the person by id, never by email address, on the close, reopen and deletion lines', async () => {
     // Log lines carry no email addresses: who acted is the user's id.
-    const rows = [open(21, 'ali/sync', DEFAULT)];
+    const rows = [open(21, primaryBranch('ali/sync'), DEFAULT)];
     const h = harness({
       rows,
-      branches: { 'ali/sync': clean('s1'), 'ali/old-draft': clean('a1') },
-      changes: { 'ali/sync': [] },
-      deleteFails: ['ali/sync'],
+      branches: { [primaryBranch('ali/sync')]: clean('s1'), [primaryBranch('ali/old-draft')]: clean('a1') },
+      changes: { [primaryBranch('ali/sync')]: [] },
+      deleteFails: [primaryBranch('ali/sync')],
     });
     const lines: string[] = [];
     const spy = vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)));
     try {
-      await expect(h.svc.deleteBranchChecked(ADMIN, 'ali/sync')).rejects.toThrow(/stale info/);
-      await h.svc.deleteBranchChecked(ADMIN, 'ali/old-draft');
+      await expect(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/sync'))).rejects.toThrow(/stale info/);
+      await h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/old-draft'));
     } finally {
       spy.mockRestore();
     }
@@ -694,8 +696,8 @@ describe('a change request that proposes nothing never blocks a deletion', () =>
   });
 
   it("names the person by id on the close made when a request's page is opened", async () => {
-    const rows = [open(23, 'ali/page', DEFAULT)];
-    const h = harness({ rows, branches: { 'ali/page': clean('p1') }, changes: { 'ali/page': [] } });
+    const rows = [open(23, primaryBranch('ali/page'), DEFAULT)];
+    const h = harness({ rows, branches: { [primaryBranch('ali/page')]: clean('p1') }, changes: { [primaryBranch('ali/page')]: [] } });
     const lines: string[] = [];
     const spy = vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)));
     try {
@@ -711,21 +713,21 @@ describe('a change request that proposes nothing never blocks a deletion', () =>
 
   it('a request the caller may not see is not in the preview at all, and is refused on without its number or link', async () => {
     // #21 is empty and #25 live; the caller can see neither.
-    const rows = [open(21, 'bob/sync', DEFAULT), open(25, 'ali/secret', 'bob/sync')];
-    const h = harness({ rows, branches: { 'bob/sync': clean('s1') }, changes: { 'bob/sync': [] } });
+    const rows = [open(21, primaryBranch('bob/sync'), DEFAULT), open(25, primaryBranch('ali/secret'), primaryBranch('bob/sync'))];
+    const h = harness({ rows, branches: { [primaryBranch('bob/sync')]: clean('s1') }, changes: { [primaryBranch('bob/sync')]: [] } });
     const maySee = vi.fn(async () => false);
-    const preview = (await h.svc.deleteBranchChecked(BOB, 'bob/sync', { dryRun: true, maySee })) as DeleteBranchPreview;
+    const preview = (await h.svc.deleteBranchChecked(BOB, primaryBranch('bob/sync'), { dryRun: true, maySee })) as DeleteBranchPreview;
     // The same answer as for a branch with no request on it, live or empty:
     // the preview tells nothing about a request the caller cannot see.
-    const none = harness({ branches: { 'bob/sync': clean('s1') } });
-    const onlyEmpty = harness({ rows: [open(21, 'bob/sync', DEFAULT)], branches: { 'bob/sync': clean('s1') }, changes: { 'bob/sync': [] } });
+    const none = harness({ branches: { [primaryBranch('bob/sync')]: clean('s1') } });
+    const onlyEmpty = harness({ rows: [open(21, primaryBranch('bob/sync'), DEFAULT)], branches: { [primaryBranch('bob/sync')]: clean('s1') }, changes: { [primaryBranch('bob/sync')]: [] } });
     for (const other of [none, onlyEmpty]) {
-      await expect(other.svc.deleteBranchChecked(BOB, 'bob/sync', { dryRun: true, maySee })).resolves.toEqual(preview);
+      await expect(other.svc.deleteBranchChecked(BOB, primaryBranch('bob/sync'), { dryRun: true, maySee })).resolves.toEqual(preview);
     }
     expect(preview).toMatchObject({ canDelete: true, refusals: [], openChangeRequests: [] });
     // Never judged, either.
     expect(h.git.changedPathsForPr).not.toHaveBeenCalled();
-    const err = await refusal(h.svc.deleteBranchChecked(BOB, 'bob/sync', { maySee }));
+    const err = await refusal(h.svc.deleteBranchChecked(BOB, primaryBranch('bob/sync'), { maySee }));
     const payload = (err as BranchDeleteBlockedError).payload as Record<string, unknown>;
     expect(payload).toMatchObject({ reason: 'open-change-request' });
     expect(payload.number).toBeUndefined();
@@ -734,26 +736,26 @@ describe('a change request that proposes nothing never blocks a deletion', () =>
     expect(rows.map((r) => r.state)).toEqual(['open', 'open']);
     // One the caller may see is still listed and named.
     maySee.mockImplementation(async (n: number) => n === 25);
-    const seen = (await h.svc.deleteBranchChecked(BOB, 'bob/sync', { dryRun: true, maySee })) as DeleteBranchPreview;
+    const seen = (await h.svc.deleteBranchChecked(BOB, primaryBranch('bob/sync'), { dryRun: true, maySee })) as DeleteBranchPreview;
     expect(seen.openChangeRequests.map((cr) => cr.number)).toEqual([25]);
     expect(seen.refusals.join(' ')).toContain('https://hexis.test/change-requests/25');
   });
 
   it("the app's delete closes an empty request too, and goes ahead", async () => {
-    const rows = [open(21, 'ana/sync', DEFAULT)];
-    const h = harness({ rows, branches: { 'ana/sync': clean('s1') }, changes: { 'ana/sync': [] } });
-    await h.svc.deleteBranch(workspaceIdForBranch(DEFAULT), 'ana/sync', ADMIN);
+    const rows = [open(21, primaryBranch('ana/sync'), DEFAULT)];
+    const h = harness({ rows, branches: { [primaryBranch('ana/sync')]: clean('s1') }, changes: { [primaryBranch('ana/sync')]: [] } });
+    await h.svc.deleteBranch(workspaceIdForBranch(DEFAULT), primaryBranch('ana/sync'), ADMIN);
     expect(rows[0]!.state).toBe('closed');
-    expect(h.deleted).toEqual(['ana/sync']);
+    expect(h.deleted).toEqual([primaryBranch('ana/sync')]);
     // No fetch-first in the app's path.
     expect(h.fetch).not.toHaveBeenCalled();
   });
 
   it("the app's delete still refuses on a request that proposes something, and closes nothing for a non-author", async () => {
-    const rows = [open(21, 'ali/sync', DEFAULT), open(24, 'ana/live', DEFAULT)];
-    const h = harness({ rows, branches: { 'ali/sync': clean('s1'), 'ana/live': clean('l1') }, changes: { 'ali/sync': [] } });
-    await expect(h.svc.deleteBranch(workspaceIdForBranch(DEFAULT), 'ana/live', ADMIN)).rejects.toThrow(/open change request \(#24\)/);
-    await expect(h.svc.deleteBranch(workspaceIdForBranch(DEFAULT), 'ali/sync', BOB)).rejects.toThrow(/open change request \(#21\)/);
+    const rows = [open(21, primaryBranch('ali/sync'), DEFAULT), open(24, primaryBranch('ana/live'), DEFAULT)];
+    const h = harness({ rows, branches: { [primaryBranch('ali/sync')]: clean('s1'), [primaryBranch('ana/live')]: clean('l1') }, changes: { [primaryBranch('ali/sync')]: [] } });
+    await expect(h.svc.deleteBranch(workspaceIdForBranch(DEFAULT), primaryBranch('ana/live'), ADMIN)).rejects.toThrow(/open change request \(#24\)/);
+    await expect(h.svc.deleteBranch(workspaceIdForBranch(DEFAULT), primaryBranch('ali/sync'), BOB)).rejects.toThrow(/open change request \(#21\)/);
     expect(rows.map((r) => r.state)).toEqual(['open', 'open']);
     expect(h.deleted).toEqual([]);
   });
@@ -762,37 +764,37 @@ describe('a change request that proposes nothing never blocks a deletion', () =>
 describe('closeEmptyOpenChangeRequests — the background close', () => {
   it('closes the open requests that propose nothing and removes their source branch; leaves the rest open', async () => {
     const rows = [
-      open(31, 'ali/empty', DEFAULT),
-      open(32, 'ali/live', DEFAULT),
-      open(33, 'ali/unknown', DEFAULT),
-      open(34, 'ali/saving', DEFAULT),
+      open(31, primaryBranch('ali/empty'), DEFAULT),
+      open(32, primaryBranch('ali/live'), DEFAULT),
+      open(33, primaryBranch('ali/unknown'), DEFAULT),
+      open(34, primaryBranch('ali/saving'), DEFAULT),
     ];
     const h = harness({
       rows,
       admins: [],
-      branches: { 'ali/empty': clean('e1'), 'ali/live': clean('l1') },
-      changes: { 'ali/empty': [], 'ali/unknown': 'error', 'ali/saving': [] },
-      savesLanding: ['ali/saving'],
+      branches: { [primaryBranch('ali/empty')]: clean('e1'), [primaryBranch('ali/live')]: clean('l1') },
+      changes: { [primaryBranch('ali/empty')]: [], [primaryBranch('ali/unknown')]: 'error', [primaryBranch('ali/saving')]: [] },
+      savesLanding: [primaryBranch('ali/saving')],
     });
     await expect(h.svc.closeEmptyOpenChangeRequests()).resolves.toBe(1);
     expect(rows.map((r) => r.state)).toEqual(['closed', 'open', 'open', 'open']);
     // Judged from the default branch's workspace after one fetch, not by cloning each request's branch.
     expect(h.fetch).toHaveBeenCalledTimes(1);
-    expect(h.git.changedPathsForPr).toHaveBeenCalledWith(workspaceIdForBranch(DEFAULT), DEFAULT, 'ali/empty', { fetch: false });
+    expect(h.git.changedPathsForPr).toHaveBeenCalledWith(workspaceIdForBranch(DEFAULT), DEFAULT, primaryBranch('ali/empty'), { fetch: false });
     // The source branch is removed as opening the page would, by `system`,
     // leased on the tip the request was judged empty at.
-    expect(h.deleted).toEqual(['ali/empty']);
+    expect(h.deleted).toEqual([primaryBranch('ali/empty')]);
     expect(h.git.deleteBranch).toHaveBeenCalledWith(
       workspaceIdForBranch(DEFAULT),
-      'ali/empty',
+      primaryBranch('ali/empty'),
       expect.objectContaining({ email: 'system' }),
       { systemCleanup: true, expectTip: 'e1' },
     );
   });
 
   it('keeps the source branch when a save starts landing on it after the request was judged empty', async () => {
-    const rows = [open(31, 'ali/empty', DEFAULT)];
-    const h = harness({ rows, branches: { 'ali/empty': clean('e1') }, changes: { 'ali/empty': [] } });
+    const rows = [open(31, primaryBranch('ali/empty'), DEFAULT)];
+    const h = harness({ rows, branches: { [primaryBranch('ali/empty')]: clean('e1') }, changes: { [primaryBranch('ali/empty')]: [] } });
     // Clear when the request is judged; a lock is held by the removal's check.
     h.hasAnyActive.mockResolvedValueOnce(false).mockResolvedValue(true);
     await expect(h.svc.closeEmptyOpenChangeRequests()).resolves.toBe(1);
@@ -801,11 +803,11 @@ describe('closeEmptyOpenChangeRequests — the background close', () => {
   });
 
   it('grants no lock on the source branch while removing it', async () => {
-    const rows = [open(31, 'ali/empty', DEFAULT)];
-    const h = harness({ rows, branches: { 'ali/empty': clean('e1') }, changes: { 'ali/empty': [] } });
+    const rows = [open(31, primaryBranch('ali/empty'), DEFAULT)];
+    const h = harness({ rows, branches: { [primaryBranch('ali/empty')]: clean('e1') }, changes: { [primaryBranch('ali/empty')]: [] } });
     let during: unknown = null;
     h.git.deleteBranch.mockImplementationOnce(async () => {
-      during = await h.svc.acquireLock(workspaceIdForBranch('ali/empty'), 'ali/empty', 'KnowledgeBase/f.md', BOB).catch((e: unknown) => e);
+      during = await h.svc.acquireLock(workspaceIdForBranch(primaryBranch('ali/empty')), primaryBranch('ali/empty'), 'KnowledgeBase/f.md', BOB).catch((e: unknown) => e);
       return { lastCommit: 'e1' };
     });
     await h.svc.closeEmptyOpenChangeRequests();
@@ -813,12 +815,12 @@ describe('closeEmptyOpenChangeRequests — the background close', () => {
   });
 
   it('keeps the source branch, and still counts the close, when a commit pushed since is refused by the lease', async () => {
-    const rows = [open(31, 'ali/empty', DEFAULT)];
-    const h = harness({ rows, branches: { 'ali/empty': clean('e1') }, changes: { 'ali/empty': [] }, deleteFails: ['ali/empty'] });
+    const rows = [open(31, primaryBranch('ali/empty'), DEFAULT)];
+    const h = harness({ rows, branches: { [primaryBranch('ali/empty')]: clean('e1') }, changes: { [primaryBranch('ali/empty')]: [] }, deleteFails: [primaryBranch('ali/empty')] });
     await expect(h.svc.closeEmptyOpenChangeRequests()).resolves.toBe(1);
     expect(h.git.deleteBranch).toHaveBeenCalledWith(
       workspaceIdForBranch(DEFAULT),
-      'ali/empty',
+      primaryBranch('ali/empty'),
       expect.objectContaining({ email: 'system' }),
       { systemCleanup: true, expectTip: 'e1' },
     );
@@ -826,28 +828,28 @@ describe('closeEmptyOpenChangeRequests — the background close', () => {
   });
 
   it('keeps the source branch while another request is still open from or into it', async () => {
-    const rows = [open(31, 'ali/empty', DEFAULT), open(35, 'ali/next', 'ali/empty')];
-    const h = harness({ rows, branches: { 'ali/empty': clean('e1'), 'ali/next': clean('n1') }, changes: { 'ali/empty': [] } });
+    const rows = [open(31, primaryBranch('ali/empty'), DEFAULT), open(35, primaryBranch('ali/next'), primaryBranch('ali/empty'))];
+    const h = harness({ rows, branches: { [primaryBranch('ali/empty')]: clean('e1'), [primaryBranch('ali/next')]: clean('n1') }, changes: { [primaryBranch('ali/empty')]: [] } });
     await expect(h.svc.closeEmptyOpenChangeRequests()).resolves.toBe(1);
     expect(rows.map((r) => r.state)).toEqual(['closed', 'open']);
     expect(h.deleted).toEqual([]);
   });
 
   it('closes nothing in a round whose fetch fails', async () => {
-    const rows = [open(31, 'ali/empty', DEFAULT)];
-    const h = harness({ rows, branches: { 'ali/empty': clean('e1') }, changes: { 'ali/empty': [] }, fetchFails: true });
+    const rows = [open(31, primaryBranch('ali/empty'), DEFAULT)];
+    const h = harness({ rows, branches: { [primaryBranch('ali/empty')]: clean('e1') }, changes: { [primaryBranch('ali/empty')]: [] }, fetchFails: true });
     await expect(h.svc.closeEmptyOpenChangeRequests()).resolves.toBe(0);
     expect(rows[0]!.state).toBe('open');
     expect(h.deleted).toEqual([]);
   });
 
   it('starts no round once the graph has stopped it', async () => {
-    const rows = [open(31, 'ali/empty', DEFAULT), merged(32, 'ali/done', 'm1')];
+    const rows = [open(31, primaryBranch('ali/empty'), DEFAULT), merged(32, primaryBranch('ali/done'), 'm1')];
     const h = harness({
       rows,
-      branches: { 'ali/empty': clean('e1'), 'ali/done': clean('d1') },
+      branches: { [primaryBranch('ali/empty')]: clean('e1'), [primaryBranch('ali/done')]: clean('d1') },
       ancestry: [['d1', 'm1']],
-      changes: { 'ali/empty': [] },
+      changes: { [primaryBranch('ali/empty')]: [] },
     });
     h.svc.stopTidying();
     await expect(h.svc.tidyAfterSweep()).resolves.toEqual({ closedEmpty: 0, removedLeftovers: 0 });
@@ -858,12 +860,12 @@ describe('closeEmptyOpenChangeRequests — the background close', () => {
   });
 
   it('drains the round under way: waits for it to settle, and it stops at its next request or branch', async () => {
-    const rows = [open(31, 'ali/empty', DEFAULT), merged(32, 'ali/done', 'm1')];
+    const rows = [open(31, primaryBranch('ali/empty'), DEFAULT), merged(32, primaryBranch('ali/done'), 'm1')];
     const h = harness({
       rows,
-      branches: { 'ali/empty': clean('e1'), 'ali/done': clean('d1') },
+      branches: { [primaryBranch('ali/empty')]: clean('e1'), [primaryBranch('ali/done')]: clean('d1') },
       ancestry: [['d1', 'm1']],
-      changes: { 'ali/empty': [] },
+      changes: { [primaryBranch('ali/empty')]: [] },
     });
     // The round is held at its fetch until released.
     let release = (): void => undefined;
@@ -902,26 +904,26 @@ describe('retireLeftoverMergedBranches — the server removes what merged change
   it('removes only the qualifying branches, as `system`', async () => {
     const h = harness({
       rows: [
-        merged(3, 'ali/sync-0709', 'm3'), // qualifies
-        merged(4, 'ali/sync-0901', 'm4'), // new commits since the merge
-        merged(5, 'ali/recreated', 'm5'), // recreated after the merge: tip not in m5
-        merged(6, 'ali/no-merge-sha', null), // no recorded merge commit
-        merged(7, 'ali/target-of-open', 'm7'), // an open request goes into it
-        open(8, 'ali/feeds', 'ali/target-of-open'),
-        merged(9, 'ali/saving', 'm9'), // a save is still landing
-        merged(10, 'current-company-state', 'm10'), // protected
-        merged(11, 'ali/already-gone', 'm11'), // not there any more
+        merged(3, primaryBranch('ali/sync-0709'), 'm3'), // qualifies
+        merged(4, primaryBranch('ali/sync-0901'), 'm4'), // new commits since the merge
+        merged(5, primaryBranch('ali/recreated'), 'm5'), // recreated after the merge: tip not in m5
+        merged(6, primaryBranch('ali/no-merge-sha'), null), // no recorded merge commit
+        merged(7, primaryBranch('ali/target-of-open'), 'm7'), // an open request goes into it
+        open(8, primaryBranch('ali/feeds'), primaryBranch('ali/target-of-open')),
+        merged(9, primaryBranch('ali/saving'), 'm9'), // a save is still landing
+        merged(10, primaryBranch('current-company-state'), 'm10'), // protected
+        merged(11, primaryBranch('ali/already-gone'), 'm11'), // not there any more
       ],
       branches: {
-        'ali/sync-0709': clean('t3'),
-        'ali/sync-0901': { exists: true, lastCommit: 't4b', unmergedCommits: 2 },
-        'ali/recreated': clean('fresh'),
-        'ali/no-merge-sha': clean('t6'),
-        'ali/target-of-open': clean('t7'),
-        'ali/saving': clean('t9'),
-        'current-company-state': clean('t10'),
-        'ali/sync-0806': { exists: true, lastCommit: 'x', unmergedCommits: 4 }, // never had a request
-        'ali/brand-new': clean('base'), // a minute old, no request
+        [primaryBranch('ali/sync-0709')]: clean('t3'),
+        [primaryBranch('ali/sync-0901')]: { exists: true, lastCommit: 't4b', unmergedCommits: 2 },
+        [primaryBranch('ali/recreated')]: clean('fresh'),
+        [primaryBranch('ali/no-merge-sha')]: clean('t6'),
+        [primaryBranch('ali/target-of-open')]: clean('t7'),
+        [primaryBranch('ali/saving')]: clean('t9'),
+        [primaryBranch('current-company-state')]: clean('t10'),
+        [primaryBranch('ali/sync-0806')]: { exists: true, lastCommit: 'x', unmergedCommits: 4 }, // never had a request
+        [primaryBranch('ali/brand-new')]: clean('base'), // a minute old, no request
       },
       ancestry: [
         ['t3', 'm3'],
@@ -931,13 +933,13 @@ describe('retireLeftoverMergedBranches — the server removes what merged change
         ['t9', 'm9'],
         ['t10', 'm10'],
       ],
-      savesLanding: ['ali/saving'],
+      savesLanding: [primaryBranch('ali/saving')],
     });
     await expect(h.svc.retireLeftoverMergedBranches()).resolves.toBe(1);
-    expect(h.deleted).toEqual(['ali/sync-0709']);
+    expect(h.deleted).toEqual([primaryBranch('ali/sync-0709')]);
     expect(h.git.deleteBranch).toHaveBeenCalledWith(
       workspaceIdForBranch(DEFAULT),
-      'ali/sync-0709',
+      primaryBranch('ali/sync-0709'),
       expect.objectContaining({ email: 'system' }),
       { systemCleanup: true, expectTip: 't3' },
     );
@@ -945,17 +947,17 @@ describe('retireLeftoverMergedBranches — the server removes what merged change
 
   it('writes one log line per deletion, naming who did it (or system), the branch and its last commit', async () => {
     const h = harness({
-      rows: [merged(3, 'ali/sync-0709', 'm3')],
-      branches: { 'ali/sync-0709': clean('t3'), 'ali/old-draft': clean('a1'), 'ana/mine': clean('n1') },
+      rows: [merged(3, primaryBranch('ali/sync-0709'), 'm3')],
+      branches: { [primaryBranch('ali/sync-0709')]: clean('t3'), [primaryBranch('ali/old-draft')]: clean('a1'), [primaryBranch('ana/mine')]: clean('n1') },
       ancestry: [['t3', 'm3']],
     });
     const lines: string[] = [];
     const spy = vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)));
     try {
       await h.svc.retireLeftoverMergedBranches();
-      await h.svc.deleteBranchChecked(ADMIN, 'ali/old-draft');
+      await h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/old-draft'));
       // The app's branch switcher: today's path, gaining only the line.
-      await h.svc.deleteBranch(workspaceIdForBranch(DEFAULT), 'ana/mine', ADMIN);
+      await h.svc.deleteBranch(workspaceIdForBranch(DEFAULT), primaryBranch('ana/mine'), ADMIN);
     } finally {
       spy.mockRestore();
     }
@@ -969,18 +971,18 @@ describe('retireLeftoverMergedBranches — the server removes what merged change
 
   it('takes any of several merged requests from the same branch name', async () => {
     const h = harness({
-      rows: [merged(3, 'ali/twice', 'm3'), merged(20, 'ali/twice', 'm20')],
-      branches: { 'ali/twice': clean('t20') },
+      rows: [merged(3, primaryBranch('ali/twice'), 'm3'), merged(20, primaryBranch('ali/twice'), 'm20')],
+      branches: { [primaryBranch('ali/twice')]: clean('t20') },
       ancestry: [['t20', 'm20']],
     });
     await expect(h.svc.retireLeftoverMergedBranches()).resolves.toBe(1);
-    expect(h.deleted).toEqual(['ali/twice']);
+    expect(h.deleted).toEqual([primaryBranch('ali/twice')]);
   });
 
   it('removes nothing in a round whose fetch fails', async () => {
     const h = harness({
-      rows: [merged(3, 'ali/sync-0709', 'm3')],
-      branches: { 'ali/sync-0709': clean('t3') },
+      rows: [merged(3, primaryBranch('ali/sync-0709'), 'm3')],
+      branches: { [primaryBranch('ali/sync-0709')]: clean('t3') },
       ancestry: [['t3', 'm3']],
       fetchFails: true,
     });
@@ -991,8 +993,8 @@ describe('retireLeftoverMergedBranches — the server removes what merged change
 
   it('removes nothing when switched off, without even fetching', async () => {
     const h = harness({
-      rows: [merged(3, 'ali/sync-0709', 'm3')],
-      branches: { 'ali/sync-0709': clean('t3') },
+      rows: [merged(3, primaryBranch('ali/sync-0709'), 'm3')],
+      branches: { [primaryBranch('ali/sync-0709')]: clean('t3') },
       ancestry: [['t3', 'm3']],
     });
     h.svc.leftoverCleanupEnabled = () => false;
@@ -1002,32 +1004,32 @@ describe('retireLeftoverMergedBranches — the server removes what merged change
   });
 
   it('switching it off leaves the removal of a branch when its change request is merged alone', async () => {
-    const h = harness({ rows: [open(3, 'ali/just-merged', DEFAULT)], branches: { 'ali/just-merged': clean('t3') } });
+    const h = harness({ rows: [open(3, primaryBranch('ali/just-merged'), DEFAULT)], branches: { [primaryBranch('ali/just-merged')]: clean('t3') } });
     h.svc.leftoverCleanupEnabled = () => false;
     await expect(
       h.svc.mergeChangeRequest(3, ADMIN, 't3', [], {} as never, 'Just merged', DEFAULT, workspaceIdForBranch(DEFAULT)),
     ).resolves.toMatchObject({ kind: 'merged' });
     await h.svc.drainTidy();
-    expect(h.deleted).toEqual(['ali/just-merged']);
+    expect(h.deleted).toEqual([primaryBranch('ali/just-merged')]);
   });
 
   it('a branch it cannot read is left, and the round goes on', async () => {
     const h = harness({
-      rows: [merged(3, 'ali/broken', 'm3'), merged(4, 'ali/fine', 'm4')],
-      branches: { 'ali/fine': clean('t4') },
+      rows: [merged(3, primaryBranch('ali/broken'), 'm3'), merged(4, primaryBranch('ali/fine'), 'm4')],
+      branches: { [primaryBranch('ali/fine')]: clean('t4') },
       ancestry: [['t4', 'm4']],
     });
     const real = h.git.branchState.getMockImplementation()!;
     h.git.branchState.mockImplementation(async (ws: string, name: string, d: string) => {
-      if (name === 'ali/broken') throw new Error('bad object');
+      if (name === primaryBranch('ali/broken')) throw new Error('bad object');
       return real(ws, name, d);
     });
     await expect(h.svc.retireLeftoverMergedBranches()).resolves.toBe(1);
-    expect(h.deleted).toEqual(['ali/fine']);
+    expect(h.deleted).toEqual([primaryBranch('ali/fine')]);
   });
 
   it('runs after the sweep for deleted branches that every merge starts', async () => {
-    const h = harness({ rows: [open(3, 'ali/just-merged', DEFAULT)], branches: { 'ali/just-merged': clean('t3') } });
+    const h = harness({ rows: [open(3, primaryBranch('ali/just-merged'), DEFAULT)], branches: { [primaryBranch('ali/just-merged')]: clean('t3') } });
     const cleanup = vi.spyOn(h.svc, 'tidyAfterSweep').mockResolvedValue({ closedEmpty: 0, removedLeftovers: 0 });
     const sweep = vi.spyOn(h.svc, 'closeChangeRequestsWithDeletedBranches').mockResolvedValue(0);
     await h.svc.mergeChangeRequest(3, ADMIN, 't3', [], {} as never, 'Just merged', DEFAULT, workspaceIdForBranch(DEFAULT));
@@ -1049,7 +1051,7 @@ const GIT_ENV = {
   GIT_COMMITTER_EMAIL: 't@x.com',
 };
 const git = async (cwd: string, args: string[]) =>
-  (await execFileAsync('git', args, { cwd, env: GIT_ENV })).stdout.trim();
+  (await execFileAsync('git', gitArgsWithBranchNames('primary', args), { cwd, env: GIT_ENV })).stdout.trim();
 
 /**
  * A file held through the app: the lock route hands the service the `:id`
@@ -1062,29 +1064,29 @@ describe('a file held through the app on a slashed branch', () => {
     h.svc.acquireLock(branch, branch, 'KnowledgeBase/f.md', BOB);
 
   it('refuses the agent delete, with or without discardUnmerged', async () => {
-    const h = harness({ realLocks: true, branches: { 'ali/draft': { exists: true, lastCommit: 'a3', unmergedCommits: 1 } } });
-    await expect(holdAsTheRouteDoes(h, 'ali/draft')).resolves.toMatchObject({ acquired: true });
+    const h = harness({ realLocks: true, branches: { [primaryBranch('ali/draft')]: { exists: true, lastCommit: 'a3', unmergedCommits: 1 } } });
+    await expect(holdAsTheRouteDoes(h, primaryBranch('ali/draft'))).resolves.toMatchObject({ acquired: true });
     for (const discardUnmerged of [false, true]) {
-      const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/draft', { discardUnmerged }));
+      const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft'), { discardUnmerged }));
       expect((err as BranchDeleteBlockedError).payload).toMatchObject({ reason: 'saves-landing' });
     }
     expect(h.deleted).toEqual([]);
   });
 
   it('keeps an empty request into the branch being deleted open, and refuses on it', async () => {
-    const rows = [open(22, 'ali/feature', 'ali/sync')];
-    const h = harness({ realLocks: true, rows, branches: { 'ali/sync': clean('s1') }, changes: { 'ali/feature': [] } });
-    await holdAsTheRouteDoes(h, 'ali/feature');
-    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/sync'));
+    const rows = [open(22, primaryBranch('ali/feature'), primaryBranch('ali/sync'))];
+    const h = harness({ realLocks: true, rows, branches: { [primaryBranch('ali/sync')]: clean('s1') }, changes: { [primaryBranch('ali/feature')]: [] } });
+    await holdAsTheRouteDoes(h, primaryBranch('ali/feature'));
+    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/sync')));
     expect((err as BranchDeleteBlockedError).payload).toMatchObject({ reason: 'open-change-request', number: 22 });
     expect(rows[0]!.state).toBe('open');
     expect(h.deleted).toEqual([]);
   });
 
   it('the background close leaves the request open and its source branch in place', async () => {
-    const rows = [open(31, 'ali/saving', DEFAULT)];
-    const h = harness({ realLocks: true, rows, admins: [], branches: { 'ali/saving': clean('e1') }, changes: { 'ali/saving': [] } });
-    await holdAsTheRouteDoes(h, 'ali/saving');
+    const rows = [open(31, primaryBranch('ali/saving'), DEFAULT)];
+    const h = harness({ realLocks: true, rows, admins: [], branches: { [primaryBranch('ali/saving')]: clean('e1') }, changes: { [primaryBranch('ali/saving')]: [] } });
+    await holdAsTheRouteDoes(h, primaryBranch('ali/saving'));
     await expect(h.svc.closeEmptyOpenChangeRequests()).resolves.toBe(0);
     expect(rows[0]!.state).toBe('open');
     expect(h.deleted).toEqual([]);
@@ -1093,11 +1095,11 @@ describe('a file held through the app on a slashed branch', () => {
   it('the leftover cleanup leaves the branch in place', async () => {
     const h = harness({
       realLocks: true,
-      rows: [merged(9, 'ali/saving', 'm9')],
-      branches: { 'ali/saving': clean('t9') },
+      rows: [merged(9, primaryBranch('ali/saving'), 'm9')],
+      branches: { [primaryBranch('ali/saving')]: clean('t9') },
       ancestry: [['t9', 'm9']],
     });
-    await holdAsTheRouteDoes(h, 'ali/saving');
+    await holdAsTheRouteDoes(h, primaryBranch('ali/saving'));
     await expect(h.svc.retireLeftoverMergedBranches()).resolves.toBe(0);
     expect(h.deleted).toEqual([]);
   });
@@ -1120,16 +1122,16 @@ describe('deleteBranchChecked over real git — a delete made from another works
     await git(seed, ['checkout', '-b', DEFAULT]);
     await git(seed, ['commit', '--allow-empty', '-m', 'init']);
     await git(seed, ['push', 'origin', DEFAULT]);
-    await git(seed, ['checkout', '-b', 'bob/draft']);
-    await git(seed, ['push', 'origin', 'bob/draft']);
+    await git(seed, ['checkout', '-b', primaryBranch('bob/draft')]);
+    await git(seed, ['push', 'origin', primaryBranch('bob/draft')]);
 
     // Two clones on the server: the default branch's, and the draft's own,
     // which has the draft checked out (git refuses to delete from there).
     const wsDir = (id: string) => path.join(root, 'workspaces', id);
     const defaultId = workspaceIdForBranch(DEFAULT);
-    const draftId = workspaceIdForBranch('bob/draft');
+    const draftId = workspaceIdForBranch(primaryBranch('bob/draft'));
     await git(root, ['clone', '-b', DEFAULT, upstream, path.join(wsDir(defaultId), 'knowledge-base')]);
-    await git(root, ['clone', '-b', 'bob/draft', upstream, path.join(wsDir(draftId), 'knowledge-base')]);
+    await git(root, ['clone', '-b', primaryBranch('bob/draft'), upstream, path.join(wsDir(draftId), 'knowledge-base')]);
     const tip = await git(seed, ['rev-parse', 'HEAD']);
 
     const workspaces = {
@@ -1161,9 +1163,9 @@ describe('deleteBranchChecked over real git — a delete made from another works
       openChangeGate(),
     );
 
-    await expect(svc.deleteBranchChecked(BOB, 'bob/draft')).resolves.toEqual({
+    await expect(svc.deleteBranchChecked(BOB, primaryBranch('bob/draft'))).resolves.toEqual({
       kind: 'deleted',
-      branch: 'bob/draft',
+      branch: primaryBranch('bob/draft'),
       lastCommit: tip,
       discardedCommits: 0,
       closedChangeRequests: [],
@@ -1172,7 +1174,7 @@ describe('deleteBranchChecked over real git — a delete made from another works
     // The draft's own clone on the server went with it.
     await expect(fs.stat(wsDir(draftId))).rejects.toThrow();
     // Asked again, it is not a branch.
-    await expect(svc.deleteBranchChecked(BOB, 'bob/draft')).rejects.toBeInstanceOf(BranchNotFoundError);
+    await expect(svc.deleteBranchChecked(BOB, primaryBranch('bob/draft'))).rejects.toBeInstanceOf(BranchNotFoundError);
   });
 });
 
@@ -1196,24 +1198,24 @@ describe('emptiness over real git — judged from the default workspace as from 
     await git(seed, ['add', '.']);
     await git(seed, ['commit', '-m', 'init']);
     await git(seed, ['push', 'origin', DEFAULT]);
-    await git(seed, ['checkout', '-b', 'ali/sync']);
+    await git(seed, ['checkout', '-b', primaryBranch('ali/sync')]);
     await fs.writeFile(path.join(seed, 'KnowledgeBase', 'f.md'), 'two\n');
     await git(seed, ['commit', '-am', 'change']);
-    await git(seed, ['push', 'origin', 'ali/sync']);
+    await git(seed, ['push', 'origin', primaryBranch('ali/sync')]);
 
     const wsDir = (id: string) => path.join(root, 'workspaces', id);
     const defaultId = workspaceIdForBranch(DEFAULT);
-    const ownId = workspaceIdForBranch('ali/sync');
+    const ownId = workspaceIdForBranch(primaryBranch('ali/sync'));
     await git(root, ['clone', '-b', DEFAULT, upstream, path.join(wsDir(defaultId), 'knowledge-base')]);
-    await git(root, ['clone', '-b', 'ali/sync', upstream, path.join(wsDir(ownId), 'knowledge-base')]);
+    await git(root, ['clone', '-b', primaryBranch('ali/sync'), upstream, path.join(wsDir(ownId), 'knowledge-base')]);
     const gitService = new GitService(
       { getWorkspacePath: async (id: string) => wsDir(id) } as unknown as WorkspaceService,
       new VersionControlHooks(),
       testKbContext(),
     );
     const fetchDefault = () => git(path.join(wsDir(defaultId), 'knowledge-base'), ['fetch', '--prune', 'origin']);
-    const fromDefault = () => gitService.changedPathsForPr(defaultId, DEFAULT, 'ali/sync', { fetch: false });
-    const fromOwn = () => gitService.changedPathsForPr(ownId, DEFAULT, 'ali/sync');
+    const fromDefault = () => gitService.changedPathsForPr(defaultId, DEFAULT, primaryBranch('ali/sync'), { fetch: false });
+    const fromOwn = () => gitService.changedPathsForPr(ownId, DEFAULT, primaryBranch('ali/sync'));
 
     await fetchDefault();
     expect(await fromDefault()).toEqual(await fromOwn());
@@ -1221,7 +1223,7 @@ describe('emptiness over real git — judged from the default workspace as from 
 
     // The change lands on the default branch another way: the request now proposes nothing.
     await git(seed, ['checkout', DEFAULT]);
-    await git(seed, ['merge', '--no-ff', '-m', 'landed elsewhere', 'ali/sync']);
+    await git(seed, ['merge', '--no-ff', '-m', 'landed elsewhere', primaryBranch('ali/sync')]);
     await git(seed, ['push', 'origin', DEFAULT]);
     await fetchDefault();
     expect(await fromDefault()).toEqual([]);

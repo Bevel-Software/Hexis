@@ -1,3 +1,5 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { appendFile, cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -47,25 +49,25 @@ async function startPlatform() {
   await writeFile(join(seed, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
   await writeFile(join(seed, SHARED), SHARED_TEXT);
   const identity = ['-c', 'user.name=Test', '-c', 'user.email=admin@example.com'];
-  await run('git', ['init', '-q', '-b', 'main'], { cwd: seed });
-  await run('git', ['add', '.'], { cwd: seed });
-  await run('git', [...identity, 'commit', '-qm', 'Seed test knowledge base'], { cwd: seed });
+  await run('git', gitArgsWithBranchNames('primary', ['init', '-q', '-b', primaryBranch('main')]), { cwd: seed });
+  await run('git', gitArgsWithBranchNames('primary', ['add', '.']), { cwd: seed });
+  await run('git', gitArgsWithBranchNames('primary', [...identity, 'commit', '-qm', 'Seed test knowledge base']), { cwd: seed });
   // Bare, so a commit can be pushed to `main` from outside the server: the
   // target moving under a waiting draft.
   const repository = join(root, 'repository.git');
-  await run('git', ['clone', '-q', '--bare', seed, repository]);
+  await run('git', gitArgsWithBranchNames('primary', ['clone', '-q', '--bare', seed, repository]));
 
   /** Change one file on `main` behind the server's back, as another writer would. */
   let edits = 0;
   const changeOnMain = async (path: string, change: (file: string) => Promise<void>) => {
     const clone = join(root, `edit-${edits++}`);
-    await run('git', ['clone', '-q', '--branch', 'main', repository, clone]);
+    await run('git', gitArgsWithBranchNames('primary', ['clone', '-q', '--branch', primaryBranch('main'), repository, clone]));
     await change(join(clone, path));
-    await run('git', [...identity, 'commit', '-qam', `Change ${path} on main`], { cwd: clone });
-    await run('git', ['push', '-q', 'origin', 'main'], { cwd: clone });
+    await run('git', gitArgsWithBranchNames('primary', [...identity, 'commit', '-qam', `Change ${path} on main`]), { cwd: clone });
+    await run('git', gitArgsWithBranchNames('primary', ['push', '-q', 'origin', primaryBranch('main')]), { cwd: clone });
   };
   const onBranch = async (branch: string, args: string[]) =>
-    (await run('git', [...args.slice(0, 1), ...args.slice(1).map((a) => a.replace('<branch>', branch))], { cwd: repository })).stdout;
+    (await run('git', gitArgsWithBranchNames('primary', [...args.slice(0, 1), ...args.slice(1).map((a) => a.replace('<branch>', branch))]), { cwd: repository })).stdout;
 
   const server = createServer();
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -89,7 +91,7 @@ async function startPlatform() {
     secretsEncKey: randomBytes(32).toString('base64'), internalTokenSecret: 'approval-move-internal-secret',
     embedSharedSecret: '', trustProxy: '', gitTimeoutMs: 30_000,
     publicBackendUrl: baseUrl, publicFrontendUrl: baseUrl, configuredPublicFrontendUrl: baseUrl,
-    settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main', PROTECTED_BRANCHES: 'main' },
+    settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: primaryBranch('main'), PROTECTED_BRANCHES: primaryBranch('main') },
   };
   const core = await createCoreServices(config, { mirrorSharedBindings: false });
   stops.push(() => stopCore(core));
@@ -100,7 +102,7 @@ async function startPlatform() {
   // Nor is a space made or read: they are here, as a start does it. The rules
   // the seed's `access.md` files state come in with the first read of a space,
   // and it is those rules that name who approves a file.
-  await core.workspaceService.getOrCreateForBranch('main');
+  await core.workspaceService.getOrCreateForBranch(primaryBranch('main'));
   await core.spaces.service.seedFirstSpaces();
   const [space] = await core.spaces.service.list();
   await core.spaces.sync.syncSpace(space!.id);
@@ -128,7 +130,7 @@ async function startPlatform() {
 
   /** A draft cut from `main` now, holding `files`, with a change request open on it. */
   const openRequest = async (draft: string, files: Record<string, string>) => {
-    await tool('create_branch', { branch: 'main', name: draft });
+    await tool('create_branch', { branch: primaryBranch('main'), name: draft });
     for (const [path, content] of Object.entries(files)) {
       await tool('write_file', { branch: draft, path, content, mode: path === SHARED ? 'overwrite' : 'create' });
     }
@@ -138,10 +140,10 @@ async function startPlatform() {
     // or the request would be read and approved against a draft that does not
     // hold them yet.
     const opened = await send<{ number: number }>(token, 'POST', '/workflow/change-requests', {
-      sourceBranch: draft, targetBranch: 'main', title: `Request on ${draft}`,
+      sourceBranch: draft, targetBranch: primaryBranch('main'), title: `Request on ${draft}`,
     });
     const published = async (path: string) =>
-      run('git', ['show', `${draft}:${path}`], { cwd: repository }).then((r) => r.stdout, () => null);
+      run('git', gitArgsWithBranchNames('primary', ['show', `${draft}:${path}`]), { cwd: repository }).then((r) => r.stdout, () => null);
     for (const [path, content] of Object.entries(files)) {
       expect(await published(path), `${path} published on ${draft} once the request was opened`).toBe(content);
     }
@@ -196,12 +198,12 @@ describe.skipIf(!PG_ADMIN_URL)('an approval survives a commit the server puts on
 
     // Nothing was put on the draft before the merge: the approval was given
     // on the head that was merged.
-    const landed = await p.onBranch('main', ['log', '--format=%s', '-6', '<branch>']);
+    const landed = await p.onBranch(primaryBranch('main'), ['log', '--format=%s', '-6', '<branch>']);
     expect(landed).not.toContain('Preserve official roles.yaml');
     // And the target has the page, and the file as the target had it.
-    const onMain = await p.onBranch('main', ['show', '<branch>:roles.yaml']);
+    const onMain = await p.onBranch(primaryBranch('main'), ['show', '<branch>:roles.yaml']);
     expect(onMain).toContain('sam@example.com');
-    expect(await p.onBranch('main', ['show', '<branch>:KnowledgeBase/Note.md'])).toContain('A new page.');
+    expect(await p.onBranch(primaryBranch('main'), ['show', '<branch>:KnowledgeBase/Note.md'])).toContain('A new page.');
   }, PG_TEST_TIMEOUT);
 
   it('an update from the target keeps the approval of the file it left alone and not of the file it changed', async () => {

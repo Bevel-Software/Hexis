@@ -1,3 +1,5 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { describe, expect, it } from 'vitest';
 import type { AuthUser } from '@bevel-software/platform-shared';
 import { testKbContext } from '../../../__tests__/kb-context.js';
@@ -37,7 +39,7 @@ function draftNameFor(mayDelete: boolean | 'unreadable', name: string, user: Aut
     testKbContext(),
     openChangeGate(),
   );
-  return svc.draftNameFor('ws', name, user);
+  return svc.draftNameFor(primaryWorkspaceId('main'), primaryBranch(name), user);
 }
 
 const visitor: AuthUser = { id: 'u1', email: 'demo@example.com', name: 'Demo' };
@@ -47,37 +49,37 @@ const leadingUnderscore: AuthUser = { id: 'abcdef123456', email: '_ops@example.c
 
 describe('draftNameFor', () => {
   it("puts the caller's prefix on a bare name they could not delete once made", async () => {
-    expect(await draftNameFor(false, 'copilot-check', visitor)).toBe('demo/copilot-check');
-    expect(await draftNameFor(false, 'fix-typo', dotted)).toBe('jane-doe/fix-typo');
+    expect(await draftNameFor(false, 'copilot-check', visitor)).toBe(primaryBranch('demo/copilot-check'));
+    expect(await draftNameFor(false, 'fix-typo', dotted)).toBe(primaryBranch('jane-doe/fix-typo'));
   });
 
   it('gives an address with no usable localpart its suggestions prefix, which is still theirs to delete', async () => {
-    expect(await draftNameFor(false, 'fix-typo', noLocalpart)).toBe('suggestions/user-abcdef12/fix-typo');
+    expect(await draftNameFor(false, 'fix-typo', noLocalpart)).toBe(primaryBranch('suggestions/user-abcdef12/fix-typo'));
   });
 
   it('never answers a name that cannot be created: a localpart that would start the name with a dash gets the suggestions prefix', async () => {
     // `_ops@…` sanitizes to `-ops`, and `-ops/fix-typo` is refused as a branch
     // name, so the bare name that was creatable would stop being so.
     const name = await draftNameFor(false, 'fix-typo', leadingUnderscore);
-    expect(name).toBe('suggestions/_ops-abcdef12/fix-typo');
-    expect(() => assertValidBranchName(name)).not.toThrow();
+    expect(name).toBe(primaryBranch('suggestions/_ops-abcdef12/fix-typo'));
+    expect(() => assertValidBranchName(name.replace(/^~primary~/, ''))).not.toThrow();
   });
 
   it('treats a delete rule that cannot be read as a no, and adds the prefix', async () => {
-    expect(await draftNameFor('unreadable', 'copilot-check', visitor)).toBe('demo/copilot-check');
+    expect(await draftNameFor('unreadable', 'copilot-check', visitor)).toBe(primaryBranch('demo/copilot-check'));
   });
 
   it('keeps a bare name the caller may delete anyway (an admin)', async () => {
-    expect(await draftNameFor(true, 'release-notes', visitor)).toBe('release-notes');
+    expect(await draftNameFor(true, 'release-notes', visitor)).toBe(primaryBranch('release-notes'));
   });
 
   it('keeps a protected name as asked, so creating it is refused rather than prefixed', async () => {
-    expect(await draftNameFor(false, 'target-company-state', visitor)).toBe('target-company-state');
+    expect(await draftNameFor(false, 'target-company-state', visitor)).toBe(primaryBranch('target-company-state'));
   });
 
   it('keeps every name that already has a prefix, theirs or another', async () => {
-    expect(await draftNameFor(false, 'demo/copilot-check', visitor)).toBe('demo/copilot-check');
-    expect(await draftNameFor(false, 'suggestions/abc', visitor)).toBe('suggestions/abc');
-    expect(await draftNameFor(false, 'agent/fix-123', visitor)).toBe('agent/fix-123');
+    expect(await draftNameFor(false, 'demo/copilot-check', visitor)).toBe(primaryBranch('demo/copilot-check'));
+    expect(await draftNameFor(false, 'suggestions/abc', visitor)).toBe(primaryBranch('suggestions/abc'));
+    expect(await draftNameFor(false, 'agent/fix-123', visitor)).toBe(primaryBranch('agent/fix-123'));
   });
 });

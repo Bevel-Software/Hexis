@@ -111,7 +111,7 @@ async function startPlatform(opts: { mirror: boolean }) {
     tenantId: 'bevel', externalApiKeyPrefix: 'bevel_', internalTokenPrefix: 'bevel-internal_',
     uploadTokenPrefix: 'bevel-upload_', mcpOAuthTokenPrefix: 'bevel-mcp_',
     workspacesRoot: join(root, 'workspaces'), backupsRoot,
-    spillRoot: join(root, 'spills'), agentUploadsRoot: join(root, 'uploads'), docExtractCacheRoot: join(root, 'extracts'),
+     agentUploadsRoot: join(root, 'uploads'), docExtractCacheRoot: join(root, 'extracts'),
     jwtSecret: 'vc-several-test-secret', adminEmail: 'admin@example.com', adminPassword: 'test-password',
     oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
     kbRepoUrl: first, kbDirName: KB, gitUsername: '', gitToken: '',
@@ -269,7 +269,7 @@ describe.skipIf(!PG_ADMIN_URL)('drafts, change requests and merges in a second r
       for (const subject of since ? since.split('\n') : []) expect(subject).not.toMatch(/Handbook|Welcome/);
       expect(await fileOf(p.first, 'main', 'Handbook.md')).toBeNull();
       expect((await run('git', ['for-each-ref', '--format=%(refname:short)', 'refs/heads'], { cwd: p.first })).stdout.trim()).toBe('main');
-      expect(await read('main', 'KnowledgeBase/Guide.md')).toBe(GUIDE_PAGE);
+      expect(await read('~primary~main', 'KnowledgeBase/Guide.md')).toBe(GUIDE_PAGE);
     },
     PG_TEST_TIMEOUT * 2,
   );

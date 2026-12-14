@@ -208,11 +208,7 @@ async function start(): Promise<string> {
     versionControlService,
     events,
     kbDirName: 'knowledge-base',
-    creatorAccess: {
-      planForCreate: async () => null,
-      grantInExtractedFile: async () => null,
-      noteAccessFileWritten: () => {},
-    },
+    creatorAccess: { grantForCreate: async () => {} },
   } as never);
   const toolHandler = createToolHandlerFactory(resolve);
 

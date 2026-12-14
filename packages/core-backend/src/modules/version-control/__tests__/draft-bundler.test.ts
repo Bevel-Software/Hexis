@@ -591,7 +591,7 @@ describe('a bundle’s commit, announced', () => {
   it('goes out from the git service, as a save’s commit does: the person, and the paths under the repository folder', () => {
     const hooks = new VersionControlHooks();
     const heard: unknown[] = [];
-    hooks.onCommitLanded((change) => heard.push(change));
+    hooks.onCommitLanded((change) => void heard.push(change));
     const ann = { id: 'u-ann', email: 'ann@x.io', name: 'Ann', role: 'member' } as never;
     realGitService({} as never, hooks, testKbContext({ kbDirName: 'knowledge-base' })).reportBundleLanded(WS, DRAFT, ann, ['KnowledgeBase/Guide.md']);
     expect(heard).toEqual([{ workspaceId: WS, branch: DRAFT, paths: ['knowledge-base/KnowledgeBase/Guide.md'], byUser: ann }]);

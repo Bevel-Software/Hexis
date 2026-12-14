@@ -1,3 +1,5 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -16,7 +18,7 @@ import { StoreBranchSync } from '../store-branch-sync.js';
 
 const execFileAsync = promisify(execFile);
 const ENV = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
-const git = async (cwd: string, args: string[]) => (await execFileAsync('git', args, { cwd, env: ENV })).stdout.toString().trim();
+const git = async (cwd: string, args: string[]) => (await execFileAsync('git', gitArgsWithBranchNames('primary', args), { cwd, env: ENV })).stdout.toString().trim();
 
 let root: string;
 let upstream: string;
@@ -42,15 +44,15 @@ beforeEach(async () => {
   upstream = path.join(root, 'upstream.git');
   seed = path.join(root, 'seed');
   repo = path.join(root, 'repo.git');
-  await git(root, ['init', '-q', '--bare', '-b', 'main', upstream]);
+  await git(root, ['init', '-q', '--bare', '-b', primaryBranch('main'), upstream]);
   await fs.mkdir(seed);
-  await git(seed, ['init', '-q', '-b', 'main']);
+  await git(seed, ['init', '-q', '-b', primaryBranch('main')]);
   await git(seed, ['remote', 'add', 'origin', upstream]);
   await fs.writeFile(path.join(seed, 'a.md'), 'one\ntwo\nthree\n');
   await git(seed, ['add', '-A']);
   await git(seed, ['commit', '-qm', 'base']);
-  await git(seed, ['push', '-q', 'origin', 'main']);
-  for (const draft of ['ann/one', 'ann/two']) {
+  await git(seed, ['push', '-q', 'origin', primaryBranch('main')]);
+  for (const draft of [primaryBranch('ann/one'), primaryBranch('ann/two')]) {
     await git(seed, ['branch', draft]);
     await git(seed, ['push', '-q', 'origin', draft]);
   }
@@ -114,88 +116,88 @@ function syncWith(mirror: DraftMirror | null, moved = vi.fn()) {
 describe('the remote sync, for branches with no checkout', () => {
   it('brings a draft someone pushed to on the remote to their commit, and tells its open pages', async () => {
     const { sync, moved } = syncWith(null);
-    const before = await tracking('ann/one');
-    const theirs = await pushedElsewhere('ann/one', 'elsewhere.md', 'pushed on the remote\n');
+    const before = await tracking(primaryBranch('ann/one'));
+    const theirs = await pushedElsewhere(primaryBranch('ann/one'), 'elsewhere.md', 'pushed on the remote\n');
 
-    const outcomes = await sync.sync(['ann/one', 'ann/two', 'nobody/here']);
+    const outcomes = await sync.sync([primaryBranch('ann/one'), primaryBranch('ann/two'), 'nobody/here']);
     expect(outcomes).toEqual([
-      { branch: 'ann/one', outcome: 'updated', from: before, to: theirs },
-      { branch: 'ann/two', outcome: 'up-to-date', to: await tracking('ann/two') },
+      { branch: primaryBranch('ann/one'), outcome: 'updated', from: before, to: theirs },
+      { branch: primaryBranch('ann/two'), outcome: 'up-to-date', to: await tracking(primaryBranch('ann/two')) },
     ]);
-    expect(await tracking('ann/one')).toBe(theirs);
-    expect(moved.mock.calls).toEqual([['ann/one']]);
+    expect(await tracking(primaryBranch('ann/one'))).toBe(theirs);
+    expect(moved.mock.calls).toEqual([[primaryBranch('ann/one')]]);
   });
 
   it('says a draft the remote no longer has is gone', async () => {
     const { sync } = syncWith(null);
-    await git(seed, ['push', '-q', 'origin', '--delete', 'ann/two']);
-    expect(await sync.sync(['ann/two'])).toEqual([{ branch: 'ann/two', outcome: 'remote-gone' }]);
+    await git(seed, ['push', '-q', 'origin', '--delete', primaryBranch('ann/two')]);
+    expect(await sync.sync([primaryBranch('ann/two')])).toEqual([{ branch: primaryBranch('ann/two'), outcome: 'remote-gone' }]);
   });
 
   it('merges what was pushed on the remote into a draft that is ahead here, and pushes the merge', async () => {
     const mirror = mirrorHere();
     const { sync, moved } = syncWith(mirror);
-    const base = await tracking('ann/one');
+    const base = await tracking(primaryBranch('ann/one'));
     const ours = await commitHere(base, 'a.md', 'one\ntwo\nTHREE, here\n');
-    await mirror.advance('ann/one', base, ours);
-    const theirs = await pushedElsewhere('ann/one', 'elsewhere.md', 'pushed on the remote\n');
+    await mirror.advance(primaryBranch('ann/one'), base, ours);
+    const theirs = await pushedElsewhere(primaryBranch('ann/one'), 'elsewhere.md', 'pushed on the remote\n');
 
-    const outcomes = await sync.sync(['ann/one']);
-    const merge = await tracking('ann/one');
-    expect(outcomes).toEqual([{ branch: 'ann/one', outcome: 'updated', from: ours, to: merge }]);
+    const outcomes = await sync.sync([primaryBranch('ann/one')]);
+    const merge = await tracking(primaryBranch('ann/one'));
+    expect(outcomes).toEqual([{ branch: primaryBranch('ann/one'), outcome: 'updated', from: ours, to: merge }]);
     expect(await git(repo, ['show', '-s', '--format=%P', merge])).toBe(`${ours} ${theirs}`);
     // Nothing of either side is lost, and the remote holds both.
-    expect(await git(upstream, ['rev-parse', 'ann/one'])).toBe(merge);
+    expect(await git(upstream, ['rev-parse', primaryBranch('ann/one')])).toBe(merge);
     expect(await git(upstream, ['show', 'ann/one:a.md'])).toBe('one\ntwo\nTHREE, here');
     expect(await git(upstream, ['show', 'ann/one:elsewhere.md'])).toBe('pushed on the remote');
-    expect(moved.mock.calls).toEqual([['ann/one']]);
+    expect(moved.mock.calls).toEqual([[primaryBranch('ann/one')]]);
   });
 
   it('answers a conflict, with the files, for a draft whose two sides cannot be merged, and writes over neither', async () => {
     const mirror = mirrorHere();
     const { sync } = syncWith(mirror);
-    const base = await tracking('ann/one');
+    const base = await tracking(primaryBranch('ann/one'));
     const ours = await commitHere(base, 'a.md', 'one\nTWO, here\nthree\n');
-    await mirror.advance('ann/one', base, ours);
-    const theirs = await pushedElsewhere('ann/one', 'a.md', 'one\nTWO, on the remote\nthree\n');
+    await mirror.advance(primaryBranch('ann/one'), base, ours);
+    const theirs = await pushedElsewhere(primaryBranch('ann/one'), 'a.md', 'one\nTWO, on the remote\nthree\n');
 
-    const [named] = await sync.sync(['ann/one']);
-    expect(named).toMatchObject({ branch: 'ann/one', outcome: 'conflict', conflictedPaths: ['a.md'] });
-    expect(await tracking('ann/one')).toBe(ours);
-    expect(await git(upstream, ['rev-parse', 'ann/one'])).toBe(theirs);
+    const [named] = await sync.sync([primaryBranch('ann/one')]);
+    expect(named).toMatchObject({ branch: primaryBranch('ann/one'), outcome: 'conflict', conflictedPaths: ['a.md'] });
+    expect(await tracking(primaryBranch('ann/one'))).toBe(ours);
+    expect(await git(upstream, ['rev-parse', primaryBranch('ann/one')])).toBe(theirs);
     // A sync of everything names only the drafts that need a person.
-    expect(await sync.sync('all')).toEqual([expect.objectContaining({ branch: 'ann/one', outcome: 'conflict' })]);
+    expect(await sync.sync('all')).toEqual([expect.objectContaining({ branch: primaryBranch('ann/one'), outcome: 'conflict' })]);
   });
 
   it('answers an error for the branches it holds when the fetch fails, and nothing on a deployment with no shared repository', async () => {
     const unreachable = new StoreBranchSync({ runner: new NodeGitRunner(), repoDir: repo, mirror: null, fetch: async () => false });
-    expect(await unreachable.sync(['ann/one', 'nobody/here'])).toEqual([
-      { branch: 'ann/one', outcome: 'error', error: expect.stringContaining('could not be fetched') },
+    expect(await unreachable.sync([primaryBranch('ann/one'), 'nobody/here'])).toEqual([
+      { branch: primaryBranch('ann/one'), outcome: 'error', error: expect.stringContaining('could not be fetched') },
     ]);
     const missing = new StoreBranchSync({ runner: new NodeGitRunner(), repoDir: path.join(root, 'no-such-repo'), mirror: null, fetch: async () => true });
-    expect(await missing.sync(['ann/one'])).toEqual([]);
+    expect(await missing.sync([primaryBranch('ann/one')])).toEqual([]);
   });
 
   it('answers an error, never "not here", when the repository is there and cannot be read', async () => {
     const notARepo = path.join(root, 'not-a-repo');
     await fs.mkdir(notARepo);
     const broken = new StoreBranchSync({ runner: new NodeGitRunner(), repoDir: notARepo, mirror: null, fetch: async () => true });
-    expect(await broken.sync(['ann/one'])).toEqual([{ branch: 'ann/one', outcome: 'error', error: expect.stringContaining('could not be synced') }]);
+    expect(await broken.sync([primaryBranch('ann/one')])).toEqual([{ branch: primaryBranch('ann/one'), outcome: 'error', error: expect.stringContaining('could not be synced') }]);
   });
 
   it('answers an error for a draft whose commits could not be pushed yet, not "up to date"', async () => {
     const mirror = mirrorHere();
     const { sync } = syncWith(mirror);
-    const base = await tracking('ann/one');
+    const base = await tracking(primaryBranch('ann/one'));
     const ours = await commitHere(base, 'a.md', 'one\ntwo\nTHREE, here\n');
-    await mirror.advance('ann/one', base, ours);
+    await mirror.advance(primaryBranch('ann/one'), base, ours);
     // The remote goes away between the fetch and the push.
     const real = mirror.meetRemote.bind(mirror);
     mirror.meetRemote = async (only) => {
       await git(repo, ['remote', 'set-url', 'origin', path.join(root, 'gone.git')]);
       return real(only);
     };
-    expect(await sync.sync(['ann/one'])).toEqual([{ branch: 'ann/one', outcome: 'error', error: expect.stringContaining('could not be pushed') }]);
-    expect(await tracking('ann/one')).toBe(ours);
+    expect(await sync.sync([primaryBranch('ann/one')])).toEqual([{ branch: primaryBranch('ann/one'), outcome: 'error', error: expect.stringContaining('could not be pushed') }]);
+    expect(await tracking(primaryBranch('ann/one'))).toBe(ours);
   });
 });

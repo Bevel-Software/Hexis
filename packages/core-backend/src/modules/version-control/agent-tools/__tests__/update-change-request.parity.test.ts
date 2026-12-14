@@ -99,7 +99,7 @@ async function start(): Promise<string> {
     versionControlService,
     events,
     kbDirName: 'knowledge-base',
-    creatorAccess: { planForCreate: async () => null, grantInExtractedFile: async () => null, noteAccessFileWritten: () => {} },
+    creatorAccess: { grantForCreate: async () => {} },
   } as never);
   registerVersionControlTools(registry, toolRouter, toolAuth, createToolHandlerFactory(resolve), testKbContext(), async (_ctx, number) =>
     maySee(number),

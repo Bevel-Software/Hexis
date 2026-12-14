@@ -1,3 +1,5 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { describe, it, expect, vi } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import type { GitService } from '../git/git.service.js';
@@ -80,7 +82,7 @@ describe('closeChangeRequestsWithDeletedBranches', () => {
   it('closes a request whose source branch is gone', async () => {
     const { svc, invalidated, emitted } = makeService(
       [{ number: 7, sourceBranch: 'demo2' }],
-      async () => [{ name: 'target-company-state' }, { name: 'alice/live-work' }],
+      async () => [{ name: primaryBranch('target-company-state') }, { name: 'alice/live-work' }],
     );
     await expect(svc.closeChangeRequestsWithDeletedBranches()).resolves.toBe(1);
     // The open lists cache per request; a closed one has to drop out of them.
@@ -91,7 +93,7 @@ describe('closeChangeRequestsWithDeletedBranches', () => {
   it('leaves a request whose branch still exists', async () => {
     const { svc, invalidated } = makeService(
       [{ number: 7, sourceBranch: 'alice/live-work' }],
-      async () => [{ name: 'target-company-state' }, { name: 'alice/live-work' }],
+      async () => [{ name: primaryBranch('target-company-state') }, { name: 'alice/live-work' }],
     );
     await expect(svc.closeChangeRequestsWithDeletedBranches()).resolves.toBe(0);
     expect(invalidated).toEqual([]);
@@ -109,7 +111,7 @@ describe('closeChangeRequestsWithDeletedBranches', () => {
       { name: 'x' },
     ]);
     await svc.closeChangeRequestsWithDeletedBranches();
-    expect(git.listBranches).toHaveBeenCalledWith('target-company-state', {
+    expect(git.listBranches).toHaveBeenCalledWith(primaryBranch('target-company-state'), {
       freshFetch: true,
       // Strict: a fetch that cannot be proven fresh throws instead of serving
       // stale refs, and the sweep's catch closes nothing. Without this, a
@@ -153,7 +155,7 @@ describe('closeChangeRequestsWithDeletedBranches', () => {
   });
 
   it('does not fetch at all when nothing is open', async () => {
-    const { svc, git } = makeService([], async () => [{ name: 'target-company-state' }]);
+    const { svc, git } = makeService([], async () => [{ name: primaryBranch('target-company-state') }]);
     await expect(svc.closeChangeRequestsWithDeletedBranches()).resolves.toBe(0);
     expect(git.listBranches).not.toHaveBeenCalled();
   });
@@ -166,7 +168,7 @@ describe('closeChangeRequestsWithDeletedBranches', () => {
         { number: 7, sourceBranch: 'demo2' },
         { number: 9, sourceBranch: 'alice/live-work' },
       ],
-      async () => [{ name: 'target-company-state' }, { name: 'alice/live-work' }],
+      async () => [{ name: primaryBranch('target-company-state') }, { name: 'alice/live-work' }],
     );
     await expect(svc.closeChangeRequestsWithDeletedBranches()).resolves.toBe(3);
     expect(invalidated).toEqual([1, 3, 7]);

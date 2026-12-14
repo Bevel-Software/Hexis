@@ -1,3 +1,5 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { describe, expect, it, vi } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import type { AuthUser } from '@bevel-software/platform-shared';
@@ -22,10 +24,10 @@ import type { IChangeReadGate } from '../../access-model/index.js';
  */
 
 const KB = 'knowledge-base';
-const DRAFT = 'bots/proposal';
+const DRAFT = primaryBranch('bots/proposal');
 const WS = 'ws-1';
 /** A protected branch of the test knowledge base. */
-const PROTECTED = 'current-company-state';
+const PROTECTED = primaryBranch('current-company-state');
 const BOT: AuthUser = { id: 'u-bot', email: 'release-helper@agent.hexis', name: 'release-helper' };
 const PERSON: AuthUser = { id: 'u-dana', email: 'dana@acme.com', name: 'Dana' };
 const isBot = (email: string) => email === BOT.email;
@@ -72,7 +74,7 @@ function makeService(
     }),
   } as unknown as GitService;
   const prs = {
-    getPr: vi.fn(async () => ({ base: 'main', branch: DRAFT })),
+    getPr: vi.fn(async () => ({ base: primaryBranch('main'), branch: DRAFT })),
     invalidateDetailCache: vi.fn(),
     // The detail as the gate reads it: open and mergeable, at the two tips the
     // merge would use, listing the files the review surface lists.
@@ -144,7 +146,7 @@ describe('a bot at the lock', () => {
 
 describe('a bot merging a change request', () => {
   const merge = (svc: VersionControlService, user: AuthUser) =>
-    svc.mergeChangeRequest(7, user, 'sha', [], 'open' as never, 'title', 'main', WS);
+    svc.mergeChangeRequest(7, user, 'sha', [], 'open' as never, 'title', primaryBranch('main'), WS);
 
   it.each([
     ['an access.md', { 'Team/access.md': { base: 'read:\n  - Eng\n', head: 'read:\n  - everyone\n' } }],
@@ -214,7 +216,7 @@ describe('a bot merging a branch that an open change request proposes', () => {
   it('is pointed at merge_change_request, where the request\'s own gate decides, as a person is', async () => {
     const { svc } = makeService({}, openRequest);
     for (const caller of [BOT, PERSON]) {
-      const refused = await svc.mergeBranch(caller, DRAFT, 'main').catch((e: unknown) => e as Error);
+      const refused = await svc.mergeBranch(caller, DRAFT, primaryBranch('main')).catch((e: unknown) => e as Error);
       expect(refused.message).toMatch(/Change request #12 proposes merging "bots\/proposal" into "main" and is still open\./);
       expect(refused.message).toMatch(/Apply #12 with `merge_change_request`, or ask the user to apply it in the app\./);
     }

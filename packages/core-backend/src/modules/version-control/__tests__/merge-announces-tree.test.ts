@@ -1,3 +1,5 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { describe, it, expect, vi } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import type { VersionControlEvent } from '@bevel-software/platform-shared';
@@ -37,7 +39,7 @@ import { openChangeGate } from '../../../__tests__/open-change-gate.js';
  */
 
 const KB_DIR = 'knowledge-base';
-const HEAD = 'someone/add-a-tool';
+const HEAD = primaryBranch('someone/add-a-tool');
 const USER = { id: 'u1', email: 'someone@x.com', name: 'Someone' };
 
 /**
@@ -51,8 +53,8 @@ const USER = { id: 'u1', email: 'someone@x.com', name: 'Someone' };
  * fail here rather than slip through. The service is handed this model by
  * constructor, so nothing process-wide changes for the files after this one.
  */
-const TRUNK = 'trunk';
-const kb = testKbContext({ kbDirName: KB_DIR, branchModel: { defaultBranch: TRUNK, protectedBranches: [TRUNK] } });
+const TRUNK = primaryBranch('trunk');
+const kb = testKbContext({ kbDirName: KB_DIR, branchModel: { defaultBranch: 'trunk', protectedBranches: ['trunk'] } });
 
 function noopAccessControl(): IAccessControl {
   return { invalidate: vi.fn() } as unknown as IAccessControl;
@@ -141,7 +143,7 @@ function makeSvc(
     bus,
   );
 
-  const merge = () => svc.mergeChangeRequest(1, USER, 'sha', [], 'open', 'T', base, 'w1', { bypass: false });
+  const merge = () => svc.mergeChangeRequest(1, USER, 'sha', [], 'open', 'T', base, primaryWorkspaceId('w1'), { bypass: false });
   const treeEvents = () => events.filter((e) => e.kind === 'fs-tree-changed');
   const fileEvents = () => events.filter((e) => e.kind === 'file-changed');
   return { svc, merge, events, treeEvents, fileEvents, git, bus, prs };
@@ -343,7 +345,7 @@ describe('a merge announces every path it changed', () => {
   });
 
   describe('merge_branch into a draft with no checkout', () => {
-    const DRAFT = 'qa/scratch';
+    const DRAFT = primaryBranch('qa/scratch');
     function draftHarness(outcome: unknown) {
       const h = makeSvc({ merged: ['MergeGone.md'] });
       h.svc.bundleDraftsWith({ bundle: vi.fn(), pending: async () => false, writesToStore: async () => true });
@@ -352,9 +354,9 @@ describe('a merge announces every path it changed', () => {
     }
 
     it('names the paths the merge brought, on the draft', async () => {
-      const { svc, git, treeEvents, fileEvents } = draftHarness({ kind: 'merged', sha: MERGE, from: 'qa/child', resolvedPaths: [] });
+      const { svc, git, treeEvents, fileEvents } = draftHarness({ kind: 'merged', sha: MERGE, from: primaryBranch('qa/child'), resolvedPaths: [] });
 
-      expect(await svc.mergeBranch(USER, 'qa/child', DRAFT)).toEqual({ kind: 'merged', sha: MERGE });
+      expect(await svc.mergeBranch(USER, primaryBranch('qa/child'), DRAFT)).toEqual({ kind: 'merged', sha: MERGE });
 
       expect(git.pathsChangedByCommit).toHaveBeenCalledWith(encodeURIComponent(DRAFT), MERGE);
       expect(treeEvents()).toEqual([{ kind: 'fs-tree-changed', workspaceId: encodeURIComponent(DRAFT), branch: DRAFT }]);
@@ -362,9 +364,9 @@ describe('a merge announces every path it changed', () => {
     });
 
     it('says nothing when there was nothing to merge', async () => {
-      const { svc, git, events } = draftHarness({ kind: 'nothing-to-merge', sha: MERGE, from: 'qa/child' });
+      const { svc, git, events } = draftHarness({ kind: 'nothing-to-merge', sha: MERGE, from: primaryBranch('qa/child') });
 
-      expect(await svc.mergeBranch(USER, 'qa/child', DRAFT)).toEqual({ kind: 'nothing-to-merge', sha: MERGE });
+      expect(await svc.mergeBranch(USER, primaryBranch('qa/child'), DRAFT)).toEqual({ kind: 'nothing-to-merge', sha: MERGE });
 
       expect(git.pathsChangedByCommit).not.toHaveBeenCalled();
       expect(events).toEqual([]);
@@ -385,10 +387,10 @@ describe('a merge announces every path it changed', () => {
       return h;
     }
 
-    it.each([TRUNK, 'qa/checked-out'])('names the paths the merge brought into %s, after the person who merged', async (target) => {
+    it.each([TRUNK, primaryBranch('qa/checked-out')])('names the paths the merge brought into %s, after the person who merged', async (target) => {
       const { svc, git, treeEvents, fileEvents } = checkoutHarness(MERGE);
 
-      expect(await svc.mergeBranch(USER, 'qa/child', target)).toEqual({ kind: 'merged', sha: MERGE });
+      expect(await svc.mergeBranch(USER, primaryBranch('qa/child'), target)).toEqual({ kind: 'merged', sha: MERGE });
 
       expect(git.pathsChangedByCommit).toHaveBeenCalledWith(encodeURIComponent(target), MERGE);
       expect(treeEvents()).toEqual([{ kind: 'fs-tree-changed', workspaceId: encodeURIComponent(target), branch: target }]);
@@ -398,7 +400,7 @@ describe('a merge announces every path it changed', () => {
     it('announces no path when there was nothing to merge', async () => {
       const { svc, git, fileEvents, treeEvents } = checkoutHarness(null);
 
-      expect(await svc.mergeBranch(USER, 'qa/child', 'qa/checked-out')).toEqual({ kind: 'nothing-to-merge', sha: 'tip' });
+      expect(await svc.mergeBranch(USER, primaryBranch('qa/child'), primaryBranch('qa/checked-out'))).toEqual({ kind: 'nothing-to-merge', sha: 'tip' });
 
       expect(git.pathsChangedByCommit).not.toHaveBeenCalled();
       expect(fileEvents()).toEqual([]);
