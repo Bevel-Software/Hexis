@@ -29,15 +29,14 @@ describe.skipIf(!PG_ADMIN_URL)('DbRepositoryStore', () => {
     expect((await store.list()).map((r) => r.key)).toEqual(['primary']);
   });
 
-  /** The settings are where its address and default branch change: every call writes them over the row. */
-  it('writes the facts over the first repository on every call, and keeps one row', async () => {
+  /** The row is the truth once it is there: what the former settings say later is not written over it. */
+  it('leaves a first repository that is there as it is', async () => {
     const first = await store.ensureFirst({ source: 'external', url: 'https://git.example/acme/kb.git', defaultBranch: 'main' });
-    const again = await store.ensureFirst({ source: 'external', url: 'https://git.example/acme/kb.git', defaultBranch: 'trunk' });
-    expect(again.id).toBe(first.id);
-    expect(again.defaultBranch).toBe('trunk');
-    expect((await store.byKey('primary'))!.defaultBranch).toBe('trunk');
+    const again = await store.ensureFirst({ source: 'external', url: 'https://git.example/other/kb.git', defaultBranch: 'trunk' });
+    expect(again).toEqual(first);
     const managed = await store.ensureFirst({ source: 'managed', url: null, defaultBranch: 'trunk' });
-    expect(managed).toMatchObject({ id: first.id, source: 'managed', url: null, defaultBranch: 'trunk' });
+    expect(managed).toEqual(first);
+    expect(await store.byKey('primary')).toEqual(first);
     expect((await store.list()).filter((r) => r.key === 'primary')).toHaveLength(1);
   });
 
@@ -114,4 +113,90 @@ describe.skipIf(!PG_ADMIN_URL)('DbRepositoryStore', () => {
     ).rejects.toThrow('roll back');
     expect(await store.byKey('undone')).toBeNull();
   });
+});
+
+/**
+ * `ensureFirst` on a database of its own per test: the first repository's
+ * row is made once, left as it is after, and takes a token once.
+ */
+describe.skipIf(!PG_ADMIN_URL)('DbRepositoryStore.ensureFirst', () => {
+  const closes: Array<() => Promise<void>> = [];
+  afterAll(async () => {
+    for (const close of closes.splice(0)) await close();
+    await dropScratchDatabases();
+  }, PG_TEST_TIMEOUT);
+
+  const fresh = async (): Promise<IRepositoryStore> => {
+    const { db, close } = await openMigratedScratchDb('first_repository');
+    closes.push(close);
+    return new DbRepositoryStore(db);
+  };
+  const HOST = 'https://git.example/acme/kb.git';
+
+  it('makes a managed row for a new deployment: no address, no token, no username', async () => {
+    const store = await fresh();
+    const made = await store.ensureFirst({ source: 'managed', url: null, defaultBranch: 'main' });
+    expect(made).toMatchObject({ key: 'primary', source: 'managed', url: null, credentialSealed: null, username: null, defaultBranch: 'main' });
+    expect(await store.list()).toEqual([made]);
+  }, PG_TEST_TIMEOUT);
+
+  it('makes an external row with its sealed token and username', async () => {
+    const store = await fresh();
+    const made = await store.ensureFirst({ source: 'external', url: HOST, defaultBranch: 'trunk', credentialSealed: 'sealed-a', username: 'deploy-bot' });
+    expect(made).toMatchObject({ key: 'primary', source: 'external', url: HOST, defaultBranch: 'trunk', credentialSealed: 'sealed-a', username: 'deploy-bot' });
+  }, PG_TEST_TIMEOUT);
+
+  it('copies a token into an external row that has none, once, and nothing else of the facts', async () => {
+    const store = await fresh();
+    const before = await store.ensureFirst({ source: 'external', url: HOST, defaultBranch: 'main' });
+    expect(before.credentialSealed).toBeNull();
+    const copied = await store.ensureFirst({
+      source: 'external', url: 'https://git.example/other/kb.git', defaultBranch: 'trunk', credentialSealed: 'sealed-a', username: 'deploy-bot',
+    });
+    expect(copied).toMatchObject({ id: before.id, url: HOST, defaultBranch: 'main', credentialSealed: 'sealed-a', username: 'deploy-bot' });
+    // Once: a later token is not taken.
+    const later = await store.ensureFirst({ source: 'external', url: HOST, defaultBranch: 'main', credentialSealed: 'sealed-b', username: 'other-bot' });
+    expect(later).toMatchObject({ credentialSealed: 'sealed-a', username: 'deploy-bot' });
+  }, PG_TEST_TIMEOUT);
+
+  it('never gives a row that has a token another one', async () => {
+    const store = await fresh();
+    await store.ensureFirst({ source: 'external', url: HOST, defaultBranch: 'main', credentialSealed: 'sealed-a', username: 'deploy-bot' });
+    const again = await store.ensureFirst({ source: 'external', url: HOST, defaultBranch: 'main', credentialSealed: 'sealed-b', username: 'other-bot' });
+    expect(again).toMatchObject({ credentialSealed: 'sealed-a', username: 'deploy-bot' });
+  }, PG_TEST_TIMEOUT);
+
+  it('gives a managed row no token', async () => {
+    const store = await fresh();
+    await store.ensureFirst({ source: 'managed', url: null, defaultBranch: 'main' });
+    const again = await store.ensureFirst({ source: 'external', url: HOST, defaultBranch: 'main', credentialSealed: 'sealed-a', username: 'deploy-bot' });
+    expect(again).toMatchObject({ source: 'managed', url: null, credentialSealed: null, username: null });
+  }, PG_TEST_TIMEOUT);
+
+  it('makes one row for several callers at once, each answered that row', async () => {
+    const store = await fresh();
+    const answers = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        store.ensureFirst({ source: 'external', url: HOST, defaultBranch: 'main', credentialSealed: `sealed-${i}`, username: `bot-${i}` }),
+      ),
+    );
+    expect(new Set(answers.map((a) => JSON.stringify(a))).size).toBe(1);
+    expect(answers[0].credentialSealed).toMatch(/^sealed-\d$/);
+    expect((await store.list()).map((r) => r.key)).toEqual(['primary']);
+  }, PG_TEST_TIMEOUT);
+
+  it('copies one token into a row without one when several callers bring different ones at once', async () => {
+    const store = await fresh();
+    await store.ensureFirst({ source: 'external', url: HOST, defaultBranch: 'main' });
+    const answers = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        store.ensureFirst({ source: 'external', url: HOST, defaultBranch: 'main', credentialSealed: `sealed-${i}`, username: `bot-${i}` }),
+      ),
+    );
+    const kept = await store.byKey('primary');
+    expect(kept!.credentialSealed).toMatch(/^sealed-(\d)$/);
+    // Token and username come from the same caller.
+    expect(kept!.username).toBe(`bot-${kept!.credentialSealed!.slice('sealed-'.length)}`);
+    for (const answer of answers) expect(answer).toEqual(kept);
+  }, PG_TEST_TIMEOUT);
 });
