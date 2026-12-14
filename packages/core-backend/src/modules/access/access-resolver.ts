@@ -355,6 +355,7 @@ export function principalKeysOfGroup(model: AccessModel, group: string): Set<str
 }
 
 /** The key set of a caller who holds nothing: `hasPermissionForKeys` then answers as `everyone`. */
+// eslint-disable-next-line bevel/no-worker-local-state -- an empty set that nothing adds to: the same on every worker
 export const NO_KEYS: ReadonlySet<string> = new Set();
 
 /**

@@ -55,6 +55,7 @@ import {
 import { repositoryKeyOfDir } from '../../shared/repository-dirs.js';
 import { StoreTree, type StoreObjects } from './startup/store-tree.js';
 import { StoreWorkspaceView } from './store-workspace-view.js';
+import { DefaultBranchTree, type WalkedSpace } from './default-branch-tree.js';
 import type { FloatingReads } from './floating-reads.js';
 import type { DraftStore } from './draft-store.js';
 import type { DraftSearchFolders, DraftSearchPlace } from './draft-search.js';
@@ -442,9 +443,11 @@ export interface DefaultBranchContent {
   place(workspaceId: string, wsPath: string): DefaultBranchPlace | null;
   /** The file's text; `absent` when nothing is at the place; `not-text` when its node keeps no text (git holds its bytes). */
   read(place: DefaultBranchPlace): Promise<{ text: string } | 'absent' | 'not-text'>;
+  /** What is at the place: a file, a folder (the space itself is one), or nothing. */
+  kind(place: DefaultBranchPlace): Promise<'file' | 'dir' | null>;
   /**
    * Write the file. `exists` when `failIfExists` found a file; `stale` when
-   * the file no longer holds `expectedContent`. Answers once git holds it too.
+   * the file no longer holds `expectedContent`. Git follows.
    */
   write(
     place: DefaultBranchPlace,
@@ -452,8 +455,13 @@ export interface DefaultBranchContent {
     author: DraftAuthor,
     expect: { failIfExists?: boolean; expectedContent?: string },
   ): Promise<'written' | 'exists' | 'stale'>;
-  /** Remove the file, or the folder with what is in it. Answers once git holds it too. */
+  /** Remove the file, or the folder with what is in it. Git follows. */
   remove(place: DefaultBranchPlace, author: DraftAuthor): Promise<void>;
+  /**
+   * The spaces of the repository whose default branch the workspace is, each
+   * with the folder it shows and its nodes; none for a draft.
+   */
+  spacesOf(workspaceId: string): readonly WalkedSpace[];
 }
 
 /** A place in a space: the space, and the path inside it. */
@@ -2341,7 +2349,32 @@ export class WorkspaceService implements IWorkspaceService {
 
   async listFiles(workspaceId: string, readFilter?: ReadTreeFilter): Promise<FileTreeEntry> {
     const { workspaceDir, view } = await this.readPlace(workspaceId);
-    return this.buildFileTree(workspaceDir, workspaceDir, readFilter, undefined, view ?? this.disk);
+    return this.buildFileTree(workspaceDir, workspaceDir, readFilter, undefined, this.treeOf(workspaceId, workspaceDir, view ?? null));
+  }
+
+  /**
+   * A default branch as a catalogue scans it (skills, tools, plugins): its
+   * tree from the nodes of its spaces, and a file's bytes from its node when
+   * the node keeps its text, else from the working copy. So a catalogue
+   * lists what was written a moment ago, before git has it. `repoDir` is the
+   * repository's folder in the workspace. Null for a draft: its own reads
+   * answer it.
+   */
+  defaultBranchFiles(workspaceId: string, repoDir: string): DefaultBranchTree | null {
+    const spaces = this.defaultContent?.spacesOf(workspaceId) ?? [];
+    return spaces.length === 0 || !this.besideDisk ? null : new DefaultBranchTree(this.besideDisk, repoDir, spaces);
+  }
+
+  /**
+   * What a workspace's tree is walked through: for a default branch, the
+   * nodes of its spaces over the working copy (`DefaultBranchTree`); for
+   * anything else, `over` as it is.
+   */
+  private treeOf(workspaceId: string, workspaceDir: string, view: StoreWorkspaceView | null): ITreeWalker {
+    const spaces = this.defaultContent?.spacesOf(workspaceId) ?? [];
+    // The working copy, as something that can list one folder: what lies outside the spaces is listed from it.
+    const beside = view ?? this.besideDisk;
+    return spaces.length === 0 || !beside ? (view ?? this.disk) : new DefaultBranchTree(beside, this.repoRoot(workspaceDir), spaces);
   }
 
   /**
@@ -2361,23 +2394,32 @@ export class WorkspaceService implements IWorkspaceService {
     wsPath: string,
     options: { readFilter?: ReadTreeFilter } = {},
   ): Promise<FileTreeEntry | null> {
-    return this.entryUnder(await this.readLocated(workspaceId, wsPath), options);
+    return this.entryUnder(await this.readLocated(workspaceId, wsPath), options, workspaceId);
   }
 
   /** {@link listFilesUnder}, for the place its path resolved to. */
   private async entryUnder(
     at: { workspaceDir: string; relativePath: string; absolutePath: string; view?: StoreWorkspaceView | null },
     options: { readFilter?: ReadTreeFilter },
+    workspaceId: string,
   ): Promise<FileTreeEntry | null> {
     const { workspaceDir, relativePath, absolutePath } = at;
     const view = at.view ?? null;
     await this.guardRead({ ...at, view });
     let stat;
-    try {
-      stat = view ? await view.lstatOrNull(absolutePath) : await fs.lstat(absolutePath);
-    } catch (err) {
-      if (isAbsence(err)) return null;
-      throw err;
+    // A space's default branch: what its nodes say is there.
+    const inNodes = this.defaultContent?.place(workspaceId, relativePath) ?? null;
+    if (inNodes) {
+      const kind = await this.defaultContent!.kind(inNodes);
+      if (kind === null) return null;
+      stat = { isFile: () => kind === 'file', isDirectory: () => kind === 'dir' };
+    } else {
+      try {
+        stat = view ? await view.lstatOrNull(absolutePath) : await fs.lstat(absolutePath);
+      } catch (err) {
+        if (isAbsence(err)) return null;
+        throw err;
+      }
     }
     if (!stat) return null;
     if (!stat.isFile() && !stat.isDirectory()) return null;
@@ -2396,7 +2438,7 @@ export class WorkspaceService implements IWorkspaceService {
       if (options.readFilter && (await options.readFilter([relativePath])).get(relativePath) !== true) return null;
       return { name, relativePath, type: 'file' };
     }
-    return this.buildFileTree(absolutePath, workspaceDir, options.readFilter, above, view ?? this.disk);
+    return this.buildFileTree(absolutePath, workspaceDir, options.readFilter, above, this.treeOf(workspaceId, workspaceDir, view));
   }
 
   /** The repository inside a workspace directory: `<workspaceDir>/<kbDirName>`. */
@@ -2505,10 +2547,10 @@ export class WorkspaceService implements IWorkspaceService {
     // A space's default branch: the node is what the file holds, before git has it.
     const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
     if (inNodes) {
-      // No node (a repository whose nodes are not read yet), or one with no
-      // text (git holds its bytes): the working copy answers, as before.
+      // A node with no text (git holds its bytes) is read from the working copy, as before.
       const now = await this.defaultContent!.read(inNodes);
-      if (now !== 'absent' && now !== 'not-text') return now.text;
+      if (now === 'absent') throw Object.assign(new Error(`ENOENT: no such file or directory, open '${wsPath}'`), { code: 'ENOENT' });
+      if (now !== 'not-text') return now.text;
     }
     const at = await this.readLocated(workspaceId, wsPath);
     await this.guardRead(at);
@@ -3169,6 +3211,15 @@ export class WorkspaceService implements IWorkspaceService {
     wsPath: string,
     expectedContent: string,
   ): Promise<void> {
+    // A space's default branch: compared with the node, which is what the caller read.
+    const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    if (inNodes) {
+      const now = await this.defaultContent!.read(inNodes);
+      if (now !== 'not-text') {
+        if (now === 'absent' || now.text !== expectedContent) throw staleConditionalWrite(wsPath);
+        return;
+      }
+    }
     const inStore = await this.storeWriteAt(workspaceId, wsPath);
     if (inStore) {
       assertValidPath(inStore.relativePath);
@@ -3592,6 +3643,9 @@ export class WorkspaceService implements IWorkspaceService {
 
   /** What is at `wsPath` now, a file, a folder or nothing, read where its reads are answered: no checkout is made. */
   async kindAt(workspaceId: string, wsPath: string): Promise<'file' | 'dir' | null> {
+    // A space's default branch: what its nodes say is there.
+    const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    if (inNodes) return this.defaultContent!.kind(inNodes);
     const at = await this.readLocated(workspaceId, wsPath);
     assertNoGitInternalsSegment(at.relativePath);
     const stat = at.view ? await at.view.statOrNull(at.absolutePath) : await fs.stat(at.absolutePath).catch((err: unknown) => {

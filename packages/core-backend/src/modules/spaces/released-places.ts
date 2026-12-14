@@ -145,6 +145,11 @@ export interface StoreTreeFiles extends ITreeWalker, IFsProbe {
 export interface TreeOpener {
   openForReading(branch: string): Promise<{ id: string }>;
   readPlaceOf(workspaceId: string): Promise<{ repoDir: string; store: { files: StoreTreeFiles } | null }>;
+  /**
+   * A default branch's files as its spaces' nodes hold them (build note 22),
+   * or null for a draft. Absent: every branch is read as `readPlaceOf` says.
+   */
+  defaultBranchFiles?(workspaceId: string, repoDir: string): StoreTreeFiles | null;
 }
 
 /** One branch opened to be read. */
@@ -160,5 +165,7 @@ export interface OpenedTree {
 export async function openTree(workspace: TreeOpener, branch: string): Promise<OpenedTree> {
   const wsId = (await workspace.openForReading(branch)).id;
   const place = await workspace.readPlaceOf(wsId);
-  return { wsId, repoDir: place.repoDir, store: place.store?.files ?? null };
+  // A default branch is read from its nodes: what a catalogue lists is what was last written, before git has it.
+  const nodes = workspace.defaultBranchFiles?.(wsId, place.repoDir) ?? null;
+  return { wsId, repoDir: place.repoDir, store: nodes ?? place.store?.files ?? null };
 }

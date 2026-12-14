@@ -507,7 +507,7 @@ export function SkillPage({
         openLink(href, fileWorkspacePath, { homeBranch: homeBranch, onSection: scrollToSection });
       }
     },
-    [fileWorkspacePath, openLink],
+    [fileWorkspacePath, openLink, homeBranch],
   );
   /**
    * An HTML page's links resolve against its real home — the workspace path
@@ -516,11 +516,11 @@ export function SkillPage({
    */
   const pageLinkHome = useMemo(
     () => (fileWorkspacePath ? { path: fileWorkspacePath, branch: homeBranch } : undefined),
-    [fileWorkspacePath],
+    [fileWorkspacePath, homeBranch],
   );
   const fileLinkTarget = useCallback(
     (href: string) => (fileWorkspacePath ? linkTarget(href, fileWorkspacePath, homeBranch) : null),
-    [fileWorkspacePath, linkTarget],
+    [fileWorkspacePath, linkTarget, homeBranch],
   );
   /**
    * An id-link follows the same rule, told which node is on screen — the id
@@ -535,11 +535,11 @@ export function SkillPage({
   const openNodeIdInFile = useCallback(
     (idOrLink: string, scrollToSection: (hash: string) => void) =>
       openNodeId(idOrLink, ownNodeId, { homeBranch: homeBranch, onSection: scrollToSection }),
-    [openNodeId, ownNodeId],
+    [openNodeId, ownNodeId, homeBranch],
   );
   const nodeIdLinkTarget = useCallback(
     (idOrLink: string) => nodeIdTarget(idOrLink, ownNodeId, homeBranch),
-    [nodeIdTarget, ownNodeId],
+    [nodeIdTarget, ownNodeId, homeBranch],
   );
 
   /**

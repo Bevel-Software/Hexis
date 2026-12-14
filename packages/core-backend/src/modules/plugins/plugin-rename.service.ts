@@ -1,4 +1,3 @@
-import path from 'node:path';
 import {
   PERSONAL_DIR,
   PERSONAL_PLUGIN_PREFIX,

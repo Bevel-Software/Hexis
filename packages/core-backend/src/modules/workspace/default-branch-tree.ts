@@ -1,0 +1,168 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { EntryStat, IFsProbe, ITreeWalker, TreeWalkOptions, WalkListener, WalkResult, WalkedEntry } from '../../shared/fs.contract.js';
+import { isSkippedEntry } from '../../shared/fs.contract.js';
+import { comparePathComponents } from '../../shared/path-order.js';
+import { BevelIgnoreStack, readJsonObjectWith, walkFiles, walkTree } from '../kb-fs/index.js';
+
+/** One space of the repository whose default branch is read: the folder it shows, and its nodes. */
+export interface WalkedSpace {
+  /** The folder of the repository the space shows; `''` for the whole repository. */
+  readonly folder: string;
+  /** What is at `inside` (`''`: the top of the space, a folder): a file, a folder, or nothing. */
+  kind(inside: string): Promise<'file' | 'dir' | null>;
+  /** What is directly in the folder at `inside`; null when no folder is there. */
+  list(inside: string): Promise<Array<{ name: string; folder: boolean }> | null>;
+  /** The text of the file at `inside`; null when there is none, or its node keeps no text. */
+  text(inside: string): Promise<string | null>;
+}
+
+const folderStat: EntryStat = { isFile: () => false, isDirectory: () => true, isSymbolicLink: () => false };
+const fileStat: EntryStat = { isFile: () => true, isDirectory: () => false, isSymbolicLink: () => false };
+const folderEntry = (name: string): WalkedEntry => ({ name, ...folderStat });
+const fileEntry = (name: string): WalkedEntry => ({ name, ...fileStat });
+const absent = (abs: string): Error => Object.assign(new Error(`ENOENT: no such file or directory, open '${abs}'`), { code: 'ENOENT' });
+
+/**
+ * A default branch as it is read (plan stage 3: "reading, listing and the
+ * tree come from nodes"; D73: the folder tree is read from each node's path).
+ *
+ * Inside the folder a space shows, what is there is what the space's nodes
+ * say: a file written a moment ago is there before git has it, and one
+ * removed is gone. A file whose node keeps no text (a document, an image, a
+ * large text) has its bytes in git, and is read from the working copy.
+ * Everything else (the workspace folder, what lies beside the repository, a
+ * path of the repository in no space) is read from the working copy, as
+ * before. The folders that lead down to a space are there even when the
+ * working copy does not have them yet.
+ *
+ * It answers what a branch's files answer to whoever lists or scans them
+ * (the app's tree, the skill, tool and plugin catalogues), and is walked by
+ * the one tree walk the working copy and the repository use (`walkTree`), so
+ * the skip list, `.bevelignore` and the order are the same.
+ */
+export class DefaultBranchTree implements ITreeWalker, IFsProbe {
+  constructor(
+    private readonly disk: IFsProbe & ITreeWalker,
+    /** The repository's folder in the workspace: `<workspace>/<kb folder>`. */
+    private readonly repoRoot: string,
+    private readonly spaces: readonly WalkedSpace[],
+  ) {}
+
+  /** The repository path of `abs`, or null when it is not the repository folder or below it. */
+  private inRepository(abs: string): string | null {
+    const rel = path.relative(this.repoRoot, abs).split(path.sep).join('/');
+    return rel === '..' || rel.startsWith('../') || path.isAbsolute(rel) ? null : rel;
+  }
+
+  /** The space that shows `abs`, the deepest when two do, and the path inside it; null for a path in no space. */
+  private spaceAt(abs: string): { space: WalkedSpace; inside: string } | null {
+    const repoPath = this.inRepository(abs);
+    if (repoPath === null) return null;
+    let best: WalkedSpace | null = null;
+    for (const space of this.spaces) {
+      const holds = space.folder === '' || repoPath === space.folder || repoPath.startsWith(`${space.folder}/`);
+      if (holds && (best === null || space.folder.length > best.folder.length)) best = space;
+    }
+    if (best === null) return null;
+    return { space: best, inside: best.folder === '' ? repoPath : repoPath === best.folder ? '' : repoPath.slice(best.folder.length + 1) };
+  }
+
+  /** Whether `abs` is a folder of the repository above a space: there, whatever the working copy holds. */
+  private leadsToSpace(abs: string): boolean {
+    const repoPath = this.inRepository(abs);
+    if (repoPath === null) return false;
+    const below = repoPath === '' ? '' : `${repoPath}/`;
+    return this.spaces.some((space) => space.folder.startsWith(below) && space.folder !== repoPath);
+  }
+
+  async listDir(abs: string): Promise<WalkedEntry[] | null> {
+    const at = this.spaceAt(abs);
+    if (at) {
+      const entries = await at.space.list(at.inside);
+      if (entries === null) return null;
+      return entries.map((entry) => (entry.folder ? folderEntry(entry.name) : fileEntry(entry.name))).sort((a, b) => comparePathComponents(a.name, b.name));
+    }
+    const repoPath = this.inRepository(abs);
+    if (repoPath === null) return this.disk.listDir(abs);
+    // Above the spaces: the working copy's listing, with each folder that leads to a space.
+    const listed = (await this.disk.listDir(abs)) ?? [];
+    const names = new Set(listed.map((entry) => entry.name));
+    const below = repoPath === '' ? '' : `${repoPath}/`;
+    for (const space of this.spaces) {
+      if (!space.folder.startsWith(below) || space.folder === repoPath) continue;
+      const next = space.folder.slice(below.length).split('/')[0]!;
+      if (names.has(next)) continue;
+      names.add(next);
+      listed.push(folderEntry(next));
+    }
+    return listed.sort((a, b) => comparePathComponents(a.name, b.name));
+  }
+
+  async lstatOrNull(abs: string): Promise<EntryStat | null> {
+    const at = this.spaceAt(abs);
+    if (at) {
+      const kind = await at.space.kind(at.inside);
+      return kind === null ? null : kind === 'dir' ? folderStat : fileStat;
+    }
+    return this.leadsToSpace(abs) ? folderStat : this.disk.lstatOrNull(abs);
+  }
+
+  /** A space holds no links: what a path is, is what it is. */
+  statOrNull(abs: string): Promise<EntryStat | null> {
+    return this.spaceAt(abs) || this.leadsToSpace(abs) ? this.lstatOrNull(abs) : this.disk.statOrNull(abs);
+  }
+
+  async exists(abs: string): Promise<boolean> {
+    return (await this.lstatOrNull(abs)) !== null;
+  }
+
+  async isDirectory(abs: string): Promise<boolean> {
+    return (await this.lstatOrNull(abs))?.isDirectory() ?? false;
+  }
+
+  /** A file's text: its node's, or the working copy's for a file whose node keeps none. */
+  async readTextFile(abs: string): Promise<string> {
+    const at = this.spaceAt(abs);
+    if (!at) return this.disk.readTextFile(abs);
+    const text = await at.space.text(at.inside);
+    if (text !== null) return text;
+    if ((await at.space.kind(at.inside)) !== 'file') throw absent(abs);
+    return this.disk.readTextFile(abs);
+  }
+
+  /** A file's bytes: its node's text, or git's bytes from the working copy for a file whose node keeps none. */
+  async readBytes(abs: string): Promise<Buffer> {
+    const at = this.spaceAt(abs);
+    if (!at) return fs.readFile(abs);
+    const text = await at.space.text(at.inside);
+    if (text !== null) return Buffer.from(text, 'utf-8');
+    if ((await at.space.kind(at.inside)) !== 'file') throw absent(abs);
+    return fs.readFile(abs);
+  }
+
+  readJsonObject(abs: string): Promise<Record<string, unknown> | null> {
+    return readJsonObjectWith((file) => this.readTextFile(file), abs);
+  }
+
+  freeBytes(abs: string): Promise<number | null> {
+    return this.disk.freeBytes(this.inRepository(abs) === null ? abs : path.dirname(this.repoRoot));
+  }
+
+  /** No link lies along a path inside a space. Elsewhere the working copy is not asked here: its own reads guard it. */
+  async linkAlong(): Promise<boolean> {
+    return false;
+  }
+
+  walk(root: string, options: TreeWalkOptions, listeners: readonly WalkListener[]): Promise<WalkResult> {
+    return walkTree(this, BevelIgnoreStack.empty((file) => this.readTextFile(file)), root, options, listeners);
+  }
+
+  walkKb(root: string, listeners: readonly WalkListener[], options: Omit<TreeWalkOptions, 'skip'> = {}): Promise<WalkResult> {
+    return this.walk(root, { ...options, skip: (entry) => isSkippedEntry(entry.name) }, listeners);
+  }
+
+  walkFiles(root: string, match: (basename: string) => boolean, opts: { strict?: boolean } = {}): Promise<string[]> {
+    return walkFiles(this, root, match, opts);
+  }
+}

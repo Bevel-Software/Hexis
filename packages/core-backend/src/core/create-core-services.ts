@@ -44,7 +44,7 @@ import { ChangeRunner, DbChangeQueue } from '../modules/change-queue/index.js';
 import { DbAccessRequestStore, DbAccessRules, DbPrincipalStore, FOLDER_KIND, SPACE_KIND, type IAccessRules } from '../modules/access-index/index.js';
 import { importAccessRules } from '../modules/access/access-import.js';
 import { principalNodeKinds } from '../modules/access/principal-node-kinds.js';
-import { IdRepair, NodeProjection, NodesFollow, headOf, projectedSpaces, type TakenId } from '../modules/node-projection/index.js';
+import { FOLDER_NODE_KIND, IdRepair, NodeProjection, NodesFollow, headOf, projectedSpaces, type TakenId } from '../modules/node-projection/index.js';
 import { AccessMirror } from '../modules/access-mirror/index.js';
 import { repositoryConnectionCheck } from '../modules/settings/connection-check.js';
 import { isBlockedHost } from '../shared/ssrf.js';
@@ -1890,6 +1890,17 @@ async function buildCoreServices(
     setNodesCommit: (spaceId, commit, tx) => spaceStore.setNodesCommit(spaceId, commit, tx),
     nodes: nodeStore,
     transact: (fn) => db.transaction((tx) => fn(tx)),
+    // Under the lock a change to this default branch takes (`SpaceFiles`):
+    // git may be written into the nodes only while no change waits for its
+    // commit and the branch still stands at the commit that was read.
+    stillCurrent: async (space, head, tx) => {
+      const branch = kb.defaultBranchOfRepository(space.repositoryKey);
+      if (branch === '') return true;
+      const workspaceId = workspaceIdForBranch(branch);
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`change-queue:${workspaceId}`}))`);
+      if ((await new DbChangeQueue(tx).pendingCount(workspaceId)) > 0) return false;
+      return (await headOf(gitRunner, repositoryDirOf(kbRepository.dir, space.repositoryKey), space.gitBranch)) === head;
+    },
     foldersWithRules: async (spaceId) =>
       new Set((await accessRules.snapshot()).rules.filter((rule) => rule.node.spaceId === spaceId && rule.node.kind === FOLDER_KIND).map((rule) => rule.node.id)),
   });
@@ -2049,24 +2060,11 @@ async function buildCoreServices(
    * truth for a default branch: a change is in them when its entry exists.
    */
   const changeQueue = new DbChangeQueue(db);
-  /** Whether changes to this repository's default branch still wait for their commit. */
-  const hasWaitingChanges = async (repositoryKey: string): Promise<boolean> => {
-    const branch = kb.defaultBranchOfRepository(repositoryKey);
-    return branch !== '' && (await changeQueue.pendingCount(workspaceIdForBranch(branch))) > 0;
-  };
   const nodesFollow = new NodesFollow({
-    // Not while changes wait: git is behind the nodes then, and reading it
-    // would put an older text back. The runner asks again after its last commit.
-    projectRepository: async (key) => {
-      if (await hasWaitingChanges(key)) return;
-      await nodeProjection.projectRepository(key).then(afterProjection(key));
-    },
-    projectAll: async () => {
-      for (const key of new Set(spaceDirectory.spaces().flatMap((space) => (space.repositoryKey ? [space.repositoryKey] : [])))) {
-        if (await hasWaitingChanges(key)) return;
-      }
-      await nodeProjection.projectAll().then(afterProjection(null));
-    },
+    // What is read from git is written only while it is not older than the
+    // nodes (`stillCurrent` above): the runner asks again after each commit.
+    projectRepository: (key) => nodeProjection.projectRepository(key).then(afterProjection(key)),
+    projectAll: () => nodeProjection.projectAll().then(afterProjection(null)),
     beforeAll: () => kbStartupRunner.prepareOtherRepositories({ onlyNew: true }),
   });
   const changeRunner = new ChangeRunner({
@@ -2104,8 +2102,18 @@ async function buildCoreServices(
       transact: (fn) => db.transaction((tx) => fn(tx)),
       // The tool catalogue keeps what it read of the personal spaces' `.tool`
       // files: a change to one, or to a folder that may hold one, drops it.
-      onChanged: (_spaceId, paths) => {
+      onChanged: (spaceId, paths) => {
         if (paths.some((path) => /\.tool$/i.test(path) || !/\.[^/.]+$/.test(path))) toolManualService.invalidate();
+        // A Skills & Tools space in a repository: its catalogues read the
+        // nodes, so what they kept of it is dropped with the change, not
+        // with the commit that follows.
+        const space = spaceDirectory.byId(spaceId);
+        if (space?.app === 'skills' && space.repositoryKey !== null) {
+          skillService.invalidate();
+          toolManualService.invalidate();
+          pluginIndexService.invalidate();
+          pluginLinkIndex.invalidate();
+        }
       },
       // A space in a repository: its change is queued for git with the node write.
       repositoryOf: (spaceId) => {
@@ -2221,9 +2229,8 @@ async function buildCoreServices(
   // A space's default branch, as the workspace service reads and changes it:
   // its nodes (build note 22). Whoever goes through the service (the app's
   // routes, plugin creation, starter packs) is on the one write path with
-  // the tools. A caller here acts on what it then reads from the working
-  // copy (the tree, a commit of its own), so a change answers once the
-  // runner has given it to git.
+  // the tools. What they read next (the file, the tree, the catalogues) is
+  // read from nodes too, so a change answers at once and git follows.
   /** Where a workspace path is in a space, when the workspace is the default branch of the space's repository; else null. */
   const placeOnDefaultBranch = (workspaceId: string, wsPath: string): { spaceId: string; path: string } | null => {
     if (!wsPath.startsWith(`${kbDirName}/`)) return null;
@@ -2236,13 +2243,38 @@ async function buildCoreServices(
   };
   workspaceService.useDefaultBranchContent({
     place: placeOnDefaultBranch,
+    spacesOf: (workspaceId) => {
+      const branch = branchForWorkspaceId(workspaceId);
+      if (!kb.isDefaultBranch(branch)) return [];
+      const key = repositoryKeyOfBranch(branch);
+      return spaceDirectory
+        .spaces()
+        .filter((space) => space.repositoryKey === key)
+        .map((space) => ({
+          folder: space.folder,
+          kind: async (inside) => {
+            if (inside === '') return 'dir';
+            const node = await spaces.files.at(space.id, inside);
+            return node === null ? null : node.kind === FOLDER_NODE_KIND ? 'dir' : 'file';
+          },
+          list: async (inside) => {
+            if (inside !== '' && (await spaces.files.at(space.id, inside))?.kind !== FOLDER_NODE_KIND) return null;
+            return (await spaces.files.list(space.id, inside)).map((node) => ({ name: node.name, folder: node.kind === FOLDER_NODE_KIND }));
+          },
+          text: async (inside) => (await spaces.files.at(space.id, inside))?.content ?? null,
+        }));
+    },
     read: async (place) => {
       const node = place.path === '' ? null : await spaces.files.at(place.spaceId, place.path);
       if (!node) return 'absent';
       return node.content === null ? 'not-text' : { text: node.content };
     },
+    kind: async (place) => {
+      if (place.path === '') return 'dir';
+      const node = await spaces.files.at(place.spaceId, place.path);
+      return node === null ? null : node.kind === FOLDER_NODE_KIND ? 'dir' : 'file';
+    },
     write: async (place, content, author, expect) => {
-      const space = spaceDirectory.byId(place.spaceId)!;
       try {
         await spaces.files.write(
           place.spaceId,
@@ -2258,16 +2290,13 @@ async function buildCoreServices(
         if (kind === 'space-file-stale') return 'stale';
         throw err;
       }
-      await changeRunner.drain(workspaceIdForBranch(kb.defaultBranchOfRepository(space.repositoryKey!)));
       return 'written';
     },
     remove: async (place, author) => {
-      const space = spaceDirectory.byId(place.spaceId)!;
       await spaces.files.remove(place.spaceId, place.path, {
         author: { name: author.name, email: author.email },
         ...(author.madeBy ? { madeBy: author.madeBy } : {}),
       });
-      await changeRunner.drain(workspaceIdForBranch(kb.defaultBranchOfRepository(space.repositoryKey!)));
     },
   });
   moveOldPersonalFolderInto = async (space, person) => {
