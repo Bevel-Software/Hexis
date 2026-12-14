@@ -1,25 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   editableDescriptionFromSource,
   fetchEditableAgentDescription,
   mergeEditableDescription,
   saveAgentDescription,
 } from '../agent-instructions.api';
-import { WorkspaceApiError } from '../../../workspace/services/workspace.api';
-
-const { getOrCreateWorkspaceMock, readFileMock, writeFileMock } = vi.hoisted(() => ({
-  getOrCreateWorkspaceMock: vi.fn(),
-  readFileMock: vi.fn(),
-  writeFileMock: vi.fn(),
-}));
-
-vi.mock('../../../workspace/services/workspace.api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../workspace/services/workspace.api')>()),
-  getOrCreateWorkspace: getOrCreateWorkspaceMock,
-  readFile: readFileMock,
-  writeFile: writeFileMock,
-}));
 
 describe('inline agent-description source handling', () => {
   it('shows only the agent-visible text in the editor', () => {
@@ -49,41 +34,63 @@ describe('inline agent-description source handling', () => {
   });
 });
 
-describe('loading the editable description', () => {
+describe('the description routes', () => {
+  const fetchMock = vi.fn<typeof fetch>();
+  const json = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
   beforeEach(() => {
-    getOrCreateWorkspaceMock.mockReset();
-    getOrCreateWorkspaceMock.mockResolvedValue({ workspace: { id: DEFAULT_BRANCH } });
-    readFileMock.mockReset();
-    writeFileMock.mockReset();
-    writeFileMock.mockResolvedValue(undefined);
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
-  it('opens empty when the file is not there yet', async () => {
-    readFileMock.mockRejectedValue(new WorkspaceApiError(404, 'File not found'));
+  const lastCall = () => {
+    const [input, init] = fetchMock.mock.calls.at(-1)!;
+    return { url: String(input), method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : undefined };
+  };
 
-    await expect(fetchEditableAgentDescription('knowledge-base')).resolves.toEqual({
-      workspaceId: DEFAULT_BRANCH,
-      source: '',
-      description: '',
+  it('loads the text as saved from GET /api/setup/agent-description, the editor showing the agent-visible part', async () => {
+    fetchMock.mockResolvedValue(json(200, { source: '<!-- note -->\nAcme.\n' }));
+
+    await expect(fetchEditableAgentDescription()).resolves.toEqual({ source: '<!-- note -->\nAcme.\n', description: 'Acme.' });
+    expect(lastCall()).toMatchObject({ url: '/api/setup/agent-description', method: 'GET' });
+  });
+
+  it('opens empty when none is saved', async () => {
+    fetchMock.mockResolvedValue(json(200, { source: '' }));
+
+    await expect(fetchEditableAgentDescription()).resolves.toEqual({ source: '', description: '' });
+  });
+
+  it('surfaces a refused load with the server\'s sentence rather than opening an empty editor', async () => {
+    fetchMock.mockResolvedValue(json(403, { error: 'Admins only' }));
+
+    await expect(fetchEditableAgentDescription()).rejects.toThrow('Admins only');
+  });
+
+  it('saves the merged text with PUT, conditionally on the text it loaded', async () => {
+    fetchMock.mockResolvedValue(json(200, { source: '<!-- private note -->\n\nNew public text.\n' }));
+    const source = '<!-- private note -->\nOld public text.\n';
+
+    await saveAgentDescription(source, 'New public text.');
+
+    expect(lastCall()).toEqual({
+      url: '/api/setup/agent-description',
+      method: 'PUT',
+      body: { source: '<!-- private note -->\n\nNew public text.\n', ifMatch: source },
     });
   });
 
-  it('surfaces a read failure rather than opening an empty editor over text it could not read', async () => {
-    readFileMock.mockRejectedValue(new WorkspaceApiError(500, 'permission denied'));
+  it('a 409 is thrown with the server\'s sentence', async () => {
+    fetchMock.mockResolvedValue(
+      json(409, { error: 'Somebody else changed the description meanwhile. Open the editor again to see it.', kind: 'description-changed' }),
+    );
 
-    await expect(fetchEditableAgentDescription('knowledge-base')).rejects.toMatchObject({ status: 500 });
-  });
-
-  it('saves the merged file conditionally on the bytes it loaded', async () => {
-    const source = '<!-- private note -->\nOld public text.\n';
-
-    await saveAgentDescription(DEFAULT_BRANCH, 'knowledge-base', source, 'New public text.');
-
-    expect(writeFileMock).toHaveBeenCalledWith(
-      DEFAULT_BRANCH,
-      'knowledge-base/mcp-description.md',
-      '<!-- private note -->\n\nNew public text.\n',
-      { ifMatch: source },
+    await expect(saveAgentDescription('Old.', 'New.')).rejects.toThrow(
+      'Somebody else changed the description meanwhile. Open the editor again to see it.',
     );
   });
 });
