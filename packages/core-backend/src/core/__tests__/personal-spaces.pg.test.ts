@@ -105,6 +105,29 @@ describe.skipIf(!PG_ADMIN_URL)('personal spaces through the whole server', () =>
     expect((await ask(kim, 'skills')).id).toBe(skills.id);
   }, PG_TEST_TIMEOUT);
 
+  it("lists and loads the owner's own skill through the tools, and never for another person or an Admin", async () => {
+    const vera = await p.person('vera@example.com', 'Vera Skills');
+    const space = await ask(vera, 'skills');
+    await p.core.spaces.files.write(space.id, 'my-private-skill/SKILL.md', '---\ndescription: Only Vera.\n---\n\n# Vera only\n', null);
+    await p.core.spaces.files.write(space.id, 'my-private-skill/notes.md', 'private notes\n', null);
+    const listed = async (who: Person) => {
+      const res = await who.tool('list_skills', {});
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      return (res.body.skills as Array<{ name: string }>).map((s) => s.name);
+    };
+    expect(await listed(vera)).toContain('my-private-skill');
+    const loaded = await vera.tool('get_skill', { name: 'my-private-skill' });
+    expect(loaded.body).toMatchObject({ ok: true, kind: 'skill', skill: { name: 'my-private-skill', path: `${space.name}/my-private-skill` } });
+    expect((await vera.tool('get_skill', { name: 'my-private-skill', file: 'notes.md' })).body).toMatchObject({ ok: true, file: { content: 'private notes\n' } });
+    for (const other of [bob, p.admin, maker]) {
+      expect(await listed(other), other.email).not.toContain('my-private-skill');
+      const res = await other.tool('get_skill', { name: 'my-private-skill' });
+      expect(res.body, other.email).toEqual({ ok: false, error: 'not_found' });
+      const file = await other.tool('get_skill', { name: 'my-private-skill', file: 'notes.md' });
+      expect(JSON.stringify(file.body), other.email).not.toContain('private notes');
+    }
+  }, PG_TEST_TIMEOUT);
+
   describe('renamed and removed by its owner', () => {
     it('lets the owner change the name and the description, and nothing else', async () => {
       const rhea = await p.person('rhea@example.com', 'Rhea Rename');
