@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { TokenCrypto } from '../../../shared/token-crypto.js';
 import { realFileReaders } from '../../../__tests__/real-readers.js';
 import { ACCOUNT_DEACTIVATED_MESSAGE } from '../../auth/index.js';
-import { testKbContext, TEST_BRANCH_MODEL } from '../../../__tests__/kb-context.js';
+import { testKbContext } from '../../../__tests__/kb-context.js';
 import { EmbedService, createEmbedSealCrypto, type EmbedConfig } from '../embed.service.js';
 import type { EmbedSealCipher } from '../embed.interface.js';
 import {

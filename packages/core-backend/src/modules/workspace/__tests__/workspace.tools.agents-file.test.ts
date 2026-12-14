@@ -6,7 +6,6 @@ import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { GUIDE_FIRST_SENTENCE, ToolRegistry } from '../../tool-registry/index.js';
 import { VersionControlHooks, createToolHandlerFactory } from '../../../__tests__/tool-wiring.js';
-import type { ToolAuth } from '../../tool-auth/index.js';
 import type { IAccessControl } from '../../access/index.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';

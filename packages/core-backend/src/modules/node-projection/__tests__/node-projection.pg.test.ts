@@ -228,7 +228,11 @@ describe.skipIf(!PG_ADMIN_URL)('NodeProjection', () => {
 
     // The repair, as the composition root wires it: ids asked of the nodes, the file written and committed in the repository.
     await new IdRepair({
-      taken: async (id) => (await nodes.byPublicId(id)) !== null,
+      // As the composition root asks: another node's id, not the file's own node's (b9c99e07e).
+      taken: async (id, file) => {
+        const holder = await nodes.byPublicId(id);
+        return holder !== null && !(holder.spaceId === file.spaceId && holder.path === file.path);
+      },
       read: async (spaceId, file) => fs.readFile(path.join(repo, folderOf.get(spaceId)!, file), 'utf-8').catch(() => null),
       write: async (spaceId, file, text) => {
         await write(`${folderOf.get(spaceId)}/${file}`, text);
@@ -279,7 +283,11 @@ describe.skipIf(!PG_ADMIN_URL)('NodeProjection', () => {
 
     const pushes: string[] = [];
     await new IdRepair({
-      taken: async (id) => (await nodes.byPublicId(id)) !== null,
+      // As the composition root asks: another node's id, not the file's own node's (b9c99e07e).
+      taken: async (id, file) => {
+        const holder = await nodes.byPublicId(id);
+        return holder !== null && !(holder.spaceId === file.spaceId && holder.path === file.path);
+      },
       read: async (spaceId, file) => fs.readFile(path.join(repo, folderOf.get(spaceId)!, file), 'utf-8').catch(() => null),
       write: async (spaceId, file, text, push) => {
         await write(`${folderOf.get(spaceId)}/${file}`, text);

@@ -127,7 +127,7 @@ async function makeHarness(opts: {
     app.use('/api', createAuthMiddleware(authService));
   } else {
     app.use('/api', (req, _res, next) => {
-      (req as any).userId = USER_ID;
+      req.userId = USER_ID;
       next();
     });
   }

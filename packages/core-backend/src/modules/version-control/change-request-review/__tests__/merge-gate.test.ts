@@ -4,9 +4,9 @@ import { ChangeRequestReviewService } from '../change-request-review.service.js'
 
 function makeService(): ChangeRequestReviewService {
   // evaluateMergeGate is pure — it never touches the DB, access service, or
-  // workspace. Constructing with `undefined as any` for unused deps keeps the
+  // workspace. Constructing with `undefined as never` for unused deps keeps the
   // test focused on the gate logic and avoids pulling in fixture scaffolding.
-  return new ChangeRequestReviewService(undefined as any, undefined as any, undefined as any, undefined as any);
+  return new ChangeRequestReviewService(undefined as never, undefined as never, undefined as never, undefined as never);
 }
 
 const ADMIN_ELIGIBLE = {

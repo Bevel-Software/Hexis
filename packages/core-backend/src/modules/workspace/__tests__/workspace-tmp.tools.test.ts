@@ -8,7 +8,7 @@ import * as XLSX from 'xlsx';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalFilesystem } from '@mastra/core/workspace';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
-import { testKbContext, TEST_BRANCH_MODEL } from '../../../__tests__/kb-context.js';
+import { testKbContext } from '../../../__tests__/kb-context.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import { ToolRegistry } from '../../tool-registry/index.js';
 import { createToolHandlerFactory, VersionControlHooks } from '../../../__tests__/tool-wiring.js';

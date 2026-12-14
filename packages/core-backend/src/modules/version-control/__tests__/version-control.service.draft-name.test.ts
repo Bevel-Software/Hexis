@@ -1,5 +1,4 @@
 import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
-import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { describe, expect, it } from 'vitest';
 import type { AuthUser } from '@bevel-software/platform-shared';
 import { testKbContext } from '../../../__tests__/kb-context.js';

@@ -5,7 +5,6 @@ import { ToolRegistry } from '../../tool-registry/tool-registry.js';
 import { TOOL_DESCRIPTION_CAP, clientVisibleLength } from '../../tool-registry/description-length.js';
 import { GUIDE_FIRST_SENTENCE } from '../../tool-registry/guide-first.js';
 import { createToolHandlerFactory } from '../../tool-helpers/tool-handler.js';
-import type { ToolAuth } from '../../tool-auth/tool-auth.middleware.js';
 import { registerSkillsTools } from '../skills.tools.js';
 import type { ISkillService, Skill } from '../skills.contract.js';
 

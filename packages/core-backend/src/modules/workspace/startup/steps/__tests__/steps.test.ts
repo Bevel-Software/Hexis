@@ -1,5 +1,5 @@
 import { gitArgsWithBranchNames } from '../../../../../shared/git-branch-args.js';
-import { primaryBranch, primaryWorkspaceId } from '../../../../../__tests__/branch-refs.js';
+import { primaryBranch } from '../../../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { realDisk } from '../../../../../__tests__/real-disk.js';
 import { NodeGitRunner } from '../../../../version-control/index.js';
@@ -139,7 +139,12 @@ async function exists(dir: string, rel: string): Promise<boolean> {
   return fs.access(path.join(dir, rel)).then(() => true, () => false);
 }
 
-async function readJson(dir: string, rel: string): Promise<Record<string, any>> {
+/** A JSON file read for its fields, at any depth: the assertions name the fields they read. */
+interface JsonFields {
+  [key: string]: JsonFields;
+}
+
+async function readJson(dir: string, rel: string): Promise<JsonFields> {
   return JSON.parse(await fs.readFile(path.join(dir, rel), 'utf8'));
 }
 
