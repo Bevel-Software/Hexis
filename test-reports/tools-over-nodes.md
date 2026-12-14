@@ -110,6 +110,23 @@ block.
       written or queued.
     - A path in no space keeps the old behaviour: no queue entry, and the old commit (`Update Outside/note.txt`).
 
+## Round after `f78ee22b0` (editor lock, `ec124f186`)
+
+- Merged `origin/feat/spaces-and-nodes` at `f78ee22b0`. `tools-over-nodes.pg.test.ts`: **220 passed, 0 pinned, 0 failed**
+  (full run). Other suites not rerun this round.
+- Fault 1 (node handlers ignored another person's editor lock) is fixed and unpinned. With Wes holding the lock:
+  - `write_file`, `edit_file`, `delete_file` and `move_file` of the held file each answer 409 `path-held`;
+    the nodes and the queue are unchanged.
+  - New: `delete_folder` and `move_file` of a folder holding one held file both answer 409 `path-held`;
+    nothing changes.
+  - New: the caller's own lock does not stop their own `edit_file` or folder `move_file`.
+  - Both spaces pass.
+- **Test change:** the rules' `access.md` updates are queued too now ("Update access.md from the access
+  settings"), between other changes. The suite now counts queue entries without them, and reads and counts commits
+  by the paths each test changes; a listing in the access block leaves `access.md` out.
+- **Fault 2** (a new plugin of the first repository listed late) goes to the plugins session. The test still prints
+  `PLUGINS not listed at once` when it happens; it did not happen in this round's full run.
+
 ## Faults found (open)
 
 1. **The node handlers ignore another person's editor lock** (pinned in both spaces).
