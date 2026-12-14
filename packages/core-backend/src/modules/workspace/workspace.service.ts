@@ -450,6 +450,8 @@ export interface DefaultBranchContent {
   bytes(place: DefaultBranchPlace): Promise<Buffer | 'absent' | null>;
   /** Write a file whatever its bytes are: text as text, anything else kept in git (D29). Git follows. */
   writeBytes(place: DefaultBranchPlace, bytes: Uint8Array, author: DraftAuthor): Promise<void>;
+  /** Make the folder at the place, and the folders it lies in; nothing when it is there. Git follows. */
+  makeFolder(place: DefaultBranchPlace, author: DraftAuthor): Promise<void>;
   /** What is at the place: a file, a folder (the space itself is one), or nothing. */
   kind(place: DefaultBranchPlace): Promise<'file' | 'dir' | null>;
   /**
@@ -3535,8 +3537,21 @@ export class WorkspaceService implements IWorkspaceService {
     });
   }
 
+  /**
+   * Whether the path is in a space on its default branch, where a change is
+   * one change to the nodes: a folder is removed whole by `deleteFile`, as
+   * one change and one commit.
+   */
+  changesAsNodes(workspaceId: string, wsPath: string): boolean {
+    const place = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    return place !== null && place.path !== '';
+  }
+
   async createDirectory(workspaceId: string, wsPath: string, author?: DraftAuthor): Promise<void> {
     const who = this.authorOf(author);
+    // A space's default branch: the folder's node is made, and git follows.
+    const inNodes = who ? (this.defaultContent?.place(workspaceId, wsPath) ?? null) : null;
+    if (inNodes) return inNodes.path === '' ? undefined : this.defaultContent!.makeFolder(inNodes, who!);
     const inStore = who ? await this.storeWriteAt(workspaceId, wsPath) : null;
     if (inStore) return this.createDirectoryInStore(inStore, who!);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
@@ -3562,6 +3577,8 @@ export class WorkspaceService implements IWorkspaceService {
    */
   async writeFolderPlaceholder(workspaceId: string, wsDir: string, author?: DraftAuthor): Promise<boolean> {
     const who = this.authorOf(author);
+    // A space's default branch: the change that emptied the folder kept it (`SpaceFiles`).
+    if (this.defaultContent?.place(workspaceId, wsDir)) return false;
     const inStore = who ? await this.storeWriteAt(workspaceId, wsDir) : null;
     if (inStore) return this.placeholderIfEmptyInStore(inStore, who!);
     const { workspaceDir, relativePath: relativeDir, absolutePath: absoluteDir } =

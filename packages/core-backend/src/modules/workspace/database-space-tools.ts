@@ -436,7 +436,7 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     if (at.path !== '') {
       await assertMayWrite(at, ctx);
       await deps.beforeWrite(ctx, args.branch as string, at.value);
-      await files.makeFolder(at.space.id, at.path, ctx.user.id);
+      await files.makeFolder(at.space.id, at.path, ctx.user.id, changeBy(ctx));
     }
     return { path: at.value, created: true };
   };

@@ -61,6 +61,7 @@ import { StartupFs } from '../modules/workspace/startup/startup-fs.js';
 import { GitStoreObjects } from '../modules/workspace/startup/store-tree.js';
 import { GitDraftStore } from '../modules/workspace/draft-store.js';
 import { StoreLockingFilesystem } from '../modules/workspace/store-locking-filesystem.js';
+import { DefaultBranchLockingFilesystem } from '../modules/workspace/default-branch-locking-filesystem.js';
 import { GroupsToPluginsStep } from '../modules/workspace/startup/steps/groups-to-plugins.step.js';
 import { PluginDisplayNamesStep } from '../modules/workspace/startup/steps/plugin-display-names.step.js';
 import { PluginManifestsStep } from '../modules/workspace/startup/steps/plugin-manifests.step.js';
@@ -2269,6 +2270,7 @@ async function buildCoreServices(
             return (await spaces.files.list(space.id, inside)).map((node) => ({ name: node.name, folder: node.kind === FOLDER_NODE_KIND }));
           },
           text: async (inside) => (await spaces.files.at(space.id, inside))?.content ?? null,
+          size: async (inside) => (await spaces.files.at(space.id, inside))?.sizeBytes ?? null,
           bytes: async (inside) => {
             const blobId = (await spaces.files.at(space.id, inside))?.blobId ?? null;
             return blobId === null ? null : storeObjectsOf(branch).blob(blobId);
@@ -2281,6 +2283,12 @@ async function buildCoreServices(
       if (node.content !== null) return Buffer.from(node.content, 'utf-8');
       const key = spaceDirectory.byId(place.spaceId)?.repositoryKey ?? null;
       return node.blobId === null || key === null ? null : storeObjectsOf(kb.defaultBranchOfRepository(key)).blob(node.blobId);
+    },
+    makeFolder: async (place, author) => {
+      await spaces.files.makeFolder(place.spaceId, place.path, null, {
+        author: { name: author.name, email: author.email },
+        ...(author.madeBy ? { madeBy: author.madeBy } : {}),
+      });
     },
     writeBytes: async (place, bytes, author) => {
       await spaces.files.writeBytes(place.spaceId, place.path, bytes, null, {
@@ -2859,17 +2867,50 @@ async function buildCoreServices(
   const draftWrites: NonNullable<CoreServices['draftWrites']> = {
     writerFor: async (workspaceId, lock, by) => {
       const place = await workspaceService.storeWritePlaceOf(workspaceId);
-      return place
-        ? new StoreLockingFilesystem(place.workspaceDir, lock, {
-            repoDir: place.repoDir,
-            // The content store of the draft's own repository.
-            store: draftStoreOf(branchForWorkspaceId(workspaceId)),
-            saves: draftSaves,
-            read: place.read,
-            review: draftReview,
-            by,
-          })
-        : null;
+      if (place) {
+        return new StoreLockingFilesystem(place.workspaceDir, lock, {
+          repoDir: place.repoDir,
+          // The content store of the draft's own repository.
+          store: draftStoreOf(branchForWorkspaceId(workspaceId)),
+          saves: draftSaves,
+          read: place.read,
+          review: draftReview,
+          by,
+        });
+      }
+      // A default branch: inside its spaces a read is of the nodes and a
+      // change is a change to them, on the one write path (build note 22).
+      if (!kb.isDefaultBranch(branchForWorkspaceId(workspaceId))) return null;
+      const workspaceDir = await workspaceService.getWorkspacePath(workspaceId);
+      const tree = workspaceService.defaultBranchFiles(workspaceId, path.join(workspaceDir, kbDirName));
+      if (!tree) return null;
+      return new DefaultBranchLockingFilesystem(
+        workspaceDir,
+        lock,
+        {
+          inSpace: (wsPath) => workspaceService.changesAsNodes(workspaceId, wsPath),
+          kind: (wsPath) => workspaceService.kindAt(workspaceId, wsPath),
+          bytes: (wsPath) =>
+            workspaceService.readFileBinary(workspaceId, wsPath).catch((err: unknown) => {
+              if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+              throw err;
+            }),
+          write: (wsPath, bytes, author) => workspaceService.writeFileBinary(workspaceId, wsPath, bytes, author),
+          remove: (wsPath, author) => workspaceService.deleteFile(workspaceId, wsPath, author),
+          makeFolder: (wsPath, author) => workspaceService.createDirectory(workspaceId, wsPath, author),
+          move: async (fromWsPath, toWsPath, author) => {
+            const from = placeOnDefaultBranch(workspaceId, fromWsPath);
+            const to = placeOnDefaultBranch(workspaceId, toWsPath);
+            if (!from || !to || from.spaceId !== to.spaceId || from.path === '' || to.path === '') return false;
+            await spaces.files.move(from.spaceId, from.path, to.path, null, {
+              author: { name: author.name, email: author.email },
+              ...(author.madeBy ? { madeBy: author.madeBy } : {}),
+            });
+            return true;
+          },
+        },
+        tree,
+      );
     },
   };
   const resolveToolContext = createToolContextResolver({

@@ -1118,6 +1118,11 @@ export function createWorkspaceRoutes(
         // In the folder's turn: keeping a folder under this one (a file delete
         // racing this one) waits until the sweep is done, and then finds the
         // folder gone instead of writing it back.
+        // A space's default branch: the folder goes as ONE change, so one
+        // commit (D57). Each file is still asked for under its lock, so a file
+        // someone else is editing, or one the caller may not change, refuses
+        // the whole delete before anything is removed.
+        const asOne = workspaceService.changesAsNodes(id, filePath);
         let filesInDir: string[];
         try {
           filesInDir = await workspaceService.withFolderTurn(id, filePath, async () => {
@@ -1131,10 +1136,14 @@ export function createWorkspaceRoutes(
                 user,
                 relFile,
                 async () => {
-                  await workspaceService.deleteFile(id, relFile, user);
+                  if (!asOne) await workspaceService.deleteFile(id, relFile, user);
                 },
                 { skipFsTreeEvent: true, withFolder: true },
               );
+            }
+            if (asOne) {
+              await workspaceService.deleteFile(id, filePath, user);
+              return files;
             }
             // No explicit push here — each per-file release enqueues a
             // pending-commits row, and the background worker drains them

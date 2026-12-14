@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { setFrontmatterField } from '@bevel-software/platform-shared';
+import { FOLDER_PLACEHOLDER, isFolderPlaceholder, setFrontmatterField } from '@bevel-software/platform-shared';
 import type { ChangeAuthor, ChangeQueueItem, IChangeQueue } from '../change-queue/index.js';
 import type { DbExecutor } from '../database/index.js';
 import { FOLDER_NODE_KIND, fileNodeInput, withItsId } from '../node-projection/index.js';
@@ -140,14 +140,18 @@ export class SpaceFiles {
     return path === '' ? null : this.deps.nodes.byPath(spaceId, path);
   }
 
-  /** The files and folders directly in `folder` (`''`: the top of the space), by path. */
+  /**
+   * The files and folders directly in `folder` (`''`: the top of the space),
+   * by path. The file that keeps an empty folder in git is never content and
+   * is left out, here and in `filesBelow`.
+   */
   async list(spaceId: string, folder: string): Promise<NodeRecord[]> {
-    return this.pages(spaceId, folder, false);
+    return (await this.pages(spaceId, folder, false)).filter((node) => !isFolderPlaceholder(node.name));
   }
 
   /** Every file below `folder`, folders left out, by path. */
   async filesBelow(spaceId: string, folder: string): Promise<NodeRecord[]> {
-    return (await this.pages(spaceId, folder, true)).filter((node) => node.kind !== FOLDER_NODE_KIND);
+    return (await this.pages(spaceId, folder, true)).filter((node) => node.kind !== FOLDER_NODE_KIND && !isFolderPlaceholder(node.name));
   }
 
   private async pages(spaceId: string, folder: string, recursive: boolean, tx?: DbExecutor): Promise<NodeRecord[]> {
@@ -362,10 +366,45 @@ export class SpaceFiles {
     if (kept) this.deps.queued?.(kept.at.workspaceId);
   }
 
-  /** Make the folder at `path`, and the folders it lies in. Does nothing when it is there. */
-  async makeFolder(spaceId: string, path: string, by: string | null): Promise<void> {
+  /**
+   * Make the folder at `path`, and the folders it lies in. Does nothing when
+   * it is there. A folder exists until someone removes it: in a space in a
+   * repository, where git keeps no empty folder, an empty one holds the
+   * placeholder file, queued for git like any change.
+   */
+  async makeFolder(spaceId: string, path: string, by: string | null, as?: ChangeBy): Promise<void> {
     assertNodePath(path);
-    await this.deps.transact((tx) => this.ensureFolders(spaceId, `${path}/x`, by, tx));
+    const kept = this.keptIn(spaceId, as);
+    const made = await this.deps.transact(async (tx) => {
+      await this.inOrder(kept, tx);
+      await this.ensureFolders(spaceId, `${path}/x`, by, tx);
+      const items = await this.keepIfEmpty(spaceId, path, kept, by, tx);
+      await this.queue(kept, items, `Add ${path}`, tx);
+      return items.length > 0;
+    });
+    if (made) this.told(spaceId, kept, [path]);
+  }
+
+  /**
+   * The folder at `folder` holds nothing: in a space in a repository it gets
+   * the placeholder file, so the folder is still there after git has taken
+   * the change that emptied it. Answers the item to queue, or none: a space
+   * kept in the database keeps its folder's node and needs nothing, and so
+   * does the top of a space.
+   */
+  private async keepIfEmpty(
+    spaceId: string,
+    folder: string,
+    kept: { at: SpaceRepository } | null,
+    by: string | null,
+    tx: DbExecutor,
+  ): Promise<ChangeQueueItem[]> {
+    if (!kept || folder === '') return [];
+    if ((await this.deps.nodes.byPath(spaceId, folder, tx))?.kind !== FOLDER_NODE_KIND) return [];
+    if ((await this.deps.nodes.listUnder(spaceId, folder, { recursive: false, limit: 1 }, tx)).nodes.length > 0) return [];
+    const path = `${folder}/${FOLDER_PLACEHOLDER}`;
+    const { node } = await this.deps.nodes.upsertFile({ ...fileNodeInput(spaceId, path, ''), sizeBytes: 0, updatedBy: by }, tx);
+    return [{ operation: 'write', path, content: '', nodeId: node.id }];
   }
 
   /**
@@ -379,24 +418,30 @@ export class SpaceFiles {
     const removed = await this.deps.transact(async (tx) => {
       await this.inOrder(kept, tx);
       const node = await this.deps.nodes.byPath(spaceId, path, tx);
-      if (!node) return 0;
+      if (!node) return null;
       let gone = 1;
       if (node.kind !== FOLDER_NODE_KIND) {
         await this.keepVersion(node, true, tx);
         await this.deps.nodes.softDelete(node.id, tx);
       } else {
-        const below = (await this.pages(spaceId, path, true, tx)).filter((inside) => inside.kind !== FOLDER_NODE_KIND);
+        // The placeholder of an empty folder is no file of the person's: it goes uncounted, and keeps no version.
+        const below = (await this.pages(spaceId, path, true, tx)).filter(
+          (inside) => inside.kind !== FOLDER_NODE_KIND && !isFolderPlaceholder(inside.name),
+        );
         for (const file of below) await this.keepVersion(file, true, tx);
         // The folder's own node goes with what is below it.
         await this.deps.nodes.softDeleteUnder(spaceId, path, tx);
         gone = below.length;
       }
+      // The folder it was in stays, though this was the last thing in it.
+      const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+      const keep = await this.keepIfEmpty(spaceId, parent, kept, null, tx);
       // One item for a folder too: git removes what is below it.
-      if (gone > 0) await this.queue(kept, [{ operation: 'delete', path, nodeId: node.id }], `Delete ${path}`, tx);
+      await this.queue(kept, [{ operation: 'delete', path, nodeId: node.id }, ...keep], `Delete ${path}`, tx);
       return gone;
     });
-    if (removed > 0) this.told(spaceId, kept, [path]);
-    return removed;
+    if (removed !== null) this.told(spaceId, kept, [path]);
+    return removed ?? 0;
   }
 
   /**
@@ -419,9 +464,16 @@ export class SpaceFiles {
         await this.deps.nodes.update(node!.id, { name: toPath.slice(toPath.lastIndexOf('/') + 1), updatedBy: by }, tx);
       } else {
         // Its name says what kind of file it is: read again under the new one.
-        await this.deps.nodes.upsertFile({ ...fileNodeInput(spaceId, toPath, node!.content), sizeBytes: node!.sizeBytes, updatedBy: by }, tx);
+        // A file that is not text keeps the name of its bytes.
+        await this.deps.nodes.upsertFile(
+          { ...fileNodeInput(spaceId, toPath, node!.content), blobId: node!.blobId, mode: node!.mode, sizeBytes: node!.sizeBytes, updatedBy: by },
+          tx,
+        );
       }
-      await this.queue(kept, [{ operation: 'move', path: fromPath, newPath: toPath, nodeId: node!.id }], `Move ${fromPath} to ${toPath}`, tx);
+      // The folder it left stays, though this was the last thing in it.
+      const left = fromPath.includes('/') ? fromPath.slice(0, fromPath.lastIndexOf('/')) : '';
+      const keep = await this.keepIfEmpty(spaceId, left, kept, by, tx);
+      await this.queue(kept, [{ operation: 'move', path: fromPath, newPath: toPath, nodeId: node!.id }, ...keep], `Move ${fromPath} to ${toPath}`, tx);
     });
     this.told(spaceId, kept, [fromPath, toPath]);
   }

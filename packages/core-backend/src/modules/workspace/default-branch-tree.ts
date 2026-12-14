@@ -20,6 +20,8 @@ export interface WalkedSpace {
    * objects; null when nothing names them, and the working copy is read.
    */
   bytes?(inside: string): Promise<Buffer | null>;
+  /** The size in bytes of the file at `inside`, as its node keeps it; null when it keeps none. */
+  size?(inside: string): Promise<number | null>;
 }
 
 const folderStat: EntryStat = { isFile: () => false, isDirectory: () => true, isSymbolicLink: () => false };
@@ -147,6 +149,14 @@ export class DefaultBranchTree implements ITreeWalker, IFsProbe {
     if ((await at.space.kind(at.inside)) !== 'file') throw absent(abs);
     // The node names the bytes: an upload made a moment ago is read before git's working copy has it.
     return (await at.space.bytes?.(at.inside)) ?? fs.readFile(abs);
+  }
+
+  /** The size in bytes of the file at `abs`; null for a folder or nothing. */
+  async sizeOf(abs: string): Promise<number | null> {
+    const at = this.spaceAt(abs);
+    if (!at) return (await fs.stat(abs).catch(() => null))?.size ?? null;
+    if ((await at.space.kind(at.inside)) !== 'file') return null;
+    return (await at.space.size?.(at.inside)) ?? (await this.readBytes(abs)).byteLength;
   }
 
   readJsonObject(abs: string): Promise<Record<string, unknown> | null> {
