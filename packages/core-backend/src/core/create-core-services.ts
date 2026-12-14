@@ -2114,6 +2114,9 @@ async function buildCoreServices(
           pluginIndexService.invalidate();
           pluginLinkIndex.invalidate();
         }
+        // Every open file tree of that default branch: what it lists is the nodes, and they just changed.
+        const branch = space?.repositoryKey ? kb.defaultBranchOfRepository(space.repositoryKey) : '';
+        if (branch !== '') eventBus.emit({ kind: 'fs-tree-changed', workspaceId: workspaceIdForBranch(branch), branch });
       },
       // A space in a repository: its change is queued for git with the node write.
       repositoryOf: (spaceId) => {
@@ -2241,6 +2244,8 @@ async function buildCoreServices(
     if (!space) return null;
     return { spaceId: space.id, path: space.folder === '' ? repoPath : repoPath === space.folder ? '' : repoPath.slice(space.folder.length + 1) };
   };
+  // Such a write is committed by the queue's runner: a lock released over it asks for no commit of its own.
+  versionControlService.changesFollowTheQueue((workspaceId, wsPath) => placeOnDefaultBranch(workspaceId, wsPath) !== null);
   workspaceService.useDefaultBranchContent({
     place: placeOnDefaultBranch,
     spacesOf: (workspaceId) => {
