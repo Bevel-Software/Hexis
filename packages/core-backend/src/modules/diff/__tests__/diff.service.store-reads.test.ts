@@ -1,3 +1,5 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -20,12 +22,12 @@ import { DiffService } from '../diff.service.js';
 
 const execFileAsync = promisify(execFile);
 const KB_DIR = 'knowledge-base';
-const DRAFT = 'ann/draft';
+const DRAFT = primaryBranch('ann/draft');
 const WS = encodeURIComponent(DRAFT);
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
-  return (await execFileAsync('git', args, { cwd, env })).stdout.toString();
+  return (await execFileAsync('git', gitArgsWithBranchNames('primary', args), { cwd, env })).stdout.toString();
 }
 
 const FILES: Record<string, string> = {
@@ -80,7 +82,7 @@ afterEach(async () => {
 function services() {
   const workspacesRoot = path.join(root, 'workspaces');
   const backupsRoot = path.join(root, 'backups');
-  const ws = newWorkspaceService(workspacesRoot, upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, realDisk(), new NodeGitRunner());
+  const ws = newWorkspaceService(workspacesRoot, upstream, { kbDirName: KB_DIR, defaultBranch: primaryBranch('main') }, realDisk(), new NodeGitRunner());
   ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(`${workspacesRoot}.repository`, 'knowledge-base.git')));
   const diff = new DiffService(ws, new WorkspaceMutex(), workspacesRoot, backupsRoot, KB_DIR, realDisk());
   diff.readCheckoutlessFromStore();

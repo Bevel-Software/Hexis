@@ -1,3 +1,5 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -22,14 +24,14 @@ import { isDiffable } from '../diff.config.js';
 
 const execFileAsync = promisify(execFile);
 const KB_DIR = 'knowledge-base';
-const DRAFT = 'ann/draft';
+const DRAFT = primaryBranch('ann/draft');
 const WS = encodeURIComponent(DRAFT);
 const ANN = { email: 'ann@example.com', name: 'Ann' };
 const K = `${KB_DIR}/KnowledgeBase`;
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
-  return (await execFileAsync('git', args, { cwd, env })).stdout.toString();
+  return (await execFileAsync('git', gitArgsWithBranchNames('primary', args), { cwd, env })).stdout.toString();
 }
 
 let root: string;
@@ -153,7 +155,7 @@ function tables() {
 function services(kept: ReturnType<typeof tables>) {
   const runner = new NodeGitRunner();
   const workspacesRoot = path.join(root, 'workspaces');
-  const ws = newWorkspaceService(workspacesRoot, upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, realDisk(), runner);
+  const ws = newWorkspaceService(workspacesRoot, upstream, { kbDirName: KB_DIR, defaultBranch: primaryBranch('main') }, realDisk(), runner);
   ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(runner, repositoryDir()), kept.saves);
   const deps = { store: new GitDraftStore(runner, repositoryDir()), saves: kept.saves, pluginsDir: 'Plugins', review: kept.review };
   ws.writeDraftsToStoreWith(deps);

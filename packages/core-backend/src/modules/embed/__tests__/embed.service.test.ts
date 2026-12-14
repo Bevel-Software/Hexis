@@ -20,7 +20,7 @@ import { secondRepositorySpace } from '../../../__tests__/released-places.js';
 import type { SpaceView } from '../../spaces/index.js';
 
 const KB = 'knowledge-base';
-const BRANCH = TEST_BRANCH_MODEL.defaultBranch;
+const BRANCH = testKbContext().defaultBranch;
 const REPO = 'Data/Thing.md';
 const WS = `${KB}/${REPO}`;
 const PAGE = '# Thing\n\nWhat it is.\n';
@@ -901,7 +901,7 @@ describe('EmbedService: proposing as a non-writer', () => {
     const { token } = await service.mintForUser({ userId: USER.id, reference: REPO });
     const result = await service.propose(token, 'proposed text');
 
-    const branch = 'suggestions/alice-u-1/knowledge';
+    const branch = '~primary~suggestions/alice-u-1/knowledge';
     expect(versionControlService.createBranch).toHaveBeenCalledWith(encodeURIComponent(BRANCH), branch, BRANCH);
     // As the person: on a draft with no checkout the write is their save.
     expect(workspaceService.writeFile).toHaveBeenCalledWith(encodeURIComponent(branch), WS, 'proposed text', { author: expect.objectContaining({ email: USER.email, name: USER.name }) });

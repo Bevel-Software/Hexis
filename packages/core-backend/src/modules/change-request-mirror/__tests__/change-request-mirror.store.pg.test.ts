@@ -125,7 +125,7 @@ describe.skipIf(!PG_ADMIN_URL)('the change request mirrors in Postgres', () => {
   });
 
   it('lists the open change requests of one repository by their branch references', async () => {
-    const first = await changeRequest('gil/in-the-first-repository');
+    const first = await changeRequest('~primary~gil/in-the-first-repository');
     const inDocs = await changeRequest('~docs~gil/open');
     const closed = await changeRequest('~docs~gil/closed', { state: 'closed', closedAt: new Date() });
     const numbers = await reader.openNumbersIn('docs');

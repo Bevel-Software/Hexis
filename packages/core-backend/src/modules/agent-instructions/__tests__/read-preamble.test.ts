@@ -1,8 +1,10 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { readAgentPreamble, type PreambleWorkspace } from '../read-preamble.js';
 import { NodeFs } from '../../kb-fs/node-fs.js';
