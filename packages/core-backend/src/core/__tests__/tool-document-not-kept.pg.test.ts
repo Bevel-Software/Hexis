@@ -125,7 +125,7 @@ async function startPlatform() {
   };
   const core = await createCoreServices(config, { mirrorSharedBindings: false });
   stops.push(() => stopCore(core));
-  server.on('request', await createCoreServer(core, {}, { boot: false }));
+  server.on('request', await createCoreServer(core, {}, { boot: true }));
   const login = await fetch(`${baseUrl}/api/auth/login`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: config.adminEmail, password: config.adminPassword }),

@@ -26,14 +26,14 @@ function deps(): EmbedComposition {
       isFile: vi.fn(async (_id: string, wsPath: string) => wsPath === `${KB}/${REPO}`),
       readFileBinary: vi.fn(async () => Buffer.from('# Thing\n')),
       writeFile: vi.fn(async () => undefined),
-      withPathTurn: vi.fn(async (_id: string, _p: string, op: () => Promise<unknown>) => op()),
+      withPathTurn: async <T>(_id: string, _p: string, op: () => Promise<T>) => op(),
     },
     accessControl: { canRead: vi.fn(async () => true), canWrite: vi.fn(async () => true) } as never,
     authService: { getUserById: vi.fn(async () => USER), isEmailDomainAllowed: () => true, isActive: async () => true },
     versionControlService: {} as never,
     gitService: {} as never,
     accountLinks: { getUserId: async () => null, link: async () => undefined, listForUser: async () => [], unlink: async () => true },
-    readers: createFileReaderRegistry({ extract } satisfies Pick<DocExtractService, 'extract'> as DocExtractService),
+    readers: createFileReaderRegistry({ extract } satisfies Pick<DocExtractService, 'extract'> as unknown as DocExtractService),
   };
 }
 

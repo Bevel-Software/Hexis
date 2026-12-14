@@ -23,5 +23,5 @@ export function noDocExtract(): DocExtractService {
     ok: false,
     message: 'this suite reads no document-format file',
   });
-  return { extract } satisfies Pick<DocExtractService, 'extract'> as DocExtractService;
+  return { extract } satisfies Pick<DocExtractService, 'extract'> as unknown as DocExtractService;
 }

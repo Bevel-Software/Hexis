@@ -82,7 +82,7 @@ describe('tenantConfigFrom', () => {
     );
     const domains = ['acme.com', 'eu.acme.com', 'globex.test', 'initech.test'];
     expect(config.allowedEmailDomains).toEqual(domains);
-    expect(config.settingsEnv.ALLOWED_EMAIL_DOMAINS).toBe(domains.join(','));
+    expect(config.settingsEnv!.ALLOWED_EMAIL_DOMAINS).toBe(domains.join(','));
     // Entries that name nothing pin nothing.
     const blank = tenantConfigFrom({ ...acme, allowedEmailDomains: ['', ' , '] }, settings);
     expect(blank.allowedEmailDomains).toEqual([]);

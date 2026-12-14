@@ -11,7 +11,7 @@ const NOW = new Date('2026-09-15T12:00:00Z').getTime();
 /** A healthy deployment, which each case then breaks in exactly one place. */
 function healthy(overrides: Partial<ReadinessDeps> = {}): ReadinessDeps {
   return {
-    db: { execute: async () => [] as never },
+    db: { execute: async () => [] } as unknown as ReadinessDeps['db'],
     oldestQueuedAt: async () => null,
     drains: () => true,
     lastRemoteContact: () => ({ at: NOW - 30_000, ok: true }),
@@ -38,7 +38,7 @@ describe('createReadiness', () => {
           execute: async () => {
             throw new Error('connection refused');
           },
-        },
+        } as unknown as ReadinessDeps['db'],
       }),
     )();
     expect(report.status).toBe('unavailable');

@@ -59,7 +59,7 @@ describe('KbContext with several repositories', () => {
     expect(context.defaultBranchOf('~primary~alice/x')).toBe('~primary~main');
     expect(context.defaultBranchOf(branchRefFor('docs', 'alice/x'))).toBe('~docs~trunk');
     expect(context.branchModel.defaultBranch).toBe('main');
-    expect(context.protectedBranches).toEqual(['~primary~main', '~primary~staging']);
+    expect([...context.protectedBranches]).toEqual(['~primary~main', '~primary~staging']);
     expect(context.defaultBranchOfRepository('skills')).toBe('~skills~main');
     expect(context.defaultBranchOf(branchRefFor('gone', 'main'))).toBe('');
     expect(context.defaultBranches()).toEqual(['~primary~main', '~docs~trunk', '~skills~main']);

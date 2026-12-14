@@ -1,4 +1,4 @@
-import express from 'express';
+import express, { type RequestHandler } from 'express';
 import { codeModeMetaTools } from '@bevel-software/platform-mcp-core';
 import { testKbContext } from './kb-context.js';
 import { EXTERNAL_KB_MANUAL_NAME, registerToolManualsTools } from '../modules/tool-manuals/index.js';
@@ -69,7 +69,7 @@ export async function hexisCatalog(
 ): Promise<{ internal: UtcpTool[]; external: UtcpTool[]; metaTools: ReturnType<typeof servedMetaTools> }> {
   const registry = new ToolRegistry();
   const router = express.Router();
-  const toolAuth = ((_req, _res, next) => next()) as unknown as ToolAuth;
+  const toolAuth = ((_req, _res, next) => next()) satisfies RequestHandler;
   const toolHandler = createToolHandlerFactory(unused());
   const kb = testKbContext();
   const gate = { recoveryBotEmail: 'bot@x', hooks: new VersionControlHooks(), notes: new ToolDescriptionNotes() };
@@ -117,6 +117,8 @@ export async function hexisCatalog(
     publicFrontendUrl: 'https://kb.example',
     accessControl: unused(),
     variableStatus: unused(),
+    places: unused(),
+    plugins: { catalog: async () => [] },
     kb,
   });
   // `open_page`, on the file tools' router with `read_file`'s own read, as the
