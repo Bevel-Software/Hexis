@@ -5106,6 +5106,23 @@ export class VersionControlService implements IVersionControlService {
     } else if (!announced && this.kb.isDefaultBranch(targetBranch)) {
       this.events?.emit({ kind: 'fs-tree-changed', workspaceId: targetWorkspaceId, branch: targetBranch });
     }
+    // A default branch is read from its nodes: they hold the merge before
+    // the merge answers, so whoever merged reads what they merged. The merge
+    // has landed whatever happens here.
+    if (this.kb.isDefaultBranch(targetBranch)) {
+      await this.nodesTake?.(targetBranch).catch((err: unknown) => {
+        mergeLog.warn(`the nodes of "${targetBranch}" could not be brought to the merge at once; they follow shortly`, { err: sanitizeError(err) });
+      });
+    }
+  }
+
+  /**
+   * Late-bound by the composition root: bring the nodes of a default branch
+   * up to what git holds now, and resolve when they are (build note 22).
+   */
+  private nodesTake: ((defaultBranch: string) => Promise<void>) | null = null;
+  setNodesTake(take: (defaultBranch: string) => Promise<void>): void {
+    this.nodesTake = take;
   }
 
   /**
