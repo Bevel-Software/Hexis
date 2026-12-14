@@ -5234,14 +5234,11 @@ export class GitService implements IGitService {
   }
 
   /**
-   * The protected branches of the repository the folder `cwd` belongs to, as
-   * references: the deployment's set for the first repository, and for any
-   * other its default branch alone (when it is known).
+   * The protected branch of the repository the folder `cwd` belongs to, as a
+   * reference: its default branch alone (when it is known).
    */
   private protectedIn(cwd: string): string[] {
-    const key = repositoryKeyOfDir(cwd);
-    if (key === PRIMARY_REPOSITORY_KEY) return [...this.kb.protectedBranches];
-    const own = this.kb.defaultBranchOfRepository(key);
+    const own = this.kb.defaultBranchOfRepository(repositoryKeyOfDir(cwd));
     return own ? [own] : [];
   }
 

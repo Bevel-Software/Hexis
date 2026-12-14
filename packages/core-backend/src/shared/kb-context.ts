@@ -1,7 +1,5 @@
 import {
   UNCONFIGURED_BRANCH_MODEL,
-  isBranchModelConfigured,
-  isProtectedBranch,
   resolveBranchModel,
   resolveKbLayout,
   validateBranchModel,
@@ -41,12 +39,16 @@ import {
  * exactly those deployments.
  */
 export class KbContext {
-  private model: BranchModelValue;
   private layoutValue: Required<KbLayout>;
   private readonly layoutListeners = new Set<() => void>();
   private readonly branchModelListeners = new Set<() => void>();
-  /** The git name of the default branch of every repository but the first, by repository key. */
-  private otherDefaults: ReadonlyMap<string, string> = new Map();
+  /**
+   * The git name of each repository's default branch, by repository key:
+   * one rule for every repository. The first repository's is said by the
+   * settings ({@link applyBranchModel}), every other's by its row
+   * ({@link applyRepositories}).
+   */
+  private defaults: ReadonlyMap<string, string> = new Map();
 
   constructor(
     /** The checkout folder inside each workspace directory (`knowledge-base` by default). */
@@ -54,7 +56,7 @@ export class KbContext {
     branchModel: BranchModelValue,
     layout: KbLayout,
   ) {
-    this.model = branchModel;
+    if (branchModel.defaultBranch) this.defaults = new Map([[PRIMARY_REPOSITORY_KEY, branchModel.defaultBranch]]);
     this.layoutValue = resolveKbLayout(layout);
   }
 
@@ -78,8 +80,10 @@ export class KbContext {
     return validateBranchModel(model) ? UNCONFIGURED_BRANCH_MODEL : resolveBranchModel(model);
   }
 
+  /** The model of the repository the settings describe: its default branch, protected, and no other. Git names. */
   get branchModel(): BranchModelValue {
-    return this.model;
+    const own = this.defaults.get(PRIMARY_REPOSITORY_KEY);
+    return own ? resolveBranchModel(KbContext.modelOf(own)) : UNCONFIGURED_BRANCH_MODEL;
   }
 
   /**
@@ -91,21 +95,19 @@ export class KbContext {
     return this.defaultBranchOfRepository(PRIMARY_REPOSITORY_KEY);
   }
 
-  /** The protected branches of the repository the settings describe, as branch references. */
+  /** The protected branch of the repository the settings describe, as a branch reference; empty until configured. */
   get protectedBranches(): ReadonlySet<string> {
-    return new Set([...this.model.protectedBranches].map((name) => branchRefFor(PRIMARY_REPOSITORY_KEY, name)));
+    return new Set(this.defaultBranch ? [this.defaultBranch] : []);
   }
 
   /**
-   * Whether writes to this branch go through a change request. For the
-   * repository the settings describe that is its branch model. Every other
-   * repository has exactly one such branch, its default.
+   * Whether writes to this branch go through a change request: a repository
+   * has exactly one such branch, its default (D43, D124).
    */
   isProtectedBranch(name: string | null | undefined): boolean {
     if (!name) return false;
     const { repositoryKey, branch } = partsOfBranchRef(name);
-    if (repositoryKey === PRIMARY_REPOSITORY_KEY) return isProtectedBranch(this.model, branch);
-    return this.otherDefaults.get(repositoryKey) === branch;
+    return this.defaults.get(repositoryKey) === branch;
   }
 
   /**
@@ -120,7 +122,7 @@ export class KbContext {
 
   /** The default branch of the repository with this key, as a branch reference; `''` when unknown. */
   defaultBranchOfRepository(repositoryKey: string): string {
-    const branch = repositoryKey === PRIMARY_REPOSITORY_KEY ? this.model.defaultBranch : this.otherDefaults.get(repositoryKey);
+    const branch = this.defaults.get(repositoryKey);
     return branch ? branchRefFor(repositoryKey, branch) : '';
   }
 
@@ -131,7 +133,10 @@ export class KbContext {
 
   /** The default branch of every repository, the first repository's first; unconfigured ones left out. */
   defaultBranches(): string[] {
-    const others = [...this.otherDefaults.keys()].sort().map((key) => this.defaultBranchOfRepository(key));
+    const others = [...this.defaults.keys()]
+      .filter((key) => key !== PRIMARY_REPOSITORY_KEY)
+      .sort()
+      .map((key) => this.defaultBranchOfRepository(key));
     return [this.defaultBranch, ...others].filter((ref) => ref !== '');
   }
 
@@ -142,14 +147,17 @@ export class KbContext {
    */
   applyRepositories(defaultBranchByKey: ReadonlyMap<string, string>): void {
     const next = new Map<string, string>();
+    // What the settings said of the first repository stays: its row is written from them.
+    const own = this.defaults.get(PRIMARY_REPOSITORY_KEY);
+    if (own) next.set(PRIMARY_REPOSITORY_KEY, own);
     for (const [key, branch] of defaultBranchByKey) {
       if (key !== PRIMARY_REPOSITORY_KEY && isRepositoryKey(key) && branch) next.set(key, branch);
     }
-    this.otherDefaults = next;
+    this.defaults = next;
   }
 
   isBranchModelConfigured(): boolean {
-    return isBranchModelConfigured(this.model);
+    return this.defaults.has(PRIMARY_REPOSITORY_KEY);
   }
 
   /** The workspace id of the default branch's clone — the released catalog's home. */
@@ -168,7 +176,8 @@ export class KbContext {
    * half-way. Listeners run after the value is in place.
    */
   applyBranchModel(model: BranchModel): void {
-    this.model = resolveBranchModel(model);
+    const { defaultBranch } = resolveBranchModel(model);
+    this.defaults = new Map([...this.defaults, [PRIMARY_REPOSITORY_KEY, defaultBranch]]);
     for (const listener of this.branchModelListeners) listener();
   }
 
