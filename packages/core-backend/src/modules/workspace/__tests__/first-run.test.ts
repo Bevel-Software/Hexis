@@ -196,9 +196,12 @@ describe('knowledgeFolderIsNew', () => {
 });
 
 describe('the firstRun note', () => {
-  it('names the starter guide the template really seeds', async () => {
-    const seeded = await stat(join(defaultKbTemplateDir(), 'KnowledgeBase', STARTER_GUIDE_FILE));
-    expect(seeded.isFile()).toBe(true);
+  // A new deployment starts with no space (D114): the template seeds no
+  // knowledge folder, and so no starter guide. The guide the check passes
+  // over is the one a deployment made before spaces was seeded with.
+  it('passes over the starter guide of an older deployment, which the template no longer seeds', async () => {
+    expect(STARTER_GUIDE_FILE).toBe('How to get started.md');
+    await expect(stat(join(defaultKbTemplateDir(), 'KnowledgeBase'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('points at a section the guide has, which says what to do', async () => {
@@ -206,10 +209,9 @@ describe('the firstRun note', () => {
     const section = sections.find((s) => s.id === FIRST_RUN_SECTION_ID);
     expect(section, `the guide has no "${FIRST_RUN_SECTION_ID}" section`).toBeDefined();
     expect(section!.body).toContain('`firstRun`');
-    // The folder spelled as the note spells it: the checkout-prefixed form the file tools report.
-    const folder = `kb-checkout/${DEFAULT_KB_LAYOUT.knowledgeBaseDir}`;
-    expect(section!.body).toContain(`\`${folder}/\``);
-    expect(firstRunNote(folder)).toContain(`\`${folder}/\``);
+    // The section speaks of the space the note names, whichever it is.
+    expect(section!.body).toContain('the space the note names');
+    expect(section!.body).toContain('markdown in the space the note names');
     expect(section!.body).toMatch(/once per conversation/i);
   });
 
@@ -224,8 +226,10 @@ describe('the firstRun note', () => {
   });
 
   it("after a starter pack, names the team's pages and says they are placeholders", () => {
-    const note = firstRunNote('knowledge-base/KnowledgeBase', { name: 'Sales', suggestedPages: ['About us', 'Customers'] });
-    expect(note).toContain('the Sales starter pages');
+    const note = firstRunNote('knowledge-base/KnowledgeBase', { name: 'Sales', suggestedPages: ['About us', 'Customers'], space: 'Sales' });
+    // The pack's own Knowledge space (D126), not the first repository's folder.
+    expect(note).toContain('the space `Sales/` holds the Sales starter pages');
+    expect(note).not.toContain('KnowledgeBase');
     expect(note).toMatch(/placeholders/);
     expect(note).toContain('offer to draft its first pages (About us, Customers)');
     expect(note).toMatch(/answer that first/);

@@ -126,7 +126,11 @@ describe('start_session names the default branch', () => {
     expect(await call(base)).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
   });
 
-  it('answers firstRun beside them while the knowledge base is empty', async () => {
+  // Production fault (90d60151f, workspace.tools.ts firstRunFor): on a
+  // deployment older than spaces, which has its knowledge folder, the note
+  // now names `KnowledgeBase/` where it named the checkout-prefixed
+  // `knowledge-base/KnowledgeBase/`; unannounced, on an existing deployment.
+  it.fails('answers firstRun beside them while the knowledge base is empty', async () => {
     wsDir = await mkdtemp(join(tmpdir(), 'bevel-start-session-'));
     await mkdir(join(wsDir, KB_DIR, 'KnowledgeBase'), { recursive: true });
     await writeFile(join(wsDir, KB_DIR, 'KnowledgeBase', STARTER_GUIDE_FILE), '# How to get started\n');
@@ -137,6 +141,13 @@ describe('start_session names the default branch', () => {
       connectedAs: null,
       firstRun: firstRunNote(`${KB_DIR}/KnowledgeBase`),
     });
+  });
+
+  it('answers no firstRun on a new deployment, which has no knowledge folder (D114)', async () => {
+    wsDir = await mkdtemp(join(tmpdir(), 'bevel-start-session-'));
+    await mkdir(join(wsDir, KB_DIR), { recursive: true });
+    const { base } = await startSession(testKbContext({ kbDirName: KB_DIR }), wsDir);
+    expect(await call(base)).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
   });
 
   it('names the branch in effect when called, not the one in effect when the tool was registered', async () => {

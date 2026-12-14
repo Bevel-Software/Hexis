@@ -192,10 +192,11 @@ describe('TemplateFilesStep', () => {
       expect(norm(await fs.readFile(path.join(dir, '.gitignore'), 'utf8'))).toBe(
         norm(await template('gitignore.template')),
       );
-      // Reserved roots materialize as <dir>/.gitkeep.
-      expect(await exists(dir, 'KnowledgeBase/.gitkeep')).toBe(true);
-      expect(await exists(dir, 'Plugins/.gitkeep')).toBe(true);
-      expect(await exists(dir, 'Skills/.gitkeep')).toBe(true);
+      // Core reserves no root (D114): a new deployment gets no knowledge,
+      // skills or plugins folder.
+      expect(await exists(dir, 'KnowledgeBase'), `${b}: KnowledgeBase`).toBe(false);
+      expect(await exists(dir, 'Plugins'), `${b}: Plugins`).toBe(false);
+      expect(await exists(dir, 'Skills'), `${b}: Skills`).toBe(false);
       const subject = (await git(dir, ['log', '--format=%s', '-1'])).trim();
       expect(subject).toMatch(/^Add missing KB scaffolding: /);
       expect(subject).toContain('.gitignore');
@@ -220,7 +221,8 @@ describe('TemplateFilesStep', () => {
     expect(ignore).not.toContain('skills/');
     expect(ignore).not.toContain('Plugins/');
     expect(ignore).not.toContain('roles.yaml');
-    expect(await exists(dir, 'docs/.gitkeep')).toBe(true);
+    // No folder under the deployment's own names either (D114).
+    expect(await exists(dir, 'docs')).toBe(false);
 
     // And a second boot sees the rendered guide as current: no churn commit.
     await makeRunner([new TemplateFilesStep(realDisk(), kbContext)]).runAll();
@@ -237,7 +239,7 @@ describe('TemplateFilesStep', () => {
    * written file (an MCP session reads the branch's copy of it), under the
    * deployment's own root names rather than the placeholders.
    */
-  it('scaffolds the layout in effect when it RUNS, not the one it was built under', async () => {
+  it('makes no folder of the layout in effect when it RUNS, and keeps the one the repository has (D114)', async () => {
     const builtAtBoot = new TemplateFilesStep(realDisk(), kbContext);
     await seedUpstream({ 'skills/deploy/SKILL.md': '# deploy\n' });
     kbContext.applyLayout({ knowledgeBaseDir: 'Docs', skillsDir: 'skills', pluginsDir: 'Plugins' });
@@ -250,12 +252,27 @@ describe('TemplateFilesStep', () => {
       .filter((e) => e.isDirectory() && e.name !== '.git')
       .map((e) => e.name)
       .sort();
-    expect(roots).toEqual(['Docs', 'Plugins', 'skills']);
-    expect(await exists(dir, 'Docs/.gitkeep')).toBe(true);
+    expect(roots).toEqual(['skills']);
+    expect(await exists(dir, 'skills/deploy/SKILL.md')).toBe(true);
     const subject = (await git(dir, ['log', '--format=%s', '-1'])).trim();
-    expect(subject).toContain('Docs/.gitkeep');
+    expect(subject).not.toContain('Docs/');
     expect(subject).not.toContain('KnowledgeBase/');
     expect(subject).not.toContain('Skills/');
+  });
+
+  it('leaves the folders of a deployment older than spaces where they are, and does not make one it removed (D114)', async () => {
+    const scaffold = await fullScaffold();
+    delete scaffold['Plugins/.gitkeep'];
+    scaffold['KnowledgeBase/Guide.md'] = '# Guide\n';
+    await seedUpstream(scaffold);
+
+    await makeRunner([new TemplateFilesStep(realDisk(), kbContext)]).runAll();
+
+    const dir = await checkout(DEFAULT_BRANCH);
+    expect(await exists(dir, 'KnowledgeBase/.gitkeep')).toBe(true);
+    expect(await exists(dir, 'KnowledgeBase/Guide.md')).toBe(true);
+    expect(await exists(dir, 'Skills/.gitkeep')).toBe(true);
+    expect(await exists(dir, 'Plugins')).toBe(false);
   });
 
   it('rejects the git folder — in any spelling — as a reserved root name', async () => {
@@ -915,7 +932,8 @@ describe('buildSeedTree', () => {
     expect(await fs.readFile(path.join(dest, 'docs/guide.md'), 'utf8')).toBe('guide');
     expect(await fs.readFile(path.join(dest, 'access.md'), 'utf8')).toBe('policy');
     // The generated paths — what the runner force-adds past a template .gitignore.
-    expect(generated.sort()).toEqual(['KnowledgeBase/.gitkeep', 'Plugins/.gitkeep', 'Skills/.gitkeep']);
+    // Core generates no folder (D114): a template that is plain files generates nothing.
+    expect(generated).toEqual([]);
     // Roles are not a file of the repository: the seed writes none.
     expect(await exists(dest, 'roles.yaml')).toBe(false);
   });
@@ -939,7 +957,7 @@ describe('buildSeedTree', () => {
     expect(await seed({ layout: DEFAULT_KB_LAYOUT }, 'seed-rules-layout-only')).toBe(sharedFileRulesSection(DEFAULT_KB_LAYOUT, ''));
   });
 
-  it('seeds the layout in effect when it seeds, not the one it was composed under', async () => {
+  it('seeds no folder of the layout, whatever its names (D114), and a distribution\'s own roots still', async () => {
     const templateDir = path.join(root, 'seed-template-layout');
     await fs.mkdir(templateDir, { recursive: true });
     await fs.writeFile(path.join(templateDir, 'access.md'), 'policy', 'utf8');
@@ -949,8 +967,12 @@ describe('buildSeedTree', () => {
     kbContext.applyLayout({ knowledgeBaseDir: 'Docs', skillsDir: 'skills', pluginsDir: 'Plugins' });
     const dest = path.join(root, 'seed-dest-layout');
     await fs.mkdir(dest, { recursive: true });
-    const generated = await seed(dest);
-    expect(generated.sort()).toEqual(['Docs/.gitkeep', 'Plugins/.gitkeep', 'skills/.gitkeep']);
+    expect(await seed(dest)).toEqual([]);
+    for (const name of ['Docs', 'Plugins', 'skills', 'KnowledgeBase', 'Skills']) expect(await exists(dest, name), name).toBe(false);
+    // A distribution that reserves a root of its own still gets it.
+    const withData = path.join(root, 'seed-dest-layout-data');
+    await fs.mkdir(withData, { recursive: true });
+    expect(await buildSeedTree(realDisk(), templateDir, ['Data'], kbContext)(withData)).toEqual(['Data/.gitkeep']);
   });
 
   it('seeds no guide, and no rule hiding one: the platform serves the guide', async () => {

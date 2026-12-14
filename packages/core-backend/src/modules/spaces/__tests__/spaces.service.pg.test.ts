@@ -126,6 +126,38 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       expect((await service.list('knowledge')).map((s) => s.name)).toEqual(['Dashboards', 'KnowledgeBase']);
     });
 
+    it('are none on a new deployment, which has none of the folders (D114), and the first repository is still written', async () => {
+      rootNames = ['access.md', '.bevelignore', 'mcp-description.md'];
+      const { service, repositories } = build();
+      await service.seedFirstSpaces();
+      expect(await service.list()).toEqual([]);
+      expect(await repositories.byKey('primary')).toMatchObject({ source: 'external', defaultBranch: 'main' });
+    });
+
+    it('are only the folders that are there: one the deployment removed is not made again', async () => {
+      rootNames = ['KnowledgeBase', 'Plugins'];
+      const { service } = build();
+      await service.seedFirstSpaces();
+      expect((await service.list()).map((s) => [s.app, s.name])).toEqual([
+        ['knowledge', 'KnowledgeBase'],
+        ['skills', 'Plugins'],
+      ]);
+    });
+
+    it('take a later folder in only while no space exists', async () => {
+      rootNames = [];
+      const { service } = build();
+      await service.seedFirstSpaces();
+      expect(await service.list()).toEqual([]);
+      // Somebody pushed a knowledge folder to the first repository: still no space, so it is a first space.
+      rootNames = ['KnowledgeBase'];
+      await service.seedFirstSpaces();
+      expect((await service.list()).map((s) => s.name)).toEqual(['KnowledgeBase']);
+      rootNames = ['KnowledgeBase', 'Skills'];
+      await service.seedFirstSpaces();
+      expect((await service.list()).map((s) => s.name)).toEqual(['KnowledgeBase']);
+    });
+
     it('are made once, and cannot be removed', async () => {
       const { service } = build();
       await service.seedFirstSpaces();
