@@ -69,7 +69,8 @@ export class AgentDescription {
     if (!(await this.settings.recordIfAbsent(AGENT_DESCRIPTION_IMPORTED_SETTING, 'true', null))) return;
     if (this.read()) return;
     const text = await former().catch((err: unknown) => {
-      log.warn('the description an earlier version kept in mcp-description.md could not be read; none is set:', { err });
+      // A new deployment has no such file, and no branch to look for it on: nothing to say out loud.
+      log.info('no description from an earlier version was found (mcp-description.md could not be read); none is set', { err });
       return null;
     });
     if (!text?.trim()) return;

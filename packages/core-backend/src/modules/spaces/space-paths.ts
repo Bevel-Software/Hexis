@@ -46,7 +46,7 @@ export interface DefaultBranches {
 
 /** Where a space path leads. */
 export interface SpaceAddress {
-  /** The space the path is in; null for a path of the first repository outside every space. */
+  /** The space the path is in; null for the root alone, where the spaces are listed. */
   readonly space: SpaceView | null;
   /** The repository the file lives in; null for a space kept in the database only. */
   readonly repositoryKey: string | null;
@@ -112,23 +112,20 @@ export function resolveSpacePath(
   const rest = slash < 0 ? '' : path.slice(slash + 1);
   const found = first === '' ? null : spaceNamed(spaces, first);
 
+  if (!found && first !== '') {
+    // Every file is in a space: a path that starts with no space's name leads nowhere.
+    throw new SpaceRefusedError(
+      `There is no space named "${first}". A path starts with the name of a space; list the root to see the spaces.`,
+      404,
+      'space-not-found',
+    );
+  }
   if (!found) {
-    // No space of that name: a path of the first repository, as it is.
-    const named = partsOfBranchRef(branch).repositoryKey;
-    if (named !== PRIMARY_REPOSITORY_KEY && named !== '') {
-      throw new SpaceRefusedError(
-        `"${first}" is not a space of the repository that branch belongs to. Start the path with the name of a space.`,
-        400,
-        'space-branch-mismatch',
-      );
-    }
-    return {
-      space: null,
-      repositoryKey: PRIMARY_REPOSITORY_KEY,
-      branch: branchInRepository(branch, PRIMARY_REPOSITORY_KEY, defaults),
-      path,
-      viaFormerName: false,
-    };
+    // The root, where the spaces are listed, whichever branch the call names.
+    // It is no place of any repository; a call that lists it runs where a
+    // deployment's oldest repository is, and its answer is the spaces
+    // (`spacesAtRoot` in the workspace tools).
+    return { space: null, repositoryKey: PRIMARY_REPOSITORY_KEY, branch: defaults.defaultBranch, path: '', viaFormerName: false };
   }
 
   const { space, viaFormerName } = found;
@@ -155,13 +152,12 @@ export function spaceHolding(spaces: readonly SpaceView[], repositoryKey: string
 
 /**
  * The space path of the repository path `path` of the repository
- * `repositoryKey`: `<Space>/<rest>`. For the first repository, a path in no
- * space is answered as it is. For any other repository, a path in no space
- * is not addressable: null.
+ * `repositoryKey`: `<Space>/<rest>`. A path in no space is not addressable:
+ * null.
  */
 export function spacePathOf(spaces: readonly SpaceView[], repositoryKey: string, path: string): string | null {
   const space = spaceHolding(spaces, repositoryKey, path);
-  if (!space) return repositoryKey === PRIMARY_REPOSITORY_KEY ? path : null;
+  if (!space) return null;
   const rest = space.folder === '' ? path : path === space.folder ? '' : path.slice(space.folder.length + 1);
   return join(space.name, rest);
 }
