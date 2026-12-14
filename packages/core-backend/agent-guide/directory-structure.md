@@ -98,7 +98,8 @@ plugin. Use:
   folder of one (`in`). The caller runs it; others join through the app or are
   granted access with `set_access`.
 
-The app's **New plugin** button does the same. A skill moves from a personal
-plugin to a shared one by moving its folder. Symlinks are ignored anywhere
+The app's **New plugin** button does the same. A skill leaves a personal
+space by being written into the shared plugin and deleted from the personal
+space: `move_file` does not cross out of one. Symlinks are ignored anywhere
 under `{{pluginsDir}}/`: access is resolved by path, and a second path to the
 same file could disagree about who may read it.

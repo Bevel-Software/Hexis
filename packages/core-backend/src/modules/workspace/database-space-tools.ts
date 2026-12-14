@@ -20,7 +20,7 @@ import type { SpaceFiles } from '../space-files/index.js';
 import type { ISpaceDirectory, SpaceView } from '../spaces/index.js';
 import { ToolError, type ToolContext } from '../tool-helpers/index.js';
 import { sliceContent } from './content-slice.js';
-import { notFound } from './not-found.js';
+import { MISSING_LEAD, notFound } from './not-found.js';
 
 /** The tool inputs that carry a path (the ones `tool-space-paths.ts` translates). */
 const PATH_INPUTS = ['path', 'src', 'dest', 'destination'] as const;
@@ -265,8 +265,9 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
       const here = first;
       const of = (key: string): Placed | null => (typeof args[key] === 'string' ? (placed.get(args[key] as string) ?? null) : null);
       return (async () => {
-        // Somebody else's personal space answers as nothing does.
-        for (const at of placed.values()) if (at !== null && !isOwn(at.space, ctx)) throw notFound(at.value);
+        // Somebody else's personal space answers as nothing does: with the
+        // tool's own words for a missing place, or the answer says it is there.
+        for (const at of placed.values()) if (at !== null && !isOwn(at.space, ctx)) throw notFound(at.value, MISSING_LEAD[tool]);
         const at = of('path');
         if (at !== null) {
           if (tool === 'list_files') return list(at);
