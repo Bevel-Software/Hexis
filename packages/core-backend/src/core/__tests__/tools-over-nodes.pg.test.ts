@@ -1199,13 +1199,80 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect(await nodesAgainstGit()).toEqual([]);
     }, PG_TEST_TIMEOUT);
 
+    it('PUT, PUT and DELETE: three queue entries with their messages, three commits that are theirs, no pending commit (27947093a)', async () => {
+      const path = 'AppRoutes/rule.txt';
+      const repoPath = `${s.prefix}${path}`;
+      const pendingSeen: number[] = [];
+      const pendingNow = async () => {
+        const res = (await p.core.db.execute(sql`select count(*)::int as n from pending_commits where path like ${`%${path}`}`)) as unknown as { rows: Array<{ n: number }> };
+        pendingSeen.push(res.rows[0]!.n);
+      };
+      ok(await wes.call('PUT', fileRoute(path), { content: 'first\n' }));
+      await pendingNow();
+      ok(await wes.call('PUT', fileRoute(path), { content: 'second\n' }));
+      await pendingNow();
+      expect((await wes.call('DELETE', fileRoute(path))).status).toBeLessThan(300);
+      await pendingNow();
+      await eventually('the delete in git', async () => (await committed(path)) === null);
+      await settled();
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await pendingNow();
+      const entries = (
+        (await p.core.db.execute(
+          sql`select q.id, q.message, q.commit_sha as sha, q.status from change_queue q join change_queue_items i on i.queue_id = q.id where i.path = ${repoPath} order by q.id`,
+        )) as unknown as { rows: Array<{ id: number; message: string; sha: string | null; status: string }> }
+      ).rows;
+      const commits = (await git(s.remote, 'log', '--reverse', '--format=%H %s', 'main', '--', repoPath)).trim().split('\n').map((line) => {
+        const at = line.indexOf(' ');
+        return { sha: line.slice(0, at), subject: line.slice(at + 1) };
+      });
+      console.log('RULE', JSON.stringify({ entries, commits, pendingSeen }));
+      expect(entries.map((e) => [e.message, e.status])).toEqual([
+        [`Add ${path}`, 'applied'],
+        [`Update ${path}`, 'applied'],
+        [`Delete ${path}`, 'applied'],
+      ]);
+      // A message names the path inside the space; the item, the path in the repository.
+      expect(commits.map((c) => c.subject)).toEqual([`Add ${path}`, `Update ${path}`, `Delete ${path}`]);
+      expect(entries.map((e) => e.sha)).toEqual(commits.map((c) => c.sha));
+      expect(pendingSeen).toEqual([0, 0, 0, 0]);
+    }, PG_TEST_TIMEOUT);
+
+    it('a PUT on a draft still goes through the lock release as before: no queue entry, and the draft has the save', async () => {
+      const made = ok(await p.admin.tool('create_branch', { branch: 'main', name: `admin/release-${s.prefix ? 'first' : 'kept'}`, ...s.spaceArg }));
+      const draftName = (made.branch as { name: string }).name;
+      const ws = `${s.workspaceId.slice(0, s.workspaceId.lastIndexOf('~') + 1)}${encodeURIComponent(draftName)}`;
+      const entries = await queueEntries();
+      ok(await p.admin.call('PUT', fileRoute('AppRoutes/draft-release.txt', ws), { content: 'on the draft\n' }));
+      expect(await queueEntries()).toBe(entries);
+      expect(await nodeAt('AppRoutes/draft-release.txt')).toBeNull();
+      expect(ok(await p.admin.tool('read_file', { branch: draftName, path: `${top}/AppRoutes/draft-release.txt` })).content).toBe('on the draft\n');
+    }, PG_TEST_TIMEOUT);
+
+    it('a write_file in the space is told on the event bus as fs-tree-changed for the default branch', async () => {
+      const seen: Array<{ kind: string; workspaceId?: string }> = [];
+      const off = p.core.eventBus.onEmit((event) => {
+        if (event.kind === 'fs-tree-changed') seen.push(event as { kind: string; workspaceId?: string });
+      }, 'every-worker');
+      try {
+        ok(await wes.tool('write_file', { branch: 'main', path: `${top}/AppRoutes/told.txt`, content: 'told\n' }));
+        await eventually('fs-tree-changed for the default branch', async () => seen.some((e) => e.workspaceId === s.workspaceId), 5_000);
+      } finally {
+        off();
+      }
+      console.log('EVENT', JSON.stringify(seen));
+    }, PG_TEST_TIMEOUT);
+
     // PINNED (test/tools-over-nodes): the route (`workspace.routes.ts`, DELETE /workspace/:id/file) removes a folder
     // file by file through `workspaceService.deleteFile`; the folder's own node stays, empty, so `list_files` and the
     // tree still name the folder while git has nothing of it.
     it.fails('DELETE a folder: list_files and the tree no longer name it', async () => {
+      ok(await wes.call('PUT', fileRoute('AppRoutes/Del3/keep.txt'), { content: 'k\n' }));
       ok(await wes.call('PUT', fileRoute('AppRoutes/Del3/in/x.txt'), { content: 'x\n' }));
+      ok(await wes.call('PUT', fileRoute('AppRoutes/Del3/in/y.txt'), { content: 'y\n' }));
+      await settled();
       expect((await wes.call('DELETE', fileRoute('AppRoutes/Del3/in'))).status).toBeLessThan(300);
-      expect(names(await wes.tool('list_files', { branch: 'main', path: `${top}/AppRoutes/Del3` }))).toEqual([]);
+      expect(names(await wes.tool('list_files', { branch: 'main', path: `${top}/AppRoutes/Del3` }))).toEqual(['keep.txt']);
       const tree = JSON.stringify((await wes.call('GET', `/workspace/${encodeURIComponent(s.workspaceId)}/files`)).body);
       expect(tree).not.toContain(`${KB}/${s.prefix}AppRoutes/Del3/in"`);
     }, PG_TEST_TIMEOUT);
@@ -1462,7 +1529,7 @@ describe.skipIf(!PG_ADMIN_URL).each([
       for (const path of paths) {
         const subjects = (await git(s.remote, 'log', '--format=%s', 'main', '--', `${s.prefix}${path}`)).trim().split('\n');
         commits += subjects.length;
-        if (subjects.length !== 1 || subjects[0] !== `Add ${s.prefix}${path}`) differ.push(`${path}: ${JSON.stringify(subjects)}`);
+        if (subjects.length !== 1 || subjects[0] !== `Add ${path}`) differ.push(`${path}: ${JSON.stringify(subjects)}`);
       }
       console.log('SUBJECTS', JSON.stringify({ saves: paths.length, commits, differ }));
       expect(await nodesAgainstGit()).toEqual([]);
