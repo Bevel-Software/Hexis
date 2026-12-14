@@ -727,7 +727,13 @@ describe.skipIf(!PG_ADMIN_URL)('branches of a space kept in a repository of its 
  */
 describe.skipIf(!PG_ADMIN_URL)('access.md written from the rules through the whole server', () => {
   const ZED = 'zed@example.com';
-  const commitCount = async (repositoryDir: string) => Number((await run('git', ['rev-list', '--count', 'main'], { cwd: repositoryDir })).stdout.trim());
+  /**
+   * The commits that touched the folder granted to. The access mirror writes each space's root access.md once, as a change of
+   * its own, whenever its job gets to it,
+   * so a count of every commit depends on when that job ran.
+   */
+  const commitCount = async (repositoryDir: string) =>
+    Number((await run('git', ['rev-list', '--count', 'main', '--', 'KnowledgeBase/Team'], { cwd: repositoryDir })).stdout.trim());
 
   it(
     'commits a generated access.md after a grant through set_access, and nothing more when written again',

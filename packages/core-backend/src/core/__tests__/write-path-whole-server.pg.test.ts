@@ -37,6 +37,8 @@ afterAll(dropScratchDatabases, PG_TEST_TIMEOUT);
 
 const run = promisify(execFile);
 const KB = 'knowledge-base';
+/** The message of the access mirror's changes: each space's root access.md, written once when its job gets to it. */
+const MIRRORED = 'Update access.md from the access settings';
 
 /** `check` until it answers something, for up to `ms`. */
 async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 60_000): Promise<T> {
@@ -185,7 +187,8 @@ describe.skipIf(!PG_ADMIN_URL)('the write path through the whole server', () => 
       const unsettled = async (): Promise<number> =>
         ((await p.core.db.execute(sql`select count(*)::int as n from change_queue where status <> 'applied'`)).rows[0] as { n: number }).n;
       await eventually('every queued change applied', async () => (await unsettled()) === 0);
-      const [{ n: applied }] = (await p.core.db.execute(sql`select count(*)::int as n from change_queue where status = 'applied' and commit_sha is not null`)).rows as Array<{ n: number }>;
+      // The access mirror writes each space's root access.md once, as a change of its own, whenever its job gets to it: not one of these.
+      const [{ n: applied }] = (await p.core.db.execute(sql`select count(*)::int as n from change_queue where status = 'applied' and commit_sha is not null and message <> ${MIRRORED}`)).rows as Array<{ n: number }>;
       expect(applied).toBe(15);
 
       const git = async (...args: string[]): Promise<string> => (await run('git', args, { cwd: p.repository })).stdout.trim();
@@ -248,7 +251,7 @@ describe.skipIf(!PG_ADMIN_URL)('the write path through the whole server', () => 
         }
       }
       // One commit per change that changed something, nothing lost or doubled.
-      const [{ n }] = (await p.core.db.execute(sql`select count(*)::int as n from change_queue`)).rows as Array<{ n: number }>;
+      const [{ n }] = (await p.core.db.execute(sql`select count(*)::int as n from change_queue where message <> ${MIRRORED}`)).rows as Array<{ n: number }>;
       expect((await git('rev-list', '--count', 'main', '--', 'KnowledgeBase/Race', 'Skills/Race')).trim()).toBe(String(n));
     },
     PG_TEST_TIMEOUT,

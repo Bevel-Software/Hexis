@@ -411,6 +411,8 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
 
   describe('a folder holding something a personal space cannot keep stays exactly as it was', () => {
     const staysAsItWas = async (who: Person, folder: string, inTheWay: string) => {
+      // The pages it was given have no id: the id repair commits one later. Settled first, so that commit is not taken for this one.
+      await settled();
       const before = await tree(folder);
       const from = await head();
       const listed = (await skillsOf(who)).filter((s) => s.path.startsWith(`${folder}/`)).map((s) => s.name);

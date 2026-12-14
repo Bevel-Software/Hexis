@@ -29,24 +29,19 @@ import {
  * no single value to put there, and a service that read one would be reading
  * whichever knowledge base configured it last.
  *
- * LIVE, PER INSTANCE. The values are read through getters, not captured, for
- * the same reason the live bindings were: a fresh deployment has no branch
- * model until its setup screen is answered, and the save that completes setup
- * applies one to the running graph — through {@link applyBranchModel} and
- * {@link applyLayout} — so the knowledge-base startup phase that runs in that
- * same request already sees it. Read `defaultBranch` inside a method body;
- * a value copied into a field at construction would be the empty string on
- * exactly those deployments.
+ * PER INSTANCE, AND THE REPOSITORIES ARE LIVE. A repository is added or
+ * removed while the server runs ({@link applyRepositories}), so read a
+ * default branch inside a method body, never into a field at construction.
+ * The layout and the first repository's default branch are fixed for the
+ * life of the process.
  */
 export class KbContext {
-  private layoutValue: Required<KbLayout>;
-  private readonly layoutListeners = new Set<() => void>();
-  private readonly branchModelListeners = new Set<() => void>();
+  private readonly layoutValue: Required<KbLayout>;
   /**
    * The git name of each repository's default branch, by repository key:
-   * one rule for every repository. The first repository's is said by the
-   * settings ({@link applyBranchModel}), every other's by its row
-   * ({@link applyRepositories}).
+   * one rule for every repository. The first repository's is given at
+   * construction, from its row; every other's is said by its row as the
+   * list is read ({@link applyRepositories}).
    */
   private defaults: ReadonlyMap<string, string> = new Map();
 
@@ -60,14 +55,6 @@ export class KbContext {
     this.layoutValue = resolveKbLayout(layout);
   }
 
-  /**
-   * The model as a deployment's settings describe it, or the unconfigured one
-   * when they describe none yet. UNCONFIGURED IS ALLOWED, and that is the
-   * point: a fresh deployment has no branch model, and refusing to build
-   * services would take away the setup screen where one gets entered. What
-   * reads the model before then is the setup path itself, which does not need
-   * it; the setup gate keeps the rest of the app shut until it is set.
-   */
   /**
    * The model a default branch makes: that branch, protected, and no other
    * (D43, D124). A deployment has no list of protected branches to set.
@@ -168,42 +155,5 @@ export class KbContext {
   /** The layout in effect: the three roots and the guide's file name, every name trimmed. */
   get layout(): Required<KbLayout> {
     return this.layoutValue;
-  }
-
-  /**
-   * Apply a branch model to the running graph — the setup-completing save.
-   * Validated like every model, so a bad pair is refused rather than applied
-   * half-way. Listeners run after the value is in place.
-   */
-  applyBranchModel(model: BranchModel): void {
-    const { defaultBranch } = resolveBranchModel(model);
-    this.defaults = new Map([...this.defaults, [PRIMARY_REPOSITORY_KEY, defaultBranch]]);
-    for (const listener of this.branchModelListeners) listener();
-  }
-
-  /**
-   * Apply a layout to the running graph — the setup-completing save, so the
-   * knowledge-base phase that runs in the same request scaffolds the names the
-   * admin just chose. Throws on an invalid one. Listeners run after the value
-   * is in place, and only when the layout was accepted.
-   */
-  applyLayout(layout: KbLayout): void {
-    this.layoutValue = resolveKbLayout(layout);
-    for (const listener of this.layoutListeners) listener();
-  }
-
-  /**
-   * Be told when {@link applyLayout} runs — for the few things that cannot
-   * read the layout at the moment they are used: a value BUILT ONCE and handed
-   * to something that keeps it, such as the tool catalog's descriptions, which
-   * are validated into frozen defs at registration and then served from a map.
-   */
-  onLayoutApplied(listener: () => void): void {
-    this.layoutListeners.add(listener);
-  }
-
-  /** Be told when {@link applyBranchModel} runs. */
-  onBranchModelApplied(listener: () => void): void {
-    this.branchModelListeners.add(listener);
   }
 }

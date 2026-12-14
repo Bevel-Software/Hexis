@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { logger } from '../shared/logging.js';
 import type { AuthProviderPlugin } from '../modules/auth/auth.routes.js';
-import type { AuthUser, KbLayout } from '@bevel-software/platform-shared';
+import type { AuthUser } from '@bevel-software/platform-shared';
 import type { SignalTopic } from '../contracts/state/index.js';
 // The browser-side live bindings, imported here and nowhere else in this
 // package: `mirrorSharedBindings` below keeps them in step with `kb` for an
@@ -88,7 +88,6 @@ import type { IGitRunner } from '../shared/git.contract.js';
 import { VersionControlDomainError } from '../shared/domain-errors.js';
 import { ManagedRepository, MANAGED_DEFAULT_BRANCH } from '../modules/settings/managed-repository.js';
 import { FORMER_REPOSITORY_SETTINGS, firstRepositoryFactsFrom } from '../modules/settings/repository-source.js';
-import { AppliedEverywhere } from './applied-everywhere.js';
 import { GitHubAppConnection, githubRepositoryNameOf } from '../modules/github-app/index.js';
 import { ChangeRequestMirror, DbChangeRequestMirrorStore, DbChangeRequestReader } from '../modules/change-request-mirror/index.js';
 import { AdvisoryLease, AdvisoryLock } from '../modules/database/advisory-lock.js';
@@ -732,32 +731,6 @@ async function buildCoreServices(
   made.state = state;
   await state.start();
 
-  // WHAT A SAVE APPLIES TO THE RUNNING GRAPH is applied on every server-worker
-  // (see `applied-everywhere.ts`): the way the deployment has its
-  // repository, the branch model, the folder names. Each worker has a graph
-  // of its own, and the save is served by one of them; left there, the
-  // others keep what they started with (no repository and no branch model,
-  // on a deployment being set up), answer that setup is unfinished, and,
-  // holding the commit queue, push to no address at all.
-  //
-  // Begun BEFORE the settings are read, so that whatever another worker
-  // applies from here on is either in what this worker reads or taken when
-  // it starts following, further down (`follow`). What each one takes is
-  // set there too, once the objects it is applied to exist.
-  const takeApplied: {
-    branchModel?: (model: { defaultBranch: string; protectedBranches: string[] }) => void;
-    layout?: (layout: Required<KbLayout>) => void;
-  } = {};
-  const branchModelEverywhere = new AppliedEverywhere<{ defaultBranch: string; protectedBranches: string[] }>(
-    state,
-    'kb-branch-model-applied',
-    (model) => takeApplied.branchModel?.(model),
-  );
-  const layoutEverywhere = new AppliedEverywhere<Required<KbLayout>>(state, 'kb-layout-applied', (layout) =>
-    takeApplied.layout?.(layout),
-  );
-  await Promise.all([branchModelEverywhere.begin(), layoutEverywhere.begin()]);
-
   // Deployment settings come next, before ANY service is built: the KB remote
   // is resolved through them, and a fresh install has none of it in the
   // environment. `load()` is env-first, so an existing deployment sees exactly
@@ -858,62 +831,21 @@ async function buildCoreServices(
     KbContext.branchModelOrUnconfigured(KbContext.modelOf(firstRepository.defaultBranch)),
     settings.resolveKbLayout(),
   );
-  // The shared package's process-wide live bindings, kept in step with `kb`
-  // for an overlay that still reads them — now, and again when the setup-
-  // completing save applies a model or a layout. Nothing in this package
-  // reads them; a host serving several knowledge bases turns this off.
-  // The model as the settings hold it: git names, not branch references.
-  const settingsModel = () => ({
-    defaultBranch: kb.branchModel.defaultBranch,
-    protectedBranches: [...kb.branchModel.protectedBranches],
-  });
+  // The shared package's process-wide live bindings, set from `kb` for an
+  // overlay that still reads them. Both are fixed for the life of the
+  // process: the first repository's default branch is its row's, and the
+  // folder names take a restart. Nothing in this package reads them; a host
+  // serving several knowledge bases turns this off.
   if (ports.mirrorSharedBindings !== false) {
-    const mirrorBranchModel = () => {
-      if (kb.isBranchModelConfigured()) configureBranchModel(settingsModel());
-    };
-    const mirrorLayout = () => configureKbLayout(kb.layout);
-    mirrorBranchModel();
-    mirrorLayout();
-    kb.onBranchModelApplied(mirrorBranchModel);
-    kb.onLayoutApplied(mirrorLayout);
-  }
-  // The save that completes setup applies a branch model and a layout to the
-  // graph of the server-worker that serves it (`setup.routes.ts`). Each of
-  // the others has a `kb` of its own, still unconfigured: what was applied
-  // there is recorded, and applied to theirs (`AppliedEverywhere`, above).
-  // The flag keeps a worker that is applying what another applied from
-  // recording it as its own.
-  let applyingFromAnotherWorker = false;
-  const recordApplied = (recorded: Promise<void>, what: string): void => {
-    // The listener is not waited for by `kb`: a record that could not be
-    // written is said here, and stays owed until it is.
-    recorded.catch((err: unknown) =>
-      logger('setup').error(`could not record the ${what} for the other server-workers; it is recorded again shortly:`, {
-        err,
-      }),
-    );
-  };
-  kb.onBranchModelApplied(() => {
-    if (applyingFromAnotherWorker) return;
-    recordApplied(branchModelEverywhere.applied(settingsModel()), 'branch model');
-  });
-  kb.onLayoutApplied(() => {
-    if (applyingFromAnotherWorker) return;
-    recordApplied(layoutEverywhere.applied({ ...kb.layout }), 'folder names');
-  });
-  const applyFromAnotherWorker = (apply: () => void, what: string): void => {
-    applyingFromAnotherWorker = true;
-    try {
-      apply();
-    } catch (err) {
-      logger('setup').error(`could not apply the ${what} another server-worker applied:`, { err });
-    } finally {
-      applyingFromAnotherWorker = false;
+    if (kb.isBranchModelConfigured()) {
+      // Git names, not branch references.
+      configureBranchModel({
+        defaultBranch: kb.branchModel.defaultBranch,
+        protectedBranches: [...kb.branchModel.protectedBranches],
+      });
     }
-  };
-  takeApplied.branchModel = (model) => applyFromAnotherWorker(() => kb.applyBranchModel(model), 'branch model');
-  takeApplied.layout = (layout) => applyFromAnotherWorker(() => kb.applyLayout(layout), 'folder names');
-  await Promise.all([branchModelEverywhere.follow(), layoutEverywhere.follow()]);
+    configureKbLayout(kb.layout);
+  }
   // The disk: one walk, one probe, for every reader below.
   const disk = new NodeFs();
   // Where the first repository lives when Hexis keeps it: the folder it has

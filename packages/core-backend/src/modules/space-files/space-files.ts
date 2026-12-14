@@ -203,12 +203,12 @@ export class SpaceFiles {
   ): Promise<SpaceFileWrite[]> {
     const texts = files.map(({ path, content: text, expect, moved }) => {
       assertNodePath(path);
+      // The limit is on what the caller sent: the id added below is the platform's, and must not turn a page within the limit away.
+      if (Buffer.byteLength(text, 'utf-8') > SPACE_FILE_MAX_BYTES) refuse(`"${path}" is larger than ${SPACE_FILE_MAX_BYTES / (1024 * 1024)} MiB.`, 'space-file-too-large', 413);
+      if (text.includes('\0')) refuse(`"${path}" is not text: it holds a NUL character.`, 'space-file-not-text');
       // A Markdown file carries its id from its first save (D87), so no commit of its own follows to give it one.
       const content = withItsId(path, text);
-      const size = Buffer.byteLength(content, 'utf-8');
-      if (size > SPACE_FILE_MAX_BYTES) refuse(`"${path}" is larger than ${SPACE_FILE_MAX_BYTES / (1024 * 1024)} MiB.`, 'space-file-too-large', 413);
-      if (content.includes('\0')) refuse(`"${path}" is not text: it holds a NUL character.`, 'space-file-not-text');
-      return { path, content, size, expect, moved };
+      return { path, content, size: Buffer.byteLength(content, 'utf-8'), expect, moved };
     });
     const kept = this.keptIn(spaceId, as);
     const written = await this.changing(kept, async (tx) => {
@@ -253,8 +253,6 @@ export class SpaceFiles {
             if (n > 1 && (await this.deps.nodes.byPublicId(candidate, tx)) !== null) continue;
             const text = setFrontmatterField(content, 'id', candidate);
             const bytes = Buffer.byteLength(text, 'utf-8');
-            // The number made the text longer: the limit holds for what is kept.
-            if (bytes > SPACE_FILE_MAX_BYTES) refuse(`"${path}" is larger than ${SPACE_FILE_MAX_BYTES / (1024 * 1024)} MiB.`, 'space-file-too-large', 413);
             const tried = { ...fileNodeInput(spaceId, path, text), sizeBytes: bytes, updatedBy: by };
             try {
               // A savepoint: a writer under another lock may take the same number first; then the next one.

@@ -2238,14 +2238,8 @@ export function registerWorkspaceTools(
     registry.registerInternalTool(def);
     if (!spec.internalOnly) registry.registerExternalTool(def);
     /**
-     * What the agent reads about this tool, rebuilt from whatever is in effect
-     * NOW: the layout's names and the notes the deployment registered.
-     *
-     * The catalog FOLLOWS the layout. The conventions reminder above names the
-     * guide, and several descriptions name it again as a platform file, so the
-     * save that completes first-run setup — which applies the names the admin
-     * just chose, in that same request, without a restart — must be able to
-     * move the text with them. Rewritten in place: the registry holds this
+     * What the agent reads about this tool, rebuilt from the notes the
+     * deployment registered. Rewritten in place: the registry holds this
      * object, both surfaces hold the same one, and re-registering would be a
      * duplicate name. The `sessionId` input is rewritten on the DEF rather
      * than on `SESSION_ID_INPUT`, because `toolDef` copies the schema it is
@@ -2261,7 +2255,6 @@ export function registerWorkspaceTools(
     // runs), and then on every later change: a note may be registered AFTER
     // the mount, from the tool-surface hook an overlay registers on.
     redescribe();
-    kb.onLayoutApplied(redescribe);
     agentAccessGate.notes.onChange(redescribe);
     // Internal-only tools keep their route mounted — our agent calls them over
     // the same loopback — but gate them to internal-source callers so an
