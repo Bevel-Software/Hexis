@@ -15,7 +15,6 @@ import { RowArrival } from '../../settings';
 import { SaveBar, type SaveBarState } from './SaveBar';
 import {
   auditStatus,
-  knowledgeStatus,
   notSavedNote,
   retentionInForce,
   signOnStatus,
@@ -208,7 +207,7 @@ const FIELDS: Record<
  * unfinished can say WHICH answer is still missing, rather than returning a
  * blank form and letting the reader guess.
  */
-const REQUIRED_KEYS = ['kbRepoUrl', 'gitToken', 'defaultBranch'];
+const REQUIRED_KEYS: string[] = [];
 
 /** The part of those every deployment owes, however it has its repository. */
 const BRANCH_MODEL_KEYS = ['defaultBranch'];
@@ -283,9 +282,9 @@ const VARIANT_DIFFERENCE: Record<Extract<RootFolderState, { kind: 'variant' }>['
 const SECTIONS: { id: SettingStatus['section']; title: string; blurb: string }[] = [
   {
     id: 'knowledge-base',
-    title: 'Knowledge, skills & tools',
+    title: 'Folders and updates',
     blurb:
-      'Where everything lives, together in one git repository: knowledge, skills and tools. Connect one (an empty repository is fine, it will be set up for you) and test it; the rest fills itself in.',
+      'The folder names of a deployment that was set up before spaces, and the hook a git host calls when a repository changes there. A repository is connected in its space, under the space’s settings.',
   },
   {
     id: 'sign-in',
@@ -390,12 +389,6 @@ interface Props {
   /** Whether the single sign-on configuration in effect is proven. Absent from an older server. */
   oidcVerification?: OidcVerification;
   /**
-   * The ways this deployment can have its repository, and the one it is on.
-   * Absent from a server that knows one way only: the address and the token,
-   * drawn as they always were, with no tabs.
-   */
-  repository?: RepositoryStatus;
-  /**
    * Rows the Deployment page adds below the form's own and Marketplace, above
    * the list of what the environment sets: the page's rows are one column.
    */
@@ -430,9 +423,14 @@ export function SetupScreen({
   sync,
   kbInit,
   oidcVerification,
-  repository,
   trailingRows,
 }: Props) {
+  // OWED: a deployment no longer names a repository here (D114): the server
+  // sends no repository status and none of the address, token or branch
+  // settings. Everything below that asks `repository`, a git mode, the
+  // connection test or the move to another repository is unreachable and is
+  // to be deleted from this file (logged in the build log as the next piece).
+  const repository = undefined as RepositoryStatus | undefined;
   /** Whether a setting is a secret: what is never written to the browser's storage. */
   const isSecret = (key: string) => settings.find((s) => s.key === key)?.secret !== false;
   /**
@@ -684,7 +682,7 @@ export function SetupScreen({
   const tabOf = (key: string): GitMode | null =>
     repository ? ((Object.keys(TAB_KEYS) as GitMode[]).find((mode) => TAB_KEYS[mode].includes(key)) ?? null) : null;
   /** Whether the repository is reached by an address and a token: the fields, the test, the proof. */
-  const byAddress = !repository || gitTab === 'token';
+  const byAddress = (repository !== undefined && gitTab === 'token') as boolean;
   /** A way was chosen that the server has not put in effect: the deployment is still on the way it was. */
   const movePending = inEffect !== null && chosen !== inEffect;
   /**
@@ -846,11 +844,10 @@ export function SetupScreen({
     const stored = (key: string) => settings.find((s) => s.key === key)?.value;
     switch (row) {
       case 'knowledge-base':
-        return knowledgeStatus({
-          managed: chosen === 'managed',
-          githubRepository: chosen === 'github-app' ? stored('githubRepository') : undefined,
-          address: stored('kbRepoUrl'),
-        });
+        // Nothing here has to be answered: the row says whether anything was changed.
+        return {
+          text: settings.some((s) => s.section === 'knowledge-base' && s.source === 'stored') ? 'Changed from the defaults' : 'Defaults',
+        };
       case 'sign-in':
         return signOnStatus(verification, stored('oidcProviderLabel'));
       case 'audit':
