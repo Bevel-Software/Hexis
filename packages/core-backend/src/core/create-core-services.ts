@@ -2282,6 +2282,12 @@ async function buildCoreServices(
       const key = spaceDirectory.byId(place.spaceId)?.repositoryKey ?? null;
       return node.blobId === null || key === null ? null : storeObjectsOf(kb.defaultBranchOfRepository(key)).blob(node.blobId);
     },
+    makeFolder: async (place, author) => {
+      await spaces.files.makeFolder(place.spaceId, place.path, null, {
+        author: { name: author.name, email: author.email },
+        ...(author.madeBy ? { madeBy: author.madeBy } : {}),
+      });
+    },
     writeBytes: async (place, bytes, author) => {
       await spaces.files.writeBytes(place.spaceId, place.path, bytes, null, {
         author: { name: author.name, email: author.email },
