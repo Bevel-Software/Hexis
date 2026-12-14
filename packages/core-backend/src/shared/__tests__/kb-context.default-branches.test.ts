@@ -29,7 +29,7 @@ const unconfigured = (): KbContext =>
 describe('KbContext built with a branch model', () => {
   it('holds the first repository\'s default branch, protected, as a reference and in git names', () => {
     const kb = configured({ defaultBranch: 'main', protectedBranches: ['main'] });
-    expect(kb.isBranchModelConfigured()).toBe(true);
+    expect(kb.defaultBranch !== '').toBe(true);
     expect(kb.defaultBranch).toBe('~primary~main');
     expect(kb.defaultBranchOfRepository('primary')).toBe('~primary~main');
     expect(kb.branchModel.defaultBranch).toBe('main');
@@ -75,7 +75,7 @@ describe('KbContext built with a branch model', () => {
 describe('KbContext built unconfigured', () => {
   it('knows no default branch and protects nothing', () => {
     const kb = unconfigured();
-    expect(kb.isBranchModelConfigured()).toBe(false);
+    expect(kb.defaultBranch !== '').toBe(false);
     expect(kb.defaultBranch).toBe('');
     expect(kb.branchModel).toEqual(UNCONFIGURED_BRANCH_MODEL);
     expect([...kb.protectedBranches]).toEqual([]);
@@ -89,7 +89,7 @@ describe('KbContext built unconfigured', () => {
   // A context gets its default branch at construction only (2f50f8f85): nothing applies one later.
   it('a model given at construction configures it, and protects only the default', () => {
     const kb = new KbContext('knowledge-base', KbContext.branchModelOrUnconfigured(KbContext.modelOf('production')), DEFAULT_KB_LAYOUT);
-    expect(kb.isBranchModelConfigured()).toBe(true);
+    expect(kb.defaultBranch !== '').toBe(true);
     expect(kb.defaultBranch).toBe('~primary~production');
     expect(kb.branchModel.defaultBranch).toBe('production');
     expect([...kb.branchModel.protectedBranches]).toEqual(['production']);
@@ -107,7 +107,7 @@ describe('KbContext built unconfigured', () => {
     ];
     for (const model of invalid) {
       const kb = new KbContext('knowledge-base', KbContext.branchModelOrUnconfigured(model), DEFAULT_KB_LAYOUT);
-      expect(kb.isBranchModelConfigured(), JSON.stringify(model)).toBe(false);
+      expect(kb.defaultBranch !== '', JSON.stringify(model)).toBe(false);
       expect(kb.branchModel).toEqual(UNCONFIGURED_BRANCH_MODEL);
     }
   });
@@ -139,7 +139,7 @@ describe('KbContext.applyRepositories', () => {
   it('while unconfigured: the others are known, the first repository stays unconfigured', () => {
     const kb = unconfigured();
     kb.applyRepositories(new Map([['docs', 'trunk']]));
-    expect(kb.isBranchModelConfigured()).toBe(false);
+    expect(kb.defaultBranch !== '').toBe(false);
     expect(kb.defaultBranch).toBe('');
     expect(kb.branchModel).toEqual(UNCONFIGURED_BRANCH_MODEL);
     expect([...kb.protectedBranches]).toEqual([]);
@@ -151,7 +151,7 @@ describe('KbContext.applyRepositories', () => {
     const kb = configured({ defaultBranch: 'main', protectedBranches: ['main'] });
     kb.applyRepositories(new Map([['docs', 'trunk']]));
     kb.applyRepositories(new Map());
-    expect(kb.isBranchModelConfigured()).toBe(true);
+    expect(kb.defaultBranch !== '').toBe(true);
     expect(kb.defaultBranch).toBe('~primary~main');
     expect(kb.isProtectedBranch('~primary~main')).toBe(true);
     expect(kb.defaultBranches()).toEqual(['~primary~main']);
@@ -170,7 +170,7 @@ describe('KbContext.applyRepositories', () => {
   it('ignores an entry for the first repository while unconfigured, too', () => {
     const kb = unconfigured();
     kb.applyRepositories(new Map([['primary', 'main']]));
-    expect(kb.isBranchModelConfigured()).toBe(false);
+    expect(kb.defaultBranch !== '').toBe(false);
     expect(kb.isProtectedBranch('~primary~main')).toBe(false);
     expect(kb.defaultBranches()).toEqual([]);
   });

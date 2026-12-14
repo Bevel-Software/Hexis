@@ -4,13 +4,12 @@ import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InProcessKeyedLock } from '../../../shared/in-process-keyed-lock.js';
 import { LOCKS } from '../../../contracts/locks.js';
-import { createSetupRoutes, isComplete } from '../setup.routes.js';
+import { createSetupRoutes } from '../setup.routes.js';
 import { DeploymentSettingsService } from '../deployment-settings.service.js';
 import { FORMER_REPOSITORY_SETTINGS } from '../repository-source.js';
 import type { OidcCheck, OidcConfiguration } from '../oidc-check.js';
 import type { Database } from '../../database/index.js';
 import type { IAdminAccessService } from '../../admin/index.js';
-import { testKbContext } from '../../../__tests__/kb-context.js';
 
 /**
  * The setup routes after the first repository became a row (D114, D127):
@@ -89,7 +88,7 @@ describe('GET /setup/status', () => {
     for (const former of FORMER_REPOSITORY_SETTINGS) expect(keys).not.toContain(former);
   });
 
-  it('lists none of the five former settings even when the environment still sets them', async () => {
+  it('lists none of the former settings even when the environment still sets them', async () => {
     const { base } = listen({
       env: { GIT_MODE: 'token', KB_REPO_URL: 'https://git.example/acme/kb.git', GIT_TOKEN: 'made-up-token', GIT_USERNAME: 'bot', DEFAULT_BRANCH: 'main' },
     });
@@ -174,7 +173,7 @@ describe('POST /setup/settings: what is left to save', () => {
 
   it.each([...FORMER_REPOSITORY_SETTINGS])('does not take the former setting %s: 400, said like an unknown one, nothing stored', async (key) => {
     const { base, settings } = listen();
-    const value = { gitMode: 'token', kbRepoUrl: 'https://git.example/acme/kb.git', gitToken: 'made-up-token', gitUsername: 'bot', defaultBranch: 'trunk' }[key];
+    const value = { gitMode: 'token', kbRepoUrl: 'https://git.example/acme/kb.git', gitToken: 'made-up-token', gitUsername: 'bot', defaultBranch: 'trunk', githubRepository: 'acme/kb' }[key];
     const res = await save(base, { [key]: value });
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: 'Some settings need fixing.', problems: { [key]: 'Unknown setting.' } });
@@ -282,11 +281,5 @@ describe('POST /setup/settings: one save at a time', () => {
     expect((await first).status).toBe(200);
     expect((await second).status).toBe(200);
     expect(b.settings.resolve('knowledgeBaseDir')).toBe('Docs');
-  });
-});
-
-describe('isComplete', () => {
-  it('takes only the context, and answers whether its branch model is configured', () => {
-    expect(isComplete(testKbContext({ branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } }))).toBe(true);
   });
 });
