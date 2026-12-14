@@ -18,6 +18,8 @@ import { PRIMARY_REPOSITORY_KEY, workspaceIdForBranch } from '../../shared/works
 import { ANSWERED_PATH_KEYS, toWorkspaceArgs, withOutwardPaths, type ISpaceDirectory } from '../spaces/index.js';
 import { parseNodeAddress, type AddressableKinds } from '../nodes/index.js';
 import { createNodeAddressTools } from './node-address-tools.js';
+import { createDatabaseSpaceTools } from './database-space-tools.js';
+import type { SpaceFiles } from '../space-files/index.js';
 import { GitInternalsError, PushNeedsAgentResolutionError, VersionControlValidationError } from '../../shared/domain-errors.js';
 import { landingObstacle } from './landing-obstacle.js';
 // Leaf-level shared primitive (same exception `workspace.service.ts` already
@@ -1405,6 +1407,13 @@ export function registerWorkspaceTools(
    * tools are not mounted.
    */
   accessTools?: ReturnType<typeof createAccessTools>,
+  /**
+   * The files of the spaces kept in the database only: personal spaces
+   * (`modules/space-files`). With this and `spaces`, the file tools read and
+   * write such a space (`database-space-tools.ts`). Optional for the
+   * harnesses about the file primitives.
+   */
+  spaceFiles?: SpaceFiles,
 ): WorkspaceToolsPorts {
   const { kbDirName } = kb;
   /**
@@ -2131,6 +2140,23 @@ export function registerWorkspaceTools(
       })
     : null;
 
+  /** The file tools' answers for a space kept in the database only; null when there is none to reach. */
+  const databaseSpaces =
+    spaces && spaceFiles
+      ? createDatabaseSpaceTools({
+          spaces,
+          files: spaceFiles,
+          kbDirName,
+          beforeRead: (ctx, branch, path) => notifyAgentRead(agentAccessGate, ctx, branch, path),
+          beforeWrite: async (ctx, branch, path) => {
+            writePolicy.assertPathWritable(ctx.sessionId, path);
+            await assertAgentWriteAllowed(agentAccessGate, ctx, branch, path);
+          },
+          modeOf,
+          decideWrite,
+        })
+      : null;
+
   const mount = (spec: {
     name: string;
     /**
@@ -2267,6 +2293,10 @@ export function registerWorkspaceTools(
           // database, here, and no handler runs.
           const ofNode = spec.everyBranch ? undefined : nodeAddresses?.answer(spec.name, named, ctx);
           if (ofNode !== undefined) return ofNode;
+          // A space kept in the database only (a personal space) has no
+          // branch either: a call into one is answered from its nodes.
+          const ofDatabaseSpace = spec.everyBranch ? undefined : databaseSpaces?.answer(spec.name, named, ctx);
+          if (ofDatabaseSpace !== undefined) return ofDatabaseSpace;
           // A path names its space first. For a space in a repository of
           // its own, the call runs on that repository's branch, at the path
           // from its root; a space of the first repository is its folder
@@ -2293,7 +2323,8 @@ export function registerWorkspaceTools(
           if (!spec.proposable) {
             const result = await spec.handler(normalized, ctx);
             if (spec.name === 'list_files') {
-              const listed = await withOtherSpaces(result, named, ctx);
+              const others = await withOtherSpaces(result, named, ctx);
+              const listed = databaseSpaces ? await databaseSpaces.withOwnSpaces(others, named, ctx) : others;
               return answered(nodeAddresses ? await nodeAddresses.withNodesRoot(listed, named, ctx) : listed);
             }
             return answered(result);

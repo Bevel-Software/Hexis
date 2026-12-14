@@ -112,6 +112,12 @@ export function createPluginCreationRoutes(
   provision: Pick<PluginProvisionService, 'createPlugin' | 'ensurePersonalPlugin' | 'ensurePersonalKnowledgeFolder'>,
   /** Null for no identity; a refusal (one sentence) for a credential that may not act, answered as it is. */
   resolveUser: (req: express.Request) => Promise<AuthUser | { refused: string } | null>,
+  /**
+   * The caller's personal Knowledge space, made when they have none: its
+   * name, which is the first part of every path into it. Absent: the
+   * `my_knowledge_folder` tool's route is not mounted.
+   */
+  personalKnowledgeSpace?: (user: AuthUser) => Promise<{ name: string; created: boolean }>,
 ): express.Router {
   const router = express.Router();
 
@@ -184,10 +190,33 @@ export function createPluginCreationRoutes(
     }
   });
 
-  // The caller's private knowledge folder, ensured (idempotent): the
-  // `my_knowledge_folder` tool, and what the app calls before the first item
-  // added under "Personal". The same door as the personal plugin's, under
-  // the knowledge root.
+  // The `my_knowledge_folder` tool: the caller's personal Knowledge space,
+  // made on first use (D123). The answer's `path` is the space's name, which
+  // is where the file tools address it.
+  if (personalKnowledgeSpace) {
+    router.post('/knowledge/personal-space', async (req, res) => {
+      const user = await callerOf(req, res);
+      if (!user) return;
+      if (await refuseOutsideConnectionScope(req, res, 'my_knowledge_folder')) return;
+      if (refuseMismatchedArguments(req, res)) return;
+      try {
+        const space = await personalKnowledgeSpace(user);
+        res.json({ path: space.name, created: space.created });
+      } catch (err) {
+        if (err instanceof VersionControlDomainError) {
+          res.status(err.status).json({ error: err.message });
+          return;
+        }
+        log.error('personal space ensure failed:', { err });
+        res.status(500).json({ error: 'Failed to prepare your personal space' });
+      }
+    });
+  }
+
+  // The caller's private knowledge folder in the repository, ensured
+  // (idempotent): what the app calls before the first item added under
+  // "Personal" in the Knowledge tree, until that section shows the personal
+  // space. The same door as the personal plugin's, under the knowledge root.
   router.post('/knowledge/personal', async (req, res) => {
     const user = await callerOf(req, res);
     if (!user) return;

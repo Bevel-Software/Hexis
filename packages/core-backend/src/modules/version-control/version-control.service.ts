@@ -5739,7 +5739,8 @@ export class VersionControlService implements IVersionControlService {
     try {
       const { stdout } = await execFileAsync(
         'git',
-        ['-C', cwd, 'diff', '--name-only', '-z', `origin/${targetBranch}...${sourceBranch}`],
+        // Git is run directly here, not through the runner: the names are git's own.
+        ['-C', cwd, 'diff', '--name-only', '-z', `origin/${gitBranchOf(targetBranch)}...${gitBranchOf(sourceBranch)}`],
         { env: { ...process.env }, maxBuffer: 4 * 1024 * 1024 },
       );
       return stdout.split('\0').filter(Boolean);

@@ -1,5 +1,6 @@
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
 import { sanitizedPath } from '../../shared/printable.js';
+import { gitBranchOf } from '../../shared/workspace-id.js';
 
 export interface AccessDeniedDetails {
   /** repo-relative POSIX path the caller tried to write */
@@ -117,7 +118,7 @@ export function pushAccessRefusalSentence(
   refusal: PushAccessRefusal | null,
   audience: 'person' | 'record' = 'person',
 ): string {
-  return `The platform's access check refused the push of "${branch}": ${pushAccessRefusalClause(refusal, audience)}.`;
+  return `The platform's access check refused the push of "${gitBranchOf(branch)}": ${pushAccessRefusalClause(refusal, audience)}.`;
 }
 
 /**

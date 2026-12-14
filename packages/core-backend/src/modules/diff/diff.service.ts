@@ -10,7 +10,7 @@ import { isDiffable } from './diff.config.js';
 import { assertWithinDirectory } from '../../shared/path-containment.js';
 import { assertNotGitInternals, hasGitInternalsSegment } from '../../shared/git-internals.js';
 import { countLineChanges } from './line-diff.js';
-import { branchForWorkspaceId } from '../../shared/workspace-id.js';
+import { branchForWorkspaceId, siblingBranchRef } from '../../shared/workspace-id.js';
 
 /**
  * On-disk backup ledger. Owns `<backupsRoot>/<userId>/<repoName>/...` and
@@ -251,7 +251,10 @@ export class DiffService implements IDiffService {
     const changes = await this.listPendingUnlocked(workspaceId, side);
     if (changes.length === 0) return null;
     // A branch read from the repository is on no checkout's HEAD: its name is the workspace's.
-    const branchName = side.fromStore ? branchForWorkspaceId(workspaceId) : await this.tryReadCurrentBranch(workspaceId);
+    // A checkout says its HEAD by git's name: answered as a reference, in the workspace's repository, as the other side is.
+    const here = branchForWorkspaceId(workspaceId);
+    const head = side.fromStore ? '' : await this.tryReadCurrentBranch(workspaceId);
+    const branchName = side.fromStore ? here : head === '' ? '' : siblingBranchRef(here, head);
     return {
       branchName,
       baselineRef: '',

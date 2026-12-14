@@ -39,12 +39,11 @@ export function registerPluginsTools(registry: IToolRegistry, kb: KbContext): vo
    * folder this deployment no longer has. Rewritten in place, exactly as the
    * workspace tools' descriptions are (see `workspace.tools.ts`).
    */
-  const myKnowledge = myKnowledgeFolderDef(kb.layout);
+  const myKnowledge = myKnowledgeFolderDef();
   registry.registerExternalTool(myKnowledge);
   registry.registerInternalTool(myKnowledge);
   kb.onLayoutApplied(() => {
     myPlugin.description = myPluginDescription(kb.layout);
-    myKnowledge.description = myKnowledgeFolderDescription(kb.layout);
   });
   registry.registerExternalTool(CREATE_PLUGIN);
   registry.registerInternalTool(CREATE_PLUGIN);
@@ -110,32 +109,32 @@ export function myPluginDescription(layout: KbLayout): string {
  * private goes here, and the agent does not ask where. The path is named in
  * the deployment's own root name, since the layout is configurable.
  */
-export function myKnowledgeFolderDescription(layout: KbLayout): string {
-  const knowledge = resolveKbLayout(layout).knowledgeBaseDir;
+export function myKnowledgeFolderDescription(): string {
   return (
-    "The caller's personal knowledge folder, created on first use: where anything the person calls private goes " +
+    "The caller's personal space for knowledge, created on first use: where anything the person calls private goes " +
     '(a note to keep private, their own drafts), without asking them where. Write pages and subfolders in it with ' +
-    'the file tools, on the default branch (it holds the private rules); tell the person it is in their personal notes. Readable only by its owner — not even admins. ' +
-    `Returns \`path\` (\`${knowledge}/personal/<email part>-<id>\`) and \`created\`. ` +
-    'Skills and tools go in the personal plugin (`my_plugin`), not here. Idempotent: calling it again returns the same folder.'
+    'the file tools. It has no drafts: a change applies at once, whatever branch you name, and the earlier text is ' +
+    'kept as a version. Text files only. Tell the person it is in their personal space. Readable only by its owner, not even admins. ' +
+    "Returns `path` (the space's name, such as `Ada Lovelace's Knowledge`: the first part of every path into it) and `created`. " +
+    'Skills and tools go in the personal plugin (`my_plugin`), not here. Idempotent: calling it again returns the same space.'
   );
 }
 
 /** The `my_knowledge_folder` definition: `POST /api/knowledge/personal`, no inputs. */
-export function myKnowledgeFolderDef(layout: KbLayout): UtcpTool {
+export function myKnowledgeFolderDef(): UtcpTool {
   return toolDef({
     name: 'my_knowledge_folder',
-    description: myKnowledgeFolderDescription(layout),
-    path: '/api/knowledge/personal',
+    description: myKnowledgeFolderDescription(),
+    path: '/api/knowledge/personal-space',
     inputs: { type: 'object', properties: {}, additionalProperties: false },
     outputs: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'The folder, repo-relative — the path the file tools address.' },
-        created: { type: 'boolean', description: 'False when the folder already existed.' },
+        path: { type: 'string', description: "The space's name: the path the file tools address it by." },
+        created: { type: 'boolean', description: 'False when the space already existed.' },
       },
     },
-    // `write`: it makes a folder and commits — a read-scoped caller is not offered it.
+    // `write`: it makes a space — a read-scoped caller is not offered it.
     tags: ['knowledge', 'write'],
   });
 }

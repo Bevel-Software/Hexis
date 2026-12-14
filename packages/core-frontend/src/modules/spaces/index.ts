@@ -58,6 +58,7 @@ export {
   type SpaceLocation,
 } from './utils/space-address';
 export { catalogueFileOf, cataloguePlaceOf, cataloguePrefixOf, type CataloguePlace } from './utils/catalogue-place';
+export { PERSONAL_SPACE_ROUTE, personalSpaceAddress } from './utils/personal-space-address';
 export {
   defaultBranchOfRepository,
   folderHolds,

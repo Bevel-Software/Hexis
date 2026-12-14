@@ -21,12 +21,15 @@
 
 import type { ValidationReport } from '@bevel-software/platform-shared';
 import { sanitizedPath } from './printable.js';
+import { withPlainBranchNames } from './workspace-id.js';
 
 export class VersionControlDomainError extends Error {
   readonly status: number;
   readonly payload?: Record<string, unknown>;
   constructor(message: string, status: number, payload?: Record<string, unknown>) {
-    super(message);
+    // The sentence is read by a person or an agent: a branch is named in it
+    // as they name it. The payload keeps references, for code.
+    super(withPlainBranchNames(message));
     this.name = 'VersionControlDomainError';
     this.status = status;
     this.payload = payload;

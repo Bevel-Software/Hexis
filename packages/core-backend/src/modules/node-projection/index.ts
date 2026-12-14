@@ -5,6 +5,7 @@
 export {
   FOLDER_NODE_KIND,
   NodeProjection,
+  fileNodeInput,
   fileNodeKind,
   type NodeProjectionDeps,
   type ProjectedSpace,

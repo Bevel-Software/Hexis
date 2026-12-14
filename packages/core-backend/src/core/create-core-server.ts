@@ -24,6 +24,7 @@ import {
 } from '../modules/version-control/index.js';
 import { createAccessRoutes } from '../modules/access/access.routes.js';
 import { createNodeIdRoutes, createSpacesRoutes } from '../modules/spaces/index.js';
+import { createSpaceFilesRoutes } from '../modules/space-files/index.js';
 import { createAccessTools, type AppRole } from '../modules/access/index.js';
 import { createAccessRequestRoutes } from '../modules/access/access-requests.routes.js';
 import { createMcpRoutes } from '../modules/mcp/mcp.routes.js';
@@ -537,7 +538,7 @@ export async function createCoreServer(
     rules: core.accessRules,
     kbDirName: core.kb.kbDirName,
     kinds: (kind) => core.nodeKinds.get(kind) !== null,
-  }));
+  }), core.spaces.files);
   // `open_page` — the knowledge-base page shown inside a chat. Registered
   // here, on the same router as the file tools, because it answers with
   // `read_file`'s own read: the read hook, the access gate and the
@@ -726,6 +727,10 @@ export async function createCoreServer(
         return 'user' in acting ? acting.user : acting;
       }
       return req.userId ? ((await core.authService.getUserById(req.userId)) ?? null) : null;
+    }, async (user) => {
+      const had = await core.spaces.service.personalOf(user.id, 'knowledge');
+      const space = had ?? (await core.spaces.service.ensurePersonal({ userId: user.id, email: user.email, fullName: user.name ?? '' }, 'knowledge'));
+      return { name: space.name, created: had === null };
     }),
   );
 
@@ -821,6 +826,12 @@ export async function createCoreServer(
     owns: async (email, space) =>
       space.kind === 'personal' ||
       (space.defaultBranch !== null && core.accessControl.canOwner(workspaceIdForBranch(space.defaultBranch), email, space.folder)),
+  }));
+  // The files of a personal space, for its owner: the same storage the file tools reach.
+  app.use('/api/spaces', core.authMiddleware, createSpaceFilesRoutes({
+    files: core.spaces.files,
+    versions: core.spaces.versions,
+    spaces: () => core.spaces.directory.spaces(),
   }));
   // The file an id names and the id a file declares: what makes a link by id, and an address by id, work.
   app.use('/api', core.authMiddleware, createNodeIdRoutes({

@@ -73,6 +73,17 @@ export function partsOfBranchRef(ref: string): BranchRefParts {
   return { repositoryKey: '', branch: ref };
 }
 
+const REF_PREFIX_IN_TEXT = /~[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?~(?=[A-Za-z0-9])/g;
+
+/**
+ * `text` with every branch reference in it as a person names the branch: the
+ * git name, with no repository part. For a sentence written for a person or
+ * an agent (a refusal, a notice), never for a value code reads back.
+ */
+export function withPlainBranchNames(text: string): string {
+  return text.includes('~') ? text.replace(REF_PREFIX_IN_TEXT, '') : text;
+}
+
 /** Whether `ref` is a branch reference: it names a repository. */
 export function isBranchRef(ref: string): boolean {
   return partsOfBranchRef(ref).repositoryKey !== '';

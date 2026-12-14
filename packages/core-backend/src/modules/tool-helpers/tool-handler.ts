@@ -11,7 +11,7 @@ import {
 } from '../../shared/domain-errors.js';
 import { branchHandlingFor, type BranchHandling } from './tool-def.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
-import { gitBranchOf } from '../../shared/workspace-id.js';
+import { gitBranchOf, withPlainBranchNames } from '../../shared/workspace-id.js';
 import type { ResolveToolContext } from './tool-context.js';
 import { argumentsRefusal } from './route-argument-check.js';
 import { routeToolName, routeToolSchemasForRequest } from './route-tool-schemas.js';
@@ -83,16 +83,26 @@ export interface ToolBranchPort {
 }
 
 /** The arguments that name a branch: turned from plain names into references before a tool runs. */
-const BRANCH_INPUTS = ['branch', 'sourceBranch', 'targetBranch', 'from', 'base', 'head'] as const;
+const BRANCH_INPUTS = ['branch', 'sourceBranch', 'targetBranch', 'from', 'base', 'head', 'source', 'target'] as const;
+
+/** The tools whose `name` is an existing branch. Anywhere else `name` names something else (a plugin, a new draft). */
+const NAME_IS_A_BRANCH: ReadonlySet<string> = new Set(['delete_branch']);
 
 /** The answer keys whose string value is a branch: turned into plain names before an answer leaves. */
-const BRANCH_OUTPUTS: ReadonlySet<string> = new Set(['branch', 'sourceBranch', 'targetBranch', 'base', 'forkBase', 'from', 'into', 'baseBranch', 'headBranch']);
+const BRANCH_OUTPUTS: ReadonlySet<string> = new Set([
+  'branch', 'sourceBranch', 'targetBranch', 'base', 'forkBase', 'from', 'into', 'baseBranch', 'headBranch', 'defaultBranch', 'branchName',
+]);
 
 /** `args` with every branch it names as the storage layer names it. */
-async function inwardBranches(args: Record<string, unknown>, branches: ToolBranchPort | undefined): Promise<Record<string, unknown>> {
+async function inwardBranches(
+  args: Record<string, unknown>,
+  branches: ToolBranchPort | undefined,
+  toolName: string | undefined,
+): Promise<Record<string, unknown>> {
   if (!branches?.inward) return args;
   let out = args;
-  for (const key of BRANCH_INPUTS) {
+  const keys: readonly string[] = toolName !== undefined && NAME_IS_A_BRANCH.has(toolName) ? [...BRANCH_INPUTS, 'name'] : BRANCH_INPUTS;
+  for (const key of keys) {
     const given = args[key];
     if (typeof given !== 'string' || given === '') continue;
     const ref = await branches.inward(given);
@@ -404,7 +414,8 @@ export function createToolHandlerFactory(
         : undefined;
       try {
         // Branches come in by their plain names and go to the tools as references.
-        const args = await inwardBranches(given, branches);
+        const toolName = routeToolSchemasForRequest(req.originalUrl)?.name ?? routeToolName(req.originalUrl);
+        const args = await inwardBranches(given, branches, toolName);
         // The branch is resolved HERE, once, before the tool runs: refused,
         // defaulted or checked to exist, by what the tool declared — so no
         // tool, the platform's or a deployment's, carries a guard of its own,
@@ -445,7 +456,6 @@ export function createToolHandlerFactory(
             : args;
         // The caller's context and the connection's scope, before the tool
         // runs (see `admitToolCall`).
-        const toolName = routeToolSchemasForRequest(req.originalUrl)?.name ?? routeToolName(req.originalUrl);
         const admitted = await admitToolCall(resolve, auth, abort.signal, sessionId, toolName, opts.discovery === true);
         if ('refusal' in admitted) {
           res.status(403).json(admitted.refusal);
@@ -488,17 +498,19 @@ export function createToolHandlerFactory(
           // caller
           // switching on `branch-not-found` vs `remote-branch-gone` does not
           // have to read the prose to tell them apart.
+          // A refusal names branches as an answer does (D112): plain names in
+          // its fields and in its sentence.
           if (err instanceof VersionControlDomainError) {
-            res.status(err.status).json(domainErrorBody(err));
+            res.status(err.status).json(outwardBranches(domainErrorBody(err)));
             return;
           }
           const details = err instanceof ToolError ? err.details : undefined;
-          res.status(err.status).json({ ...details, error: err.message });
+          res.status(err.status).json(outwardBranches({ ...details, error: withPlainBranchNames(err.message) }));
           return;
         }
         const msg = err instanceof Error ? err.message : 'Unknown error';
         log.error('handler failed:', { detail: msg });
-        res.status(500).json({ error: msg });
+        res.status(500).json({ error: withPlainBranchNames(msg) });
       }
     };
   };

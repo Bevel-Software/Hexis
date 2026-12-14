@@ -29,6 +29,7 @@ import { PluginsTree, SkillsTree, type RootRow } from './SkillsTree';
 import {
   isInFirstRepository,
   isReachable,
+  personalSpaceAddress,
   spacesOfApp,
   useSpaceLocation,
   useSpaceSettingsLink,
@@ -120,7 +121,7 @@ export function LibraryLayout() {
 
   // The spaces of Skills & Tools. With none (the list is empty, or could not
   // be read) the nav keeps its Groups / Advanced switch, as before spaces.
-  const { spaces: allSpaces, mayManage: mayManageSpaces } = useSpaces();
+  const { spaces: allSpaces, personal: personalSpaces, mayManage: mayManageSpaces } = useSpaces();
   const skillSpaces = useMemo(() => spacesOfApp(allSpaces, 'skills'), [allSpaces]);
   const spaceSettings = useSpaceSettingsLink();
   const [makingSpace, setMakingSpace] = useState(false);
@@ -218,6 +219,10 @@ export function LibraryLayout() {
                 onSettings={(space) => spaceSettings.open(space.id)}
                 onNew={() => setMakingSpace(true)}
                 renderOpen={spaceTree}
+                personal={{
+                  to: personalSpaceAddress('skills'),
+                  name: personalSpaces.find((space) => space.app === 'skills')?.name ?? null,
+                }}
               />
             ) : undefined
           }

@@ -122,6 +122,26 @@ function frontmatterOf(text: string): Record<string, unknown> | null {
   }
 }
 
+/**
+ * What the node of the file at `path` of a space holds, from the file's name
+ * and its text (null for a file whose text is not kept): its kind, its name,
+ * the id it declares and its frontmatter. One shaping for a file read from a
+ * repository and for one saved to a space kept in the database.
+ */
+export function fileNodeInput(spaceId: string, path: string, content: string | null): UpsertFileInput {
+  const markdown = content !== null && path.toLowerCase().endsWith('.md');
+  const frontmatter = markdown ? frontmatterOf(content) : null;
+  return {
+    spaceId,
+    path,
+    kind: fileNodeKind(path),
+    name: baseName(path),
+    content,
+    publicId: markdown ? extractFrontmatterId(content) : null,
+    meta: frontmatter ? { frontmatter } : {},
+  };
+}
+
 /** A generated `access.md` and the folder it says it was written for. */
 interface FolderClaim {
   /** The folder the file is in, by its path in the space. */
@@ -299,22 +319,8 @@ export class NodeProjection {
   private async inputsFor(space: ProjectedSpace, dir: string, files: readonly TreeFile[]): Promise<UpsertFileInput[]> {
     const texts = await this.textsOf(dir, files);
     return files.map((file) => {
-      const path = this.inSpace(space, file.path);
-      const content = texts.get(file.blobId) ?? null;
-      const markdown = content !== null && path.toLowerCase().endsWith('.md');
-      const frontmatter = markdown ? frontmatterOf(content) : null;
-      return {
-        spaceId: space.id,
-        path,
-        kind: fileNodeKind(path),
-        name: baseName(path),
-        content,
-        blobId: file.blobId,
-        mode: file.mode,
-        sizeBytes: file.size,
-        publicId: markdown ? extractFrontmatterId(content) : null,
-        meta: frontmatter ? { frontmatter } : {},
-      };
+      const input = fileNodeInput(space.id, this.inSpace(space, file.path), texts.get(file.blobId) ?? null);
+      return { ...input, blobId: file.blobId, mode: file.mode, sizeBytes: file.size };
     });
   }
 

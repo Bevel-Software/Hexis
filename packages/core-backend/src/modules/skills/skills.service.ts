@@ -14,7 +14,7 @@ import { isAbsence, type IgnoreRules, type ITreeWalker } from '../../shared/fs.c
 import { TtlCache } from '../../shared/ttl-cache.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import type { ISignal } from '../../contracts/state/index.js';
-import { branchForWorkspaceId, repositoryKeyOfBranch, PRIMARY_REPOSITORY_KEY } from '../../shared/workspace-id.js';
+import { branchForWorkspaceId, gitBranchOf, repositoryKeyOfBranch, PRIMARY_REPOSITORY_KEY } from '../../shared/workspace-id.js';
 import { openTree, type ReleasedPlaces, type SkillsSpace } from '../spaces/index.js';
 import type {
   GetSkillOptions,
@@ -748,7 +748,7 @@ export class SkillService implements ISkillService {
  * sentence, in one place, and an agent that has read it once recognises it.
  */
 export function unmergedSkillNotice(branch: string): string {
-  return `This skill is read from the unmerged branch "${branch}" and is not approved.`;
+  return `This skill is read from the unmerged branch "${gitBranchOf(branch)}" and is not approved.`;
 }
 
 /**

@@ -38,7 +38,8 @@ import {
   type SpaceSummary,
   type SpaceView,
 } from '../modules/spaces/index.js';
-import { AddressableKinds, DbNodeStore, DbNodeVersionStore, type INodeStore } from '../modules/nodes/index.js';
+import { AddressableKinds, DbNodeStore, DbNodeVersionStore, type INodeStore, type INodeVersionStore } from '../modules/nodes/index.js';
+import { SpaceFiles } from '../modules/space-files/index.js';
 import { DbAccessRequestStore, DbAccessRules, DbPrincipalStore, FOLDER_KIND, SPACE_KIND, type IAccessRules } from '../modules/access-index/index.js';
 import { importAccessRules } from '../modules/access/access-import.js';
 import { principalNodeKinds } from '../modules/access/principal-node-kinds.js';
@@ -467,6 +468,10 @@ export interface CoreServices {
     projection: NodeProjection;
     /** The files of every space's default branch, as nodes: what an id is looked up in. */
     nodes: INodeStore;
+    /** The files of the spaces kept in the database only: personal spaces. */
+    files: SpaceFiles;
+    /** What those files were before each change. */
+    versions: INodeVersionStore;
     /** Whether this person holds the "Create Spaces" capability. */
     mayManage(userEmail: string): Promise<boolean>;
     /** Whether this person is shown the space in a list. */
@@ -1177,9 +1182,10 @@ async function buildCoreServices(
   // dropped on every worker when one changes (the signal). The access model
   // reads them for every repository and branch.
   const nodeStore = new DbNodeStore(db);
+  const nodeVersions = new DbNodeVersionStore(db);
   // The same save writes the index of them in `principals` and `principal_members`.
   const principalStore = new DbPrincipalStore(db);
-  const rolesGroupsStore = new DbRolesGroupsStore(db, nodeStore, new DbNodeVersionStore(db), principalStore);
+  const rolesGroupsStore = new DbRolesGroupsStore(db, nodeStore, nodeVersions, principalStore);
   const rolesGroups = new RolesGroups(rolesGroupsStore, state.signal);
   // The access rules: rows that say who may do what on which node.
   const accessRules = new DbAccessRules(db, nodeStore, principalStore);
@@ -2033,6 +2039,8 @@ async function buildCoreServices(
     bin: spaceBin,
     projection: nodeProjection,
     nodes: nodeStore,
+    files: new SpaceFiles({ nodes: nodeStore, versions: nodeVersions, transact: (fn) => db.transaction((tx) => fn(tx)) }),
+    versions: nodeVersions,
     mayManage: (email) => managesSpaces(email),
     // The first spaces are the three apps everyone has always opened, and
     // what a person reads inside is the access rules' to say. Any other

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { AlertTriangle, ChevronRight, GitBranch, Plus, Settings } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { AlertTriangle, ChevronRight, GitBranch, Lock, Plus, Settings } from 'lucide-react';
 import { IconButton } from '../../../shared/components';
 import { cn, formatRelativeTime } from '../../../lib/utils';
 import type { SpaceSummary } from '../services/spaces.api';
@@ -72,6 +73,11 @@ export interface SpaceListProps {
    * list draws a plain open row.
    */
   renderOpen?(space: ReachableSpace, parts: SpaceRowParts): ReactNode;
+  /**
+   * The person's own space of this app: where it is shown, and its name once
+   * they have made it. Absent: no row for it.
+   */
+  personal?: { to: string; name: string | null };
 }
 
 const ROW = 'group flex w-full items-center gap-1.5 rounded-sm px-2.5 py-1.5 text-left text-ui transition-colors';
@@ -96,6 +102,7 @@ export function SpaceList({
   onSettings,
   onNew,
   renderOpen,
+  personal,
 }: SpaceListProps) {
   const partsOf = (space: ReachableSpace): SpaceRowParts => ({
     mark: <SpaceMark name={space.name} />,
@@ -185,6 +192,14 @@ export function SpaceList({
           </span>
           <span className="truncate">New space</span>
         </button>
+      )}
+      {personal && (
+        <Link to={personal.to} data-testid="personal-space-row" className={cn(ROW, ROW_TONE(false), 'mt-1')}>
+          <span className="flex h-3.5 w-3.5 flex-none items-center justify-center text-ink-faint">
+            <Lock size={12} aria-hidden="true" />
+          </span>
+          <span className="truncate">{personal.name ?? 'Your personal space'}</span>
+        </Link>
       )}
     </div>
   );

@@ -3,7 +3,7 @@
 ```text
 {{kbDirName}}/
 ├── {{knowledgeBaseDir}}/        ← the knowledge itself; organise it however suits you
-│   └── personal/<email part>-<id>/  ← one per person: their private knowledge
+├── <Name>'s Knowledge/   ← a person's own space, listed for them alone (`my_knowledge_folder`)
 ├── {{skillsDir}}/               ← shared skills, organised by who owns them
 ├── {{pluginsDir}}/              ← one folder per plugin: its tools, and links to skills
 ├── access.md             ← the access rules of a folder, written by Hexis
