@@ -1009,20 +1009,32 @@ describe('GetStartedColumn: a connected agent', () => {
    * pack's pages — placeholders until someone fills one in — do not count as
    * the first page.
    */
+  /**
+   * A pack lands in spaces of its own (D126): its pages are not in the tree
+   * on screen, and whether anyone wrote a page in its Knowledge space is the
+   * server's answer (`chosenPack.written`).
+   */
   describe('after a starter pack', () => {
-    const SALES_PAGES = [`${KB}/KnowledgeBase/Customers.md`, `${KB}/KnowledgeBase/Pricing.md`];
+    const SALES_PAGES = ['Sales/Customers.md', 'Sales/Pricing.md'];
     const SALES_PROMPT = 'Using our Hexis knowledge base, fill in the Customers page.';
-    const chosen = (starterPages: string[]): StarterPacksAnswer => ({
+    const chosen = (written: boolean, space: string | null = 'Sales'): StarterPacksAnswer => ({
       offered: false,
       chosen: 'sales',
       packs: [],
-      chosenPack: { id: 'sales', name: 'Sales', firstPagePrompt: `${SALES_PROMPT}\n`, starterPages },
+      chosenPack: {
+        id: 'sales',
+        name: 'Sales',
+        firstPagePrompt: `${SALES_PROMPT}\n`,
+        space,
+        starterPages: space === null ? [] : written ? [SALES_PAGES[1]!] : SALES_PAGES,
+        written,
+      },
     });
 
     it("asks the agent with the pack's prompt", async () => {
       fetchAgentConnectionMock.mockResolvedValue({ connected: true, client: 'Claude', kind: 'agent' });
-      fetchStarterPacksMock.mockResolvedValue(chosen(SALES_PAGES));
-      await mount({ files: [...STARTER_TREE, ...SALES_PAGES] });
+      fetchStarterPacksMock.mockResolvedValue(chosen(false));
+      await mount();
       const page = row('Write your first page')!;
       await waitFor(() =>
         expect(within(page).getByRole('link', { name: 'Ask Claude to write it' })).toHaveAttribute(
@@ -1036,19 +1048,24 @@ describe('GetStartedColumn: a connected agent', () => {
       );
     });
 
-    it("leaves the step open while the pack's pages are untouched, and ticks it once one is filled in", async () => {
-      fetchStarterPacksMock.mockResolvedValue(chosen(SALES_PAGES));
-      const files = [...STARTER_TREE, ...SALES_PAGES];
-      const { rerender } = await mount({ files });
+    it('leaves the step open while nobody wrote in the pack\'s space, and ticks it from the server\'s answer once somebody did', async () => {
+      fetchStarterPacksMock.mockResolvedValue(chosen(false));
+      const { rerender } = await mount();
       await waitFor(() => expect(fetchStarterPacksMock).toHaveBeenCalledTimes(1));
       expect(isDone('Write your first page')).toBe(false);
 
       // Somebody fills in Customers: the tree is fetched again, and the
-      // server no longer lists the page as a placeholder.
-      fetchStarterPacksMock.mockResolvedValue(chosen([SALES_PAGES[1]!]));
-      rerender(columnUi({ files }));
+      // server says the pack's space has a written page.
+      fetchStarterPacksMock.mockResolvedValue(chosen(true));
+      rerender(columnUi({ files: [...STARTER_TREE] }));
       await waitFor(() => expect(isDone('Write your first page')).toBe(true));
       expect(fetchStarterPacksMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('ticks at once when the server already says the pack\'s space has a written page, whatever the tree on screen holds', async () => {
+      fetchStarterPacksMock.mockResolvedValue(chosen(true));
+      await mount();
+      await waitFor(() => expect(isDone('Write your first page')).toBe(true));
     });
 
     it('keeps the generic prompt when the team skipped', async () => {
@@ -1060,43 +1077,46 @@ describe('GetStartedColumn: a connected agent', () => {
       expect(ask).toHaveAttribute('href', claudePromptUrl(FIRST_PAGE_PROMPT));
     });
 
-    it('does not tick the step before the answer is in: untouched pack pages are not a first page', async () => {
+    it('does not tick the step before the answer is in', async () => {
       let answer!: (a: StarterPacksAnswer) => void;
       fetchStarterPacksMock.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
-      await mount({ files: [...STARTER_TREE, ...SALES_PAGES] });
+      await mount();
       await waitFor(() => expect(fetchStarterPacksMock).toHaveBeenCalled());
       expect(isDone('Write your first page')).toBe(false);
-      answer(chosen(SALES_PAGES));
-      // Still open: both pages are placeholders. Filling one in would tick it.
+      answer(chosen(false));
+      // Still open: nobody wrote in the pack's space.
       await act(async () => {});
       expect(isDone('Write your first page')).toBe(false);
     });
 
-    it('reads the tree alone on a draft branch, where the default branch’s placeholders do not apply', async () => {
-      fetchStarterPacksMock.mockResolvedValue(chosen(SALES_PAGES));
-      await mount({ files: [...STARTER_TREE, ...SALES_PAGES], workspaceBranch: primaryBranch('alice/draft') });
-      await waitFor(() => expect(fetchStarterPacksMock).toHaveBeenCalled());
+    it('asks no more once the pack\'s space is gone: the step reads the tree on screen', async () => {
+      fetchStarterPacksMock.mockResolvedValue(chosen(false, null));
+      const { rerender } = await mount();
+      await waitFor(() => expect(fetchStarterPacksMock).toHaveBeenCalledTimes(1));
+      expect(isDone('Write your first page')).toBe(false);
+      rerender(columnUi({ files: [...STARTER_TREE, `${KB}/KnowledgeBase/Ours.md`] }));
       await waitFor(() => expect(isDone('Write your first page')).toBe(true));
+      expect(fetchStarterPacksMock).toHaveBeenCalledTimes(1);
     });
 
     it('asks again for a tree change that lands while the previous answer is still on its way', async () => {
       const resolvers: ((a: StarterPacksAnswer) => void)[] = [];
       fetchStarterPacksMock.mockImplementation(() => new Promise((resolve) => resolvers.push(resolve)));
-      const files = [...STARTER_TREE, ...SALES_PAGES];
+      const files = [...STARTER_TREE];
       const { rerender } = await mount({ files });
       await waitFor(() => expect(resolvers).toHaveLength(1));
-      resolvers[0]!(chosen(SALES_PAGES));
+      resolvers[0]!(chosen(false));
       await waitFor(() => expect(isDone('Write your first page')).toBe(false));
 
       // Two tree changes in a row: the first starts a request, the second
       // lands while it is out. One more request follows, and it is that one
-      // which reports the page filled in.
+      // which reports the page written.
       rerender(columnUi({ files: [...files] }));
       await waitFor(() => expect(resolvers).toHaveLength(2));
       rerender(columnUi({ files: [...files] }));
-      resolvers[1]!(chosen(SALES_PAGES));
+      resolvers[1]!(chosen(false));
       await waitFor(() => expect(resolvers).toHaveLength(3));
-      resolvers[2]!(chosen([SALES_PAGES[1]!]));
+      resolvers[2]!(chosen(true));
       await waitFor(() => expect(isDone('Write your first page')).toBe(true));
     });
   });

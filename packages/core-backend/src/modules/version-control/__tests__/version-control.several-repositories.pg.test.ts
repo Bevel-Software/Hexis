@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
@@ -16,6 +16,7 @@ import {
   type TenantConfig,
 } from '../../../index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../../__tests__/pg-scratch.js';
+import { seedExistingDeployment } from '../../../__tests__/existing-deployment.js';
 
 /**
  * Drafts, change requests and merges in a repository other than the first.
@@ -86,7 +87,7 @@ async function startPlatform(opts: { mirror: boolean }) {
     else process.env.KB_DRAFT_MIRROR_INTERVAL_MS = mirrorBefore;
   });
   const seed = join(root, 'seed');
-  await cp(defaultKbTemplateDir(), seed, { recursive: true });
+  await seedExistingDeployment(seed);
   await writeFile(join(seed, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
   // With its id: the platform would otherwise commit one into it (D87) on the first repository's main.
   await writeFile(join(seed, 'KnowledgeBase/Guide.md'), GUIDE_PAGE);

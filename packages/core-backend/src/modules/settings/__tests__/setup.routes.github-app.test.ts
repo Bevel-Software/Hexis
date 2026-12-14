@@ -127,8 +127,9 @@ function listen(
 const CHOICE = { gitMode: 'github-app', githubRepository: 'acme/kb' };
 
 describe('setup status: GitHub as a way of having a repository', () => {
+  /** A new deployment is on its managed repository (D127); GitHub is the second way it is offered. */
   it('is offered second, by a deployment that can connect to it', async () => {
-    expect(await listen().status()).toMatchObject({ repository: { mode: null, modes: ['managed', 'github-app', 'token'] } });
+    expect(await listen().status()).toMatchObject({ repository: { mode: 'managed', modes: ['managed', 'github-app', 'token'] } });
   });
 
   it('is not offered by one that cannot', async () => {
@@ -262,9 +263,11 @@ describe('choosing a repository on GitHub', () => {
 });
 
 describe('a deployment on GitHub that is serving', () => {
+  /** Serving a repository on GitHub: a new deployment, on its managed repository (D127), moved there. */
   async function serving() {
     const mounted = listen({ kb: testKbContext() });
-    await mounted.save({ ...CHOICE, defaultBranch: 'main' });
+    const moved = await mounted.save({ ...CHOICE, defaultBranch: 'main' }, 'keep');
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
     return mounted;
   }
 

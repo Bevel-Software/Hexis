@@ -282,6 +282,52 @@ describe('FileExplorer: the spaces of Knowledge', () => {
     });
   });
 
+  /**
+   * A new deployment starts with no space (D114): its first repository has
+   * none of the old folders. Once the list is read and holds nothing, the
+   * sidebar is the list of spaces with nothing in it, which is where the
+   * first one is made, and not the first repository's own files.
+   */
+  describe('a new deployment, which has no space', () => {
+    const NEW_DEPLOYMENT = workspaceTree([file('access.md'), file('mcp-description.md'), file('notes.txt')]);
+
+    it('draws the list of spaces with nothing in it, and not the first repository\'s files', async () => {
+      serveSpaces(() => json({ spaces: [], mayManage: true }));
+      await renderSidebar({ tree: NEW_DEPLOYMENT });
+      const list = await screen.findByTestId('space-list');
+      expect(list.querySelectorAll('[data-space-row]')).toHaveLength(0);
+      expect(within(list).getAllByRole('button', { name: 'New space' }).length).toBeGreaterThan(0);
+      expect(document.querySelector('[data-tree-path="knowledge-base/notes.txt"]')).toBeNull();
+      expect(screen.queryByText('notes.txt')).toBeNull();
+      // Nor the notice about an empty tree: the list says where to begin.
+      expect(screen.queryByTestId('tree-empty-notice')).toBeNull();
+    });
+
+    it('does not count a personal space as a space of the list', async () => {
+      serveSpaces(() => json({ spaces: [{ ...NOT_REACHABLE, kind: 'personal', owned: true }], mayManage: false }));
+      await renderSidebar({ tree: NEW_DEPLOYMENT });
+      const list = await screen.findByTestId('space-list');
+      expect(list.querySelectorAll('[data-space-row]')).toHaveLength(0);
+      expect(screen.queryByText('notes.txt')).toBeNull();
+    });
+
+    it.each([
+      ['could not be read', () => json({ error: 'The spaces could not be listed.' }, 500)],
+      ['is refused', () => json({ error: 'Sign in first.' }, 401)],
+    ])('draws the first repository as before when the list %s: an empty list is only known once read', async (_what, answer) => {
+      serveSpaces(answer);
+      await renderSidebar({ tree: NEW_DEPLOYMENT });
+      expect(screen.queryByTestId('space-list')).toBeNull();
+      expect(document.querySelector('[data-tree-path="knowledge-base/notes.txt"]')).not.toBeNull();
+    });
+
+    it('lists the first space once there is one', async () => {
+      serveSpaces(() => json({ spaces: [SALES], mayManage: false }));
+      await renderSidebar({ tree: NEW_DEPLOYMENT });
+      expect(spaceRows().map((row) => row.id)).toEqual(['sp-sales']);
+    });
+  });
+
   it("opens a space's settings from its row", async () => {
     serveSpaces(() => json({ spaces: [FIRST, DOCS], mayManage: true }));
     await renderSidebar();

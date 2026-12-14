@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
@@ -15,6 +15,7 @@ import {
   type TenantConfig,
 } from '../../index.js';
 import { scratchDatabaseUrl } from '../../__tests__/pg-scratch.js';
+import { seedExistingDeployment } from '../../__tests__/existing-deployment.js';
 
 /**
  * One whole server for the tests of personal spaces: HTTP, the agent tools,
@@ -73,7 +74,7 @@ export async function startPersonalPlatform(opts: {
   const root = await mkdtemp(join(tmpdir(), 'personal-spaces-'));
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const seed = join(root, 'seed');
-  await cp(defaultKbTemplateDir(), seed, { recursive: true });
+  await seedExistingDeployment(seed);
   await writeFile(join(seed, 'roles.yaml'), `roles:\n  Admin:\n    - ${ADMIN_EMAIL}\n  Create Spaces:\n    - ${MAKER_EMAIL}\n`);
   await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '---\nid: guide\n---\n# Guide\n');
   const identity = ['-c', 'user.name=Test', '-c', `user.email=${ADMIN_EMAIL}`];

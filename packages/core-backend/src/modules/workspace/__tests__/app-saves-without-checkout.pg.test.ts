@@ -2,7 +2,7 @@ import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { cp, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
@@ -20,6 +20,7 @@ import {
 } from '../../../index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../../__tests__/pg-scratch.js';
 import { repositoryDirFor } from '../kb-repository.js';
+import { seedExistingDeployment } from '../../../__tests__/existing-deployment.js';
 
 /**
  * A person's saves through the app (the editor, the file explorer, an upload)
@@ -61,7 +62,7 @@ async function startPlatform(opts: { mirror?: boolean } = {}) {
     else process.env.KB_DRAFT_MIRROR_INTERVAL_MS = mirrorBefore;
   });
   const seed = join(root, 'seed');
-  await cp(defaultKbTemplateDir(), seed, { recursive: true });
+  await seedExistingDeployment(seed);
   await writeFile(join(seed, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
   await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '# Guide\n\nAs committed.\n');
   await writeFile(join(seed, 'KnowledgeBase/Old.md'), '# Old\n');

@@ -2,7 +2,7 @@ import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-ref
 import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { appendFile, cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
@@ -19,6 +19,7 @@ import {
   type TenantConfig,
 } from '../../../index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../../__tests__/pg-scratch.js';
+import { seedExistingDeployment } from '../../../__tests__/existing-deployment.js';
 
 /**
  * An approval survives a commit the SERVER puts on the draft, when that
@@ -44,7 +45,7 @@ async function startPlatform() {
   const root = await mkdtemp(join(tmpdir(), 'approval-head-move-'));
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const seed = join(root, 'seed');
-  await cp(defaultKbTemplateDir(), seed, { recursive: true });
+  await seedExistingDeployment(seed);
   // A file of the name the roles once had: an ordinary file here, which the tests change on the target.
   await writeFile(join(seed, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
   await writeFile(join(seed, SHARED), SHARED_TEXT);

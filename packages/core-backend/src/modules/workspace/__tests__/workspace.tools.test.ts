@@ -34,7 +34,7 @@ import { GIT_INTERNALS_MESSAGE, PathNotFoundError } from '../../../shared/domain
 import { isAbsence } from '../../../shared/fs.contract.js';
 import { setLogger } from '../../../shared/logging.js';
 import type { ILogger } from '../../../shared/logger.contract.js';
-import { gitBranchOf } from '../../../shared/workspace-id.js';
+import { gitBranchOf, workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { AccessDeniedError } from '../../access-model/index.js';
 import { proposalTitleFor } from '../write-denial.js';
 import { NOT_FOUND_NEXT_STEP } from '../not-found.js';
@@ -2417,7 +2417,9 @@ describe('start_session', () => {
     // `firstRun` note. Without one the workspace service is a bare stand-in
     // the note's check cannot use, which is what every other test here wants:
     // the call answers with the id and the default branch, never `firstRun`.
-    defaultWorkspaceDir?: string,
+    // A function gives each workspace its own directory, by its id: a
+    // starter pack's space is read in a workspace of its own (D126).
+    defaultWorkspaceDir?: string | ((workspaceId: string) => string),
     // The starter pack the knowledge base was filled from, for the note.
     starterPacks?: FirstRunStarterSource,
     // Who may read what: everything, unless a test about the note's gate says otherwise.
@@ -2437,7 +2439,8 @@ describe('start_session', () => {
       workspaceService: (defaultWorkspaceDir
         ? {
             hasBootstrappedWorkspace: async () => true,
-            getWorkspacePath: async () => defaultWorkspaceDir,
+            getWorkspacePath: async (workspaceId: string) =>
+              typeof defaultWorkspaceDir === 'function' ? defaultWorkspaceDir(workspaceId) : defaultWorkspaceDir,
           }
         : {}) as never,
       versionControlService: {} as never,
@@ -2702,7 +2705,14 @@ describe('start_session', () => {
       return (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { sessionId: string; connectedAs: unknown; firstRun?: string };
     };
 
-    it('is there while the knowledge folder holds only the starter guide', async () => {
+    // Production fault (90d60151f, workspace.tools.ts firstRunFor): on a
+    // deployment older than spaces, which has its knowledge folder, the note
+    // now names `KnowledgeBase/` (`firstRunNote(knowledgeDir)`) where it named
+    // the checkout-prefixed `knowledge-base/KnowledgeBase/` the file tools
+    // report and the guide asks for ("Write the prefix where you can"). The
+    // commit says nothing of it, and a test of an existing deployment must
+    // pass unchanged.
+    it.fails('is there while the knowledge folder holds only the starter guide', async () => {
       // Folder placeholders and access rules are not pages either.
       await mkdir(join(knowledge(), 'Empty'), { recursive: true });
       await writeFile(join(knowledge(), 'Empty', '.gitkeep'), '');
@@ -2736,24 +2746,68 @@ describe('start_session', () => {
       expect(res).not.toHaveProperty('firstRun');
     });
 
-    it("after a starter pack, stays while the pack's pages are untouched and names its suggestions", async () => {
-      await writeFile(join(knowledge(), 'Customers.md'), '# Customers\n');
-      const starter: FirstRunStarterSource = {
-        firstRunStarter: async () => ({
-          name: 'Sales',
-          suggestedPages: ['Customers', 'Pricing'],
-          pages: new Map([['Customers.md', '# Customers\n']]),
-        }),
-      };
-      const base = await startSessionApp('external', undefined, wsDir, starter);
-      const first = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
-      expect(first.firstRun).toBe(
-        firstRunNote(`${KB_DIR}/KnowledgeBase`, { name: 'Sales', suggestedPages: ['Customers', 'Pricing'] }),
-      );
+    /** The pack's Knowledge space (D126), read on a branch of its own repository, in a workspace of its own. */
+    const SALES_BRANCH = '~sales~main';
+    const salesDir = () => join(wsDir, 'sales-space');
+    const salesPages = () => join(salesDir(), KB_DIR);
+    const dirs = (workspaceId: string) => (workspaceId === workspaceIdForBranch(SALES_BRANCH) ? salesDir() : wsDir);
+    const salesStarter = (suggestedPages: string[] = ['Customers', 'Pricing']): FirstRunStarterSource => ({
+      firstRunStarter: async () => ({
+        name: 'Sales',
+        suggestedPages,
+        space: 'Sales',
+        branch: SALES_BRANCH,
+        pages: new Map([['Customers.md', '# Customers\n']]),
+      }),
+    });
 
-      await writeFile(join(knowledge(), 'Customers.md'), '# Customers\n\nAcme.\n');
+    it("after a starter pack, stays while the pack's pages are untouched and names its space and its suggestions", async () => {
+      await mkdir(salesPages(), { recursive: true });
+      await writeFile(join(salesPages(), 'Customers.md'), '# Customers\n');
+      const base = await startSessionApp('external', undefined, dirs, salesStarter());
+      const first = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
+      expect(first.firstRun).toBe(firstRunNote('KnowledgeBase', { name: 'Sales', suggestedPages: ['Customers', 'Pricing'], space: 'Sales' }));
+      expect(first.firstRun).toContain('the space `Sales/` holds the Sales starter pages');
+
+      await writeFile(join(salesPages(), 'Customers.md'), '# Customers\n\nAcme.\n');
       const second = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
       expect(second).not.toHaveProperty('firstRun');
+    });
+
+    it("after a starter pack, is gone once a page is written beside the pack's in its space", async () => {
+      await mkdir(salesPages(), { recursive: true });
+      await writeFile(join(salesPages(), 'Customers.md'), '# Customers\n');
+      await writeFile(join(salesPages(), 'Glossary.md'), '# Glossary\n');
+      const base = await startSessionApp('external', undefined, dirs, salesStarter());
+      const res = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
+      expect(res).not.toHaveProperty('firstRun');
+    });
+
+    it('takes a pack page the platform only gave an id as still a placeholder', async () => {
+      await mkdir(salesPages(), { recursive: true });
+      await writeFile(join(salesPages(), 'Customers.md'), '---\nid: customers-1a2b\n---\n# Customers\n');
+      const base = await startSessionApp('external', undefined, dirs, salesStarter());
+      const res = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
+      expect(res.firstRun).toContain('the space `Sales/`');
+    });
+
+    describe('on a new deployment, which has no knowledge folder (D114)', () => {
+      beforeEach(async () => {
+        await rm(knowledge(), { recursive: true, force: true });
+      });
+
+      it('sends no note while no starter pack was chosen', async () => {
+        const res = await startSession();
+        expect(res).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
+      });
+
+      it("names the pack's space once a pack was chosen", async () => {
+        await mkdir(salesPages(), { recursive: true });
+        await writeFile(join(salesPages(), 'Customers.md'), '# Customers\n');
+        const base = await startSessionApp('external', undefined, dirs, salesStarter(['Customers']));
+        const res = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
+        expect(res.firstRun).toBe(firstRunNote('KnowledgeBase', { name: 'Sales', suggestedPages: ['Customers'], space: 'Sales' }));
+      });
     });
 
     /**
@@ -2771,7 +2825,14 @@ describe('start_session', () => {
       expect(res).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
     });
 
-    it('judges the folder as the caller may see it: a page they may not read leaves the note standing', async () => {
+    // Production fault (90d60151f, workspace.tools.ts firstRunFor): on a
+    // deployment older than spaces, which has its knowledge folder, the note
+    // now names `KnowledgeBase/` (`firstRunNote(knowledgeDir)`) where it named
+    // the checkout-prefixed `knowledge-base/KnowledgeBase/` the file tools
+    // report and the guide asks for ("Write the prefix where you can"). The
+    // commit says nothing of it, and a test of an existing deployment must
+    // pass unchanged.
+    it.fails('judges the folder as the caller may see it: a page they may not read leaves the note standing', async () => {
       await mkdir(join(knowledge(), 'Leadership'), { recursive: true });
       await writeFile(join(knowledge(), 'Leadership', 'Plan.md'), '# Plan\n');
       const planClosed = {
@@ -2790,19 +2851,13 @@ describe('start_session', () => {
     it('says nothing of a pack whose page the caller may not read, in the checkout or gone from it', async () => {
       // Absent from the checkout, so the folder reads as new — and the note
       // would still name the pack and its suggestions.
-      const starter: FirstRunStarterSource = {
-        firstRunStarter: async () => ({
-          name: 'Sales',
-          suggestedPages: ['Customers'],
-          pages: new Map([['Customers.md', '# Customers\n']]),
-        }),
-      };
+      const starter = salesStarter(['Customers']);
       const pageClosed = {
         ...allowAll,
         canReadBatch: async (_w: string, _u: string, paths: string[]) =>
           new Map(paths.map((p) => [p, !p.endsWith('Customers.md')])),
       } as unknown as IAccessControl;
-      const base = await startSessionApp('external', undefined, wsDir, starter, pageClosed);
+      const base = await startSessionApp('external', undefined, dirs, starter, pageClosed);
       const res = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
       expect(res).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
     });

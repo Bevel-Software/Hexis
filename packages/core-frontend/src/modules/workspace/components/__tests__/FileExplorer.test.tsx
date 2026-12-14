@@ -4596,6 +4596,13 @@ describe('FileExplorer: the Personal entry', () => {
   const tree = (...knowledge: FileTreeEntry[]): FileTreeEntry =>
     dir('.', '.', [dir('KnowledgeBase', 'KnowledgeBase', [dir('Sales', 'KnowledgeBase/Sales'), ...knowledge])]);
   const personalRow = () => document.querySelector(`[data-tree-path="${OWN}"]`) as HTMLElement | null;
+  /**
+   * The tree of a person who has a personal folder from before personal
+   * spaces (D119): the only one the "Personal" row is drawn for. Every write
+   * under it still asks the server for the folder first.
+   */
+  const withOwn = (...knowledge: FileTreeEntry[]): FileTreeEntry =>
+    tree(dir('personal', 'KnowledgeBase/personal', [dir('ali-u1', 'KnowledgeBase/personal/ali-u1')]), ...knowledge);
 
   beforeEach(() => {
     cleanup();
@@ -4608,8 +4615,14 @@ describe('FileExplorer: the Personal entry', () => {
     configureBranchModel({ defaultBranch: primaryBranch('main'), protectedBranches: [primaryBranch('main')] });
   });
 
-  it('shows "Personal", marked private, above Knowledge before the folder exists', () => {
+  it('draws no "Personal" row before the folder exists: the personal space is where new notes go (D119)', () => {
     renderExplorer({ fileTree: tree(), user: ALI });
+    expect(personalRow()).toBeNull();
+    expect(screen.queryByText('Personal')).toBeNull();
+  });
+
+  it('shows "Personal", marked private, above Knowledge for a person who has the folder', () => {
+    renderExplorer({ fileTree: withOwn(), user: ALI });
     const row = personalRow();
     expect(row).not.toBeNull();
     expect(within(row!).getByText('Personal')).toBeInTheDocument();
@@ -4659,18 +4672,15 @@ describe('FileExplorer: the Personal entry', () => {
     expect(screen.queryByText('personal')).toBeNull();
   });
 
-  it('shows "Personal" to a reader who may read nothing in the knowledge root, and a first page there makes the folder', async () => {
+  it('draws no "Personal" row for a reader who may read nothing in the knowledge root, and asks the server nothing', async () => {
     // The tree the server sends such a reader: the reserved root kept as an
     // empty folder, everything in it withheld (workspace.routes.read-gate.test.ts
     // pins the server half).
     const denied = dir('.', '.', [{ ...dir('KnowledgeBase', 'KnowledgeBase'), withheld: 3 }]);
-    mockAuthFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ path: 'KnowledgeBase/personal/ali-u1', created: true }) });
-    const createFile = vi.fn(async () => {});
-    renderExplorer({ fileTree: denied, user: ALI, createFile });
-    expect(within(personalRow()!).getByText('Personal')).toBeInTheDocument();
-    await addPageUnderPersonal('notes.md');
-    expect(mockAuthFetch).toHaveBeenCalledWith('/api/knowledge/personal', expect.objectContaining({ method: 'POST' }));
-    expect(createFile).toHaveBeenCalledWith(kbPath('KnowledgeBase/personal/ali-u1/notes.md'));
+    renderExplorer({ fileTree: denied, user: ALI });
+    expect(personalRow()).toBeNull();
+    expect(screen.queryByText('Personal')).toBeNull();
+    expect(mockAuthFetch).not.toHaveBeenCalledWith('/api/knowledge/personal', expect.anything());
   });
 
   async function addPageUnderPersonal(name: string) {
@@ -4684,7 +4694,7 @@ describe('FileExplorer: the Personal entry', () => {
     });
   }
 
-  it('a first page under Personal makes the folder, then adds the page in the folder the server answered', async () => {
+  it('a page under Personal asks the server for the folder first, then adds the page in the folder the server answered', async () => {
     const calls: string[] = [];
     mockAuthFetch.mockImplementation(async (url: string, init?: RequestInit) => {
       calls.push(`${init?.method ?? 'GET'} ${url}`);
@@ -4694,7 +4704,7 @@ describe('FileExplorer: the Personal entry', () => {
     const createFile = vi.fn(async () => {
       calls.push('createFile');
     });
-    renderExplorer({ fileTree: tree(), user: ALI, createFile });
+    renderExplorer({ fileTree: withOwn(), user: ALI, createFile });
     await addPageUnderPersonal('notes.md');
     expect(calls).toEqual(['POST /api/knowledge/personal', 'createFile']);
     expect(createFile).toHaveBeenCalledWith(kbPath('KnowledgeBase/personal/ali.old-u1/notes.md'));
@@ -4705,7 +4715,7 @@ describe('FileExplorer: the Personal entry', () => {
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
     try {
       const createFile = vi.fn();
-      renderExplorer({ fileTree: tree(), user: ALI, createFile });
+      renderExplorer({ fileTree: withOwn(), user: ALI, createFile });
       await addPageUnderPersonal('notes.md');
       expect(createFile).not.toHaveBeenCalled();
       // In the tree, under the row, where a screenshot shows it: never a native alert.
@@ -4724,7 +4734,7 @@ describe('FileExplorer: the Personal entry', () => {
     mockAuthFetch.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ error: 'No free name was found for your personal folder.' }) });
     mockAuthFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ path: 'KnowledgeBase/personal/ali-u1', created: true }) });
     const dispatchUpload = vi.fn();
-    renderExplorer({ fileTree: tree(), user: ALI, dispatchUpload });
+    renderExplorer({ fileTree: withOwn(), user: ALI, dispatchUpload });
     const drop = async () => {
       await act(async () => {
         fireEvent.drop(within(personalRow()!).getByText('Personal'), {
@@ -4747,7 +4757,7 @@ describe('FileExplorer: the Personal entry', () => {
     try {
       const createFile = vi.fn();
       const dispatchUpload = vi.fn();
-      renderExplorer({ fileTree: tree(), user: ALI, createFile, dispatchUpload, workspaceId: encodeURIComponent(primaryBranch("ali/draft")) });
+      renderExplorer({ fileTree: withOwn(), user: ALI, createFile, dispatchUpload, workspaceId: encodeURIComponent(primaryBranch("ali/draft")) });
       await addPageUnderPersonal('notes.md');
       await act(async () => {
         fireEvent.drop(within(personalRow()!).getByText('Personal'), {
@@ -4764,7 +4774,7 @@ describe('FileExplorer: the Personal entry', () => {
     }
   });
 
-  it('a first folder under Personal makes the folder, then adds the folder in it; nothing when that fails', async () => {
+  it('a folder under Personal asks the server for the folder first, then adds the folder in it; nothing when that fails', async () => {
     const newFolder = async () => {
       await act(async () => {
         fireEvent.click(within(personalRow()!.parentElement!).getByTitle('New folder'));
@@ -4783,7 +4793,7 @@ describe('FileExplorer: the Personal entry', () => {
     const createDirectory = vi.fn(async () => {
       calls.push('createDirectory');
     });
-    renderExplorer({ fileTree: tree(), user: ALI, createDirectory });
+    renderExplorer({ fileTree: withOwn(), user: ALI, createDirectory });
     await newFolder();
     expect(calls).toEqual(['/api/knowledge/personal', 'createDirectory']);
     expect(createDirectory).toHaveBeenCalledWith(`${OWN}/Ideas`);
@@ -4794,7 +4804,7 @@ describe('FileExplorer: the Personal entry', () => {
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
     try {
       const refused = vi.fn();
-      renderExplorer({ fileTree: tree(), user: ALI, createDirectory: refused });
+      renderExplorer({ fileTree: withOwn(), user: ALI, createDirectory: refused });
       await newFolder();
       expect(refused).not.toHaveBeenCalled();
       expect(await screen.findByTestId('tree-personal-error')).toHaveTextContent('Try again shortly.');
@@ -4804,7 +4814,7 @@ describe('FileExplorer: the Personal entry', () => {
     }
   });
 
-  it('a page moved onto Personal makes the folder first, then moves into it; nothing moves when that fails', async () => {
+  it('a page moved onto Personal asks the server for the folder first, then moves into it; nothing moves when that fails', async () => {
     const MEMO = kbPath('KnowledgeBase/memo.md');
     const moveOntoPersonal = async () => {
       await act(async () => {
@@ -4836,7 +4846,7 @@ describe('FileExplorer: the Personal entry', () => {
     const moveEntry = vi.fn(async () => {
       calls.push('move');
     });
-    renderExplorer({ fileTree: tree(file('memo.md', 'KnowledgeBase/memo.md')), user: ALI, moveEntry });
+    renderExplorer({ fileTree: withOwn(file('memo.md', 'KnowledgeBase/memo.md')), user: ALI, moveEntry });
     await moveOntoPersonal();
     await waitFor(() => expect(moveEntry).toHaveBeenCalledWith(MEMO, `${OWN}/memo.md`));
     expect(mockAuthFetch).toHaveBeenCalledWith('/api/knowledge/personal', expect.objectContaining({ method: 'POST' }));
@@ -4846,13 +4856,13 @@ describe('FileExplorer: the Personal entry', () => {
     mockAuthFetch.mockReset();
     mockAuthFetch.mockImplementation(answer(() => ({ ok: false, status: 503, json: async () => ({ error: 'Try again shortly.' }) })));
     const refused = vi.fn();
-    renderExplorer({ fileTree: tree(file('memo.md', 'KnowledgeBase/memo.md')), user: ALI, moveEntry: refused });
+    renderExplorer({ fileTree: withOwn(file('memo.md', 'KnowledgeBase/memo.md')), user: ALI, moveEntry: refused });
     await moveOntoPersonal();
     await waitFor(() => expect(screen.getByText(/Try again shortly\./)).toBeInTheDocument());
     expect(refused).not.toHaveBeenCalled();
   });
 
-  it('files dropped on Personal before the folder exists make it first, then upload into it', async () => {
+  it('files dropped on Personal ask the server for the folder first, then upload into it', async () => {
     const calls: string[] = [];
     mockAuthFetch.mockImplementation(async (url: string) => {
       calls.push(url);
@@ -4861,7 +4871,7 @@ describe('FileExplorer: the Personal entry', () => {
     const dispatchUpload = vi.fn(async () => {
       calls.push('upload');
     });
-    renderExplorer({ fileTree: tree(), user: ALI, dispatchUpload });
+    renderExplorer({ fileTree: withOwn(), user: ALI, dispatchUpload });
     const dropped = new File(['x'], 'scan.pdf');
     await act(async () => {
       fireEvent.drop(within(personalRow()!).getByText('Personal'), { dataTransfer: { getData: () => '', files: [dropped] } });
@@ -4876,7 +4886,7 @@ describe('FileExplorer: the Personal entry', () => {
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
     try {
       const dispatchUpload = vi.fn();
-      renderExplorer({ fileTree: tree(), user: ALI, dispatchUpload });
+      renderExplorer({ fileTree: withOwn(), user: ALI, dispatchUpload });
       await act(async () => {
         fireEvent.drop(within(personalRow()!).getByText('Personal'), {
           dataTransfer: { getData: () => '', files: [new File(['x'], 'scan.pdf')] },
@@ -4910,13 +4920,7 @@ describe('FileExplorer: the Personal entry', () => {
     expect(createFile).toHaveBeenCalledWith(`${OWN}/notes.md`);
   });
 
-  it('offers neither Manage access nor anything else that acts on the folder directly before it exists', () => {
-    renderExplorer({ fileTree: tree(), user: ALI });
-    fireEvent.contextMenu(within(personalRow()!).getByText('Personal'), { clientX: 40, clientY: 40 });
-    expect(screen.queryByRole('menuitem', { name: /Manage access/i })).toBeNull();
-    expect(screen.getByRole('menuitem', { name: /New file/i })).toBeInTheDocument();
-
-    cleanup();
+  it('offers Manage access on the folder once it exists', () => {
     renderExplorer({ fileTree: tree(dir('personal', 'KnowledgeBase/personal', [dir('ali-u1', 'KnowledgeBase/personal/ali-u1')])), user: ALI });
     fireEvent.contextMenu(within(personalRow()!).getByText('Personal'), { clientX: 40, clientY: 40 });
     expect(screen.getByRole('menuitem', { name: /Manage access/i })).toBeInTheDocument();

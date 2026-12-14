@@ -2,20 +2,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { DEFAULT_KB_LAYOUT, type AuthUser, type IVersionControlService, type KbLayout } from '@bevel-software/platform-shared';
+import type { AuthUser, IVersionControlService } from '@bevel-software/platform-shared';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { WorkspaceMutex } from '../../kb-fs/index.js';
 import { LOCKS } from '../../../contracts/locks.js';
-import { KbPluginSource } from '../../plugins/index.js';
-import { CLAIM_TTL_MS, StarterPackError, StarterPackService, commitSubjectOf, summaryOf } from '../starter-pack.service.js';
+import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import type { StarterPackSpace } from '../onboarding.contract.js';
+import { CLAIM_TTL_MS, StarterPackError, StarterPackService, commitSubjectOf, packSpaceNames, summaryOf } from '../starter-pack.service.js';
 
 /**
- * The starter-pack question end to end against a real checkout folder, with
- * the lock/commit pipeline and the admin check stubbed at their seams:
- * who is asked and when, that a choice is ONE commit of only what is absent,
- * under the deployment's own folder names, with the plugin run by the admin
- * who chose it — and that the question is not asked twice.
+ * The starter-pack question end to end against real checkout folders, with
+ * the lock/commit pipeline, the admin check and the spaces stubbed at their
+ * seams: who is asked and when, that a choice makes the pack's own spaces
+ * (D126) and writes ONE commit of only what is absent into each, with the
+ * plugin run by the admin who chose it, and that the question is not asked
+ * twice.
  */
 
 const KB = 'knowledge-base';
@@ -24,8 +26,22 @@ const MEMBER: AuthUser = { id: 'u-member', email: 'mo@example.com', name: 'Mo Me
 
 const SHIPPED_ACCESS = ['---', 'read:', '  - everyone', '---', 'read:', '  - everyone', 'write:', '  - Admin', ''].join('\n');
 
+/** The branch a space kept by Hexis is read on, as the fake spaces make it. */
+const branchOfSpace = (name: string) => `~${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}~main`;
+const SALES_BRANCH = branchOfSpace('Sales');
+const SALES_SKILLS_BRANCH = branchOfSpace('Sales Skills and Tools');
+const SALES_WS = workspaceIdForBranch(SALES_BRANCH);
+const SALES_SKILLS_WS = workspaceIdForBranch(SALES_SKILLS_BRANCH);
+
+/** The spaces a deployment older than spaces has: its first repository's folders. */
+const FIRST_SPACES: StarterPackSpace[] = [
+  { name: 'KnowledgeBase', app: 'knowledge', source: 'first', defaultBranch: '~primary~target-company-state' },
+  { name: 'Skills', app: 'skills', source: 'first', defaultBranch: '~primary~target-company-state' },
+  { name: 'Plugins', app: 'skills', source: 'first', defaultBranch: '~primary~target-company-state' },
+];
+
 let packsDir = '';
-let wsDir = '';
+let root = '';
 
 async function put(base: string, rel: string, content: string): Promise<void> {
   const abs = path.join(base, ...rel.split('/'));
@@ -33,17 +49,27 @@ async function put(base: string, rel: string, content: string): Promise<void> {
   await fs.writeFile(abs, content);
 }
 
-/**
- * `store` stands for the deployment-settings table: pass one to two
- * harnesses and they are two replicas sharing a database.
- */
+/** The checkout of a workspace, by its id: one folder each. */
+const wsDir = (workspaceId: string) => path.join(root, workspaceId);
+/** The repository folder of the checkout of the space read on `branch`. */
+const repoOf = (branch: string) => path.join(wsDir(workspaceIdForBranch(branch)), KB);
+/** The first repository's checkout (the default branch's). */
+const firstRepo = () => repoOf(testKbContext().defaultBranch);
+
 /** The lock every acquire here is granted, as the lock service words one. */
 const GRANTED = { holderName: 'x', acquiredAt: '2026-01-01T00:00:00.000Z', expiresAt: '2026-01-01T00:01:00.000Z' };
 
+type Commit = [string, AuthUser, string, string[]];
+
+/**
+ * `store` stands for the deployment-settings table and `spaces` for the
+ * spaces table: pass the same to two harnesses and they are two replicas
+ * sharing a database.
+ */
 function harness({
-  layout = DEFAULT_KB_LAYOUT as KbLayout,
   admins = [ADMIN.email],
   store = {} as Record<string, string>,
+  spaces = [] as StarterPackSpace[],
 } = {}) {
   const settings = {
     reload: vi.fn(async (key: string) => store[key] ?? ''),
@@ -62,17 +88,30 @@ function harness({
       return true;
     }),
   };
-  const kb = testKbContext({ kbDirName: KB, layout });
+  const kb = testKbContext({ kbDirName: KB });
+  /** The spaces of the deployment; a new one is kept by Hexis, on a branch of its own repository. */
+  const spaceService = {
+    list: vi.fn(async () => [...spaces]),
+    create: vi.fn(async (request: { app: 'knowledge' | 'skills'; name: string; createdBy: string; creatorEmail: string }) => {
+      const made: StarterPackSpace = { name: request.name, app: request.app, source: 'hexis', defaultBranch: branchOfSpace(request.name) };
+      spaces.push(made);
+      await fs.mkdir(repoOf(made.defaultBranch!), { recursive: true });
+      return made;
+    }),
+  };
   // The plugin creation's identity lock, as `PluginProvisionService.withIdentities` keys it.
   const locks = new WorkspaceMutex(LOCKS.plugin);
   /** The keys the service asked for, in order — noted before the lock is granted. */
   const lockRequests: string[] = [];
+  /** Plugins of any Skills and Tools space, by the name they answer to → their catalogue path. */
+  const otherPlugins = new Map<string, string>();
   const pluginLocks = {
     withIdentities: <T>(names: string[], fn: () => Promise<T>) => {
       const keys = names.map((n) => `plugin:${n.toLowerCase()}`);
       lockRequests.push(...keys);
       return locks.runAll(keys, fn);
     },
+    pluginNamed: vi.fn(async (name: string) => otherPlugins.get(name.toLowerCase()) ?? null),
   };
   const versionControl = {
     acquireLock: vi.fn(async () => ({ acquired: true, lock: GRANTED })),
@@ -84,11 +123,12 @@ function harness({
     releaseLockUntouched: vi.fn(async () => undefined),
     commitChanges: vi.fn(async () => ({ sha: 'abc' })),
   };
+  const commits = () => versionControl.commitChanges.mock.calls as unknown as Commit[];
   const events = { emit: vi.fn() };
   /**
-   * Who may read what: everything, unless a test narrows it by repo-relative
-   * path — a folder's name closes what is below it, as the folder chain does
-   * in the real verdict.
+   * Who may read what: everything, unless a test narrows it by path — a
+   * folder's name closes what is below it, as the folder chain does in the
+   * real verdict.
    */
   const unreadable = new Set<string>();
   const denied = (p: string) => [...unreadable].some((u) => p === u || p.startsWith(`${u}/`));
@@ -96,18 +136,21 @@ function harness({
     canReadBatch: vi.fn(async (_ws: string, _email: string, paths: string[]) => new Map(paths.map((p) => [p, !denied(p)]))),
   };
   /** Where the rules of a pack's plugin are written: the composition root's, recorded here. */
-  const seedPluginRules = vi.fn(async (_ws: string, _user: AuthUser, _folder: string, _plugin: string, _shipped: string | null) => undefined);
+  const seedPluginRules = vi.fn<(workspaceId: string, user: AuthUser, folder: string, plugin: string, shipped: string | null) => Promise<void>>(
+    async () => undefined,
+  );
+  const workspaceService = {
+    getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: workspaceIdForBranch(branch) })),
+    getWorkspacePath: vi.fn(async (workspaceId: string) => wsDir(workspaceId)),
+    hasBootstrappedWorkspace: vi.fn(async () => true),
+  };
   const svc = new StarterPackService({
     packsDir,
     kb,
     disk: realDisk(),
-    pluginSource: new KbPluginSource(realDisk(), kb),
+    spaces: spaceService,
     pluginLocks,
-    workspaceService: {
-      getOrCreateForBranch: vi.fn(async () => ({ id: 'ws-main' })),
-      getWorkspacePath: vi.fn(async () => wsDir),
-      hasBootstrappedWorkspace: vi.fn(async () => true),
-    } as never,
+    workspaceService,
     versionControl: versionControl as unknown as IVersionControlService,
     adminAccess: { isAdmin: async (email) => admins.includes(email ?? '') },
     settings: settings as never,
@@ -118,12 +161,35 @@ function harness({
     // first, a plugin's name inside it, which is their order.
     choosing: new WorkspaceMutex(LOCKS.starterPack),
   });
-  return { svc, store, settings, locks, lockRequests, versionControl, events, accessControl, unreadable, seedPluginRules };
+  return {
+    svc,
+    store,
+    spaces,
+    spaceService,
+    settings,
+    locks,
+    lockRequests,
+    otherPlugins,
+    pluginLocks,
+    versionControl,
+    commits,
+    events,
+    accessControl,
+    unreadable,
+    seedPluginRules,
+  };
+}
+
+/** A deployment older than spaces, its knowledge folder holding the starter guide its template seeded and nothing else. */
+async function olderDeployment() {
+  await put(firstRepo(), 'KnowledgeBase/How to get started.md', '# How to get started\n');
+  await put(firstRepo(), 'Plugins/.gitkeep', '');
+  return [...FIRST_SPACES];
 }
 
 beforeEach(async () => {
   packsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-packs-'));
-  wsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-pack-ws-'));
+  root = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-pack-ws-'));
   await put(
     packsDir,
     'sales/pack.yaml',
@@ -143,18 +209,24 @@ beforeEach(async () => {
   await put(packsDir, 'sales/Plugins/sales-starter/LICENSE', 'Apache-2.0\n');
   await put(packsDir, 'sales/Plugins/sales-starter/skills/call-prep/SKILL.md', '---\nname: call-prep\n---\n');
   await put(packsDir, 'sales/Plugins/sales-starter/skills/forecast/SKILL.md', '---\nname: forecast\n---\n');
-  // The seeded knowledge base: nothing but the starter guide.
-  await put(wsDir, `${KB}/KnowledgeBase/How to get started.md`, '# How to get started\n');
-  await put(wsDir, `${KB}/Plugins/.gitkeep`, '');
+  // A new deployment (D114): its first repository has no knowledge folder.
+  await fs.mkdir(firstRepo(), { recursive: true });
 });
 
 afterEach(async () => {
   await fs.rm(packsDir, { recursive: true, force: true });
-  await fs.rm(wsDir, { recursive: true, force: true });
+  await fs.rm(root, { recursive: true, force: true });
 });
 
+/** The paths of the commit made in `workspaceId`. */
+function committedIn(commits: Commit[], workspaceId: string): string[] {
+  const found = commits.filter(([ws]) => ws === workspaceId);
+  expect(found, workspaceId).toHaveLength(1);
+  return found[0]![3];
+}
+
 describe('who is asked', () => {
-  it('an admin of a new knowledge base, with the packs as chips', async () => {
+  it('an admin of a new deployment, which has no space (D114), with the packs as chips', async () => {
     const { svc } = harness();
     expect(await svc.status(ADMIN)).toEqual({
       offered: true,
@@ -169,9 +241,27 @@ describe('who is asked', () => {
     expect(await svc.status(MEMBER)).toMatchObject({ offered: false, packs: [] });
   });
 
+  it('an admin while the only spaces are personal ones: a personal space is nobody\'s but its owner\'s', async () => {
+    const { svc } = harness({ spaces: [{ name: "Ada's Knowledge", app: 'knowledge', source: 'database', defaultBranch: null }] });
+    expect((await svc.status(ADMIN)).offered).toBe(true);
+  });
+
+  it('nobody once there is a team space, whatever it holds', async () => {
+    for (const source of ['hexis', 'mirror'] as const) {
+      const { svc } = harness({ spaces: [{ name: 'Handbook', app: 'knowledge', source, defaultBranch: '~handbook~main' }] });
+      expect((await svc.status(ADMIN)).offered, source).toBe(false);
+      await expect(svc.choose(ADMIN, 'sales'), source).rejects.toMatchObject({ status: 409 });
+    }
+  });
+
+  it('an admin of a deployment older than spaces whose knowledge folder holds only the starter guide', async () => {
+    const { svc } = harness({ spaces: await olderDeployment() });
+    expect((await svc.status(ADMIN)).offered).toBe(true);
+  });
+
   it('still asks an admin who may not read the one page there is: it is not theirs to know of', async () => {
-    const { svc, unreadable } = harness();
-    await put(wsDir, `${KB}/KnowledgeBase/Leadership/Plan.md`, '# Plan\n');
+    const { svc, unreadable } = harness({ spaces: await olderDeployment() });
+    await put(firstRepo(), 'KnowledgeBase/Leadership/Plan.md', '# Plan\n');
     unreadable.add('KnowledgeBase/Leadership');
     expect((await svc.status(ADMIN)).offered).toBe(true);
     unreadable.clear();
@@ -179,15 +269,16 @@ describe('who is asked', () => {
   });
 
   it('nobody who may not read the knowledge folder itself, admin or not', async () => {
-    const { svc, unreadable } = harness();
+    const { svc, unreadable } = harness({ spaces: await olderDeployment() });
     unreadable.add('KnowledgeBase');
     expect((await svc.status(ADMIN)).offered).toBe(false);
     await expect(svc.choose(ADMIN, 'sales')).rejects.toMatchObject({ status: 409 });
   });
 
-  it('nobody once the knowledge base has a page', async () => {
-    await put(wsDir, `${KB}/KnowledgeBase/Team/Roadmap.md`, '# Roadmap\n');
-    const { svc } = harness();
+  it('nobody once the knowledge folder of an older deployment has a page', async () => {
+    const spaces = await olderDeployment();
+    await put(firstRepo(), 'KnowledgeBase/Team/Roadmap.md', '# Roadmap\n');
+    const { svc } = harness({ spaces });
     expect((await svc.status(ADMIN)).offered).toBe(false);
   });
 
@@ -205,49 +296,93 @@ describe('who is asked', () => {
 });
 
 describe('choosing a pack', () => {
-  it('adds the pack in ONE commit by the admin, records the choice, and refreshes the tree', async () => {
-    const { svc, store, settings, versionControl, events } = harness();
+  it('makes the pack\'s two spaces, owned by the admin, and adds it in ONE commit to each; records the choice and refreshes the trees', async () => {
+    const { svc, store, settings, spaceService, versionControl, commits, events } = harness();
 
     const applied = await svc.choose(ADMIN, 'sales');
 
-    // The claim is taken BEFORE the write, so another replica's is found and
-    // nothing is written twice; it is released once the choice is recorded.
+    // The claim is taken BEFORE anything is made, so another replica's is
+    // found and nothing is made twice; it is released once the choice is recorded.
     expect(settings.recordIfAbsent).toHaveBeenCalledWith('starterPackClaim', expect.stringMatching(/^u-admin \d+$/), ADMIN.id);
-    expect(settings.recordIfAbsent.mock.invocationCallOrder[0]!).toBeLessThan(
-      versionControl.commitChanges.mock.invocationCallOrder[0]!,
-    );
-    // The answer is recorded after the commit, and only where none is.
+    expect(settings.recordIfAbsent.mock.invocationCallOrder[0]!).toBeLessThan(spaceService.create.mock.invocationCallOrder[0]!);
+    // The answer is recorded after the commits, and only where none is.
     const answered = settings.recordIfAbsent.mock.calls.findIndex(([key]) => key === 'starterPack');
-    expect(settings.recordIfAbsent.mock.invocationCallOrder[answered]!).toBeGreaterThan(versionControl.commitChanges.mock.invocationCallOrder[0]!);
+    expect(settings.recordIfAbsent.mock.invocationCallOrder[answered]!).toBeGreaterThan(Math.max(...versionControl.commitChanges.mock.invocationCallOrder));
     expect(settings.record).not.toHaveBeenCalled();
     expect(store.starterPackClaim).toBeUndefined();
-
-    expect(applied).toEqual({ id: 'sales', name: 'Sales', pages: 2, skills: 2, summary: 'Added 2 pages and 2 skills for Sales.' });
-    expect(versionControl.commitChanges).toHaveBeenCalledTimes(1);
-    const [wsId, author, subject, paths] = versionControl.commitChanges.mock.calls[0] as unknown as [string, AuthUser, string, string[]];
-    expect([wsId, author, subject]).toEqual(['ws-main', ADMIN, 'Add starter pages and skills for Sales']);
-    expect(paths).toEqual([
-      `${KB}/KnowledgeBase/About us.md`,
-      `${KB}/KnowledgeBase/Customers.md`,
-      `${KB}/Plugins/sales-starter/LICENSE`,
-      `${KB}/Plugins/sales-starter/plugin.json`,
-      `${KB}/Plugins/sales-starter/skills/call-prep/SKILL.md`,
-      `${KB}/Plugins/sales-starter/skills/forecast/SKILL.md`,
-    ]);
     expect(store.starterPack).toBe('sales');
-    expect(events.emit).toHaveBeenCalledWith({ kind: 'fs-tree-changed', workspaceId: 'ws-main', branch: '~primary~target-company-state' });
+
+    // A Knowledge space named after the pack, and a Skills and Tools space for its plugin.
+    expect(spaceService.create.mock.calls).toEqual([
+      [{ app: 'knowledge', name: 'Sales', createdBy: ADMIN.id, creatorEmail: ADMIN.email }],
+      [{ app: 'skills', name: 'Sales Skills and Tools', createdBy: ADMIN.id, creatorEmail: ADMIN.email }],
+    ]);
+    expect(applied).toEqual({
+      id: 'sales',
+      name: 'Sales',
+      pages: 2,
+      skills: 2,
+      summary: 'Added 2 pages and 2 skills for Sales.',
+      spaces: ['Sales', 'Sales Skills and Tools'],
+    });
+
+    // One commit a space, by the admin; nothing in the first repository.
+    expect(commits()).toHaveLength(2);
+    for (const [, author, subject] of commits()) expect([author, subject]).toEqual([ADMIN, 'Add starter pages and skills for Sales']);
+    expect(committedIn(commits(), SALES_WS)).toEqual([`${KB}/About us.md`, `${KB}/Customers.md`]);
+    expect(committedIn(commits(), SALES_SKILLS_WS)).toEqual([
+      `${KB}/sales-starter/LICENSE`,
+      `${KB}/sales-starter/plugin.json`,
+      `${KB}/sales-starter/skills/call-prep/SKILL.md`,
+      `${KB}/sales-starter/skills/forecast/SKILL.md`,
+    ]);
+    expect(await fs.readFile(path.join(repoOf(SALES_BRANCH), 'About us.md'), 'utf8')).toBe('# About us\n\nAsk your agent: _Draft this_\n');
+    expect(await fs.readdir(firstRepo())).toEqual([]);
+    expect(events.emit.mock.calls).toEqual([
+      [{ kind: 'fs-tree-changed', workspaceId: SALES_WS, branch: SALES_BRANCH }],
+      [{ kind: 'fs-tree-changed', workspaceId: SALES_SKILLS_WS, branch: SALES_SKILLS_BRANCH }],
+    ]);
+  });
+
+  it('makes "Team" and "Team Skills and Tools" for the catch-all pack, whose name is the chip', async () => {
+    await put(packsDir, 'general/pack.yaml', ['id: general', 'name: Something else', 'description: Anything.', 'order: 9', 'firstPagePrompt: Write a page.', 'suggestedPages: [About us]'].join('\n'));
+    await put(packsDir, 'general/KnowledgeBase/About us.md', '# About us\n');
+    await put(packsDir, 'general/Plugins/team-starter/skills/notes/SKILL.md', '---\nname: notes\n---\n');
+    const { svc, spaceService, commits } = harness();
+
+    const applied = await svc.choose(ADMIN, 'general');
+
+    expect(spaceService.create.mock.calls.map(([request]) => [request.app, request.name])).toEqual([
+      ['knowledge', 'Team'],
+      ['skills', 'Team Skills and Tools'],
+    ]);
+    expect(applied).toMatchObject({ name: 'Something else', spaces: ['Team', 'Team Skills and Tools'], summary: 'Added 1 page and 1 skill.' });
+    expect(commits().map(([, , subject]) => subject)).toEqual(['Add starter pages and skills', 'Add starter pages and skills']);
+    expect(committedIn(commits(), workspaceIdForBranch(branchOfSpace('Team')))).toEqual([`${KB}/About us.md`]);
+    expect(packSpaceNames({ id: 'general', name: 'Something else' })).toEqual({ knowledge: 'Team', skills: 'Team Skills and Tools' });
+    expect(packSpaceNames({ id: 'sales', name: 'Sales' })).toEqual({ knowledge: 'Sales', skills: 'Sales Skills and Tools' });
+  });
+
+  it('names the pack\'s folders in its texts by the spaces they became', async () => {
+    await put(packsDir, 'sales/KnowledgeBase/Customers.md', '# Customers\n\nSee {{knowledgeBaseDir}}/About us.md and {{pluginsDir}}/sales-starter.\n');
+    const { svc } = harness();
+    await svc.choose(ADMIN, 'sales');
+    expect(await fs.readFile(path.join(repoOf(SALES_BRANCH), 'Customers.md'), 'utf8')).toBe(
+      '# Customers\n\nSee Sales/About us.md and Sales Skills and Tools/sales-starter.\n',
+    );
   });
 
   it('runs the plugin by the admin who chose it, on top of the rules the pack ships', async () => {
     const { svc, seedPluginRules, versionControl } = harness();
     await svc.choose(ADMIN, 'sales');
 
-    // The rules are asked for once, for the admin, with what the pack ships
-    // for the folder, and before the files are committed. The rules file
-    // itself is not written into the knowledge base.
-    expect(seedPluginRules.mock.calls).toEqual([['ws-main', ADMIN, 'Plugins/sales-starter', 'sales-starter', SHIPPED_ACCESS]]);
-    expect(seedPluginRules.mock.invocationCallOrder[0]!).toBeLessThan(versionControl.commitChanges.mock.invocationCallOrder[0]!);
-    await expect(fs.stat(path.join(wsDir, KB, 'Plugins/sales-starter/access.md'))).rejects.toMatchObject({ code: 'ENOENT' });
+    // The rules are asked for once, for the admin, in the Skills and Tools
+    // space's workspace, by the folder's path inside the space, with what the
+    // pack ships for the folder, and before the files are committed. The
+    // rules file itself is not written.
+    expect(seedPluginRules.mock.calls).toEqual([[SALES_SKILLS_WS, ADMIN, 'sales-starter', 'sales-starter', SHIPPED_ACCESS]]);
+    expect(seedPluginRules.mock.invocationCallOrder[0]!).toBeLessThan(versionControl.commitChanges.mock.invocationCallOrder[1]!);
+    await expect(fs.stat(path.join(repoOf(SALES_SKILLS_BRANCH), 'sales-starter/access.md'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('gives a pack plugin without rules or a manifest the ones "Create a plugin" writes', async () => {
@@ -256,84 +391,77 @@ describe('choosing a pack', () => {
     const { svc, seedPluginRules } = harness();
     await svc.choose(ADMIN, 'sales');
 
-    const manifest = JSON.parse(await fs.readFile(path.join(wsDir, KB, 'Plugins/sales-starter/plugin.json'), 'utf8'));
+    const manifest = JSON.parse(await fs.readFile(path.join(repoOf(SALES_SKILLS_BRANCH), 'sales-starter/plugin.json'), 'utf8'));
     expect(manifest).toMatchObject({ name: 'sales-starter', displayName: 'sales-starter' });
     // The admin's own rules alone: the pack ships none to bring in beside them.
-    expect(seedPluginRules.mock.calls).toEqual([['ws-main', ADMIN, 'Plugins/sales-starter', 'sales-starter', null]]);
+    expect(seedPluginRules.mock.calls).toEqual([[SALES_SKILLS_WS, ADMIN, 'sales-starter', 'sales-starter', null]]);
   });
 
   it('writes only what is absent: a page made meanwhile is never replaced', async () => {
-    const { svc, versionControl } = harness();
-    // Between the question and the locks, someone writes About us.
+    const { svc, versionControl, commits } = harness();
+    // Between the space being made and the locks, someone writes About us.
     versionControl.acquireLock.mockImplementationOnce(async () => {
-      await put(wsDir, `${KB}/KnowledgeBase/About us.md`, '# Ours\n');
+      await put(repoOf(SALES_BRANCH), 'About us.md', '# Ours\n');
       return { acquired: true, lock: GRANTED };
     });
 
     const applied = await svc.choose(ADMIN, 'sales');
 
-    expect(await fs.readFile(path.join(wsDir, KB, 'KnowledgeBase/About us.md'), 'utf8')).toBe('# Ours\n');
-    const paths = (versionControl.commitChanges.mock.calls[0] as unknown as [string, AuthUser, string, string[]])[3];
-    expect(paths).not.toContain(`${KB}/KnowledgeBase/About us.md`);
+    expect(await fs.readFile(path.join(repoOf(SALES_BRANCH), 'About us.md'), 'utf8')).toBe('# Ours\n');
+    expect(committedIn(commits(), SALES_WS)).toEqual([`${KB}/Customers.md`]);
     expect(applied.pages).toBe(1);
   });
 
-  it('leaves a plugin that is already there alone, files and rules', async () => {
-    await put(wsDir, `${KB}/Plugins/Sales-Starter/notes.md`, '# theirs\n');
-    const { svc, versionControl, seedPluginRules } = harness();
+  it('leaves alone a plugin folder made in its space meanwhile, files and rules', async () => {
+    const { svc, spaceService, commits, seedPluginRules } = harness();
+    const create = spaceService.create.getMockImplementation()!;
+    // Someone puts a folder of that name in the new space before the pack writes there.
+    spaceService.create.mockImplementation(async (request) => {
+      const made = await create(request);
+      if (request.app === 'skills') await put(repoOf(made.defaultBranch!), 'Sales-Starter/notes.md', '# theirs\n');
+      return made;
+    });
 
     const applied = await svc.choose(ADMIN, 'sales');
 
-    const paths = (versionControl.commitChanges.mock.calls[0] as unknown as [string, AuthUser, string, string[]])[3];
-    expect(paths.filter((p) => p.includes('/Plugins/'))).toEqual([]);
+    expect(commits().filter(([ws]) => ws === SALES_SKILLS_WS)).toEqual([]);
     expect(seedPluginRules).not.toHaveBeenCalled();
     expect(applied).toMatchObject({ pages: 2, skills: 0 });
   });
 
-  it('leaves alone a plugin of the same name that lives in a grouping folder', async () => {
-    // Not at the plugins root: discovery lists it, a folder listing would not.
-    await put(wsDir, `${KB}/Plugins/teams/Sales Starter/plugin.json`, '{"name":"sales-starter"}\n');
-    await put(wsDir, `${KB}/Plugins/teams/Sales Starter/access.md`, '# theirs\n');
-    const { svc, versionControl } = harness();
+  it('leaves alone a plugin of the same name in another Skills and Tools space', async () => {
+    const { svc, commits, otherPlugins, pluginLocks, seedPluginRules } = harness();
+    otherPlugins.set('sales-starter', 'Field Skills/teams/Sales Starter');
 
     const applied = await svc.choose(ADMIN, 'sales');
 
-    const paths = (versionControl.commitChanges.mock.calls[0] as unknown as [string, AuthUser, string, string[]])[3];
-    expect(paths.filter((p) => p.includes('/Plugins/'))).toEqual([]);
+    expect(pluginLocks.pluginNamed).toHaveBeenCalledWith('sales-starter');
+    expect(commits().filter(([ws]) => ws === SALES_SKILLS_WS)).toEqual([]);
+    expect(seedPluginRules).not.toHaveBeenCalled();
     expect(applied).toMatchObject({ pages: 2, skills: 0 });
   });
 
-  it('writes under the folder names this deployment chose', async () => {
-    await fs.rm(path.join(wsDir, KB), { recursive: true });
-    await put(wsDir, `${KB}/Wiki/How to get started.md`, '# How to get started\n');
-    const { svc, versionControl } = harness({ layout: { ...DEFAULT_KB_LAYOUT, knowledgeBaseDir: 'Wiki', pluginsDir: 'Teams' } });
+  it('skipping records "none" and makes and writes nothing', async () => {
+    const { svc, store, spaceService, versionControl } = harness();
 
-    await svc.choose(ADMIN, 'sales');
-
-    const paths = (versionControl.commitChanges.mock.calls[0] as unknown as [string, AuthUser, string, string[]])[3];
-    expect(paths).toContain(`${KB}/Wiki/About us.md`);
-    expect(paths).toContain(`${KB}/Teams/sales-starter/skills/forecast/SKILL.md`);
-    expect(paths.some((p) => p.includes('KnowledgeBase/') || p.includes('/Plugins/'))).toBe(false);
-  });
-
-  it('skipping records "none" and writes nothing', async () => {
-    const { svc, store, versionControl } = harness();
-
-    expect(await svc.choose(ADMIN, 'none')).toEqual({ id: 'none', name: null, pages: 0, skills: 0, summary: '' });
+    expect(await svc.choose(ADMIN, 'none')).toEqual({ id: 'none', name: null, pages: 0, skills: 0, summary: '', spaces: [] });
     expect(store.starterPack).toBe('none');
+    expect(spaceService.create).not.toHaveBeenCalled();
     expect(versionControl.commitChanges).not.toHaveBeenCalled();
   });
 
-  it('is asked once: a second choice is 409, and so is one on a knowledge base with pages', async () => {
+  it('is asked once: a second choice is 409, and so is one on an older knowledge base with pages', async () => {
     const { svc, versionControl } = harness();
     await svc.choose(ADMIN, 'none');
     await expect(svc.choose(ADMIN, 'sales')).rejects.toMatchObject({ status: 409 });
 
-    const fresh = harness();
-    await put(wsDir, `${KB}/KnowledgeBase/Ours.md`, '# Ours\n');
+    const spaces = await olderDeployment();
+    await put(firstRepo(), 'KnowledgeBase/Ours.md', '# Ours\n');
+    const fresh = harness({ spaces });
     await expect(fresh.svc.choose(ADMIN, 'sales')).rejects.toMatchObject({ status: 409 });
     expect(versionControl.commitChanges).not.toHaveBeenCalled();
     expect(fresh.versionControl.commitChanges).not.toHaveBeenCalled();
+    expect(fresh.spaceService.create).not.toHaveBeenCalled();
   });
 
   it('judges the question under the claim: an answer recorded meanwhile is found, not written over', async () => {
@@ -355,35 +483,38 @@ describe('choosing a pack', () => {
   });
 
   it('two quick clicks add the pack once', async () => {
-    const { svc, versionControl } = harness();
+    const { svc, spaceService, commits } = harness();
     const results = await Promise.allSettled([svc.choose(ADMIN, 'sales'), svc.choose(ADMIN, 'sales')]);
     expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
-    expect(versionControl.commitChanges).toHaveBeenCalledTimes(1);
+    expect(spaceService.create).toHaveBeenCalledTimes(2);
+    expect(commits()).toHaveLength(2);
   });
 
   it('two replicas choosing at once add the pack once: the second finds the first’s claim', async () => {
     const store: Record<string, string> = {};
-    const one = harness({ store });
-    const two = harness({ store });
+    const spaces: StarterPackSpace[] = [];
+    const one = harness({ store, spaces });
+    const two = harness({ store, spaces });
     const results = await Promise.allSettled([one.svc.choose(ADMIN, 'sales'), two.svc.choose(ADMIN, 'sales')]);
     expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
     const refused = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
     expect(refused.reason).toMatchObject({ status: 409 });
-    expect(one.versionControl.commitChanges.mock.calls.length + two.versionControl.commitChanges.mock.calls.length).toBe(1);
+    expect(one.commits().length + two.commits().length).toBe(2);
+    expect(spaces.map((s) => s.name)).toEqual(['Sales', 'Sales Skills and Tools']);
     expect(store.starterPack).toBe('sales');
     expect(store.starterPackClaim).toBeUndefined();
   });
 
   it('refuses while another admin’s claim is live, and takes over one left by a process that died', async () => {
     const store: Record<string, string> = { starterPackClaim: `u-other ${Date.now()}` };
-    const { svc, versionControl } = harness({ store });
+    const { svc, commits } = harness({ store });
     await expect(svc.choose(ADMIN, 'sales')).rejects.toMatchObject({ status: 409 });
     await expect(svc.choose(ADMIN, 'sales')).rejects.toThrow(/being added right now/);
-    expect(versionControl.commitChanges).not.toHaveBeenCalled();
+    expect(commits()).toHaveLength(0);
 
     store.starterPackClaim = `u-other ${Date.now() - CLAIM_TTL_MS - 1}`;
     await expect(svc.choose(ADMIN, 'sales')).resolves.toMatchObject({ id: 'sales' });
-    expect(versionControl.commitChanges).toHaveBeenCalledTimes(1);
+    expect(commits()).toHaveLength(2);
     expect(store.starterPack).toBe('sales');
   });
 
@@ -406,7 +537,7 @@ describe('choosing a pack', () => {
   it('claims an expired claim whose holder finished and released it meanwhile, rather than refusing', async () => {
     const stale = `u-other ${Date.now() - CLAIM_TTL_MS - 1}`;
     const store: Record<string, string> = { starterPackClaim: stale };
-    const { svc, settings, versionControl } = harness({ store });
+    const { svc, settings, commits } = harness({ store });
     // Between this replica's read and its take-over, the holder finished and released: the row is gone.
     settings.reload.mockImplementation(async (key: string) => {
       const held = store[key] ?? '';
@@ -416,7 +547,7 @@ describe('choosing a pack', () => {
     await expect(svc.choose(ADMIN, 'sales')).resolves.toMatchObject({ id: 'sales' });
     // The refused first try, the one at the empty row — and the answer itself.
     expect(settings.recordIfAbsent.mock.calls.map(([key]) => key)).toEqual(['starterPackClaim', 'starterPackClaim', 'starterPack']);
-    expect(versionControl.commitChanges).toHaveBeenCalledTimes(1);
+    expect(commits()).toHaveLength(2);
     expect(store.starterPack).toBe('sales');
   });
 
@@ -448,13 +579,28 @@ describe('choosing a pack', () => {
     expect(store.starterPack).toBe('none');
     expect(store.starterPackClaim).toBe('u-other 1');
     // Asked the database with the locks held, not before them: the renewal
-    // of its own claim, refused because the claim is no longer its own.
+    // before the space was made, then the one at the commit, refused because
+    // the claim is no longer its own.
     const renewals = settings.swapIfValue.mock.calls
       .map(([key, expected, next], i) => ({ key, expected, next, at: settings.swapIfValue.mock.invocationCallOrder[i]! }))
       .filter((c) => c.key === 'starterPackClaim' && c.next !== null);
-    expect(renewals).toHaveLength(1);
-    expect(renewals[0]!.expected).toMatch(/^u-admin /);
-    expect(renewals[0]!.at).toBeGreaterThan(versionControl.acquireLock.mock.invocationCallOrder[0]!);
+    expect(renewals).toHaveLength(2);
+    expect(renewals[1]!.expected).toMatch(/^u-admin /);
+    expect(renewals[1]!.at).toBeGreaterThan(versionControl.acquireLock.mock.invocationCallOrder[0]!);
+  });
+
+  it('makes no space for a claim taken over before anything was made', async () => {
+    const store: Record<string, string> = {};
+    const { svc, settings, spaceService } = harness({ store });
+    // Between the claim and the first effect, another replica took the claim over.
+    let reads = 0;
+    settings.reload.mockImplementation(async (key: string) => {
+      if (key === 'starterPack' && ++reads === 1) store.starterPackClaim = 'u-other 1';
+      return store[key] ?? '';
+    });
+    await expect(svc.choose(ADMIN, 'sales')).rejects.toMatchObject({ status: 409 });
+    expect(spaceService.create).not.toHaveBeenCalled();
+    expect(store.starterPackClaim).toBe('u-other 1');
   });
 
   it('renews its claim as it checks it, so the commit that follows has the whole lease to itself', async () => {
@@ -486,7 +632,7 @@ describe('choosing a pack', () => {
 
   it('releases a renewal whose outcome it never learned: the row is not left closed until it expires', async () => {
     const store: Record<string, string> = {};
-    const { svc, settings, versionControl } = harness({ store });
+    const { svc, settings, versionControl, spaceService } = harness({ store });
     // The renewal reached the database and landed, but its answer did not come back.
     settings.swapIfValue.mockImplementationOnce(async (key: string, expected: string, next: string | null) => {
       if (store[key] === expected && next !== null) store[key] = next;
@@ -494,6 +640,7 @@ describe('choosing a pack', () => {
     });
     await expect(svc.choose(ADMIN, 'sales')).rejects.toThrow('connection reset');
     expect(versionControl.commitChanges).not.toHaveBeenCalled();
+    expect(spaceService.create).not.toHaveBeenCalled();
     expect(store.starterPackClaim).toBeUndefined();
     // Open again at once, not in ten minutes.
     await expect(svc.choose(ADMIN, 'sales')).resolves.toMatchObject({ id: 'sales' });
@@ -520,11 +667,13 @@ describe('choosing a pack', () => {
   it('never writes its answer over another: a pack added as another replica answered keeps that answer', async () => {
     const store: Record<string, string> = {};
     const { svc, versionControl } = harness({ store });
-    // The commit landed; in the moment before the record, another replica answered.
-    versionControl.commitChanges.mockImplementationOnce(async () => {
+    // The last commit landed; in the moment before the record, another replica answered.
+    versionControl.commitChanges.mockImplementation(async () => {
       store.starterPack = 'none';
       return { sha: 'abc' };
     });
+    // The fence at the second commit would find that answer: it lands after the last one.
+    versionControl.commitChanges.mockImplementationOnce(async () => ({ sha: 'abc' }));
     await expect(svc.choose(ADMIN, 'sales')).resolves.toMatchObject({ id: 'sales' });
     expect(store.starterPack).toBe('none');
     expect(store.starterPackClaim).toBeUndefined();
@@ -544,25 +693,25 @@ describe('choosing a pack', () => {
           };
         }),
     );
-    const commits: string[] = [];
-    versionControl.commitChanges.mockImplementation(async () => {
-      commits.push(released ? 'after the creation released the lock' : 'while the creation held the lock');
+    const committed: string[] = [];
+    versionControl.commitChanges.mockImplementation(async (workspaceId: string) => {
+      if (workspaceId === SALES_SKILLS_WS) committed.push(released ? 'after the creation released the lock' : 'while the creation held the lock');
       return { sha: 'abc' };
     });
 
     const choosing = svc.choose(ADMIN, 'sales');
     // The pack has asked for the lock the creation holds, and nothing is
-    // committed until that creation lets go.
+    // committed to its Skills and Tools space until that creation lets go.
     await vi.waitFor(() => expect(lockRequests).toEqual(['plugin:sales-starter']));
-    expect(versionControl.commitChanges).not.toHaveBeenCalled();
+    expect(committed).toEqual([]);
     finishCreating();
     await creating;
     await expect(choosing).resolves.toMatchObject({ id: 'sales' });
-    expect(commits).toEqual(['after the creation released the lock']);
+    expect(committed).toEqual(['after the creation released the lock']);
   });
 
-  it('adds the pack even when recording the choice fails afterwards: the pages close the question', async () => {
-    const { svc, store, versionControl, settings } = harness();
+  it('adds the pack even when recording the choice fails afterwards: its spaces close the question', async () => {
+    const { svc, store, commits, settings } = harness();
     settings.recordIfAbsent.mockImplementation(async (key: string, value: string) => {
       if (key === 'starterPack') throw new Error('database unreachable');
       if (key in store) return false;
@@ -570,19 +719,20 @@ describe('choosing a pack', () => {
       return true;
     });
     await expect(svc.choose(ADMIN, 'sales')).resolves.toMatchObject({ id: 'sales', pages: 2 });
-    expect(versionControl.commitChanges).toHaveBeenCalledTimes(1);
+    expect(commits()).toHaveLength(2);
     expect(store.starterPack).toBeUndefined();
     expect(store.starterPackClaim).toBeUndefined();
     expect((await svc.status(ADMIN)).offered).toBe(false);
     await expect(svc.choose(ADMIN, 'sales')).rejects.toMatchObject({ status: 409 });
   });
 
-  it('refuses a member (403) and a pack that does not exist (404), recording nothing', async () => {
-    const { svc, store } = harness();
+  it('refuses a member (403) and a pack that does not exist (404), recording and making nothing', async () => {
+    const { svc, store, spaceService } = harness();
     await expect(svc.choose(MEMBER, 'sales')).rejects.toBeInstanceOf(StarterPackError);
     await expect(svc.choose(MEMBER, 'sales')).rejects.toMatchObject({ status: 403 });
     await expect(svc.choose(ADMIN, 'astronomy')).rejects.toMatchObject({ status: 404 });
     expect(store.starterPack).toBeUndefined();
+    expect(spaceService.create).not.toHaveBeenCalled();
   });
 
   it('leaves the question open when the commit fails: the claim is taken back', async () => {
@@ -594,43 +744,99 @@ describe('choosing a pack', () => {
     expect(store.starterPack).toBeUndefined();
     expect(store.starterPackClaim).toBeUndefined();
   });
+
+  // Production fault: a try whose commit fails releases its claim "so the
+  // question is asked again", and "a space of that name the pack made on an
+  // earlier, interrupted try is used again" (starter-pack.service.ts, module
+  // doc). But the Knowledge space the try made before its commit failed is a
+  // team space kept by Hexis, and `stillNew` answers false as soon as there is
+  // one: status says offered: false, and choose answers 409 "This knowledge
+  // base already has pages, so starter pages are no longer offered." The
+  // question is closed for good with nothing recorded, and the pack half made.
+  it.fails('uses again the space an interrupted try made, and asks the question again', async () => {
+    const { svc, spaces, spaceService, versionControl, commits } = harness();
+    versionControl.commitChanges.mockRejectedValueOnce(new Error('disk full'));
+    await expect(svc.choose(ADMIN, 'sales')).rejects.toThrow('disk full');
+    // The try made the Knowledge space before its commit failed.
+    expect(spaces.map((s) => s.name)).toEqual(['Sales']);
+
+    expect((await svc.status(ADMIN)).offered).toBe(true);
+    await expect(svc.choose(ADMIN, 'sales')).resolves.toMatchObject({ id: 'sales', spaces: ['Sales', 'Sales Skills and Tools'] });
+    expect(spaceService.create.mock.calls.map(([request]) => request.name)).toEqual(['Sales', 'Sales Skills and Tools']);
+    expect(committedIn(commits().slice(1), SALES_WS)).toEqual([`${KB}/About us.md`, `${KB}/Customers.md`]);
+  });
 });
 
 describe('after the choice', () => {
-  it('the chosen pack carries its prompt and the pages still as it wrote them', async () => {
+  it('the chosen pack carries its prompt, its space, and the pages still as it wrote them, by space path', async () => {
     const { svc } = harness();
     await svc.choose(ADMIN, 'sales');
-    await fs.writeFile(path.join(wsDir, KB, 'KnowledgeBase/Customers.md'), '# Customers\n\nAcme, Globex.\n');
 
     expect((await svc.status(MEMBER)).chosenPack).toEqual({
       id: 'sales',
       name: 'Sales',
       firstPagePrompt: 'Fill in the Customers page.',
-      starterPages: [`${KB}/KnowledgeBase/About us.md`],
+      space: 'Sales',
+      starterPages: ['Sales/About us.md', 'Sales/Customers.md'],
+      written: false,
     });
+
+    await fs.writeFile(path.join(repoOf(SALES_BRANCH), 'Customers.md'), '# Customers\n\nAcme, Globex.\n');
+    expect((await svc.status(MEMBER)).chosenPack).toMatchObject({ starterPages: ['Sales/About us.md'], written: true });
+  });
+
+  it('takes a pack page the platform only gave an id as still a placeholder', async () => {
+    const { svc } = harness();
+    await svc.choose(ADMIN, 'sales');
+    await fs.writeFile(path.join(repoOf(SALES_BRANCH), 'About us.md'), '---\nid: about-us-1a2b\n---\n# About us\n\nAsk your agent: _Draft this_\n');
+
+    expect((await svc.status(MEMBER)).chosenPack).toMatchObject({ starterPages: ['Sales/About us.md', 'Sales/Customers.md'], written: false });
+  });
+
+  it('counts a page somebody wrote beside the pack\'s as written, but not one the caller may not read', async () => {
+    const { svc, unreadable } = harness();
+    await svc.choose(ADMIN, 'sales');
+    await put(repoOf(SALES_BRANCH), 'Leadership/Plan.md', '# Plan\n');
+    unreadable.add('Leadership');
+    expect((await svc.status(MEMBER)).chosenPack?.written).toBe(false);
+    unreadable.clear();
+    expect((await svc.status(MEMBER)).chosenPack?.written).toBe(true);
   });
 
   it('names no untouched page the caller may not read: the list would say the page exists and what it holds', async () => {
     const { svc, unreadable, accessControl } = harness();
     await svc.choose(ADMIN, 'sales');
-    unreadable.add('KnowledgeBase/About us.md');
+    unreadable.add('About us.md');
 
-    expect((await svc.status(MEMBER)).chosenPack?.starterPages).toEqual([`${KB}/KnowledgeBase/Customers.md`]);
-    // Asked for the caller, by the pages' repo-relative paths, on the default branch's workspace.
-    expect(accessControl.canReadBatch).toHaveBeenLastCalledWith(expect.any(String), MEMBER.email, [
-      'KnowledgeBase/About us.md',
-      'KnowledgeBase/Customers.md',
-    ]);
+    expect((await svc.status(MEMBER)).chosenPack?.starterPages).toEqual(['Sales/Customers.md']);
+    // Asked for the caller, by the pages' paths inside the space, on the space's own workspace.
+    expect(accessControl.canReadBatch).toHaveBeenCalledWith(SALES_WS, MEMBER.email, ['About us.md', 'Customers.md']);
   });
 
-  it("the agent's first-run note learns the pack's suggestions and its pages", async () => {
-    const { svc, store } = harness();
+  it('has no space, and no pages, once the pack\'s Knowledge space is gone', async () => {
+    const { svc, spaces } = harness();
+    await svc.choose(ADMIN, 'sales');
+    spaces.splice(spaces.findIndex((s) => s.name === 'Sales'), 1);
+    expect((await svc.status(MEMBER)).chosenPack).toMatchObject({ space: null, starterPages: [], written: false });
+  });
+
+  it("the agent's first-run note learns the pack's space, its suggestions and its pages", async () => {
+    const { svc, store, spaces } = harness();
     expect(await svc.firstRunStarter()).toBeNull();
     store.starterPack = 'sales';
+    // Chosen, but its space is not there: nothing to name.
+    expect(await svc.firstRunStarter()).toBeNull();
+    spaces.push({ name: 'Sales', app: 'knowledge', source: 'hexis', defaultBranch: SALES_BRANCH });
     const starter = await svc.firstRunStarter();
-    expect(starter?.name).toBe('Sales');
-    expect(starter?.suggestedPages).toEqual(['About us', 'Customers']);
+    expect(starter).toMatchObject({ name: 'Sales', suggestedPages: ['About us', 'Customers'], space: 'Sales', branch: SALES_BRANCH });
     expect([...(starter?.pages.keys() ?? [])]).toEqual(['About us.md', 'Customers.md']);
+  });
+
+  it('does not take a space of the pack\'s name that Hexis does not keep as the pack\'s', async () => {
+    const { svc, store, spaces } = harness();
+    store.starterPack = 'sales';
+    spaces.push({ name: 'Sales', app: 'knowledge', source: 'mirror', defaultBranch: '~sales-mirror~main' });
+    expect(await svc.firstRunStarter()).toBeNull();
   });
 });
 

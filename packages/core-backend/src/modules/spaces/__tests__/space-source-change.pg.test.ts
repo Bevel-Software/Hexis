@@ -140,7 +140,8 @@ describe.skipIf(!PG_ADMIN_URL)('where a space keeps its content, and removing on
       first: {
         facts: () => ({ source: 'external' as const, url: 'https://git.example.com/acme/kb.git', defaultBranch: 'main' }),
         folders: () => ({ knowledge: 'KnowledgeBase', skills: 'Skills', plugins: 'Plugins', dashboards: 'Dashboards' }),
-        rootNames: async () => [],
+        // A deployment set up before D114: the old template's folders are at its root.
+        rootNames: async () => ['KnowledgeBase', 'Skills', 'Plugins'],
       },
     });
     return { service, repositories, spaces, bin, managedDir, storeDir, workspaces, openRepository, forgotten };
