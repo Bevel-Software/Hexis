@@ -1812,7 +1812,7 @@ export class WorkspaceService implements IWorkspaceService {
     if (this.discardsOf(workspaceIdForBranch(branch)) !== discardsAtStart) {
       this.branchDirs.delete(branch);
       throw new Error(
-        `The knowledge-base repository was replaced while the "${branch}" working copy was being created, so ` +
+        `The knowledge-base repository was replaced while the "${gitBranchOf(branch)}" working copy was being created, so ` +
           'that copy was set aside instead of being used. Open it again to get one of the new repository.',
       );
     }

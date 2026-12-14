@@ -1473,7 +1473,8 @@ export class KbStartupRunner {
       // of them: said here, so the log names the one to look at. The kind of
       // failure git's words were read as is kept, since the setup screen and
       // the degraded start decide by it.
-      const message = `the working copy of branch "${branch}" could not be prepared: ${err instanceof Error ? err.message : String(err)}`;
+      // The setup screen shows this sentence: the branch by its git name.
+      const message = `the working copy of branch "${gitBranchOf(branch)}" could not be prepared: ${err instanceof Error ? err.message : String(err)}`;
       throw new ClassifiedFailure(message, failureOf(err), { cause: err });
     }
   }
