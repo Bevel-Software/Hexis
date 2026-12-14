@@ -53,7 +53,8 @@ export function useToolSource(path: string | null, open: boolean): ToolSourceSta
   const [seenKey, setSeenKey] = useState(key);
   if (key !== seenKey) {
     setSeenKey(key);
-    setState(key === null ? IDLE : LOADING);
+    // A path in no space has nowhere to be read from: said at once, with no request.
+    setState(key === null ? IDLE : cataloguePlaceOf(key) ? LOADING : FAILED);
   }
 
   useEffect(() => {
@@ -64,10 +65,7 @@ export function useToolSource(path: string | null, open: boolean): ToolSourceSta
 
     // `key` is the tool's catalogue path: read where its space keeps it.
     const place = cataloguePlaceOf(key);
-    if (!place) {
-      setState(FAILED);
-      return;
-    }
+    if (!place) return;
     readFileOnBranch(place.branch, place.path)
       .then((content) => {
         if (requestRef.current === request) setState({ status: 'loaded', content });

@@ -1,4 +1,3 @@
-import path from 'node:path';
 import { logger } from '../../shared/logging.js';
 
 const log = logger('plugins');

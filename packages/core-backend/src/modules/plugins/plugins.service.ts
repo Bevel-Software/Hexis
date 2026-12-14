@@ -1,8 +1,6 @@
-import fs from 'node:fs/promises';
 import { logger } from '../../shared/logging.js';
 
 const log = logger('plugins');
-import path from 'node:path';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import type { IAccessControl } from '../access/index.js';

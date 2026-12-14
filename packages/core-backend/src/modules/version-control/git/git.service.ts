@@ -82,7 +82,7 @@ import { NodeGitRunner } from './node-git-runner.js';
 import { commitInStore, entryInTree, mergeInStore, settleInTree, type StoreConflict, type StoreSettlement } from './store-merge.js';
 import { catFileBatchBytes } from '../../../shared/cat-file-batch.js';
 import { printable } from '../../../shared/printable.js';
-import { PRIMARY_REPOSITORY_KEY, branchForWorkspaceId, branchRefFor, gitBranchOf, partsOfBranchRef, repositoryKeyOfBranch } from '../../../shared/workspace-id.js';
+import { branchForWorkspaceId, branchRefFor, gitBranchOf, partsOfBranchRef, repositoryKeyOfBranch } from '../../../shared/workspace-id.js';
 import { repositoryKeyOfDir } from '../../../shared/repository-dirs.js';
 import { sanitizeError } from '../sanitize-error.js';
 
