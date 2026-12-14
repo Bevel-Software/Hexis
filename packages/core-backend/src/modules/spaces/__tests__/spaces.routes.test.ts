@@ -38,7 +38,7 @@ async function harness(opts: { email?: string | null; hidden?: string[] } = {}) 
   const table: SpaceSummary[] = [
     space({}),
     space({ id: 'space-2', name: 'Finance', repositoryKey: 'finance' }),
-    space({ id: 'space-3', app: 'skills', name: 'Skills', source: 'first', repositoryKey: 'primary', folder: 'Skills' }),
+    space({ id: 'space-3', app: 'skills', name: 'Skills', source: 'hexis', repositoryKey: 'primary', folder: 'Skills' }),
   ];
   const personal: Array<{ person: { userId: string; email: string; fullName: string }; app: 'knowledge' | 'skills' }> = [];
   const created: CreateSpaceRequest[] = [];
