@@ -92,7 +92,6 @@ async function startSession(kb: KbContext, defaultWorkspaceDir?: string): Promis
     undefined,
     undefined,
     undefined,
-    undefined,
     undefined /* downloads */,
     undefined /* starter packs */,
     realDisk(),

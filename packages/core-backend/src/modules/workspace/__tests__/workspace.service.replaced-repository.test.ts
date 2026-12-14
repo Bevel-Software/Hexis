@@ -83,7 +83,7 @@ function service(
   return newWorkspaceService(
     workspacesRoot,
     kbRepoUrl,
-    testKbContext({ branchModel: { defaultBranch: BRANCH, protectedBranches: [BRANCH] } }),
+    testKbContext({ branchModel: { defaultBranch: BRANCH.replace(/^~primary~/, ''), protectedBranches: [BRANCH.replace(/^~primary~/, '')] } }),
     new NodeFs(),
     gitRunner,
     setAsideRoot,
@@ -346,7 +346,7 @@ describe('what surrounds the setting aside of one working copy', () => {
     const [first, second] = await Promise.all([svc.getOrCreateForBranch(BRANCH), svc.getOrCreateForBranch(BRANCH)]);
 
     expect(moves).toBe(1);
-    expect(first.repoDir).toBe(second.repoDir);
+    expect(first.absolutePath).toBe(second.absolutePath);
     expect(await setAside()).toHaveLength(1);
     expect(await fs.readFile(path.join(cloneDir(), 'marker.txt'), 'utf8')).toBe('new repository');
   });
@@ -380,7 +380,7 @@ describe('what surrounds the setting aside of one working copy', () => {
     const [first, second] = await Promise.all([svc.getOrCreateForBranch(BRANCH), svc.getOrCreateForBranch(BRANCH)]);
 
     expect(moves).toBe(1);
-    expect(first.repoDir).toBe(second.repoDir);
+    expect(first.absolutePath).toBe(second.absolutePath);
     expect(await setAside()).toHaveLength(1);
     expect(await fs.readFile(path.join(cloneDir(), 'marker.txt'), 'utf8')).toBe('new repository');
     // And the clone both were served is whole: its address is the new one.

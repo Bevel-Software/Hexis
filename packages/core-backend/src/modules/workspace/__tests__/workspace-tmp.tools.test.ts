@@ -247,9 +247,6 @@ async function start(): Promise<string> {
     // The upload store: enough of it that the upload tools are mounted, so
     // their refusal of a ref is asserted rather than assumed.
     { maxBytes: 1, issue: async () => { throw new Error('not reached'); } } as never,
-    undefined,
-    // The download store, for the same reason: `request_file_download` is
-    // mounted, and its `paths` list is refused a ref like any other input.
     { assertCanIssue: () => { throw new Error('not reached'); } } as never,
     undefined,
     undefined,

@@ -1,3 +1,4 @@
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -40,7 +41,7 @@ const run = promisify(execFile);
 /** The commit `ref` names in the remote, or null when the remote has no such ref. Only git's own "no such ref" (exit 1) is null: any other failure fails the test. */
 async function remoteRef(repository: string, ref: string): Promise<string | null> {
   try {
-    return (await run('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: repository })).stdout.trim();
+    return (await run('git', gitArgsWithBranchNames('primary', ['rev-parse', '--verify', '--quiet', ref]), { cwd: repository })).stdout.trim();
   } catch (err) {
     if ((err as { code?: unknown }).code === 1) return null;
     throw err;
@@ -65,11 +66,11 @@ async function startPlatform(opts: { mirror?: boolean } = {}) {
   await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '# Guide\n\nAs committed.\n');
   await writeFile(join(seed, 'KnowledgeBase/Old.md'), '# Old\n');
   const identity = ['-c', 'user.name=Test', '-c', 'user.email=admin@example.com'];
-  await run('git', ['init', '-q', '-b', 'main'], { cwd: seed });
-  await run('git', ['add', '.'], { cwd: seed });
-  await run('git', [...identity, 'commit', '-qm', 'Seed test knowledge base'], { cwd: seed });
+  await run('git', gitArgsWithBranchNames('primary', ['init', '-q', '-b', 'main']), { cwd: seed });
+  await run('git', gitArgsWithBranchNames('primary', ['add', '.']), { cwd: seed });
+  await run('git', gitArgsWithBranchNames('primary', [...identity, 'commit', '-qm', 'Seed test knowledge base']), { cwd: seed });
   const repository = join(root, 'repository.git');
-  await run('git', ['clone', '-q', '--bare', seed, repository]);
+  await run('git', gitArgsWithBranchNames('primary', ['clone', '-q', '--bare', seed, repository]));
 
   const server = createServer();
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -114,7 +115,7 @@ async function startPlatform(opts: { mirror?: boolean } = {}) {
     const res = await fetch(`${baseUrl}/api${url}`, {
       method,
       headers: { Authorization: `Bearer ${token}`, ...(raw ? {} : { 'Content-Type': 'application/json' }) },
-      ...(raw ? { body: raw } : body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(raw ? { body: new Uint8Array(raw) } : body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const text = await res.text();
     return { status: res.status, body: (text ? JSON.parse(text) : {}) as Record<string, unknown> };
@@ -140,25 +141,25 @@ async function startPlatform(opts: { mirror?: boolean } = {}) {
   };
   /** `path` on the published draft, or null when it is not there. */
   const published = (draft: string, path: string) =>
-    run('git', ['show', `${draft}:${path}`], { cwd: repository }).then((r) => r.stdout, () => null);
+    run('git', gitArgsWithBranchNames('primary', ['show', `${draft}:${path}`]), { cwd: repository }).then((r) => r.stdout, () => null);
   /** Someone else's commit on the default branch: pushed to the remote, then taken in by the default branch's checkout. */
   const mainMovesOn = async (files: Record<string, string>) => {
     for (const [path, content] of Object.entries(files)) await writeFile(join(seed, path), content);
-    await run('git', ['add', '.'], { cwd: seed });
-    await run('git', [...identity, 'commit', '-qm', 'News on main'], { cwd: seed });
-    await run('git', ['push', '-q', repository, 'HEAD:main'], { cwd: seed });
+    await run('git', gitArgsWithBranchNames('primary', ['add', '.']), { cwd: seed });
+    await run('git', gitArgsWithBranchNames('primary', [...identity, 'commit', '-qm', 'News on main']), { cwd: seed });
+    await run('git', gitArgsWithBranchNames('primary', ['push', '-q', repository, 'HEAD:main']), { cwd: seed });
     await core.gitService.pull(primaryWorkspaceId('main'));
-    return (await run('git', ['rev-parse', 'HEAD'], { cwd: seed })).stdout.trim();
+    return (await run('git', gitArgsWithBranchNames('primary', ['rev-parse', 'HEAD']), { cwd: seed })).stdout.trim();
   };
   /** Someone pushes a commit to `branch` on the remote, past the server. */
   const pushedElsewhere = async (branch: string, files: Record<string, string>) => {
     const clone = join(root, `elsewhere-${Math.random().toString(36).slice(2)}`);
-    await run('git', ['clone', '-q', '--branch', branch, repository, clone]);
+    await run('git', gitArgsWithBranchNames('primary', ['clone', '-q', '--branch', branch, repository, clone]));
     for (const [path, content] of Object.entries(files)) await writeFile(join(clone, path), content);
-    await run('git', ['add', '.'], { cwd: clone });
-    await run('git', [...identity, 'commit', '-qm', 'Pushed elsewhere'], { cwd: clone });
-    await run('git', ['push', '-q', 'origin', `HEAD:refs/heads/${branch}`], { cwd: clone });
-    return (await run('git', ['rev-parse', 'HEAD'], { cwd: clone })).stdout.trim();
+    await run('git', gitArgsWithBranchNames('primary', ['add', '.']), { cwd: clone });
+    await run('git', gitArgsWithBranchNames('primary', [...identity, 'commit', '-qm', 'Pushed elsewhere']), { cwd: clone });
+    await run('git', gitArgsWithBranchNames('primary', ['push', '-q', 'origin', `HEAD:refs/heads/${branch}`]), { cwd: clone });
+    return (await run('git', gitArgsWithBranchNames('primary', ['rev-parse', 'HEAD']), { cwd: clone })).stdout.trim();
   };
   /** The server's own repository, which every branch is read from. */
   const shared = repositoryDirFor(workspacesRoot, KB, join(config.backupsRoot, '.kb-repository'));
@@ -215,7 +216,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       // None of it made a checkout, none of it is a commit yet, and no commit is
       // queued for a checkout to make: the bundler commits the saves.
       expect(await p.checkedOut(draft)).toBe(false);
-      expect(await p.core.pendingCommitsService.hasAnyForWorkspace(draft)).toBe(false);
+      expect(await p.core.pendingCommitsService.hasAnyForWorkspace(primaryWorkspaceId(draft))).toBe(false);
       expect(await p.published(draft, 'KnowledgeBase/New.md')).toBeNull();
       expect(await p.published(draft, 'KnowledgeBase/Guide.md')).toBe('# Guide\n\nAs committed.\n');
 
@@ -228,12 +229,12 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       expect(await p.published(draft, 'KnowledgeBase/Old.md')).toBeNull();
       expect(await p.published(draft, 'KnowledgeBase/Folder/.gitkeep')).toBe('');
       expect(await p.published(draft, 'KnowledgeBase/Folder/pic.bin')).toBeNull();
-      const authors = (await run('git', ['log', '--format=%ae', `main..${draft}`], { cwd: p.repository })).stdout.trim().split('\n');
+      const authors = (await run('git', gitArgsWithBranchNames('primary', ['log', '--format=%ae', `main..${draft}`]), { cwd: p.repository })).stdout.trim().split('\n');
       expect(authors.length).toBeGreaterThan(0);
       expect(new Set(authors)).toEqual(new Set(['admin@example.com']));
       // Being proposed made no checkout of the draft, and put no commit on it but the person's own saves.
       expect(await p.checkedOut(draft)).toBe(false);
-      expect((await run('git', ['log', '--format=%s', `main..${draft}`], { cwd: p.repository })).stdout).not.toContain('Refresh');
+      expect((await run('git', gitArgsWithBranchNames('primary', ['log', '--format=%s', `main..${draft}`]), { cwd: p.repository })).stdout).not.toContain('Refresh');
     },
     PG_TEST_TIMEOUT,
   );
@@ -289,9 +290,9 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       expect(await p.published(draft, 'KnowledgeBase/Guide.md')).toBe('# Guide\n\nEdited in the draft.\n');
       expect(await p.published(child.name, 'KnowledgeBase/News.md')).toBeNull();
       // The draft now holds the default branch's commit: it was merged in, not copied.
-      await run('git', ['merge-base', '--is-ancestor', news, draft], { cwd: p.repository });
+      await run('git', gitArgsWithBranchNames('primary', ['merge-base', '--is-ancestor', news, draft]), { cwd: p.repository });
       // The default branch itself is untouched, and neither draft has a checkout.
-      expect((await run('git', ['show', 'main:KnowledgeBase/News.md'], { cwd: p.repository })).stdout).toBe('# News\n');
+      expect((await run('git', gitArgsWithBranchNames('primary', ['show', 'main:KnowledgeBase/News.md']), { cwd: p.repository })).stdout).toBe('# News\n');
       expect(await p.checkedOut(draft)).toBe(false);
       expect(await p.checkedOut(child.name)).toBe(false);
     },
@@ -344,7 +345,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       expect(await p.checkedOut(draft)).toBe(false);
       expect(await pending()).toEqual([`added ${KB}/KnowledgeBase/Kept.md`]);
       // Whatever does make the draft's checkout (here, asked for outright): what was left to review still is, and nothing else became so.
-      await p.core.workspaceService.getOrCreateForBranch(draft);
+      await p.core.workspaceService.getOrCreateForBranch(primaryBranch(draft));
       expect(await p.checkedOut(draft)).toBe(true);
       expect(await pending()).toEqual([`added ${KB}/KnowledgeBase/Kept.md`]);
     },
@@ -368,15 +369,15 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       expect(refused.status).toBe(409);
       expect(JSON.stringify(refused.body)).toContain('KnowledgeBase/Guide.md');
       // Asked, not merged: the draft holds its own commits and nothing of the target's, and has no checkout.
-      const tipAsked = (await run('git', ['rev-parse', draft], { cwd: p.repository })).stdout.trim();
-      expect((await run('git', ['rev-list', '--merges', '--count', draft], { cwd: p.repository })).stdout.trim()).toBe('0');
+      const tipAsked = (await run('git', gitArgsWithBranchNames('primary', ['rev-parse', draft]), { cwd: p.repository })).stdout.trim();
+      expect((await run('git', gitArgsWithBranchNames('primary', ['rev-list', '--merges', '--count', draft]), { cwd: p.repository })).stdout.trim()).toBe('0');
       expect(await p.checkedOut(draft)).toBe(false);
 
       // The author takes the target's line (a save of theirs), and proposes again.
       await p.ok('PUT', file('KnowledgeBase/Guide.md'), { content: '# Guide\n\nBy main.\n' });
       const opened = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: primaryBranch(draft), targetBranch: primaryBranch('main'), title: 'Mine' })) as { number: number };
       expect(await p.checkedOut(draft)).toBe(false);
-      expect((await run('git', ['rev-parse', draft], { cwd: p.repository })).stdout.trim()).not.toBe(tipAsked);
+      expect((await run('git', gitArgsWithBranchNames('primary', ['rev-parse', draft]), { cwd: p.repository })).stdout.trim()).not.toBe(tipAsked);
 
       // Read as a request (its files, their diffs) with no checkout of the draft.
       const detail = (await p.ok('GET', `/workflow/change-requests/${opened.number}`)) as { touchedNodePaths: string[] };
@@ -392,8 +393,8 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       await p.tool('merge_change_request', { number: opened.number });
       expect(made.mock.calls.map(([branch]) => branch)).not.toContain(draft);
       made.mockRestore();
-      expect((await run('git', ['show', 'main:KnowledgeBase/Mine.md'], { cwd: p.repository })).stdout).toBe('# Mine\n');
-      expect((await run('git', ['show', 'main:KnowledgeBase/News.md'], { cwd: p.repository })).stdout).toBe('# News\n');
+      expect((await run('git', gitArgsWithBranchNames('primary', ['show', 'main:KnowledgeBase/Mine.md']), { cwd: p.repository })).stdout).toBe('# Mine\n');
+      expect((await run('git', gitArgsWithBranchNames('primary', ['show', 'main:KnowledgeBase/News.md']), { cwd: p.repository })).stdout).toBe('# News\n');
       expect(await p.checkedOut(draft)).toBe(false);
     },
     PG_TEST_TIMEOUT,
@@ -415,9 +416,9 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       await p.ok('POST', `/workspace/${ws}/workflow/branches`, { name: 'admin/before-main-moved-child' });
       expect(await p.published(draft, 'KnowledgeBase/Guide.md')).toBe('# Guide\n\nBy the draft.\n');
       // The default branch's change was not merged in and written over: the two meet as a conflict.
-      expect((await run('git', ['rev-list', '--merges', '--count', draft], { cwd: p.repository })).stdout.trim()).toBe('0');
-      expect((await run('git', ['show', 'main:KnowledgeBase/Guide.md'], { cwd: p.repository })).stdout).toBe('# Guide\n\nBy main.\n');
-      await expect(run('git', ['merge-tree', '--write-tree', 'main', draft], { cwd: p.repository })).rejects.toThrow();
+      expect((await run('git', gitArgsWithBranchNames('primary', ['rev-list', '--merges', '--count', draft]), { cwd: p.repository })).stdout.trim()).toBe('0');
+      expect((await run('git', gitArgsWithBranchNames('primary', ['show', 'main:KnowledgeBase/Guide.md']), { cwd: p.repository })).stdout).toBe('# Guide\n\nBy main.\n');
+      await expect(run('git', gitArgsWithBranchNames('primary', ['merge-tree', '--write-tree', 'main', draft]), { cwd: p.repository })).rejects.toThrow();
       expect(await p.checkedOut(draft)).toBe(false);
     },
     PG_TEST_TIMEOUT,
@@ -431,7 +432,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       await p.tool('create_branch', { branch: 'main', name: draft });
       const ws = primaryWorkspaceId(draft);
       const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
-      const log = async (format: string, range: string) => (await run('git', ['log', `--format=${format}`, range], { cwd: p.repository })).stdout.trim().split('\n');
+      const log = async (format: string, range: string) => (await run('git', gitArgsWithBranchNames('primary', ['log', `--format=${format}`, range]), { cwd: p.repository })).stdout.trim().split('\n');
       await p.ok('PUT', file('KnowledgeBase/Mine.md'), { content: '# Mine\n' });
       const opened = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: primaryBranch(draft), targetBranch: primaryBranch('main'), title: 'Mine' })) as { number: number };
 
@@ -441,12 +442,12 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       // A merge of the target, as the person, published; the request is at it.
       expect(await p.published(draft, 'KnowledgeBase/News.md')).toBe('# News\n');
       expect((await log('%s|%ae', draft))[0]).toBe(`Refresh ${draft} from main|admin@example.com`);
-      expect(updated.headSha).toBe((await run('git', ['rev-parse', draft], { cwd: p.repository })).stdout.trim());
+      expect(updated.headSha).toBe((await run('git', gitArgsWithBranchNames('primary', ['rev-parse', draft]), { cwd: p.repository })).stdout.trim());
       expect(await p.checkedOut(draft)).toBe(false);
       // Nothing more to bring in: asked again, the draft stays where it is.
       const tip = updated.headSha;
       await p.ok('POST', `/workflow/change-requests/${opened.number}/update-from-target`);
-      expect((await run('git', ['rev-parse', draft], { cwd: p.repository })).stdout.trim()).toBe(tip);
+      expect((await run('git', gitArgsWithBranchNames('primary', ['rev-parse', draft]), { cwd: p.repository })).stdout.trim()).toBe(tip);
 
       // Now the two change the same line: the app's button refuses, naming the file, and merges nothing.
       await p.ok('PUT', file('KnowledgeBase/Guide.md'), { content: '# Guide\n\nBy the draft.\n' });
@@ -478,9 +479,9 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       })) as { kind: string; sha: string };
       expect(merged.kind).toBe('merged');
       expect(await p.published(draft, 'KnowledgeBase/Guide.md')).toBe('# Guide\n\nBy main, and by the draft.\n');
-      expect((await run('git', ['rev-parse', draft], { cwd: p.repository })).stdout.trim()).toBe(merged.sha);
+      expect((await run('git', gitArgsWithBranchNames('primary', ['rev-parse', draft]), { cwd: p.repository })).stdout.trim()).toBe(merged.sha);
       // The draft now holds the target, so it merges into it cleanly; and it never had a checkout.
-      await run('git', ['merge-tree', '--write-tree', 'main', draft], { cwd: p.repository });
+      await run('git', gitArgsWithBranchNames('primary', ['merge-tree', '--write-tree', 'main', draft]), { cwd: p.repository });
       expect((await p.call('GET', file('KnowledgeBase/Guide.md'))).body.content).toBe('# Guide\n\nBy main, and by the draft.\n');
       expect(await p.checkedOut(draft)).toBe(false);
     },
@@ -495,7 +496,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       await p.tool('create_branch', { branch: 'main', name: draft });
       const ws = primaryWorkspaceId(draft);
       const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
-      const git = async (...args: string[]) => (await run('git', args, { cwd: p.repository })).stdout.trim();
+      const git = async (...args: string[]) => (await run('git', gitArgsWithBranchNames('primary', args), { cwd: p.repository })).stdout.trim();
       await p.ok('PUT', file('KnowledgeBase/Guide.md'), { content: '# Guide\n\nBy the draft.\n' });
       await p.ok('PUT', file('KnowledgeBase/Keep.md'), { content: '# Keep\n' });
       const opened = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: primaryBranch(draft), targetBranch: primaryBranch('main'), title: 'Two files' })) as { number: number };
@@ -557,8 +558,8 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       const theirs = 'admin/theirs';
       await p.tool('create_branch', { branch: 'main', name: mine });
       await p.tool('create_branch', { branch: 'main', name: theirs });
-      const file = (draft: string, path: string) => `/workspace/${encodeURIComponent(draft)}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
-      const git = async (...args: string[]) => (await run('git', args, { cwd: p.repository })).stdout.trim();
+      const file = (draft: string, path: string) => `/workspace/${primaryWorkspaceId(draft)}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
+      const git = async (...args: string[]) => (await run('git', gitArgsWithBranchNames('primary', args), { cwd: p.repository })).stdout.trim();
       const made = vi.spyOn(p.core.workspaceService, 'getOrCreateForBranch');
 
       // The target holds a save of its own, not committed yet; the source brings a new file.
@@ -599,15 +600,15 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       const all = 'admin/all';
       await p.tool('create_branch', { branch: 'main', name: some });
       await p.tool('create_branch', { branch: 'main', name: all });
-      const file = (draft: string, path: string) => `/workspace/${encodeURIComponent(draft)}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
-      const git = async (...args: string[]) => (await run('git', args, { cwd: p.repository })).stdout.trim();
+      const file = (draft: string, path: string) => `/workspace/${primaryWorkspaceId(draft)}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
+      const git = async (...args: string[]) => (await run('git', gitArgsWithBranchNames('primary', args), { cwd: p.repository })).stdout.trim();
       // One request proposes two files under the folder and one beside it; the other, one file under it and nothing else.
       await p.ok('PUT', file(some, 'KnowledgeBase/Sub/One.md'), { content: '# One\n' });
       await p.ok('PUT', file(some, 'KnowledgeBase/Sub/Two.md'), { content: '# Two\n' });
       await p.ok('PUT', file(some, 'KnowledgeBase/Beside.md'), { content: '# Beside\n' });
       await p.ok('PUT', file(all, 'KnowledgeBase/Sub/Three.md'), { content: '# Three\n' });
-      const first = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: some, targetBranch: 'main', title: 'Some under the folder' })) as { number: number };
-      const second = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: all, targetBranch: 'main', title: 'All under the folder' })) as { number: number };
+      const first = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: primaryBranch(some), targetBranch: primaryBranch('main'), title: 'Some under the folder' })) as { number: number };
+      const second = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: primaryBranch(all), targetBranch: primaryBranch('main'), title: 'All under the folder' })) as { number: number };
       const made = vi.spyOn(p.core.workspaceService, 'getOrCreateForBranch');
 
       // Asked first, as the folder delete asks.
@@ -693,7 +694,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       expect(await p.published(child.name, 'KnowledgeBase/Team/Page.md')).toBe('# Page\n');
       expect(await p.published(child.name, 'KnowledgeBase/Team/inner/a.md')).toBe('# A\n');
       expect(await p.published(child.name, 'KnowledgeBase/Team/empty/.gitkeep')).toBe('');
-      const authors = (await run('git', ['log', '--format=%ae', `main..${draft}`], { cwd: p.repository })).stdout.trim().split('\n');
+      const authors = (await run('git', gitArgsWithBranchNames('primary', ['log', '--format=%ae', `main..${draft}`]), { cwd: p.repository })).stdout.trim().split('\n');
       expect(new Set(authors)).toEqual(new Set(['admin@example.com']));
       expect(await p.checkedOut(draft)).toBe(false);
       expect(await p.checkedOut(child.name)).toBe(false);
@@ -715,15 +716,15 @@ describe.skipIf(!PG_ADMIN_URL)('a draft with no checkout, mirrored to the remote
       const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
       const onRemote = (ref: string) => remoteRef(p.repository, ref);
       /** The draft's tip as the server reads it. */
-      const here = async () => (await run('git', ['rev-parse', `refs/remotes/origin/${draft}`], { cwd: p.shared })).stdout.trim();
+      const here = async () => (await run('git', gitArgsWithBranchNames('primary', ['rev-parse', `refs/remotes/origin/${draft}`]), { cwd: p.shared })).stdout.trim();
 
       // As a started server has it: the default branch's checkout is there (a request's files are read in whichever checkout exists).
-      await p.core.workspaceService.getOrCreateForBranch('main');
+      await p.core.workspaceService.getOrCreateForBranch(primaryBranch('main'));
 
       // Made here: the remote has not heard of it, and the server reads and lists it all the same.
       await p.tool('create_branch', { branch: 'main', name: draft });
       expect(await onRemote(draft)).toBeNull();
-      expect(await mirror.aheadBranches()).toEqual([draft]);
+      expect(await mirror.aheadBranches()).toEqual([primaryBranch(draft)]);
       expect(((await p.tool('list_branches', {})) as { branches: Array<{ name: string }> }).branches.map((b) => b.name)).toContain(draft);
 
       // Saved to and proposed: the bundle lands here; nothing is pushed for it.
@@ -736,20 +737,20 @@ describe.skipIf(!PG_ADMIN_URL)('a draft with no checkout, mirrored to the remote
       expect((await p.call('GET', file('KnowledgeBase/Mine.md'))).body.content).toBe('# Mine\n');
 
       // One pass: the remote holds the draft, and nothing is ahead.
-      expect((await mirror.pushDue()).pushed).toEqual([draft]);
+      expect((await mirror.pushDue()).pushed).toEqual([primaryBranch(draft)]);
       expect(await onRemote(draft)).toBe(await here());
       expect(await mirror.aheadBranches()).toEqual([]);
 
       // Someone pushes to the draft on the remote while a new save is bundled here: both are kept.
       await p.pushedElsewhere(draft, { 'KnowledgeBase/Elsewhere.md': '# Elsewhere\n' });
       await p.ok('PUT', file('KnowledgeBase/Second.md'), { content: '# Second\n' });
-      await p.core.versionControlService.bundleDraft(draft);
+      await p.core.versionControlService.bundleDraft(primaryBranch(draft));
       // Read as a request while ahead: its two branches are fetched for it, and the draft is left at its tip here.
       await p.ok('GET', `/workflow/change-requests/${opened.number}`);
       expect((await p.call('GET', file('KnowledgeBase/Second.md'))).body.content).toBe('# Second\n');
       expect(await here()).not.toBe(await onRemote(draft));
       await mirror.pushDue();
-      expect((await mirror.pushDue()).pushed).toEqual([draft]);
+      expect((await mirror.pushDue()).pushed).toEqual([primaryBranch(draft)]);
       expect(await onRemote(draft)).toBe(await here());
       expect((await p.call('GET', file('KnowledgeBase/Elsewhere.md'))).body.content).toBe('# Elsewhere\n');
       expect((await p.call('GET', file('KnowledgeBase/Second.md'))).body.content).toBe('# Second\n');
@@ -759,11 +760,11 @@ describe.skipIf(!PG_ADMIN_URL)('a draft with no checkout, mirrored to the remote
       await p.mainMovesOn({ 'KnowledgeBase/News.md': '# News\n' });
       await p.ok('POST', `/workflow/change-requests/${opened.number}/update-from-target`);
       await p.ok('PUT', file('KnowledgeBase/Last.md'), { content: '# Last, saved just before the apply\n' });
-      expect(await mirror.aheadBranches()).toEqual([draft]);
+      expect(await mirror.aheadBranches()).toEqual([primaryBranch(draft)]);
       await p.tool('merge_change_request', { number: opened.number });
       // What only the target held is still there: the update merged it in, and the apply did not drop it.
       for (const [path, content] of Object.entries({ 'KnowledgeBase/Mine.md': '# Mine', 'KnowledgeBase/Second.md': '# Second', 'KnowledgeBase/Elsewhere.md': '# Elsewhere', 'KnowledgeBase/Last.md': '# Last, saved just before the apply', 'KnowledgeBase/News.md': '# News' })) {
-        expect((await run('git', ['show', `main:${path}`], { cwd: p.repository })).stdout.trim()).toBe(content);
+        expect((await run('git', gitArgsWithBranchNames('primary', ['show', `main:${path}`]), { cwd: p.repository })).stdout.trim()).toBe(content);
       }
       // The draft is retired once merged, on the remote too, and nothing is left marked.
       expect(await onRemote(draft)).toBeNull();
@@ -779,7 +780,7 @@ describe.skipIf(!PG_ADMIN_URL)('a draft with no checkout, mirrored to the remote
       const p = await startPlatform({ mirror: true });
       const mirror = p.core.draftMirror!;
       const onRemote = (ref: string) => remoteRef(p.repository, ref);
-      const file = (draft: string, path: string) => `/workspace/${encodeURIComponent(draft)}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
+      const file = (draft: string, path: string) => `/workspace/${primaryWorkspaceId(draft)}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
 
       await p.tool('create_branch', { branch: 'main', name: 'admin/never-pushed' });
       await p.tool('delete_branch', { name: 'admin/never-pushed' });
@@ -791,7 +792,7 @@ describe.skipIf(!PG_ADMIN_URL)('a draft with no checkout, mirrored to the remote
       const first = await onRemote('admin/pushed-once');
       expect(first).not.toBeNull();
       await p.ok('PUT', file('admin/pushed-once', 'KnowledgeBase/More.md'), { content: '# More\n' });
-      await p.core.versionControlService.bundleDraft('admin/pushed-once');
+      await p.core.versionControlService.bundleDraft(primaryBranch('admin/pushed-once'));
       expect(await onRemote('admin/pushed-once')).toBe(first);
       // The delete throws its unmerged commit away on purpose: the remote's older tip goes too.
       await p.tool('delete_branch', { name: 'admin/pushed-once', discardUnmerged: true });

@@ -201,7 +201,7 @@ describe('the workspace service reads a draft with no checkout from the reposito
     const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), new NodeGitRunner());
     svc.readCheckoutlessFromStore(realDisk(), storeObjects(), { savesOf: async (id) => (id === WS ? rows : []) });
     await svc.listFiles(WS);
-    rows.push({ path: 'KnowledgeBase/Guide.md', blobId: await new GitDraftStore(new NodeGitRunner(), repositoryDir()).putContent(Buffer.from('# saved\n')), mode: '100644', saveId: 's1', touchesAccess: false });
+    rows.push({ path: 'KnowledgeBase/Guide.md', blobId: await new GitDraftStore(new NodeGitRunner(), repositoryDir()).putContent(Buffer.from('# saved\n')), mode: '100644', saveId: 's1' });
     // A bundle that fails: no checkout is made.
     svc.bundleSavesBeforeCheckoutWith(async () => {
       throw new Error('the remote refused the bundle');

@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import type { IVersionControlService } from '@bevel-software/platform-shared';
-import type { AccessDeclaration, IAccessControl } from '../../access/index.js';
+import type { IAccessControl } from '../../access/index.js';
 import type { VersionControlEventBus } from '../../version-control/event-bus.js';
 import type { AuthService } from '../../auth/auth.service.js';
 import type { IAdminAccessService } from '../../admin/admin.interface.js';
@@ -25,10 +25,12 @@ import type { WorkspaceService } from '../workspace.service.js';
  */
 
 const KB = 'knowledge-base';
+type AccessDeclaration = Awaited<ReturnType<IAccessControl['rulesUnder']>>[number];
+
 const USER_ID = 'user-1';
 const USER = { id: USER_ID, email: 'alice@example.com', name: 'Alice' };
-const MAIN = 'main';
-const DRAFT = 'alice%2Fdraft';
+const MAIN = '~primary~main';
+const DRAFT = '~primary~alice%2Fdraft';
 const ACCESS_FILE_SENTENCE =
   'access.md is written by Hexis from the access settings and is not edited; change access in the Share dialog.';
 
@@ -95,7 +97,7 @@ async function makeHarness(): Promise<Harness> {
     versionControlService,
     eventBus,
     accessControl,
-    testKbContext({ kbDirName: KB, branchModel: { defaultBranch: MAIN, protectedBranches: [MAIN] } }),
+    testKbContext({ kbDirName: KB, branchModel: { defaultBranch: MAIN.replace(/^~primary~/, ''), protectedBranches: [MAIN.replace(/^~primary~/, '')] } }),
     creatorAccess,
     { isAdmin: async () => false } as unknown as IAdminAccessService,
     new NodeFs(),

@@ -279,7 +279,7 @@ describe('the startup phase, a draft with no working copy', () => {
     const before = await tip(upstream, 'bob/current');
     const startupFs = new StartupFs(realDisk());
     const escaping = step('escapes', async (ctx) => {
-      for (const h of await ctx.allBranches()) if (h.name === 'bob/current') h.write('../outside.md', 'x');
+      for (const h of await ctx.allBranches()) if (h.name === primaryBranch('bob/current')) h.write('../outside.md', 'x');
       return { outcome: 'ok' };
     });
     await expect(makeRunner(upstream, path.join(root, 'ws'), [escaping], { startupFs }).runAll()).rejects.toThrow('escapes the repository');

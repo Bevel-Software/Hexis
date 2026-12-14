@@ -14,7 +14,7 @@ import type { IAccessControl } from '../../access/index.js';
 
 const KB = 'knowledge-base';
 // One of the branches the backend test config marks protected.
-const PROTECTED = 'target-company-state';
+const PROTECTED = '~primary~target-company-state';
 const INPUT = { tool: 'move_file', branch: PROTECTED, userEmail: 'alice@example.com', userId: 'u1' };
 
 function gateThat(verdict: ChangeReadVerdict) {
@@ -36,7 +36,7 @@ describe('writeDenial asks the read gate about the refused path as the refuser s
     });
     const out = await writeDenial(err, INPUT, noAccess, testKbContext({ kbDirName: KB }), gate);
     expect(judge).toHaveBeenCalledWith(
-      'target-company-state',
+      '~primary~target-company-state',
       'alice@example.com',
       `${KB}/KnowledgeBase/Projects`,
       'dir',
@@ -61,7 +61,7 @@ describe('writeDenial asks the read gate about the refused path as the refuser s
     const accessControl = { canRead: vi.fn(async () => true) } as unknown as IAccessControl;
     const err = new AccessDeniedError({ path: `${KB}/KnowledgeBase/Sales/deal.md`, eligibleRoles: [], eligibleUsers: [] });
     const out = await writeDenial(err, INPUT, accessControl, testKbContext({ kbDirName: KB }));
-    expect(accessControl.canRead).toHaveBeenCalledWith('target-company-state', 'alice@example.com', 'KnowledgeBase/Sales/deal.md');
+    expect(accessControl.canRead).toHaveBeenCalledWith('~primary~target-company-state', 'alice@example.com', 'KnowledgeBase/Sales/deal.md');
     expect(out.details).toMatchObject({ kind: 'write-denied', canPropose: true });
   });
 

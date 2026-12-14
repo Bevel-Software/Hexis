@@ -195,7 +195,6 @@ async function start(service: WorkspaceService): Promise<string> {
     undefined,
     undefined,
     undefined,
-    undefined,
     matcher,
   );
   app.use('/api', router);

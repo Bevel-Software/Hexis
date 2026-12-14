@@ -161,7 +161,7 @@ describe('a draft with no checkout is read over the default branch as it stands 
     expect(await exists(checkoutDir())).toBe(false);
     expect((await git(upstream, ['rev-parse', `refs/heads/${DRAFT.replace(/^~primary~/, '')}`])).trim()).toBe(draftTip);
     expect((await git(repositoryDir(), ['rev-parse', `refs/remotes/origin/${DRAFT}`])).trim()).toBe(draftTip);
-    expect((await git(upstream, ['for-each-ref', '--format=%(refname)'])).trim().split('\n').sort()).toEqual([`refs/heads/${DRAFT}`, 'refs/heads/main']);
+    expect((await git(upstream, ['for-each-ref', '--format=%(refname)'])).trim().split('\n').sort()).toEqual([`refs/heads/${DRAFT.replace(/^~primary~/, '')}`, 'refs/heads/main']);
 
     // It is read at a commit made for reading, of its tip and the default branch's; its own commit is still named.
     const place = await svc.readPlaceOf(WS);

@@ -64,7 +64,7 @@ beforeAll(async () => {
   const workspaceService = {
     getWorkspacePath: async () => root,
     ensureRemotesFetched: async () => undefined,
-  } as unknown as Parameters<typeof AccessControlService.prototype.constructor>[0];
+  } as unknown as ConstructorParameters<typeof AccessControlService>[0];
   const access = new AccessControlService(workspaceService as never, KB, new NodeFs());
   const fs = new LocalFilesystem({ basePath: root, contained: true });
   const resolve = async (auth: ToolAuth, signal: AbortSignal): Promise<ToolContext> =>
@@ -97,7 +97,6 @@ beforeAll(async () => {
     new RoutineWritePolicyService(),
     {} as never,
     // Skill check, change gate, uploads, guide, downloads, starter packs, disk: not this harness's business.
-    undefined,
     undefined,
     undefined,
     undefined,

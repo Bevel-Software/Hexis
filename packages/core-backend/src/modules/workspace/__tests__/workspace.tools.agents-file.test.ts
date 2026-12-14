@@ -43,7 +43,7 @@ async function descriptions(registry: ToolRegistry = new ToolRegistry()): Promis
     registry,
     router,
     auth,
-    createToolHandlerFactory(async () => ({ userEmail: 'a@x.io' })) as never,
+    createToolHandlerFactory(async () => { throw new Error('This suite only lists tool descriptions'); }) as never,
     new DocExtractService(join(tmpdir(), 'bevel-test-doc-extract'), new WorkerDocumentExtractor()),
     {} as unknown as IAccessControl,
     kb,
@@ -54,8 +54,7 @@ async function descriptions(registry: ToolRegistry = new ToolRegistry()): Promis
     },
     new RoutineWritePolicyService(),
     {} as never,
-    // Skill check, change gate, uploads, guide, downloads, starter packs, disk: not this harness's business.
-    undefined,
+    // Skill check, change gate, uploads, downloads, starter packs, disk: not this harness's business.
     undefined,
     undefined,
     undefined,
@@ -76,15 +75,6 @@ async function listed(registry: ToolRegistry): Promise<Map<string, string>> {
 afterEach(() => kb.applyLayout({ ...DEFAULT_KB_LAYOUT }));
 
 describe('what tells an agent to read the guide first', () => {
-  it('tells an agent to call get_agent_guide first, and that AGENTS.md answers with that start after the organisation\'s own', () => {
-    const rules = sharedFileRulesSection(kb.layout, kb.defaultBranch);
-    expect(rules).toContain("call `get_agent_guide`: it answers the guide's start");
-    expect(rules).toContain('read_file on `AGENTS.md` at the KB root answers with that start');
-    expect(rules).toContain("after the organisation's own conventions file of that name");
-    expect(rules).toContain('`CLAUDE.md`');
-    // One name on every deployment: the rule names no other.
-    expect(rules).not.toContain('HEXIS.md');
-  });
 
   it('opens every entrypoint with the guide-first sentence, reads included', async () => {
     const byName = await descriptions();

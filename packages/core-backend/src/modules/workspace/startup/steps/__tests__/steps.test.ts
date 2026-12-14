@@ -932,7 +932,7 @@ describe('buildSeedTree', () => {
     };
 
     const named = await seed({ layout: DEFAULT_KB_LAYOUT, defaultBranch: primaryBranch('target-company-state') }, 'seed-rules-named');
-    expect(named).toBe(sharedFileRulesSection(DEFAULT_KB_LAYOUT, primaryBranch('target-company-state')));
+    expect(named).toBe(sharedFileRulesSection(DEFAULT_KB_LAYOUT, 'target-company-state'));
     expect(named).toContain("This knowledge base's default branch is `target-company-state`");
     // The context took only `{ layout }` before the branch was named; that
     // call still compiles and seeds the rules without the sentence.

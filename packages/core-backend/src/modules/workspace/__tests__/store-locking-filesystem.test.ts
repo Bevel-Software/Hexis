@@ -256,7 +256,7 @@ describe('the lock-aware filesystem of a draft with no checkout', () => {
     const notes = table.rows.get(`${WS} KnowledgeBase/Team/Notes.md`)!;
     Object.assign(notes, { authorEmail: 'bob@x.io', authorName: 'Bob' });
     // What a save says: its file, content, mode and person (a save put back is a new row saying the same).
-    const said = () => [...table.rows.values()].map((row) => ({ path: row.path, blobId: row.blobId, mode: row.mode, authorEmail: row.authorEmail, authorName: row.authorName, touchesAccess: row.touchesAccess }));
+    const said = () => [...table.rows.values()].map((row) => ({ path: row.path, blobId: row.blobId, mode: row.mode, authorEmail: row.authorEmail, authorName: row.authorName }));
     const before = said();
 
     // The folder moves, then an edit lands where nothing can (below a file): everything is undone.

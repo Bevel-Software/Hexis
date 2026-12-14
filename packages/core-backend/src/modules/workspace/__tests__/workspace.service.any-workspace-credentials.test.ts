@@ -92,7 +92,7 @@ function service(token: string | null) {
   return newWorkspaceService(
     workspacesRoot,
     () => upstream,
-    testKbContext({ kbDirName: KB_DIR, branchModel: { defaultBranch: BRANCH, protectedBranches: [BRANCH] } }),
+    testKbContext({ kbDirName: KB_DIR, branchModel: { defaultBranch: BRANCH.replace(/^~primary~/, ''), protectedBranches: [BRANCH.replace(/^~primary~/, '')] } }),
     new NodeFs(),
     new NodeGitRunner(undefined, gitCredentials('x-access-token', token)),
   );

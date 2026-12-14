@@ -189,13 +189,13 @@ function workspaces(saves?: DraftSaveRows): WorkspaceService {
 const workspaceDir = () => path.join(root, 'workspaces', WS);
 const exists = (p: string) => fs.access(p).then(() => true, () => false);
 
-async function call(base: string, tool: string, body: Record<string, unknown>): Promise<unknown> {
+async function call(base: string, tool: string, body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> {
   const res = await fetch(`${base}/api/agent/tools/${tool}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: 'Bearer x' },
     body: JSON.stringify({ branch: DRAFT, ...body }),
   });
-  return { status: res.status, body: await res.json() };
+  return { status: res.status, body: await res.json() as Record<string, unknown> };
 }
 
 /** The dates aside, which are the disk's in a checkout: what every read tool answers about the draft. */
@@ -280,7 +280,7 @@ describe('the read tools on a draft with no checkout', () => {
   it('reports the commit date for a file of the repository', async () => {
     const service = workspaces();
     const base = await start(service);
-    const stat = (await call(base, 'file_stat', { path: 'KnowledgeBase/Guide.md' })) as { body: { modifiedAt: string } };
+    const stat = (await call(base, 'file_stat', { path: 'KnowledgeBase/Guide.md' })) as unknown as { body: { modifiedAt: string } };
     const committed = (await git(path.join(root, 'seed'), ['show', '-s', '--format=%cI', DRAFT])).trim();
     expect(new Date(stat.body.modifiedAt).getTime()).toBe(new Date(committed).getTime());
     expect(await exists(workspaceDir())).toBe(false);
