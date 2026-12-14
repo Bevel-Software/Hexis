@@ -14,7 +14,6 @@ import type { IChangeRequestReviewService } from '../version-control/index.js';
 import {
   changeQueue,
   changeRequests,
-  draftSaves,
   externalApiKeys,
   fileLocks,
   oauthAuthCodes,
@@ -271,18 +270,12 @@ export class AccountErasureService implements IAccountErasureService {
         .update(changeQueue)
         .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })
         .where(eq(changeQueue.authorEmailBidx, emailBidx));
-      for (const table of [pendingCommits, draftSaves, changeQueue, changeRequests, prMergeLog] as const) {
+      for (const table of [pendingCommits, changeQueue, changeRequests, prMergeLog] as const) {
         await tx
           .update(table)
           .set({ madeByEmail: target.erasedEmail, madeByEmailBidx: erasedBidx, madeByName: target.erasedName })
           .where(eq(table.madeByEmailBidx, emailBidx));
       }
-      // The same for a draft's saves held in the database (a draft with no
-      // checkout): its bundle's commit is authored with the placeholder.
-      await tx
-        .update(draftSaves)
-        .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })
-        .where(eq(draftSaves.authorEmailBidx, emailBidx));
 
       // Module-owned rows, before the users delete so FKs onto users are
       // still satisfiable — and so a participant that MISSES rows makes the
@@ -353,7 +346,7 @@ export class AccountErasureService implements IAccountErasureService {
     // never refused (`PendingCommitsService.enqueue`), and this pass is what
     // takes a row recorded while the erasure ran. Same statement, same
     // guard, same reason.
-    for (const table of [changeRequests, prFileApprovals, pendingCommits, draftSaves, changeQueue, prMergeLog] as const) {
+    for (const table of [changeRequests, prFileApprovals, pendingCommits, changeQueue, prMergeLog] as const) {
       await this.db
         .update(table)
         .set({ madeByEmail: target.erasedEmail, madeByEmailBidx: erasedBidx, madeByName: target.erasedName })
@@ -379,23 +372,11 @@ export class AccountErasureService implements IAccountErasureService {
         ),
       );
 
-    // And a draft's saves held in the database: a write this person (or an
-    // agent acting as them) was inside when the commit landed records its
-    // save after the rewrite above, in the real name, and the bundle would
-    // author a commit with it. Same statement, same guard, same reason.
-    await this.db
-      .update(draftSaves)
-      .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })
-      .where(
-        and(
-          eq(draftSaves.authorEmailBidx, emailBidx),
-          notExists(this.db.select({ id: users.id }).from(users).where(eq(users.emailBidx, emailBidx))),
-        ),
-      );
-
-    // And the change queue: a change to a space made while the erasure ran
-    // is queued in the real name after the rewrite above. Same statement,
-    // same guard, same reason.
+    // And the change queue: a change to a space, or a draft's save (a write
+    // this person, or an agent acting as them, was inside when the commit
+    // landed), is queued in the real name after the rewrite above, and its
+    // commit would be authored with it. Same statement, same guard, same
+    // reason.
     await this.db
       .update(changeQueue)
       .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })

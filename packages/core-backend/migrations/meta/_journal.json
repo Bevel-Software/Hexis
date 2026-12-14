@@ -288,6 +288,13 @@
       "when": 1797267496908,
       "tag": "0040_change_queue_item_base",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797277582361,
+      "tag": "0041_draft_saves_into_change_queue",
+      "breakpoints": true
     }
   ]
 }

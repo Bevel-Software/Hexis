@@ -1,6 +1,6 @@
-import { and, eq, like, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, like, or, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../database/index.js';
-import { changeRequests, draftSaves, pendingCommits } from '../database/index.js';
+import { changeQueue, changeRequests, pendingCommits } from '../database/index.js';
 import { PRIMARY_REPOSITORY_KEY, branchRefFor, isRepositoryKey, partsOfBranchRef } from '../../shared/workspace-id.js';
 
 /** The work on a repository's branches that is not in its default branch yet, as the database knows it. */
@@ -24,7 +24,11 @@ export interface IRepositoryWork {
  * with `~<key>~`. So what is open on one repository is read by that prefix.
  */
 export class DbRepositoryWork implements IRepositoryWork {
-  constructor(private readonly db: DbExecutor) {}
+  constructor(
+    private readonly db: DbExecutor,
+    /** The default branch of a repository, as a branch reference; `''` when it has none yet. */
+    private readonly defaultBranchOf: (repositoryKey: string) => string = () => '',
+  ) {}
 
   async of(repositoryKey: string): Promise<RepositoryWork> {
     if (!isRepositoryKey(repositoryKey) || repositoryKey === PRIMARY_REPOSITORY_KEY) {
@@ -37,13 +41,20 @@ export class DbRepositoryWork implements IRepositoryWork {
         .select({ number: changeRequests.number })
         .from(changeRequests)
         .where(and(eq(changeRequests.state, 'open'), or(like(changeRequests.sourceBranch, ofIt), like(changeRequests.targetBranch, ofIt)))),
-      this.db.selectDistinct({ branch: draftSaves.branch }).from(draftSaves).where(like(draftSaves.workspaceId, ofIt)),
+      // A draft's saves are its entries of the change queue that are not in a commit yet (D35).
+      this.db
+        .selectDistinct({ branch: changeQueue.branch })
+        .from(changeQueue)
+        .where(and(like(changeQueue.workspaceId, ofIt), eq(changeQueue.kind, 'save'), inArray(changeQueue.status, ['waiting', 'failed', 'conflict', 'applying']))),
       this.db.select({ count: sql<number>`count(*)::int` }).from(pendingCommits).where(like(pendingCommits.workspaceId, ofIt)),
     ]);
+    // The default branch's entries are changes still being committed, not a draft's saves.
+    const defaultBranch = this.defaultBranchOf(repositoryKey);
+    const onDefault = drafts.filter((draft) => draft.branch === defaultBranch).length;
     return {
       changeRequests: requests.map((request) => request.number).sort((a, b) => a - b),
-      draftsWithSaves: drafts.map((draft) => partsOfBranchRef(draft.branch).branch).sort(),
-      waitingSaves: waiting?.count ?? 0,
+      draftsWithSaves: drafts.filter((draft) => draft.branch !== defaultBranch).map((draft) => partsOfBranchRef(draft.branch).branch).sort(),
+      waitingSaves: (waiting?.count ?? 0) + onDefault,
     };
   }
 }

@@ -38,6 +38,12 @@ export interface ChangeRunnerDeps {
    * them in the repository's objects, not in the entry (D29).
    */
   bytes: (entry: ChangeQueueEntry, blobId: string) => Promise<Buffer>;
+  /**
+   * Whether this runner applies the workspace's entries. A draft's are its
+   * saves, which the bundler commits together where they wait: the runner
+   * leaves them alone. Absent: every workspace is the runner's.
+   */
+  handles?: (workspaceId: string) => boolean;
   /** Told after an entry's commit: what follows the branch (the nodes' commit pointer) moves with it. */
   committed?: (entry: ChangeQueueEntry, commit: string) => Promise<void>;
 }
@@ -70,6 +76,7 @@ export class ChangeRunner {
 
   /** Apply the workspace's waiting entries, in order, until none is left or one fails for good. */
   drain(workspaceId: string): Promise<void> {
+    if (this.deps.handles && !this.deps.handles(workspaceId)) return Promise.resolve();
     const running = this.draining.get(workspaceId);
     if (running) {
       // The running drain may already have found the queue empty: it looks once more before it ends.

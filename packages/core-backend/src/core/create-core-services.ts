@@ -1157,8 +1157,9 @@ async function buildCoreServices(
   // KB_REMOVE_DRAFT_CHECKOUTS) is read from the repository: reading it no
   // longer checks it out. Writing to it still does.
   // What it reads through: the one repository's objects, bounded in what they remember.
-  // A draft's saves not in a commit yet (`draft_saves`), read over its commit by every read of a branch with no checkout.
-  const draftSaves = new DraftSavesService(db);
+  // A draft's saves not in a commit yet, read over its commit by every read of a branch with no checkout.
+  // Kept in the one change queue (D35): a draft's entries. A default branch's entries are the runner's.
+  const draftSaves = new DraftSavesService(db, (workspaceId) => !kb.isDefaultBranch(branchForWorkspaceId(workspaceId)));
   const draftStore = new GitDraftStore(gitRunner, kbRepository.dir);
   const storeObjects = new GitStoreObjects(gitRunner, kbRepository.dir, { trees: 20_000, blobBytes: 64 * 1024 * 1024 });
   // Each is over ONE repository's folder. The two above are the first
@@ -1805,7 +1806,7 @@ async function buildCoreServices(
       await repository.ensure();
     },
     openNewRepositories: openNewSpaceRepositories,
-    work: new DbRepositoryWork(db),
+    work: new DbRepositoryWork(db, (key) => kb.defaultBranchOfRepository(key)),
     bin: spaceBin,
     folders: repositoryFolders,
     author: { name: BOT_NAME, email: BOT_EMAIL },
@@ -2099,6 +2100,8 @@ async function buildCoreServices(
         paths.map((repoPath) => `${kbDirName}/${repoPath}`),
       ),
     bytes: (entry, blobId) => storeObjectsOf(entry.branch).blob(blobId),
+    // A default branch's entries. A draft's are its saves, which the bundler commits.
+    handles: (workspaceId) => kb.isDefaultBranch(branchForWorkspaceId(workspaceId)),
     // The last commit of a burst: git holds what the nodes hold, so the
     // nodes' commit pointer moves to it (a read that finds nothing to change).
     committed: async (entry) => nodesFollow.repositoryMoved(repositoryKeyOfWorkspaceId(entry.workspaceId)),
