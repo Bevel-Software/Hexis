@@ -248,7 +248,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
       expect(repo.told.map((t) => t.id)).toEqual([id, later]);
     });
 
-    it('three times: the entry stays failed, a later one waits, and a later drain does not pass it', async () => {
+    it('three times: the entry stays failed and a later one waits; the slow look tries it again until it goes (8f6178d1f)', async () => {
       const repo = newRepo();
       const id = await save(repo, 'Add f/a.md', [write('f/a.md', 'a')]);
       const later = await save(repo, 'Add f/b.md', [write('f/b.md', 'b')]);
@@ -261,21 +261,27 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
       expect(repo.commits.map((c) => c.id)).toEqual([id, id, id]);
       expect(history(repo)).toEqual([]);
 
-      // Later: neither a drain nor the slow look takes the later entry over it.
+      // A drain does not take the failed entry again, nor the later entry over it.
       await repo.runner.drain(repo.workspaceId);
       repo.runner.wake(repo.workspaceId);
       await repo.runner.drain(repo.workspaceId);
-      await repo.runner.drainAll();
       expect((await queue.byId(later))!.status).toBe('waiting');
       expect(repo.commits.map((c) => c.id)).toEqual([id, id, id]);
+
+      // The slow look puts the failed entry back and tries it again, and still not the later one over it.
+      await repo.runner.drainAll();
+      const tried = repo.commits.map((c) => c.id);
+      expect(tried.length).toBeGreaterThan(3);
+      expect(tried.every((t) => t === id)).toBe(true);
+      expect((await queue.byId(later))!.status).toBe('waiting');
       expect(history(repo)).toEqual([]);
       expect(await queue.pendingCount(repo.workspaceId)).toBe(2);
 
-      // A person queues it again once the cause is gone: both go, in order.
+      // Once the cause is gone, the next slow look commits both, in order, with no one putting it back.
       repo.breakCommit = () => {};
-      expect(await queue.requeue(id)).toBe(true);
-      await repo.runner.drain(repo.workspaceId);
+      await repo.runner.drainAll();
       expect(history(repo).map((c) => c.message)).toEqual(['Add f/a.md', 'Add f/b.md']);
+      expect(await queue.byId(id)).toMatchObject({ status: 'applied' });
       expect((await queue.byId(later))!.status).toBe('applied');
     });
   });
