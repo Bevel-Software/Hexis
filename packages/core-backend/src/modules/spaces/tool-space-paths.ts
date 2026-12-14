@@ -41,6 +41,7 @@ export const ANSWERED_PATH_KEYS: ReadonlySet<string> = new Set([
   'deleted',
   'moved',
   'skipped',
+  'extracted',
 ]);
 
 /** The inputs of the version-control tools that name a branch. */
