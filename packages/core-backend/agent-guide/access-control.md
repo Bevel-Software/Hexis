@@ -64,8 +64,8 @@ paths:
   `list_files` on `Nodes/role` or `Nodes/group` lists them; `grep` with
   `path: Nodes` searches them.
 - `read_file` gives the node as text. `write_file` (with `mode: overwrite`)
-  and `edit_file` change it, on `{{defaultBranch}}` only: a write on a draft
-  is refused, because roles and groups are not part of a draft.
+  and `edit_file` change it. The branch you name does not matter: the change
+  applies at once, for everyone, also from a draft.
 
 ```yaml
 name: Reviewer

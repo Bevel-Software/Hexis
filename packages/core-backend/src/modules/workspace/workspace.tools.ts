@@ -2163,7 +2163,6 @@ export function registerWorkspaceTools(
     ? createNodeAddressTools({
         kinds: nodeKinds,
         kbDirName,
-        defaultBranch: () => kb.defaultBranch,
         beforeRead: (ctx, branch, path) => notifyAgentRead(agentAccessGate, ctx, branch, path),
         beforeWrite: async (ctx, branch, path) => {
           writePolicy.assertPathWritable(ctx.sessionId, path);
