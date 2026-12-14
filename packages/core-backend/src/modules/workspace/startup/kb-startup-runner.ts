@@ -9,7 +9,7 @@ import { logger } from '../../../shared/logging.js';
 // callback of its own, and a module logger of the same name would be
 // shadowed exactly where it is meant to be the default.
 const startupLog = logger('kb-startup');
-import { branchForWorkspaceId, branchRefFor, gitBranchOf, workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { branchForWorkspaceId, branchRefFor, gitBranchOf, repositoryKeyOfBranch, workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import type { KbBranch, OnServerStart, ServerStartContext } from './on-server-start.js';
 import { BOT_EMAIL, BOT_NAME, git, lsRemoteHeads, stampIdentity, withTempDir } from './kb-git.js';
 import { StoreTree, type StoreObjects } from './store-tree.js';
@@ -201,18 +201,8 @@ export interface KbStartupRunnerOptions {
    * from only together with `startupFs`.
    */
   storeObjects?: (repositoryDir: string) => StoreObjects;
-  /**
-   * What the one-time removal of draft checkouts asks of the rest of the
-   * process (see `removeDraftCheckouts`): whether anything is still queued or
-   * locked on a working copy, and the workspace service's word that a copy
-   * went. Absent, no checkout is ever removed.
-   */
-  draftCheckouts?: {
-    /** True while a commit is queued for the working copy (held ones included) or a lock in it is live. */
-    inUse(workspaceId: string): Promise<boolean>;
-    /** The copy is gone: the workspace service makes a fresh one on the next open. */
-    forget(workspaceId: string): void;
-  };
+  /** A draft's working copy from an earlier release went (`foldInDraftWorkingCopies`): the workspace service forgets it. */
+  onDraftWorkingCopyRemoved?: (workspaceId: string) => void;
 }
 
 const UNFINISHED_CLONE_QUIET_MS = 60_000;
@@ -661,9 +651,9 @@ export class KbStartupRunner {
       // one repository — after the address check, so a clone of another
       // repository is set aside rather than imported.
       await this.convertLegacyClones();
-      // Asked for by the operator, once: drafts whose checkouts can go are
-      // read from the repository from here on, this run included.
-      if (process.env.KB_REMOVE_DRAFT_CHECKOUTS === '1') await this.removeDraftCheckouts(heads);
+      // A draft has no working copy: what an earlier release left of them is
+      // folded into the repository, before anything reads a draft.
+      await this.foldInDraftWorkingCopies();
       const ctx = this.buildContext(heads, handles, objects);
 
       for (const step of this.opts.steps) {
@@ -891,57 +881,41 @@ export class KbStartupRunner {
   }
 
   /**
-   * Remove the checkout of every draft that holds nothing the repository does
-   * not: asked for once, by setting `KB_REMOVE_DRAFT_CHECKOUTS=1` for one
-   * start, to give back the disk drafts' checkouts take. The draft itself is
-   * untouched, and the workspace service makes its checkout again the first
-   * time it is opened. With `startupFs` given, this boot reads it from the
-   * repository already.
-   *
-   * A checkout goes only when ALL of these hold, read just before it goes:
-   *  - it is a worktree of the repository (a full clone, a broken worktree or
-   *    anything else at the path is left for the paths that know it);
-   *  - its branch is on the remote, and its tip is there (equal to or behind
-   *    the remote-tracking tip): no commit of it exists only here;
-   *  - git sees no change in it, untracked and ignored files included: no
-   *    file saved to it waits for a commit;
-   *  - nothing is queued for it (held commits included, whose bytes are in
-   *    it) and no lock in it is live (`draftCheckouts.inUse`).
-   * Anything else keeps the checkout, and the boot goes on. Protected
-   * branches are never touched.
+   * A draft has no working copy: it is read from the repository, and a write
+   * to it is a save the bundler commits. A deployment from before that still
+   * has one working copy per draft it ever opened. Each start folds what is
+   * left of them into the repository and removes them:
+   *  - a file in it that no commit holds is committed, as the platform's;
+   *  - a commit the remote does not have is pushed to the draft's branch;
+   *  - then the working copy goes. Files git ignores go with it: no commit
+   *    would ever have held them.
+   * Only a worktree of this repository is touched (a full clone, a broken
+   * worktree or anything else at the path is left for the paths that know
+   * it), and never a default branch's. One that cannot be folded in (the
+   * remote refused the push, or could not be reached) stays on disk and is
+   * tried again at the next start: its draft is read from the repository
+   * meanwhile, without what only the working copy holds.
    */
-  private async removeDraftCheckouts(heads: Set<string>): Promise<void> {
-    const draftCheckouts = this.opts.draftCheckouts;
-    if (!draftCheckouts) {
-      startupLog.warn('KB_REMOVE_DRAFT_CHECKOUTS=1, but this deployment cannot tell whether a checkout is in use: none is removed.');
-      return;
-    }
-    if (!(await this.repository.fetch(this.fetchWindow()))) {
-      startupLog.warn('KB_REMOVE_DRAFT_CHECKOUTS=1, but the repository could not be fetched: no checkout is removed this start.');
-      return;
-    }
+  private async foldInDraftWorkingCopies(): Promise<void> {
     const protectedSet = new Set(this.opts.protectedBranches());
     const entries = await fs.readdir(this.opts.workspacesRoot, { withFileTypes: true }).catch(() => []);
     let removed = 0;
     const kept: string[] = [];
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-      const branch = branchForWorkspaceId(entry.name);
-      if (protectedSet.has(branch)) continue;
-      const checkout = path.join(this.opts.workspacesRoot, entry.name, this.opts.kbDirName);
-      if ((await workingCopyShape(checkout)) !== 'worktree') continue;
-      // A check that cannot be made keeps the checkout: removal is only for
-      // what is proven to hold nothing the repository does not.
-      const why = await this.whyCheckoutStays(branch, entry.name, checkout, heads, draftCheckouts).catch(
-        (err: unknown) => `could not be checked: ${this.redact(err instanceof Error ? err.message : String(err))}`,
-      );
-      if (why) {
-        kept.push(`${branch} (${why})`);
+      let branch: string;
+      try {
+        branch = branchForWorkspaceId(entry.name);
+      } catch {
         continue;
       }
+      if (protectedSet.has(branch) || repositoryKeyOfBranch(branch) !== this.repository.key) continue;
+      const checkout = path.join(this.opts.workspacesRoot, entry.name, this.opts.kbDirName);
+      if ((await workingCopyShape(checkout)) !== 'worktree') continue;
       try {
+        await this.foldIn(branch, checkout);
         await this.repository.removeWorktree(checkout, branch);
-        draftCheckouts.forget(entry.name);
+        this.opts.onDraftWorkingCopyRemoved?.(entry.name);
         removed++;
         // The workspace's folder too, when the checkout was all it held: one
         // that still holds staged files (its `tmp/`) keeps them, and itself.
@@ -953,34 +927,37 @@ export class KbStartupRunner {
         await removeEmptyDirs(path.join(workspaceDir, WORKSPACE_TMP_DIR)).catch(() => undefined);
         await fs.rmdir(workspaceDir).catch(() => undefined);
       } catch (err) {
-        kept.push(`${branch} (could not be removed: ${this.redact(err instanceof Error ? err.message : String(err))})`);
+        kept.push(`${gitBranchOf(branch)} (${this.redact(err instanceof Error ? err.message : String(err))})`);
       }
     }
-    startupLog.info(`removed ${removed} draft checkout(s); they are read from the repository and made again when opened.`);
-    if (kept.length > 0) startupLog.info(`kept ${kept.length} draft checkout(s): ${kept.join('; ')}`);
+    if (removed > 0) startupLog.info(`folded ${removed} draft working cop${removed === 1 ? 'y' : 'ies'} into the repository; a draft is read from the repository.`);
+    if (kept.length > 0) {
+      startupLog.warn(
+        `${kept.length} draft working cop${kept.length === 1 ? 'y' : 'ies'} could not be folded into the repository and will be tried again at the next start. ` +
+          `Until then the draft is read without what only its working copy holds: ${kept.join('; ')}`,
+      );
+    }
   }
 
-  /** Why the checkout of `branch` must stay, or null when nothing in it is missing from the repository. */
-  private async whyCheckoutStays(
-    branch: string,
-    workspaceId: string,
-    checkout: string,
-    heads: Set<string>,
-    draftCheckouts: NonNullable<KbStartupRunnerOptions['draftCheckouts']>,
-  ): Promise<string | null> {
-    if (!heads.has(branch) || !(await this.hasRemoteBranch(this.repository.dir, branch))) return 'not on the remote';
+  /** Everything the working copy of `branch` holds and the remote does not, on the remote; throws when it cannot get there. */
+  private async foldIn(branch: string, checkout: string): Promise<void> {
     const runner = this.opts.gitRunner;
+    const name = gitBranchOf(branch);
+    if ((await git(runner, checkout, ['status', '--porcelain=v1', '--untracked-files=all'])).trim() !== '') {
+      const env = {
+        GIT_AUTHOR_NAME: BOT_NAME,
+        GIT_AUTHOR_EMAIL: BOT_EMAIL,
+        GIT_COMMITTER_NAME: BOT_NAME,
+        GIT_COMMITTER_EMAIL: BOT_EMAIL,
+      };
+      await git(runner, checkout, ['add', '-A'], { env });
+      await git(runner, checkout, ['commit', '-m', 'Keep the changes saved before the upgrade'], { env });
+    }
     const local = (await git(runner, checkout, ['rev-parse', 'HEAD'])).trim();
-    const remote = (await git(runner, checkout, ['rev-parse', `refs/remotes/origin/${branch}`])).trim();
-    if (local !== remote) {
-      const behind = await git(runner, checkout, ['merge-base', '--is-ancestor', local, remote]).then(() => true, () => false);
-      if (!behind) return 'commits not on the remote';
-    }
-    if ((await git(runner, checkout, ['status', '--porcelain=v1', '--untracked-files=all', '--ignored'])).trim() !== '') {
-      return 'files not committed';
-    }
-    if (await draftCheckouts.inUse(workspaceId)) return 'queued commits or live locks';
-    return null;
+    const onRemote =
+      (await this.hasRemoteBranch(this.repository.dir, name)) &&
+      (await git(runner, checkout, ['merge-base', '--is-ancestor', local, `refs/remotes/origin/${name}`]).then(() => true, () => false));
+    if (!onRemote) await git(runner, checkout, ['push', 'origin', `${local}:refs/heads/${name}`]);
   }
 
   /**

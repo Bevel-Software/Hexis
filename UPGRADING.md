@@ -60,6 +60,23 @@ connection are on the admin's **Deployment** page.
 If you copied a compose file from an earlier release, take this release's:
 it still passes the variables above through, which the first start needs.
 
+### A draft has no working copy on disk (next release)
+
+A draft is read from the repository, and a change to it is saved in the
+database until it is committed. Earlier releases also kept one working copy
+on disk for each draft someone had opened.
+
+The first start removes those working copies. Before one goes, a file in it
+that was never committed is committed, and a commit the git host does not
+have is pushed to the draft's branch. Files that git ignores are removed
+with it.
+
+A working copy that cannot be pushed (the host refused it or could not be
+reached) stays on disk, the log names the draft, and each later start tries
+again. Until it succeeds the draft shows without those changes.
+
+`KB_REMOVE_DRAFT_CHECKOUTS` is no longer read. Remove it from your `.env`.
+
 ### The description for agents moves out of the repository (next release)
 
 What an admin tells every connected agent about the deployment was kept in

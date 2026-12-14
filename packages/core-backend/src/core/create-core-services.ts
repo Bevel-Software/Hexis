@@ -1078,9 +1078,7 @@ async function buildCoreServices(
     // Staged files: on the backups volume, which outlives a redeploy.
     path.join(config.backupsRoot, 'staged-files'),
   );
-  // A draft with no checkout (one the boot never made, one removed with
-  // KB_REMOVE_DRAFT_CHECKOUTS) is read from the repository: reading it no
-  // longer checks it out. Writing to it still does.
+  // A draft has no working copy: it is read from the repository, and a write to it is a save.
   // What it reads through: the one repository's objects, bounded in what they remember.
   // A draft's saves not in a commit yet, read over its commit by every read of a branch with no checkout.
   // Kept in the one change queue (D35): a draft's entries. A default branch's entries are the runner's.
@@ -1189,15 +1187,9 @@ async function buildCoreServices(
     startupFs,
     // What the drafts a run serves from the repository read it through: one per run.
     storeObjects: (repositoryDir) => new GitStoreObjects(gitRunner, repositoryDir),
-    // For the one-time removal of draft checkouts (`KB_REMOVE_DRAFT_CHECKOUTS`):
-    // a checkout with anything queued or locked in it stays, and one that went
-    // leaves the workspace service's cache. Reaches FORWARD to the services,
-    // like `onCloneDiscarded` below.
-    draftCheckouts: {
-      inUse: async (workspaceId) =>
-        (await pendingCommitsService.hasAnyForWorkspace(workspaceId)) || (await fileLockService.hasAnyActive(workspaceId)),
-      forget: (workspaceId) => workspaceService.forgetClone(workspaceId),
-    },
+    // A draft's working copy from an earlier release, folded into the
+    // repository at the start, leaves the workspace service's cache.
+    onDraftWorkingCopyRemoved: (workspaceId) => workspaceService.forgetClone(workspaceId),
     kbDirName,
     templateDir: config.kbTemplateDir,
     defaultBranch: () => kb.defaultBranch,
