@@ -87,7 +87,7 @@ describe('old checkout folder names at startup', () => {
 
 // Production fault: a qualified workspace id contains ~, which is not legal in a git ref.
 describe('local refs kept during a clone conversion', () => {
-  it.fails('keeps the stash under a valid ref for a qualified workspace id', async () => {
+  it('keeps the stash under a valid ref for a qualified workspace id', async () => {
     const f = await fixture();
     const clone = path.join(root, 'legacy-clone');
     await git(root, 'clone', '-q', upstream, clone);

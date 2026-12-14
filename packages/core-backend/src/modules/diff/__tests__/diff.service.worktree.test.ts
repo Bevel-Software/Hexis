@@ -40,8 +40,7 @@ afterEach(async () => {
 });
 
 describe('DiffService on a worktree', () => {
-  // Production fault: checkout sessions use a plain HEAD name, but store sessions use a reference.
-  it.fails("names the worktree's own branch in the review session", async () => {
+  it("names the worktree's own branch in the review session", async () => {
     const upstream = path.join(root, 'upstream.git');
     await git(root, ['init', '--bare', '-b', 'main', upstream]);
     const seed = path.join(root, '.seed');

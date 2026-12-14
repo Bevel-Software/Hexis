@@ -34,6 +34,7 @@ import { GIT_INTERNALS_MESSAGE, PathNotFoundError } from '../../../shared/domain
 import { isAbsence } from '../../../shared/fs.contract.js';
 import { setLogger } from '../../../shared/logging.js';
 import type { ILogger } from '../../../shared/logger.contract.js';
+import { gitBranchOf } from '../../../shared/workspace-id.js';
 import { AccessDeniedError } from '../../access-model/index.js';
 import { proposalTitleFor } from '../write-denial.js';
 import { NOT_FOUND_NEXT_STEP } from '../not-found.js';
@@ -2500,7 +2501,7 @@ describe('start_session', () => {
     // Production fault: start_session answers its default branch as a reference.
 
 
-    it.fails('is null for a connection made as Myself', async () => {
+    it('is null for a connection made as Myself', async () => {
       expect(await startAs()).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
       expect(await startAs(ConnectionScope.myself())).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
     });
@@ -2508,7 +2509,7 @@ describe('start_session', () => {
     // Production fault: start_session answers its default branch as a reference.
 
 
-    it.fails('is the address and name of the bot a connection was made as', async () => {
+    it('is the address and name of the bot a connection was made as', async () => {
       const scope = ConnectionScope.asBot(SHIP_IT, null, 'fp');
       expect(await startAs(scope)).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: SHIP_IT });
     });
@@ -2763,7 +2764,7 @@ describe('start_session', () => {
      */
     // Production fault: start_session answers its default branch as a reference.
 
-    it.fails('is withheld from a caller who may not read the knowledge folder', async () => {
+    it('is withheld from a caller who may not read the knowledge folder', async () => {
       const closed = { ...allowAll, canRead: async () => false } as unknown as IAccessControl;
       const base = await startSessionApp('external', undefined, wsDir, undefined, closed);
       const res = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
@@ -2786,7 +2787,7 @@ describe('start_session', () => {
     // Production fault: start_session answers its default branch as a reference.
 
 
-    it.fails('says nothing of a pack whose page the caller may not read, in the checkout or gone from it', async () => {
+    it('says nothing of a pack whose page the caller may not read, in the checkout or gone from it', async () => {
       // Absent from the checkout, so the folder reads as new — and the note
       // would still name the pack and its suggestions.
       const starter: FirstRunStarterSource = {
@@ -2809,7 +2810,7 @@ describe('start_session', () => {
     // Production fault: start_session answers its default branch as a reference.
 
 
-    it.fails('never costs the session id: a workspace it cannot read answers with the id and the default branch', async () => {
+    it('never costs the session id: a workspace it cannot read answers with the id and the default branch', async () => {
       await rm(wsDir, { recursive: true, force: true });
 
       const res = await startSession();
@@ -3679,7 +3680,7 @@ describe('preflight for moves and deletes', () => {
       // reads, which carries it plus the invitation to propose.
       expect(run.body.error).toContain('Eligible: Admin');
       expect(run.body.error).toContain('You may propose this change instead');
-      expect(run.body.proposal.targetBranch).toBe(PROTECTED);
+      expect(run.body.proposal.targetBranch).toBe(gitBranchOf(PROTECTED));
       expect(run.body.proposal.steps.map((s: { tool: string }) => s.tool)).toEqual([
         'create_branch',
         'move_file',
@@ -4338,6 +4339,8 @@ describe('preflight for moves and deletes', () => {
 
 describe('a write refused for permissions says whether and how to propose it', () => {
   const TARGET = '~primary~target-company-state';
+  // What the agent is told names the branch by its git name.
+  const TARGET_NAME = 'target-company-state';
   const DENIED = `${KB_DIR}/Sales/deal.md`;
   const KEY = 'hx_live_Zm9vYmFyU2VjcmV0S2V5';
   const SECRET_CONTENT = 'password=hunter2-do-not-echo';
@@ -4461,12 +4464,12 @@ describe('a write refused for permissions says whether and how to propose it', (
     expect(json.cannotProposeReason).toBeUndefined();
     expect(json.error).toContain('You may propose this change instead');
     const draft = json.proposal.draftBranch as string;
-    expect(json.proposal.targetBranch).toBe(TARGET);
+    expect(json.proposal.targetBranch).toBe(TARGET_NAME);
     expect(json.proposal.steps.map((s: { tool: string }) => s.tool)).toEqual(['create_branch', tool, 'open_change_request']);
-    expect(json.proposal.steps[0].args).toEqual({ name: draft, branch: TARGET });
+    expect(json.proposal.steps[0].args).toEqual({ name: draft, branch: TARGET_NAME });
     expect(json.proposal.steps[1].args).toEqual({ branch: draft });
     // Every argument open_change_request requires is present, so the step works as given.
-    expect(json.proposal.steps[2].args).toEqual({ sourceBranch: draft, targetBranch: TARGET, title: 'Propose a change to Sales/deal.md' });
+    expect(json.proposal.steps[2].args).toEqual({ sourceBranch: draft, targetBranch: TARGET_NAME, title: 'Propose a change to Sales/deal.md' });
     // The read verdict was asked of the repo-relative path.
     expect(calls).toContain('Sales/deal.md');
     // Nothing was created: no workspace was resolved for the DRAFT the answer
@@ -4525,7 +4528,7 @@ describe('a write refused for permissions says whether and how to propose it', (
     expect(isBranchAuthoredBy(draft, email)).toBe(true);
     expect(draft).toBe('john-doe-kb/propose-deal');
     // The step the agent actually runs carries that same name.
-    expect(json.proposal.steps[0].args).toEqual({ name: draft, branch: TARGET });
+    expect(json.proposal.steps[0].args).toEqual({ name: draft, branch: TARGET_NAME });
   });
 
   it('an address with no usable localpart is given a draft under its own suggestions prefix, still one it owns', async () => {

@@ -281,8 +281,7 @@ describe('a boot that opens every remote branch', () => {
 });
 
 describe('a deployment upgraded over full clones', () => {
-  // Production fault: conversion compares the plain git branch with a qualified reference.
-  it.fails('converts every clone to a worktree, keeps the commits the remote lacks, and removes the clones', async () => {
+  it('converts every clone to a worktree, keeps the commits the remote lacks, and removes the clones', async () => {
     for (const branch of [...PROTECTED, ...DRAFTS]) await legacyClone(branch);
     // Two commits a failed push left on one branch.
     const alice = checkoutOf('alice/a');
@@ -311,7 +310,8 @@ describe('a deployment upgraded over full clones', () => {
     expect(await objectStoresUnder(workspacesRoot)).toEqual([]);
   });
 
-  // Production fault: conversion compares the plain git branch with a qualified reference.
+  // Production fault: the refs are kept under the git name now, but the startup line
+  // names the clone "~primary~alice/a" where it should say "alice/a".
   it.fails('keeps the stash and the other local refs of a clone it converts in the repository', async () => {
     const alice = await legacyClone('alice/a');
     // Two stash entries: recovery work set aside, in no branch.
@@ -333,7 +333,8 @@ describe('a deployment upgraded over full clones', () => {
     await makeRunner([touchDefault]).runAll();
 
     expect(await workingCopyShape(alice)).toBe('worktree');
-    const ns = 'refs/kb-converted/~primary~alice%2Fa';
+    // The namespace is the encoded git name, with no repository part.
+    const ns = 'refs/kb-converted/alice%2Fa';
     const held = (ref: string) => git(repositoryDir(), ['rev-parse', ref]).then((o) => o.trim());
     expect(stashes).toHaveLength(2);
     expect(await held(`${ns}/stash/0`)).toBe(stashes[0]);
@@ -391,8 +392,7 @@ describe('a deployment upgraded over full clones', () => {
     expect(await workingCopyShape(checkoutOf(DEFAULT_BRANCH))).toBe('worktree');
   });
 
-  // Production fault: conversion compares the plain git branch with a qualified reference.
-  it.fails('finishes a conversion a crash cut short, with the clone moved aside and no worktree yet', async () => {
+  it('finishes a conversion a crash cut short, with the clone moved aside and no worktree yet', async () => {
     const alice = await legacyClone('alice/a');
     const tip = await commitIn(alice, 'unpushed.md', 'kept');
     await fs.rename(alice, path.join(path.dirname(alice), '.knowledge-base.converting'));
@@ -404,8 +404,7 @@ describe('a deployment upgraded over full clones', () => {
     await expect(fs.access(path.join(path.dirname(alice), '.knowledge-base.converting'))).rejects.toThrow();
   });
 
-  // Production fault: conversion compares the plain git branch with a qualified reference.
-  it.fails('keeps the files git ignores in a clone it converts', async () => {
+  it('keeps the files git ignores in a clone it converts', async () => {
     const alice = await legacyClone('alice/a');
     await commitIn(alice, '.gitignore', '*.local\ncache/\n');
     await fs.writeFile(path.join(alice, 'notes.local'), 'not in any commit', 'utf8');

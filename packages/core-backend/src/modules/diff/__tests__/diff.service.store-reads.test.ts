@@ -104,8 +104,7 @@ async function reviewOf(diff: DiffService) {
 }
 
 describe('the review panel of a draft with no checkout', () => {
-  // Production fault: checkout sessions use a plain HEAD name, but store sessions use a reference.
-  it.fails('answers against a ledger that differs from the draft as the checkout does, and makes no checkout', async () => {
+  it('answers against a ledger that differs from the draft as the checkout does, and makes no checkout', async () => {
     const { ws, diff, backupDir } = services();
     // The ledger as the person last accepted it: Guide.md older, Gone.md since deleted, Notes.md not yet there.
     await fs.mkdir(path.join(backupDir, KB_DIR, 'KnowledgeBase', 'Team'), { recursive: true });

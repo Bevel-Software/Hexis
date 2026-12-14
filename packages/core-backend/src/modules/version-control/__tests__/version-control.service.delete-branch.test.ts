@@ -265,8 +265,7 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
     });
   });
 
-  // Production fault: the refusal or operator record shows references instead of git names.
-  it.fails('refuses anyone who is neither the author nor an Admin, with the existing message, and deletes nothing', async () => {
+  it('refuses anyone who is neither the author nor an Admin, with the existing message, and deletes nothing', async () => {
     const h = harness({ branches: { [primaryBranch('ali/old-draft')]: clean('a1') } });
     const err = await refusal(h.svc.deleteBranchChecked(BOB, primaryBranch('ali/old-draft')));
     expect(err).toBeInstanceOf(BranchAuthorshipError);
@@ -325,8 +324,7 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
     expect(h.deleted).toEqual([]);
   });
 
-  // Production fault: the refusal or operator record shows references instead of git names.
-  it.fails('refuses while a change request is open INTO the branch, naming it and saying who can act on it', async () => {
+  it('refuses while a change request is open INTO the branch, naming it and saying who can act on it', async () => {
     const h = harness({ rows: [open(13, primaryBranch('ali/other'), primaryBranch('ali/draft'))], branches: { [primaryBranch('ali/draft')]: clean('a1') } });
     const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft')));
     expect(err).toBeInstanceOf(BranchDeleteBlockedError);
@@ -468,8 +466,7 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
     expect((during as { payload?: unknown }).payload).toMatchObject({ kind: 'branch-being-deleted' });
   });
 
-  // Production fault: the refusal or operator record shows references instead of git names.
-  it.fails('answers "no branch named …" for a name that is not a branch, never a success', async () => {
+  it('answers "no branch named …" for a name that is not a branch, never a success', async () => {
     const h = harness({});
     const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/no-such-branch')));
     expect(err).toBeInstanceOf(BranchNotFoundError);
@@ -488,8 +485,7 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
     expect(h.deleted).toEqual([]);
   });
 
-  // Production fault: the refusal or operator record shows references instead of git names.
-  it.fails('dryRun changes nothing and reports existence, permission and why not, unmerged commits, open requests and the last commit', async () => {
+  it('dryRun changes nothing and reports existence, permission and why not, unmerged commits, open requests and the last commit', async () => {
     const h = harness({
       rows: [open(12, primaryBranch('ali/draft'), DEFAULT), open(14, primaryBranch('ali/other'), primaryBranch('ali/draft'))],
       branches: { [primaryBranch('ali/draft')]: { exists: true, lastCommit: 'a2', unmergedCommits: 2 } },
@@ -516,8 +512,7 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
     expect(h.git.deleteBranch).not.toHaveBeenCalled();
   });
 
-  // Production fault: the refusal or operator record shows references instead of git names.
-  it.fails('dryRun of a deletable branch says it can be deleted; of a missing one, that it does not exist', async () => {
+  it('dryRun of a deletable branch says it can be deleted; of a missing one, that it does not exist', async () => {
     const h = harness({ branches: { [primaryBranch('ali/draft')]: clean('a1') } });
     await expect(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft'), { dryRun: true })).resolves.toEqual({
       kind: 'preview',

@@ -178,8 +178,7 @@ describe('GitService.deleteBranch — authorship + remote delete', () => {
     expect(await remoteHasRef(upstream, primaryBranch('alice/my-draft'))).toBe(false);
   });
 
-  // Production fault: the host refusal prints a branch reference instead of its git name.
-  it.fails('when the host refuses the remote deletion, deletes nothing and says so (409, no git output)', async () => {
+  it('when the host refuses the remote deletion, deletes nothing and says so (409, no git output)', async () => {
     const { upstream, repo } = await seedWorkspace(root, workspaceId);
     // The host turns every push away, as GitHub did during its incident.
     const hook = path.join(upstream, 'hooks', 'pre-receive');
