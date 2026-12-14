@@ -42,7 +42,7 @@ export interface StoreLockingOptions extends DraftWriteDeps {
  * The lock-aware filesystem of a draft with no checkout. Every lock, gate,
  * validator, creator grant and rollback is `LockingFilesystem`'s; only what it
  * acts through is different. A change goes through `DraftWriter`: its content
- * into the store and the file's save into the database (`draft_saves`), as
+ * into the store and the file's save into the database (the change queue), as
  * the person whose lock it is; nothing is written to a disk and no folder is
  * made. A read is of the draft now: its commit with its saves. A change that
  * stands is released as a person's save to such a draft is (`releaseLock`):
