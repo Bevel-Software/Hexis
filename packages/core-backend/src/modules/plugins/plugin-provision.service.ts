@@ -350,10 +350,8 @@ export class PluginProvisionService {
 
   /**
    * Ensure the caller's personal plugin exists — idempotent, found by the
-   * stable user id. Looked for at `<plugins root>/personal/<email part>-<id>`
-   * first and at the legacy `<plugins root>/personal-<id>` second (a folder
-   * the start-up move could not move keeps working where it is); made at the
-   * first. Returns `created: false` when it is already there, and with it
+   * stable user id at `<plugins root>/personal/<email part>-<id>`, made there
+   * when absent. Returns `created: false` when it is already there, and with it
    * the `name` and `displayName` the existing manifest carries (see
    * {@link persistedNames}): the answer is what the file says when the call
    * reads it, so a repeated call with no edit in between answers as the call
@@ -362,10 +360,9 @@ export class PluginProvisionService {
    * The manifest of a new one carries the identifier `personal-<id>`, as a
    * personal plugin's always has: the folder is where it lives, the
    * identifier is what grants and URLs spell, and a move changes only the
-   * first. When the plugins root already holds a PLUGIN named `personal`
-   * (the move refused for that reason), a new personal plugin is made at the
-   * legacy path, where it works, rather than inside that plugin, where
-   * discovery would count it as part of somebody else's.
+   * first. When a PLUGIN holds `personal` itself, a new personal plugin is
+   * refused rather than made inside it, where discovery would count it as
+   * part of somebody else's.
    */
   async ensurePersonalPlugin(user: AuthUser): Promise<ProvisionedPlugin> {
     const identity = personalPluginFolderName(user.id);
@@ -379,6 +376,17 @@ export class PluginProvisionService {
         return provisioned(target.listed, name, displayName, false);
       };
       if (found !== null) return alreadyThere();
+      // A plugin that holds the place of personal folders would hold this one
+      // too, and no catalogue would list it: refused, for an admin to rename.
+      const { claimed, unreadable } = await this.discoveredAt(root.wsId);
+      if (unreadable.length > 0) throw incompleteDiscovery(unreadable);
+      const parent = `${root.folder}/${PERSONAL_DIR}`;
+      if (claimed.some((c) => parent === c || parent.startsWith(`${c}/`))) {
+        throw new PluginProvisionError(
+          `A plugin holds "${root.listed}/${PERSONAL_DIR}", where personal folders go, so yours cannot be made. Ask an admin to rename that plugin.`,
+          409,
+        );
+      }
       try {
         await this.provision(user, target, { plugin: pluginManifestName(identity), isPrivate: true }, identity);
       } catch (err) {

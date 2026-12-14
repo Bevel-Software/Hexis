@@ -12,7 +12,7 @@ import { TtlCache } from '../../shared/ttl-cache.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import type { ISignal } from '../../contracts/state/index.js';
 import type { PluginCatalogEntry, IPluginIndexService } from './plugins.contract.js';
-import type { PluginLinkIndex } from './plugin-links.js';
+import type { LinkMembership, PluginLinkIndex } from './plugin-links.js';
 import type { PluginSource } from './discovery/plugin-source.js';
 import { discoverInSpaces } from './discovery/space-plugins.js';
 import type { ReleasedPlaces } from '../spaces/index.js';
@@ -150,11 +150,11 @@ export class PluginIndexService implements IPluginIndexService {
       const folders = new Map([...scanned].map(([name, p]) => [name, p.folders]));
       // A native manifest names its linked skills by id: show and count them
       // by the folders those ids resolve to. Without a link index, no links.
-      const resolved = this.links ? (await this.links.membership()).byPlugin : new Map<string, { roots: string[] }>();
-      for (const [name, p] of scanned) p.linkedRoots = resolved.get(name)?.roots ?? [];
+      const membership = this.links ? await this.links.membership() : null;
+      for (const [name, p] of scanned) p.linkedRoots = membership?.byPlugin.get(name)?.roots ?? [];
 
       const [{ skillCounts, brokenLinkCounts }, toolCounts] = await Promise.all([
-        this.countThroughLinks(folders),
+        this.countThroughLinks(folders, membership),
         this.countTools(scanned),
       ]);
 
@@ -244,10 +244,12 @@ export class PluginIndexService implements IPluginIndexService {
    */
   private async countThroughLinks(
     folders: Map<string, string[]>,
+    /** The link index's one read for this build; null without a link index. */
+    membership: LinkMembership | null,
   ): Promise<{ skillCounts: Map<string, number>; brokenLinkCounts: Map<string, number> }> {
     const skillCounts = new Map<string, number>();
     const brokenLinkCounts = new Map<string, number>();
-    if (!this.links) {
+    if (!membership) {
       // `undefined` is the documented GLOBAL, unfiltered mode — counts are a
       // property of the plugin, not of who is asking.
       return {
@@ -255,7 +257,7 @@ export class PluginIndexService implements IPluginIndexService {
         brokenLinkCounts,
       };
     }
-    for (const memberships of (await this.links.membership()).bySkill.values()) {
+    for (const memberships of membership.bySkill.values()) {
       for (const m of memberships) {
         skillCounts.set(m.name, (skillCounts.get(m.name) ?? 0) + 1);
         if (m.linked && !m.granted) brokenLinkCounts.set(m.name, (brokenLinkCounts.get(m.name) ?? 0) + 1);
