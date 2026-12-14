@@ -288,8 +288,8 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
     expect(h.deleted).toEqual([]);
   });
 
-  // Production fault: the refusal or operator record shows references instead of git names.
-  it.fails('withdraws a change request open FROM the branch, though it still proposes something, and says which it closed', async () => {
+  // An operator log line names the branch by its reference: it must say which repository.
+  it('withdraws a change request open FROM the branch, though it still proposes something, and says which it closed', async () => {
     const rows = [open(12, primaryBranch('ali/draft'), DEFAULT)];
     const h = harness({ rows, branches: { [primaryBranch('ali/draft')]: clean('a1') } });
     const lines: string[] = [];
@@ -306,7 +306,7 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
     expect(h.deleted).toEqual([primaryBranch('ali/draft')]);
     // Logged as a withdrawal, not as an empty request.
     expect(lines.filter((l) => l.includes('closed change request #'))).toEqual([
-      '[cr] closed change request #12 ("ali/draft" into "target-company-state") by u-ana: withdrawn when "ali/draft" was deleted',
+      '[cr] closed change request #12 ("~primary~ali/draft" into "~primary~target-company-state") by u-ana: withdrawn when "~primary~ali/draft" was deleted',
     ]);
   });
 
@@ -550,8 +550,8 @@ describe('a change request that proposes nothing never blocks a deletion', () =>
     closes.length = 0;
   });
 
-  // Production fault: the refusal or operator record shows references instead of git names.
-  it.fails('closes an empty request FROM the branch and one INTO it, then deletes — without waiting on its own lock', async () => {
+  // An operator log line names the branch by its reference: it must say which repository.
+  it('closes an empty request FROM the branch and one INTO it, then deletes — without waiting on its own lock', async () => {
     const rows = [open(21, primaryBranch('ali/sync'), DEFAULT), open(22, primaryBranch('ali/feature'), primaryBranch('ali/sync'))];
     const h = harness({ rows, branches: { [primaryBranch('ali/sync')]: clean('s1') }, changes: { [primaryBranch('ali/sync')]: [], [primaryBranch('ali/feature')]: [] } });
     const lines: string[] = [];
@@ -571,8 +571,8 @@ describe('a change request that proposes nothing never blocks a deletion', () =>
     // One log line per close, naming the request, its branches and why.
     const closeLines = lines.filter((l) => l.includes('closed change request #'));
     expect(closeLines).toEqual([
-      '[cr] closed change request #21 ("ali/sync" into "target-company-state") by u-ana: it proposes nothing (empty when "ali/sync" was deleted)',
-      '[cr] closed change request #22 ("ali/feature" into "ali/sync") by u-ana: it proposes nothing (empty when "ali/sync" was deleted)',
+      '[cr] closed change request #21 ("~primary~ali/sync" into "~primary~target-company-state") by u-ana: it proposes nothing (empty when "~primary~ali/sync" was deleted)',
+      '[cr] closed change request #22 ("~primary~ali/feature" into "~primary~ali/sync") by u-ana: it proposes nothing (empty when "~primary~ali/sync" was deleted)',
     ]);
   });
 
@@ -672,8 +672,8 @@ describe('a change request that proposes nothing never blocks a deletion', () =>
     expect(rows.map((r) => r.state)).toEqual(['open', 'open']);
   });
 
-  // Production fault: the refusal or operator record shows references instead of git names.
-  it.fails('names the person by id, never by email address, on the close, reopen and deletion lines', async () => {
+  // An operator log line names the branch by its reference: it must say which repository.
+  it('names the person by id, never by email address, on the close, reopen and deletion lines', async () => {
     // Log lines carry no email addresses: who acted is the user's id.
     const rows = [open(21, primaryBranch('ali/sync'), DEFAULT)];
     const h = harness({
@@ -693,7 +693,7 @@ describe('a change request that proposes nothing never blocks a deletion', () =>
     const pick = (needle: string) => lines.filter((l) => l.includes(needle));
     expect(pick('closed change request #21')).toEqual([expect.stringContaining(' by u-ana: ')]);
     expect(pick('reopened change request #21')).toEqual([expect.stringContaining(' for u-ana: ')]);
-    expect(pick('branch deleted by')).toEqual(['[workflow] branch deleted by u-ana: "ali/old-draft" at a1']);
+    expect(pick('branch deleted by')).toEqual(['[workflow] branch deleted by u-ana: "~primary~ali/old-draft" at a1']);
     for (const line of lines) expect(line).not.toContain('@');
   });
 
@@ -947,8 +947,8 @@ describe('retireLeftoverMergedBranches — the server removes what merged change
     );
   });
 
-  // Production fault: the refusal or operator record shows references instead of git names.
-  it.fails('writes one log line per deletion, naming who did it (or system), the branch and its last commit', async () => {
+  // An operator log line names the branch by its reference: it must say which repository.
+  it('writes one log line per deletion, naming who did it (or system), the branch and its last commit', async () => {
     const h = harness({
       rows: [merged(3, primaryBranch('ali/sync-0709'), 'm3')],
       branches: { [primaryBranch('ali/sync-0709')]: clean('t3'), [primaryBranch('ali/old-draft')]: clean('a1'), [primaryBranch('ana/mine')]: clean('n1') },
@@ -966,9 +966,9 @@ describe('retireLeftoverMergedBranches — the server removes what merged change
     }
     const deletions = lines.filter((l) => l.includes('branch deleted by'));
     expect(deletions).toEqual([
-      '[workflow] branch deleted by system: "ali/sync-0709" at t3',
-      '[workflow] branch deleted by u-ana: "ali/old-draft" at a1',
-      '[workflow] branch deleted by u-ana: "ana/mine" at n1',
+      '[workflow] branch deleted by system: "~primary~ali/sync-0709" at t3',
+      '[workflow] branch deleted by u-ana: "~primary~ali/old-draft" at a1',
+      '[workflow] branch deleted by u-ana: "~primary~ana/mine" at n1',
     ]);
   });
 

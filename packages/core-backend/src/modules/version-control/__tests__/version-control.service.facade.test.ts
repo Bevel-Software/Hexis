@@ -1161,8 +1161,7 @@ describe('VersionControlService — revertChangeRequestFile / closeEmptyChangeRe
         eligibleUsers: [{ name: 'Bea', email: 'bea@example.com' }],
       }, true);
 
-    // Production fault: the refusal shows branch references instead of git names.
-  it.fails('answers that the platform refused, names the file and its writers, and never says the host refused', async () => {
+  it('answers that the platform refused, names the file and its writers, and never says the host refused', async () => {
       const emit = vi.fn();
       const pull = vi.fn().mockResolvedValue({ treeChanged: false });
       const git = makeRevertGit({ push: vi.fn().mockRejectedValue(gateRefusal()), pull });

@@ -58,8 +58,7 @@ describe('the guide fits its token budgets', () => {
     );
   });
 
-  // Production fault: the served tool list is 19026 tokens against a budget of 19000.
-  it.fails('keeps the tool list a client is served within its budget', async () => {
+  it('keeps the tool list a client is served within its budget', async () => {
     // As `mcp.service.ts` lists it: each tool through `toListedTool` (its
     // `Call:` line and normalised schema), the purpose prefix on the four
     // knowledge-base tools, and the meta-tools as built for the endpoint.

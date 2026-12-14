@@ -550,8 +550,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
     PG_TEST_TIMEOUT,
   );
 
-  // Production fault: the tool edge does not resolve plain source and target names.
-  it.fails(
+  it(
     'takes another draft in by merge_branch, in the repository: its own saves first, a conflict named, no checkout of either',
     async () => {
       const p = await startPlatform();
@@ -775,8 +774,7 @@ describe.skipIf(!PG_ADMIN_URL)('a draft with no checkout, mirrored to the remote
     PG_TEST_TIMEOUT,
   );
 
-  // Production fault: delete_branch does not resolve its plain name to a reference.
-  it.fails(
+  it(
     'deletes a draft the remote never heard of without asking the remote to, and one it holds an older tip of',
     async () => {
       const p = await startPlatform({ mirror: true });
