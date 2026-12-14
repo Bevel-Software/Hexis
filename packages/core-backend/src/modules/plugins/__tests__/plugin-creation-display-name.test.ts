@@ -66,6 +66,8 @@ async function makeHarness(
   const workspaceStub = {
     getOrCreateForBranch: async () => ({ id: WS }),
     getWorkspacePath: async () => dir,
+    // No space's nodes here: the branch as it is now is the folder.
+    defaultBranchFiles: () => null,
     writeFile: async (_id: string, rel: string, content: string, opts?: { failIfExists?: boolean }) => {
       const abs = path.join(dir, rel);
       await fs.mkdir(path.dirname(abs), { recursive: true });
@@ -89,7 +91,6 @@ async function makeHarness(
   rules.addSpace('space-all', 'All');
   const svc = new PluginProvisionService(
     workspaceService,
-    { runPendingCommit: vi.fn(async () => undefined) },
     access,
     rules,
     () => spaces,

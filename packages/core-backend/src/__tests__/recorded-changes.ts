@@ -62,12 +62,16 @@ export function withRecordedChanges<W extends object>(workspace: W, root: string
     readFile: async (id: string, rel: string) => fs.readFile(path.join(await dirOf(id), rel), 'utf-8'),
     writeFile: async (id: string, rel: string, text: string, options?: { failIfExists?: boolean; author?: { email?: string } }) => {
       const abs = path.join(await dirOf(id), rel);
-      if (options?.failIfExists && (await fs.stat(abs).catch(() => null))) {
-        throw Object.assign(new Error(`"${rel}" already exists`), { status: 409 });
+      if (recorded.failUnder !== null && rel.includes(recorded.failUnder)) throw new Error('the change was refused');
+      await fs.mkdir(path.dirname(abs), { recursive: true });
+      try {
+        // Exclusive, as the nodes are: of two creators at once, one is told the file is there.
+        await fs.writeFile(abs, text, { flag: options?.failIfExists ? 'wx' : 'w' });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw Object.assign(new Error(`"${rel}" already exists`), { status: 409 });
+        throw err;
       }
       note(options?.author, { op: 'write', path: rel });
-      await fs.mkdir(path.dirname(abs), { recursive: true });
-      await fs.writeFile(abs, text);
     },
     deleteFile: async (id: string, rel: string, author?: { email?: string }) => {
       const abs = path.join(await dirOf(id), rel);
