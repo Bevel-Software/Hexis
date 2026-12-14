@@ -11,6 +11,7 @@ import {
 } from '../../shared/domain-errors.js';
 import { branchHandlingFor, type BranchHandling } from './tool-def.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
+import { gitBranchOf } from '../../shared/workspace-id.js';
 import type { ResolveToolContext } from './tool-context.js';
 import { argumentsRefusal } from './route-argument-check.js';
 import { routeToolName, routeToolSchemasForRequest } from './route-tool-schemas.js';
@@ -71,6 +72,51 @@ export interface ToolBranchPort {
    * could not ask — is `false`: opening the branch then answers for it.
    */
   isMissing(branch: string): Promise<boolean>;
+  /**
+   * The branch reference a name given at the edge means (D112): an agent
+   * names a branch by its plain name, and a draft's name is unique in the
+   * deployment, so it says its repository. A name that is no single draft
+   * (a default branch's, an unknown one) is answered as it came; a path's
+   * space places it later. Absent: names are taken as they come.
+   */
+  inward?(name: string): Promise<string>;
+}
+
+/** The arguments that name a branch: turned from plain names into references before a tool runs. */
+const BRANCH_INPUTS = ['branch', 'sourceBranch', 'targetBranch', 'from', 'base'] as const;
+
+/** The answer keys whose string value is a branch: turned into plain names before an answer leaves. */
+const BRANCH_OUTPUTS: ReadonlySet<string> = new Set(['branch', 'sourceBranch', 'targetBranch', 'base', 'from', 'into', 'baseBranch', 'headBranch']);
+
+/** `args` with every branch it names as the storage layer names it. */
+async function inwardBranches(args: Record<string, unknown>, branches: ToolBranchPort | undefined): Promise<Record<string, unknown>> {
+  if (!branches?.inward) return args;
+  let out = args;
+  for (const key of BRANCH_INPUTS) {
+    const given = args[key];
+    if (typeof given !== 'string' || given === '') continue;
+    const ref = await branches.inward(given);
+    if (ref !== given) out = { ...out, [key]: ref };
+  }
+  return out;
+}
+
+/**
+ * `value` with every branch in it as a person names it: the plain name, with
+ * no repository in it (D112). A string under a branch key, and the `name` of
+ * a branch record (one that says `isProtected`), at any depth.
+ */
+function outwardBranches(value: unknown): unknown {
+  const walk = (node: unknown, key: string | null): unknown => {
+    if (typeof node === 'string') return key !== null && BRANCH_OUTPUTS.has(key) ? gitBranchOf(node) : node;
+    if (Array.isArray(node)) return node.map((item) => walk(item, key));
+    if (!isPlainObject(node)) return node;
+    const out: Record<string, unknown> = {};
+    const isBranchRecord = typeof node.isProtected === 'boolean' && typeof node.name === 'string';
+    for (const [k, v] of Object.entries(node)) out[k] = k === 'name' && isBranchRecord ? gitBranchOf(v as string) : walk(v, k);
+    return out;
+  };
+  return walk(value, null);
 }
 
 /**
@@ -336,7 +382,7 @@ export function createToolHandlerFactory(
         res.status(400).json({ error: 'Request body must be a JSON object.' });
         return;
       }
-      const args = (body ?? {}) as Record<string, unknown>;
+      const given = (body ?? {}) as Record<string, unknown>;
       // Before the context is resolved and before the handler runs: nothing is
       // read, written or sent on a call that does not match its tool. The more
       // specific refusals each tool makes for itself (a missing `branch`,
@@ -344,7 +390,7 @@ export function createToolHandlerFactory(
       // reports what the SCHEMA alone can settle.
       // The WHOLE path: a module mounts its routes on a router, which sees only
       // the part below its mount point.
-      const mismatch = argumentsRefusal(req.originalUrl, args, req.query);
+      const mismatch = argumentsRefusal(req.originalUrl, given, req.query);
       if (mismatch) {
         res.status(mismatch.status).json({ ...mismatch.details, error: mismatch.message });
         return;
@@ -353,10 +399,12 @@ export function createToolHandlerFactory(
       // proxy injects it (ask-tool continuity convention) and the in-process
       // agent passes its thread id. Surfaced on the context so the
       // agent-access gate can name the run without each handler re-reading args.
-      const sessionId = typeof args.sessionId === 'string' && args.sessionId.length > 0
-        ? args.sessionId
+      const sessionId = typeof given.sessionId === 'string' && given.sessionId.length > 0
+        ? given.sessionId
         : undefined;
       try {
+        // Branches come in by their plain names and go to the tools as references.
+        const args = await inwardBranches(given, branches);
         // The branch is resolved HERE, once, before the tool runs: refused,
         // defaulted or checked to exist, by what the tool declared — so no
         // tool, the platform's or a deployment's, carries a guard of its own,
@@ -411,6 +459,7 @@ export function createToolHandlerFactory(
         if (resolved?.defaulted && isPlainObject(out) && out.branch === undefined) {
           out = { ...out, branch: resolved.branch };
         }
+        if (!isAsyncIterable(out)) out = outwardBranches(out);
         if (isAsyncIterable(out)) {
           res.setHeader('Content-Type', 'text/event-stream');
           res.setHeader('Cache-Control', 'no-cache');

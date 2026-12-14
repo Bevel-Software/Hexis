@@ -2625,6 +2625,12 @@ async function buildCoreServices(
   const toolHandlerFactory = createToolHandlerFactory(resolveToolContext, writeAccess, {
     defaultBranch: () => kb.defaultBranch,
     isMissing: (branch) => workspaceService.isBranchMissing(branch),
+    // A plain draft name names one repository; anything else is passed on as it came.
+    inward: async (name) => {
+      if (name.startsWith('~')) return name;
+      const found = await workspaceService.branchesNamed(name);
+      return found.length === 1 ? found[0]! : name;
+    },
   });
   // The same context and connection scope, for a hosted read this process
   // calls as a function (the MCP endpoint's skill reads). The catalog says

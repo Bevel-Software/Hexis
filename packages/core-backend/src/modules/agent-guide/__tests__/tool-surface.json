@@ -79,7 +79,8 @@
     ],
     "arguments": [
       "body.branch (required)",
-      "body.name (required)"
+      "body.name (required)",
+      "body.space"
     ]
   },
   "create_plugin": {
@@ -88,8 +89,8 @@
       "in-app agent"
     ],
     "arguments": [
-      "body.name (required)",
-      "body.parent"
+      "body.in (required)",
+      "body.name (required)"
     ]
   },
   "delete_branch": {

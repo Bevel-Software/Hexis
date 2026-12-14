@@ -8,7 +8,8 @@ import type { IAccessControl } from '../../access/index.js';
 import { assertAgentWriteAllowed, notifyAgentRead, SESSION_ID_INPUT, type AgentAccessGate } from '../../workspace/index.js';
 import { readablePaths, assertReadableOnBranch, workspaceInRepositoryOf } from '../read-on-branch.js';
 import type { KbContext } from '../../../shared/kb-context.js';
-import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { gitBranchOf, repositoryKeyOfBranch, workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import type { ISpaceDirectory } from '../../spaces/index.js';
 import { assertInsideRepo, normalizePathArgs } from '../../kb-fs/index.js';
 import {
   CHANGE_REQUEST_INCLUDES,
@@ -18,6 +19,18 @@ import {
 import { CHANGE_REQUEST_PATH_LIMIT } from '../change-request-ownership.js';
 import { APPLY_FAILURE_REASON_WITHHELD, fileIsReadable, pathsOf } from './change-request-read-shape.js';
 import { VersionControlDomainError } from '../../../shared/domain-errors.js';
+
+/**
+ * The branch `branch` names in the repository of the space `space`, as a
+ * reference. A space with no repository has no branches, and is refused.
+ */
+function branchOfSpace(spaces: Pick<ISpaceDirectory, 'resolve'>, space: string, branch: string): string {
+  const address = spaces.resolve(branch, space);
+  if (address.space === null || address.repositoryKey === null) {
+    throw new ToolError(`"${space}" is not a space whose files are kept in a repository.`, 400, { kind: 'space-not-reachable' });
+  }
+  return address.branch;
+}
 
 /** `knowledge-base/KnowledgeBase/x.md` → `KnowledgeBase/x.md`; anything else unchanged. */
 function stripKbDir(path: string, kbDirName: string): string {
@@ -199,6 +212,8 @@ export function registerVersionControlTools(
    * refuses the history too.
    */
   agentAccessGate: AgentAccessGate,
+  /** The spaces: where a draft that names a space forks from. Absent: a draft forks its base where it is. */
+  spaces?: Pick<ISpaceDirectory, 'resolve'>,
 ): void {
   const { kbDirName } = kb;
   const mount = (spec: {
@@ -430,8 +445,9 @@ export function registerVersionControlTools(
     inputs: {
       type: 'object',
       properties: {
-        name: { type: 'string', minLength: 1, description: 'Name of the draft to create (`<you>/<kebab-slug>` for user drafts, as the description says). Must not exist yet.' },
+        name: { type: 'string', minLength: 1, description: 'Name of the draft to create (`<you>/<kebab-slug>` for user drafts, as the description says). Must not exist yet, in any space.' },
         branch: { type: 'string', minLength: 1, description: 'Existing branch to fork the new draft from — usually the branch you are currently on.' },
+        space: { type: 'string', minLength: 1, description: 'The space whose files the draft will change. A draft holds changes to one space\'s repository; without it, the draft forks `branch` where that branch is.' },
       },
       required: ['name', 'branch'],
       additionalProperties: false,
@@ -444,7 +460,8 @@ export function registerVersionControlTools(
     write: true,
     handler: async (args, ctx: ToolContext) => {
       const name = args.name as string;
-      const base = args.branch as string;
+      // The fork base in the space's repository, when the call names a space.
+      const base = typeof args.space === 'string' && spaces ? branchOfSpace(spaces, args.space, args.branch as string) : (args.branch as string);
       // `name` is declared required too, and the same-name refusal below quotes
       // it. With nothing enforcing it, a call that named neither input compared
       // undefined to undefined, matched, and answered "not 'undefined', the
@@ -474,6 +491,16 @@ export function registerVersionControlTools(
       // draft as created.
       const workspaceId = workspaceIdForBranch(base);
       const draft = await ctx.versionControlService.draftNameFor(workspaceId, name, ctx.user);
+      // A draft is named by its plain name everywhere outside the storage
+      // layer, so that name may be taken in one repository only.
+      const elsewhere = (await ctx.workspaceService.branchesNamed(gitBranchOf(draft))).filter(
+        (ref) => repositoryKeyOfBranch(ref) !== repositoryKeyOfBranch(base),
+      );
+      if (elsewhere.length > 0) {
+        throw new ToolError(`A draft named '${gitBranchOf(draft)}' already exists in another space. Choose another name.`, 409, {
+          kind: 'branch-name-taken',
+        });
+      }
       return {
         branch: await ctx.versionControlService.createBranch(workspaceId, draft),
       };
