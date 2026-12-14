@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { realToolManualService } from '../../../__tests__/tool-manuals.js';
@@ -7,7 +8,8 @@ const disk = realDisk();
 import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import type { WorkspaceService } from '../../workspace/index.js';
 import type { IAccessControl } from '../../access/index.js';
@@ -921,13 +923,13 @@ describe('ToolManualService', () => {
 
 describe('ToolManualService.listDeclaredOnlyOnBranch', () => {
   let root: string;
-  const DRAFT = 'user/add-crm';
+  const DRAFT = primaryBranch('user/add-crm');
   const draftWs = workspaceIdForBranch(DRAFT);
 
   /** Cloned here: the default branch, the draft, and `user/gone` (its remote branch since deleted). */
-  const cloned = new Set([wsId, draftWs, workspaceIdForBranch('user/gone')]);
+  const cloned = new Set([wsId, draftWs, workspaceIdForBranch(primaryBranch('user/gone'))]);
   const getOrCreateForBranch = vi.fn(async (branch: string) => {
-    if (branch === 'user/gone') throw new Error('branch does not exist');
+    if (branch === primaryBranch('user/gone')) throw new Error('branch does not exist');
     return { id: workspaceIdForBranch(branch) };
   });
   const workspaceService = {
@@ -986,7 +988,7 @@ describe('ToolManualService.listDeclaredOnlyOnBranch', () => {
 
   test('is empty for the default branch itself and for a branch without a workspace', async () => {
     expect(await svc().listDeclaredOnlyOnBranch('user@example.com', DEFAULT_BRANCH)).toEqual([]);
-    expect(await svc().listDeclaredOnlyOnBranch('user@example.com', 'user/gone')).toEqual([]);
+    expect(await svc().listDeclaredOnlyOnBranch('user@example.com', primaryBranch('user/gone'))).toEqual([]);
   });
 
   test('never bootstraps a branch this process holds no clone of', async () => {

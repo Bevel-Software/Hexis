@@ -134,7 +134,7 @@ describe('AllowedToolsChecker', () => {
       slug === 'hubspot'
         ? {
             ...summary('hubspot', 'inline'),
-            description: null,
+            hiddenTools: [], description: null,
             capabilities: [{ name: 'search', description: null }],
           }
         : null,

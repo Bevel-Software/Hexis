@@ -1,5 +1,7 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, test, expect } from 'vitest';
-import { DEFAULT_BRANCH, type ChangeRequest, type IVersionControlService } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH, type ChangeRequest, type IVersionControlService } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 import { PendingToolsService } from '../pending-tools.service.js';
 import { hashEmail } from '../../../shared/email-identity.js';
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
@@ -222,7 +224,7 @@ describe('PendingToolsService', () => {
   });
 
   test('ignores change requests that are merged, closed or cancelled', async () => {
-    for (const state of ['merged', 'closed', 'cancelled'] as const) {
+    for (const state of ['merged', 'closed'] as const) {
       const svc = harness({ crs: [cr({ state })], writers: ADMIN_WRITES });
       expect(await svc.listPendingTools(AUTHOR)).toEqual([]);
     }

@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import fs from 'node:fs/promises';
@@ -5,7 +6,8 @@ import path from 'node:path';
 import os from 'node:os';
 import express from 'express';
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { releasedPlacesOf, withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';

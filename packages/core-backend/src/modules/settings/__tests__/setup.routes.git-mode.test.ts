@@ -156,8 +156,8 @@ describe('choosing a repository the deployment keeps', () => {
     // and the startup phase ran against it, on the branches named for it.
     expect(phase.runs()).toBe(1);
     expect(phase.saw).toEqual([managed.path]);
-    expect(kb.defaultBranch).toBe('main');
-    expect([...kb.protectedBranches]).toEqual(['main']);
+    expect(kb.defaultBranch).toBe('~primary~main');
+    expect([...kb.protectedBranches]).toEqual(['~primary~main']);
   });
 
   it('keeps the branches an admin named over its own', async () => {

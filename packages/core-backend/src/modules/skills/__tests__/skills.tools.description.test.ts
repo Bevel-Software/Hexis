@@ -21,7 +21,7 @@ describe('the skill tools name the available skills within the description cap',
   async function served(skills: readonly Skill[]) {
     const registry = new ToolRegistry();
     const skillService = { listSkills: async () => skills } as unknown as ISkillService;
-    registerSkillsTools(registry, express.Router(), ((_req, _res, next) => next()) as unknown as ToolAuth, createToolHandlerFactory(unused()), skillService);
+    registerSkillsTools(registry, express.Router(), ((_req, _res, next) => next()) as import('express').RequestHandler, createToolHandlerFactory(unused()), skillService);
     const tools = await registry.listExternal();
     return {
       list: tools.find((t) => t.name === 'list_skills')!,

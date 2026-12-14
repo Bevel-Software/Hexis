@@ -235,7 +235,7 @@ describe('choosing a pack', () => {
       `${KB}/Plugins/sales-starter/skills/forecast/SKILL.md`,
     ]);
     expect(store.starterPack).toBe('sales');
-    expect(events.emit).toHaveBeenCalledWith({ kind: 'fs-tree-changed', workspaceId: 'ws-main', branch: 'target-company-state' });
+    expect(events.emit).toHaveBeenCalledWith({ kind: 'fs-tree-changed', workspaceId: 'ws-main', branch: '~primary~target-company-state' });
   });
 
   it('runs the plugin by the admin who chose it, on top of the rules the pack ships', async () => {

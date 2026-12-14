@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,10 +12,11 @@ import {
   personalLeafHoldsId,
   personalPluginFolderName,
   personalPluginFolderOf,
-  DEFAULT_BRANCH,
+  DEFAULT_BRANCH as DEFAULT_GIT_BRANCH,
   DEFAULT_KB_LAYOUT,
   type AuthUser,
 } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { FixtureAccessControlService } from '../../../__tests__/real-access.js';
 import { assertRepoRootNameFree } from '../../kb-fs/index.js';

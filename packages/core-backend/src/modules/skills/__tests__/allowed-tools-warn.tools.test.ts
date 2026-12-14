@@ -40,7 +40,7 @@ const checker = new AllowedToolsChecker(
     listAccessible: async () => [hubspot],
     getDetail: async (): Promise<ToolManualDetail> => ({
       ...hubspot,
-      description: null,
+      hiddenTools: [], description: null,
       capabilities: [{ name: 'search', description: null }],
     }),
   },

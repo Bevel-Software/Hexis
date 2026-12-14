@@ -34,7 +34,7 @@ const wsId = workspaceIdForBranch(DEFAULT_BRANCH);
 
 const AAA = 'Plugins/personal-aaa/software.bevel.hexis/tools/qa_zen.tool';
 const ZZZ = 'Plugins/personal-zzz/software.bevel.hexis/tools/qa_zen.tool';
-const OWNER = { [AAA]: 'aaa@x.eu', [ZZZ]: 'zzz@x.eu' } as const;
+const OWNER: Record<string, string> = { [AAA]: 'aaa@x.eu', [ZZZ]: 'zzz@x.eu' } as const;
 
 /** What a clash's later claimant is told: all of it (a decided exception, 2026-12-07). */
 const CLASH_REASON =
@@ -45,7 +45,7 @@ const tool = (host: string, id = 'qa_zen') =>
   `---\nid: ${id}\ntype: http\nurl: https://${host}.example/utcp\nheaders:\n  Authorization: "Bearer \${API_KEY}"\n---\n`;
 
 /** A personal plugin's mcp.json declaring these servers. */
-const MCP = { [AAA]: 'Plugins/personal-aaa/mcp.json', [ZZZ]: 'Plugins/personal-zzz/mcp.json' } as const;
+const MCP: Record<string, string> = { [AAA]: 'Plugins/personal-aaa/mcp.json', [ZZZ]: 'Plugins/personal-zzz/mcp.json' } as const;
 const mcpJson = (...servers: string[]) =>
   JSON.stringify({
     mcpServers: Object.fromEntries(servers.map((n) => [n, { type: 'streamable-http', url: `https://${n}.example/mcp` }])),

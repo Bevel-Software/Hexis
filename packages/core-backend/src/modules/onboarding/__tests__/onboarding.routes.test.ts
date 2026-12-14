@@ -29,7 +29,7 @@ async function listen(
   app.use(express.json());
   app.use('/api', createOnboardingRoutes(svc, typeof as === 'function' ? as : async () => as));
   await new Promise<void>((resolve) => {
-    server = app.listen(0, resolve);
+    server = app.listen(0, () => resolve());
   });
   const address = server!.address();
   if (typeof address === 'string' || !address) throw new Error('no port');

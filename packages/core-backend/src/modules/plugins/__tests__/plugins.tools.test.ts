@@ -49,8 +49,8 @@ const RULE = [
 
 describe('the tool definitions', () => {
   it('describe the creation endpoints, and reach every surface', async () => {
-    expect((CREATE_PLUGIN.tool_call_template as { url: string }).url).toBe('${API_URL}/api/plugins');
-    expect((myPluginDef(DEFAULT_KB_LAYOUT).tool_call_template as { url: string }).url).toBe(
+    expect((CREATE_PLUGIN.tool_call_template as unknown as { url: string }).url).toBe('${API_URL}/api/plugins');
+    expect((myPluginDef(DEFAULT_KB_LAYOUT).tool_call_template as unknown as { url: string }).url).toBe(
       '${API_URL}/api/plugins/personal',
     );
     const registry = new ToolRegistry();
@@ -98,8 +98,8 @@ describe('what my_knowledge_folder tells an agent', () => {
 
   it('is hosted at POST /api/knowledge/personal and takes nothing', () => {
     const def = myKnowledgeFolderDef(DEFAULT_KB_LAYOUT);
-    expect((def.tool_call_template as { url: string }).url).toBe('${API_URL}/api/knowledge/personal');
-    expect((def.tool_call_template as { http_method: string }).http_method).toBe('POST');
+    expect((def.tool_call_template as unknown as { url: string }).url).toBe('${API_URL}/api/knowledge/personal');
+    expect((def.tool_call_template as unknown as { http_method: string }).http_method).toBe('POST');
   });
 
   it('is left out of the manual a read-only connection is served, and offered to a read-write one', async () => {
@@ -224,8 +224,8 @@ describe('what my_plugin tells an agent about the personal plugin', () => {
   /** Only the description changed: the call an agent makes is the call it made. */
   it('keeps its endpoint, inputs, outputs and tags exactly as they were', () => {
     const def = myPluginDef(DEFAULT_KB_LAYOUT);
-    expect((def.tool_call_template as { url: string; http_method: string }).url).toBe('${API_URL}/api/plugins/personal');
-    expect((def.tool_call_template as { http_method: string }).http_method).toBe('POST');
+    expect((def.tool_call_template as unknown as { url: string; http_method: string }).url).toBe('${API_URL}/api/plugins/personal');
+    expect((def.tool_call_template as unknown as { http_method: string }).http_method).toBe('POST');
     // The flat inputs are wrapped under `body` by `toolDef`; `my_plugin` takes
     // none, so the envelope is optional too and `my_plugin({})` is a call
     // that matches (see `bodyEnvelope`).

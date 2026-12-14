@@ -140,7 +140,7 @@ function boot(kb: KbContext) {
     });
     return { status: res.status, body: (await res.json()) as Record<string, unknown> };
   };
-  const workingCopy = (branch: string) => path.join(workspacesRoot, encodeURIComponent(branch), 'knowledge-base');
+  const workingCopy = (branch: string) => path.join(workspacesRoot, encodeURIComponent(`~primary~${branch}`), 'knowledge-base');
   return { save, managed, hosted, runner, source, workingCopy, setAsideRoot };
 }
 
@@ -229,7 +229,7 @@ describe('a deployment that moves to a repository it keeps', () => {
 
     // What was set aside is whole: the commit nobody pushed is in it.
     const [stamp] = await fs.readdir(setAsideRoot);
-    const kept = path.join(setAsideRoot, stamp!, encodeURIComponent('main'));
+    const kept = path.join(setAsideRoot, stamp!, encodeURIComponent('~primary~main'));
     expect(await git(kept, ['log', '-1', '--format=%s'])).toBe('never pushed');
     expect((await fs.readFile(path.join(kept, 'unpushed.md'), 'utf8')).replace(/\r\n/g, '\n')).toBe('only here\n');
   });

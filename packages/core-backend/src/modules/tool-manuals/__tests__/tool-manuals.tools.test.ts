@@ -121,7 +121,7 @@ async function start(hiddenTools?: HiddenToolSource): Promise<string> {
     versionControlService: {} as never,
     events: {} as never,
     kbDirName: 'knowledge-base',
-    creatorAccess: { planForCreate: async () => null, grantInExtractedFile: async () => null, noteAccessFileWritten: () => {} },
+    creatorAccess: { grantForCreate: async () => {} },
   });
   const toolHandler = createToolHandlerFactory(resolve);
 

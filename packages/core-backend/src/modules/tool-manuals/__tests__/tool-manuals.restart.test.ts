@@ -1,10 +1,12 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, rm, mkdir, writeFile, access } from 'node:fs/promises';
 import type { Server as HttpServer } from 'node:http';
 import express from 'express';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import { KbPluginSource } from '../../plugins/discovery/kb-plugin-source.js';
 import { ToolManualService } from '../tool-manuals.service.js';
@@ -118,7 +120,7 @@ function remoteServers() {
 describe('external tools and their sign-ins across a restart', () => {
   let root: string;
   const wsId = workspaceIdForBranch(DEFAULT_BRANCH);
-  const DRAFT = 'user/add-notes';
+  const DRAFT = primaryBranch('user/add-notes');
   const disk = new NodeFs();
   const allowAll = {
     canReadBatch: async (_w: string, _e: string, paths: string[]) => new Map(paths.map((p) => [p, true])),
@@ -214,7 +216,7 @@ describe('external tools and their sign-ins across a restart', () => {
         versionControlService: {} as never,
         events: {} as never,
         kbDirName: KB_DIR,
-        creatorAccess: { planForCreate: async () => null, grantInExtractedFile: async () => null, noteAccessFileWritten: () => {} },
+        creatorAccess: { grantForCreate: async () => {} },
       }),
     );
     const app = express();
