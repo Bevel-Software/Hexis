@@ -188,7 +188,8 @@ describe.skipIf(!PG_ADMIN_URL).each([
       .filter((path) => path !== '' && path.startsWith(s.prefix))
       .map((path) => path.slice(s.prefix.length));
     const nodePaths = new Set(nodes.map((n) => n.path!));
-    for (const path of inGit) if (!nodePaths.has(path)) differ.push(`only in git: ${path}`);
+    // Since 54944219e a folder is a node of its own: the `.gitkeep` git keeps an empty folder by has none.
+    for (const path of inGit) if (!nodePaths.has(path) && !path.endsWith('.gitkeep')) differ.push(`only in git: ${path}`);
     for (const node of nodes) {
       const there = await committed(node.path!);
       if (there === null) differ.push(`only in the nodes: ${node.path}`);
@@ -1578,6 +1579,187 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect(await queueEntries()).toBe(entries);
       const back = await p.admin.raw('GET', `${ws(draftWs)}/file/raw?${q('Uploads/draft.png')}`);
       expect(back.bytes.equals(BIN1)).toBe(true);
+    }, PG_TEST_TIMEOUT);
+  });
+
+  describe('the tools not answered over nodes go through the nodes on a default branch (d1318cc96)', () => {
+    const route = (id = s.workspaceId) => `/workspace/${encodeURIComponent(id)}`;
+    const q = (path: string) => `path=${encodeURIComponent(`${KB}/${s.prefix}${path}`)}`;
+    const rawOf = (path: string) => p.admin.raw('GET', `${route()}/file/raw?${q(path)}`);
+    const inGit = (path: string, remote = s.remote, prefix = s.prefix) =>
+      run('git', ['show', `main:${prefix}${path}`], { cwd: remote, encoding: 'buffer', maxBuffer: 1 << 26 }).then(
+        (r) => Buffer.from(r.stdout as unknown as Buffer),
+        () => null,
+      );
+    const cleanCheckout = async () => {
+      const checkout = await checkoutOf(p.workspacesRoot, s.remote);
+      await eventually('a clean checkout', async () => (await git(checkout!, 'status', '--porcelain')).trim() === '', 20_000);
+    };
+    const upload = async (path: string, bytes: Buffer) => {
+      const res = await p.admin.raw('POST', `${route()}/upload?${q(path)}`, bytes);
+      expect(res.status, res.bytes.toString()).toBe(200);
+    };
+
+    it('unzip: the files are listed, grepped and read at once, then committed as the caller, and the checkout is clean', async () => {
+      const zip = new AdmZip();
+      zip.addFile('inner/a.txt', Buffer.from('unzip-needle a\n'));
+      zip.addFile('b.md', Buffer.from('# B\n'));
+      zip.addFile('pic.png', PNG);
+      await pushThroughGit({ 'Unz/bundle.zip': zip.toBuffer() });
+      await eventually('the zip as a node', async () => {
+        await p.admin.call('POST', `/spaces/${s.id}/sync`);
+        return nodeAt('Unz/bundle.zip');
+      });
+      await settled();
+      const res = await p.admin.tool('unzip', { branch: 'main', path: `${top}/Unz/bundle.zip`, destination: `${top}/Unz/out` });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(names(await p.admin.tool('list_files', { branch: 'main', path: `${top}/Unz/out` }))).toEqual(['b.md', 'inner', 'pic.png']);
+      expect((ok(await p.admin.tool('grep', { branch: 'main', path: `${top}/Unz/out`, pattern: 'unzip-needle' })).matches as Array<{ path: string }>).map((m) => m.path)).toEqual([
+        `${top}/Unz/out/inner/a.txt`,
+      ]);
+      expect(ok(await p.admin.tool('read_file', { branch: 'main', path: `${top}/Unz/out/inner/a.txt` })).content).toBe('unzip-needle a\n');
+      expect((await rawOf('Unz/out/pic.png')).bytes.equals(PNG)).toBe(true);
+      await eventually('the files in git', async () => (await inGit('Unz/out/pic.png'))?.equals(PNG) === true && (await inGit('Unz/out/inner/a.txt')) !== null);
+      await settled();
+      const commits = (await git(s.remote, 'log', '--format=%an <%ae>|%s', 'main', '--', `${s.prefix}Unz/out`)).trim().split('\n');
+      console.log('DBLFS unzip commits', JSON.stringify(commits));
+      // By the caller (the admin), every one.
+      expect(commits.every((c) => c.split('|')[0]!.endsWith('<admin@example.com>'))).toBe(true);
+      await cleanCheckout();
+      expect(await nodesAgainstGit()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+
+    it('copy_file and move_file of a binary inside the space: read and listed at once, git gets the bytes, clean checkout', async () => {
+      await upload('Bin3/src.png', PNG);
+      ok(await p.admin.tool('copy_file', { branch: 'main', src: `${top}/Bin3/src.png`, dest: `${top}/Bin3/copy.png` }));
+      expect((await rawOf('Bin3/copy.png')).bytes.equals(PNG)).toBe(true);
+      expect(names(await p.admin.tool('list_files', { branch: 'main', path: `${top}/Bin3` }))).toEqual(['copy.png', 'src.png']);
+      ok(await p.admin.tool('move_file', { branch: 'main', src: `${top}/Bin3/copy.png`, dest: `${top}/Bin3/Moved/moved.png` }));
+      expect((await rawOf('Bin3/Moved/moved.png')).bytes.equals(PNG)).toBe(true);
+      expect((await rawOf('Bin3/copy.png')).status).toBe(404);
+      expect(names(await p.admin.tool('list_files', { branch: 'main', path: `${top}/Bin3` }))).toEqual(['Moved', 'src.png']);
+      await eventually('the moved image in git', async () => (await inGit('Bin3/Moved/moved.png'))?.equals(PNG) === true && (await inGit('Bin3/copy.png')) === null);
+      await settled();
+      await cleanCheckout();
+      expect(await nodesAgainstGit()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+
+    it('copy_file and move_file of a binary between two spaces of one repository', async () => {
+      if (s.prefix === '') return; // A space kept by Hexis is alone in its repository.
+      await upload('Bin4/across.png', PNG);
+      const skills = ((await p.admin.call('GET', '/spaces')).body.spaces as Array<{ id: string; name: string }>).find((x) => x.name === 'Skills')!;
+      const copied = await p.admin.tool('copy_file', { branch: 'main', src: `${top}/Bin4/across.png`, dest: `${KB}/Skills/across-copy.png` });
+      console.log('DBLFS copy across spaces', copied.status, JSON.stringify(copied.body).slice(0, 300));
+      const moved = await p.admin.tool('move_file', { branch: 'main', src: `${top}/Bin4/across.png`, dest: `${KB}/Skills/across-moved.png` });
+      console.log('DBLFS move across spaces', moved.status, JSON.stringify(moved.body).slice(0, 300));
+      expect(copied.status).toBe(200);
+      expect(await p.core.spaces.files.at(skills.id, 'across-copy.png')).toMatchObject({ content: null });
+      await eventually('the copy in git', async () => (await inGit('Skills/across-copy.png', s.remote, ''))?.equals(PNG) === true);
+      // A move across spaces is refused for every file (cross_space_move), a binary too.
+      expect(moved.status).toBe(400);
+      expect(moved.body).toMatchObject({ code: 'cross_space_move' });
+      expect(await nodeAt('Bin4/across.png')).not.toBeNull();
+      await settled();
+      await cleanCheckout();
+    }, PG_TEST_TIMEOUT);
+
+    it('copy_file onto a file that is there is refused, and the bytes stay', async () => {
+      await upload('Bin5/a.png', PNG);
+      await upload('Bin5/b.png', Buffer.concat([PNG, Buffer.from([7])]));
+      const res = await p.admin.tool('copy_file', { branch: 'main', src: `${top}/Bin5/a.png`, dest: `${top}/Bin5/b.png` });
+      expect(res.status, JSON.stringify(res.body)).toBe(409);
+      expect((await rawOf('Bin5/b.png')).bytes.equals(Buffer.concat([PNG, Buffer.from([7])]))).toBe(true);
+      const over = await p.admin.tool('move_file', { branch: 'main', src: `${top}/Bin5/a.png`, dest: `${top}/Bin5/b.png` });
+      console.log('DBLFS move onto a file', over.status, JSON.stringify(over.body).slice(0, 200));
+      expect(over.status).toBeGreaterThanOrEqual(400);
+      expect((await rawOf('Bin5/a.png')).bytes.equals(PNG)).toBe(true);
+    }, PG_TEST_TIMEOUT);
+
+    it('file_stat of a text file, a binary and a folder', async () => {
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/Stat/t.txt`, content: 'text\n' }));
+      await upload('Stat/i.png', PNG);
+      const t = ok(await p.admin.tool('file_stat', { branch: 'main', path: `${top}/Stat/t.txt` }));
+      const i = ok(await p.admin.tool('file_stat', { branch: 'main', path: `${top}/Stat/i.png` }));
+      const d = ok(await p.admin.tool('file_stat', { branch: 'main', path: `${top}/Stat` }));
+      console.log('DBLFS file_stat', JSON.stringify({ t, i, d }));
+      expect(t).toMatchObject({ name: 't.txt', type: 'file', size: 5, contentMode: 'text' });
+      expect(i).toMatchObject({ name: 'i.png', type: 'file', size: PNG.length, contentMode: 'binary' });
+      expect(d).toMatchObject({ name: 'Stat', type: 'directory' });
+    }, PG_TEST_TIMEOUT);
+
+    it('read_file of a document uploaded a moment ago answers its text', async () => {
+      await upload('Docs2/fresh.docx', docx('A fresh memo'));
+      const read = ok(await p.admin.tool('read_file', { branch: 'main', path: `${top}/Docs2/fresh.docx` }));
+      expect(String(read.content)).toContain('A fresh memo');
+    }, PG_TEST_TIMEOUT);
+
+    it('a tool on the default branch filesystem is refused by a lock another person holds: copy_file of a binary onto a held path', async () => {
+      ok(await p.admin.tool('mkdir', { branch: 'main', path: `${top}/Held` }));
+      await grant('Held', 'write', WES);
+      await upload('Held/src.png', PNG);
+      await settled();
+      const branch = s.workspaceId;
+      const target = `${KB}/${s.prefix}Held/dest.png`;
+      const locked = await wes.call('POST', `${route()}/workflow/locks`, { branch, path: target });
+      expect(locked.status, JSON.stringify(locked.body)).toBe(200);
+      expect(locked.body.acquired).toBe(true);
+      const entries = await queueEntries();
+      const copied = await p.admin.tool('copy_file', { branch: 'main', src: `${top}/Held/src.png`, dest: `${top}/Held/dest.png` });
+      console.log('DBLFS copy onto a held path', copied.status, JSON.stringify(copied.body).slice(0, 300));
+      const facts = { status: copied.status, node: await nodeAt('Held/dest.png'), entries: (await queueEntries()) - entries };
+      await wes.call('DELETE', `${route()}/workflow/locks`, { branch, path: target });
+      expect(facts.status).toBeGreaterThanOrEqual(400);
+      expect(facts.node).toBeNull();
+      expect(facts.entries).toBe(0);
+    }, PG_TEST_TIMEOUT);
+
+    // PINNED (test/tools-over-nodes): the node handlers (database-space-tools.ts: write_file, edit_file, delete_file,
+    // move_file, delete_folder, write_files, copy_file of text) never ask for the editor lock. Before f47a75533 the
+    // lock refused a tool change of a file another person was editing; now write_file and move_file of a held file
+    // answer 200 and change the node under the holder.
+    it.fails('write_file and move_file of a file another person holds the editor lock of are refused, and the nodes stay', async () => {
+      ok(await p.admin.tool('mkdir', { branch: 'main', path: `${top}/Held2` }));
+      await grant('Held2', 'write', WES);
+      await upload('Held2/held.png', PNG);
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/Held2/held.txt`, content: 'held\n' }));
+      await settled();
+      const branch = s.workspaceId;
+      for (const file of ['Held2/held.png', 'Held2/held.txt']) {
+        const locked = await wes.call('POST', `${route()}/workflow/locks`, { branch, path: `${KB}/${s.prefix}${file}` });
+        expect(locked.body.acquired).toBe(true);
+      }
+      const moved = await p.admin.tool('move_file', { branch: 'main', src: `${top}/Held2/held.png`, dest: `${top}/Held2/away.png` });
+      const written = await p.admin.tool('write_file', { branch: 'main', path: `${top}/Held2/held.txt`, content: 'over a held file\n', mode: 'overwrite' });
+      const facts = {
+        moveRefused: moved.status >= 400,
+        pngStays: (await nodeAt('Held2/held.png')) !== null,
+        writeRefused: written.status >= 400,
+        textStays: (await nodeAt('Held2/held.txt'))!.content === 'held\n',
+      };
+      for (const file of ['Held2/held.png', 'Held2/held.txt']) await wes.call('DELETE', `${route()}/workflow/locks`, { branch, path: `${KB}/${s.prefix}${file}` });
+      expect(facts).toEqual({ moveRefused: true, pngStays: true, writeRefused: true, textStays: true });
+    }, PG_TEST_TIMEOUT);
+
+    it('a path in no space keeps the old behaviour: no queue entry, the old commit', async () => {
+      if (s.prefix === '') return; // A space kept by Hexis is its whole repository.
+      const entries = await queueEntries();
+      const res = await p.admin.tool('write_file', { branch: 'main', path: `${KB}/Outside/note.txt`, content: 'outside\n' });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(await queueEntries()).toBe(entries);
+      expect(await eventually('the file in git', async () => (await inGit('Outside/note.txt', s.remote, ''))?.toString() === 'outside\n')).toBe(true);
+      const subject = (await git(s.remote, 'log', '-1', '--format=%s', 'main', '--', 'Outside/note.txt')).trim();
+      console.log('DBLFS outside subject', subject);
+    }, PG_TEST_TIMEOUT);
+
+    it('the review reject (the diff revert) on a default branch: what it answers now', async () => {
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/Rev/r.txt`, content: 'revert me?\n' }));
+      const review = await p.admin.call('GET', `${route()}/review`);
+      const reject = await p.admin.call('POST', `${route()}/review/reject`, { path: `${KB}/${s.prefix}Rev/r.txt` });
+      await settled();
+      console.log('DBLFS review', review.status, JSON.stringify(review.body).slice(0, 300));
+      console.log('DBLFS reject', reject.status, JSON.stringify(reject.body).slice(0, 300), 'node', JSON.stringify((await nodeAt('Rev/r.txt'))?.content ?? null));
+      expect((await nodeAt('Rev/r.txt'))?.content).toBe('revert me?\n');
+      expect(await nodesAgainstGit()).toEqual([]);
     }, PG_TEST_TIMEOUT);
   });
 
