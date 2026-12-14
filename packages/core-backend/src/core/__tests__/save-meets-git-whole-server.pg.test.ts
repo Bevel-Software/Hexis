@@ -325,3 +325,146 @@ describe.skipIf(!PG_ADMIN_URL)('a save left waiting while git moves, through the
     PG_TEST_TIMEOUT,
   );
 });
+
+/**
+ * Part F (2982f5ee9): a merge into a default branch answers once the nodes
+ * hold it. Every read below is the very next call after the merge answered:
+ * no waiting loop.
+ */
+describe.skipIf(!PG_ADMIN_URL)('a merge into a default branch answers once the nodes hold it', () => {
+  /** A branch by its plain name, as an agent names it (D112). */
+  const plain = (branch: string): string => branch.replace(/^~[^~]+~/, '');
+  const page = (name: string) => `---\nid: f-${name.toLowerCase()}\n---\n# ${name}\n`;
+
+  /** Read on a branch by the three doors: read_file, list_files, and the app's file route. */
+  const readAll = async (p: Platform, workspace: string, folder: string, file: string, toolFolder = folder) => {
+    const viaTool = await p.tool('read_file', { branch: 'main', path: `${KB}/${toolFolder}/${file}` });
+    const listed = await p.tool('list_files', { branch: 'main', path: `${KB}/${toolFolder}` });
+    const viaRoute = await p.call('GET', `/workspace/${encodeURIComponent(workspace)}/file?path=${encodeURIComponent(`${KB}/${folder ? `${folder}/` : ''}${file}`)}`);
+    return {
+      tool: viaTool.status === 200 ? viaTool.body.content : `${viaTool.status} ${JSON.stringify(viaTool.body).slice(0, 200)}`,
+      listed: JSON.stringify(listed.body).includes(file),
+      route: viaRoute.status === 200 ? (viaRoute.body.content as string).replace(/\r\n/g, '\n') : `${viaRoute.status}`,
+    };
+  };
+  const merged = (res: { status: number; body: Record<string, unknown> }) => {
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(JSON.stringify(res.body)).toMatch(/merged/i);
+    return res.body;
+  };
+  /** A draft of the default branch with one page on it. */
+  const draftWith = async (p: Platform, name: string, folder: string, file: string, text: string, base = '~primary~main') => {
+    const created = await p.call('POST', `/workspace/${encodeURIComponent(base)}/workflow/branches`, { name });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    const draft = created.body.name as string;
+    const put = await p.call('PUT', `/workspace/${encodeURIComponent(draft)}/file?path=${encodeURIComponent(`${KB}/${folder ? `${folder}/` : ''}${file}`)}`, { content: text });
+    expect(put.status, JSON.stringify(put.body)).toBe(200);
+    return draft;
+  };
+
+  it(
+    'merge_branch and merge_change_request, in the first repository and in a space kept by Hexis: read at once on the default branch',
+    async () => {
+      const p = await startPlatform();
+      const spaces = (await p.call('GET', '/spaces')).body.spaces as Space[];
+      const nodes = new DbNodeStore(p.core.db);
+      const knowledge = spaces.find((s) => s.name === 'KnowledgeBase')!;
+      await eventually('the seeded page as a node', () => nodes.byPath(knowledge.id, 'Guide.md'));
+
+      // merge_branch
+      const a = await draftWith(p, 'admin/f-branch', 'KnowledgeBase/F', 'ByBranch.md', page('ByBranch'));
+      merged(await p.tool('merge_branch', { source: plain(a), target: 'main' }));
+      expect(await readAll(p, '~primary~main', 'KnowledgeBase/F', 'ByBranch.md')).toEqual({ tool: page('ByBranch'), listed: true, route: page('ByBranch') });
+
+      // merge_change_request
+      const b = await draftWith(p, 'admin/f-cr', 'KnowledgeBase/F', 'ByRequest.md', page('ByRequest'));
+      const cr = ok(await p.tool('open_change_request', { sourceBranch: plain(b), targetBranch: 'main', title: 'By request' }));
+      const number = (cr.number ?? (cr.changeRequest as { number?: number } | undefined)?.number) as number;
+      merged(await p.tool('merge_change_request', { number }));
+      expect(await readAll(p, '~primary~main', 'KnowledgeBase/F', 'ByRequest.md')).toEqual({ tool: page('ByRequest'), listed: true, route: page('ByRequest') });
+
+      // A second repository: a space kept by Hexis.
+      const made = await p.call('POST', '/spaces', { app: 'knowledge', name: 'Docs' });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      const DOCS_MAIN = '~docs~main';
+      await eventually('the second repository open on this server', async () =>
+        (await p.call('GET', `/workspace/${encodeURIComponent(DOCS_MAIN)}/file?path=${encodeURIComponent(`${KB}/Nothing.md`)}`)).status === 404 ? true : null,
+      );
+      const created = await p.call('POST', `/workspace/${encodeURIComponent(DOCS_MAIN)}/workflow/branches`, { name: 'admin/f-docs' });
+      expect(created.status, JSON.stringify(created.body)).toBe(200);
+      const c = created.body.name as string;
+      const put = await p.call('PUT', `/workspace/${encodeURIComponent(c)}/file?path=${encodeURIComponent(`${KB}/Docs.md`)}`, { content: page('Docs') });
+      expect(put.status, JSON.stringify(put.body)).toBe(200);
+      merged(await p.tool('merge_branch', { source: 'admin/f-docs', target: 'main', space: 'Docs' }));
+      const docs = await readAll(p, DOCS_MAIN, '', 'Docs.md', 'Docs');
+      expect(docs.route).toBe(page('Docs'));
+      expect(docs).toEqual({ tool: page('Docs'), listed: true, route: page('Docs') });
+
+      // merge_change_request in the second repository.
+      const d = await draftWith(p, 'admin/f-docs-cr', '', 'DocsByRequest.md', page('DocsByRequest'), DOCS_MAIN);
+      const opened = await p.call('POST', '/workflow/change-requests', { sourceBranch: d, targetBranch: 'main', title: 'Docs by request' });
+      expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+      expect(opened.body).toMatchObject({ base: DOCS_MAIN });
+      merged(await p.tool('merge_change_request', { number: opened.body.number as number }));
+      expect(await readAll(p, DOCS_MAIN, '', 'DocsByRequest.md', 'Docs')).toEqual({ tool: page('DocsByRequest'), listed: true, route: page('DocsByRequest') });
+    },
+    PG_TEST_TIMEOUT * 2,
+  );
+
+  it(
+    'a merge while a save of another file waits: once the merge answers, the save is committed and both are in git and in the nodes',
+    async () => {
+      const p = await startPlatform();
+      const spaces = (await p.call('GET', '/spaces')).body.spaces as Space[];
+      const nodes = new DbNodeStore(p.core.db);
+      const knowledge = spaces.find((s) => s.name === 'KnowledgeBase')!;
+      await eventually('the seeded page as a node', () => nodes.byPath(knowledge.id, 'Guide.md'));
+      await eventually('an empty queue', async () => (await unsettled(p)) === 0);
+      const draft = await draftWith(p, 'admin/f-held', 'KnowledgeBase/F', 'Merged.md', page('Merged'));
+      const runner = holdRunner(p);
+
+      runner.hold();
+      ok(await p.tool('write_file', { branch: 'main', path: `${KB}/KnowledgeBase/F/Waiting.md`, content: page('Waiting') }));
+      await eventually('the runner held at the save', async () => runner.waiting() > 0);
+      let answered = false;
+      const merging = p.tool('merge_branch', { source: plain(draft), target: 'main' }).then((res) => {
+        answered = true;
+        return res;
+      });
+      // Part F finding: does the merge answer while the save is held?
+      await new Promise((r) => setTimeout(r, 1_500));
+      console.log(`[part F3] merge answered while the runner was held: ${answered}`);
+      runner.go();
+      merged(await merging);
+
+      expect(await p.committed(p.repository, 'KnowledgeBase/F/Waiting.md')).toBe(page('Waiting'));
+      expect(await p.committed(p.repository, 'KnowledgeBase/F/Merged.md')).toBe(page('Merged'));
+      expect((await nodes.byPath(knowledge.id, 'F/Waiting.md'))?.content).toBe(page('Waiting'));
+      expect((await nodes.byPath(knowledge.id, 'F/Merged.md'))?.content).toBe(page('Merged'));
+      expect(await unsettled(p)).toBe(0);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'the nodes failing to take the merge does not fail the merge',
+    async () => {
+      const p = await startPlatform();
+      const spaces = (await p.call('GET', '/spaces')).body.spaces as Space[];
+      const nodes = new DbNodeStore(p.core.db);
+      const knowledge = spaces.find((s) => s.name === 'KnowledgeBase')!;
+      await eventually('the seeded page as a node', () => nodes.byPath(knowledge.id, 'Guide.md'));
+      const draft = await draftWith(p, 'admin/f-throw', 'KnowledgeBase/F', 'Thrown.md', page('Thrown'));
+      const take = vi.fn(async () => {
+        throw new Error('the nodes could not take it');
+      });
+      p.core.versionControlService.setNodesTake(take);
+      merged(await p.tool('merge_branch', { source: plain(draft), target: 'main' }));
+      expect(take).toHaveBeenCalledTimes(1);
+      expect(await p.committed(p.repository, 'KnowledgeBase/F/Thrown.md')).toBe(page('Thrown'));
+      // The nodes follow as before.
+      expect(await eventually('the merge in the nodes', async () => (await nodes.byPath(knowledge.id, 'F/Thrown.md'))?.content)).toBe(page('Thrown'));
+    },
+    PG_TEST_TIMEOUT,
+  );
+});
