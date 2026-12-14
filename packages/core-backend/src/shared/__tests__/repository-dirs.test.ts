@@ -56,16 +56,18 @@ describe('KbContext with several repositories', () => {
 
   it('answers each repository its own default branch, as a branch reference', () => {
     const context = kb();
-    expect(context.defaultBranchOf('alice/x')).toBe('main');
+    expect(context.defaultBranchOf('~primary~alice/x')).toBe('~primary~main');
     expect(context.defaultBranchOf(branchRefFor('docs', 'alice/x'))).toBe('~docs~trunk');
+    expect(context.branchModel.defaultBranch).toBe('main');
+    expect(context.protectedBranches).toEqual(['~primary~main', '~primary~staging']);
     expect(context.defaultBranchOfRepository('skills')).toBe('~skills~main');
     expect(context.defaultBranchOf(branchRefFor('gone', 'main'))).toBe('');
-    expect(context.defaultBranches()).toEqual(['main', '~docs~trunk', '~skills~main']);
+    expect(context.defaultBranches()).toEqual(['~primary~main', '~docs~trunk', '~skills~main']);
   });
 
   it('tells a default branch from any other, per repository', () => {
     const context = kb();
-    expect(context.isDefaultBranch('main')).toBe(true);
+    expect(context.isDefaultBranch('~primary~main')).toBe(true);
     expect(context.isDefaultBranch('staging')).toBe(false);
     expect(context.isDefaultBranch('~docs~trunk')).toBe(true);
     expect(context.isDefaultBranch('~docs~main')).toBe(false);
@@ -75,8 +77,8 @@ describe('KbContext with several repositories', () => {
 
   it('protects the branch model of the first repository and the default branch of every other', () => {
     const context = kb();
-    expect(context.isProtectedBranch('main')).toBe(true);
-    expect(context.isProtectedBranch('staging')).toBe(true);
+    expect(context.isProtectedBranch('~primary~main')).toBe(true);
+    expect(context.isProtectedBranch('~primary~staging')).toBe(true);
     expect(context.isProtectedBranch('alice/x')).toBe(false);
     expect(context.isProtectedBranch('~docs~trunk')).toBe(true);
     expect(context.isProtectedBranch('~docs~staging')).toBe(false);

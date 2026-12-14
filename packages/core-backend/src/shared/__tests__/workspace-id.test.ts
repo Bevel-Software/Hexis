@@ -6,6 +6,7 @@ import {
   canonicalWorkspaceId,
   gitBranchOf,
   isRepositoryKey,
+  isBranchRef,
   partsOfBranchRef,
   repositoryKeyOfBranch,
   repositoryKeyOfWorkspaceId,
@@ -29,9 +30,9 @@ describe('workspace-id mapping', () => {
 });
 
 describe('a branch reference names the repository too', () => {
-  it('is the bare git name in the first repository, so names written before still name what they named', () => {
-    expect(branchRefFor(PRIMARY_REPOSITORY_KEY, 'alice/draft')).toBe('alice/draft');
-    expect(partsOfBranchRef('alice/draft')).toEqual({ repositoryKey: PRIMARY_REPOSITORY_KEY, branch: 'alice/draft' });
+  it('qualifies the first repository and leaves plain names without a repository', () => {
+    expect(branchRefFor(PRIMARY_REPOSITORY_KEY, 'alice/draft')).toBe('~primary~alice/draft');
+    expect(partsOfBranchRef('alice/draft')).toEqual({ repositoryKey: '', branch: 'alice/draft' });
   });
 
   it('round-trips a branch of another repository', () => {
@@ -57,20 +58,25 @@ describe('a branch reference names the repository too', () => {
       expect(branchForWorkspaceId(id)).toBe(ref);
       expect(repositoryKeyOfWorkspaceId(id)).toBe('docs-site');
     }
-    expect(repositoryKeyOfWorkspaceId(workspaceIdForBranch('alice/draft'))).toBe(PRIMARY_REPOSITORY_KEY);
+    expect(repositoryKeyOfWorkspaceId(workspaceIdForBranch(branchRefFor(PRIMARY_REPOSITORY_KEY, 'alice/draft')))).toBe(PRIMARY_REPOSITORY_KEY);
   });
 
   it('names a sibling branch in the same repository', () => {
     expect(siblingBranchRef(branchRefFor('docs-site', 'alice/draft'), 'main')).toBe(branchRefFor('docs-site', 'main'));
-    expect(siblingBranchRef('alice/draft', 'main')).toBe('main');
+    expect(siblingBranchRef('~primary~alice/draft', 'main')).toBe('~primary~main');
   });
 
-  it('reads a name that only looks qualified as a branch of the first repository that cannot exist', () => {
-    // No closing `~`, a key outside the grammar, and the first repository's own
-    // key (whose references are never written qualified) are not qualified.
-    for (const ref of ['~docs', '~Docs~main', '~a_b~main', '~~main', `~${PRIMARY_REPOSITORY_KEY}~main`]) {
-      expect(partsOfBranchRef(ref)).toEqual({ repositoryKey: PRIMARY_REPOSITORY_KEY, branch: ref });
+  it('leaves malformed references without a repository', () => {
+    for (const ref of ['~docs', '~Docs~main', '~a_b~main', '~~main']) {
+      expect(partsOfBranchRef(ref)).toEqual({ repositoryKey: '', branch: ref });
     }
+  });
+});
+
+describe('isBranchRef', () => {
+  it('recognizes references for every repository and refuses plain names', () => {
+    for (const ref of ['~primary~main', '~docs~alice/x']) expect(isBranchRef(ref)).toBe(true);
+    for (const ref of ['main', 'alice/x', '~docs', '~Docs~main', '~~main']) expect(isBranchRef(ref)).toBe(false);
   });
 });
 

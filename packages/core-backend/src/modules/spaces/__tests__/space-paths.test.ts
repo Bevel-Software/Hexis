@@ -27,8 +27,8 @@ const spaces: SpaceView[] = [
 ];
 
 const defaults: DefaultBranches = {
-  defaultBranch: 'main',
-  defaultBranchOfRepository: (key) => ({ primary: 'main', docs: '~docs~trunk', site: '~site~main' })[key] ?? '',
+  defaultBranch: '~primary~main',
+  defaultBranchOfRepository: (key) => ({ primary: '~primary~main', docs: '~docs~trunk', site: '~site~main' })[key] ?? '',
 };
 
 const resolve = (branch: string, path: string) => resolveSpacePath(spaces, defaults, branch, path);
@@ -37,15 +37,15 @@ describe('resolveSpacePath', () => {
   it('leaves a path of a first space as it is', () => {
     expect(resolve('main', 'KnowledgeBase/Product/a.md')).toMatchObject({
       repositoryKey: 'primary',
-      branch: 'main',
+      branch: '~primary~main',
       path: 'KnowledgeBase/Product/a.md',
       space: { name: 'KnowledgeBase' },
     });
-    expect(resolve('alice/x', 'Skills/pdf/SKILL.md')).toMatchObject({ branch: 'alice/x', path: 'Skills/pdf/SKILL.md' });
+    expect(resolve('alice/x', 'Skills/pdf/SKILL.md')).toMatchObject({ branch: '~primary~alice/x', path: 'Skills/pdf/SKILL.md' });
   });
 
   it('leaves a path of the first repository outside every space as it is', () => {
-    expect(resolve('main', 'roles.yaml')).toMatchObject({ space: null, repositoryKey: 'primary', branch: 'main', path: 'roles.yaml' });
+    expect(resolve('main', 'roles.yaml')).toMatchObject({ space: null, repositoryKey: 'primary', branch: '~primary~main', path: 'roles.yaml' });
     expect(resolve('main', 'Data/Support/x.json')).toMatchObject({ space: null, path: 'Data/Support/x.json' });
     expect(resolve('main', '')).toMatchObject({ space: null, repositoryKey: 'primary', path: '' });
   });
@@ -88,7 +88,7 @@ describe('resolveSpacePath', () => {
   });
 
   it('answers a space kept in the database with no repository, and the path from the space\'s root', () => {
-    expect(resolve('main', 'Notes/todo.md')).toMatchObject({ repositoryKey: null, branch: 'main', path: 'todo.md', space: { name: 'Notes' } });
+    expect(resolve('main', 'Notes/todo.md')).toMatchObject({ repositoryKey: null, branch: '~primary~main', path: 'todo.md', space: { name: 'Notes' } });
   });
 
   it('follows a first space that was renamed: the folder stays, the name leads to it', () => {
@@ -103,13 +103,21 @@ describe('branchInRepository', () => {
     expect(branchInRepository('~docs~alice/x', 'docs', defaults)).toBe('~docs~alice/x');
     expect(branchInRepository('alice/x', 'docs', defaults)).toBe('~docs~alice/x');
     expect(branchInRepository('main', 'docs', defaults)).toBe('~docs~trunk');
-    expect(branchInRepository('main', 'primary', defaults)).toBe('main');
+    expect(branchInRepository('main', 'primary', defaults)).toBe('~primary~main');
     expect(() => branchInRepository('~site~main', 'docs', defaults)).toThrow(SpaceRefusedError);
     expect(() => branchInRepository('~docs~main', 'primary', defaults)).toThrow(SpaceRefusedError);
   });
 
   it('qualifies the default branch name itself for a repository whose default is not known yet', () => {
     expect(branchInRepository('main', 'new', defaults)).toBe('~new~main');
+  });
+});
+
+describe('qualified defaults', () => {
+  it('maps the default reference into each space repository', () => {
+    expect(branchInRepository('~primary~main', 'docs', defaults)).toBe('~docs~trunk');
+    expect(resolve('~primary~main', 'Docs/a.md').branch).toBe('~docs~trunk');
+    expect(branchInRepository('~primary~main', 'primary', defaults)).toBe('~primary~main');
   });
 });
 
