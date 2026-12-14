@@ -23,8 +23,6 @@ export interface GitHubAppRoutesDeps {
   /** Where GitHub sends the browser back to: this deployment's own address. */
   publicBackendUrl: string;
   publicFrontendUrl: string;
-  /** Whether the deployment is set up: decides which page a round trip ends on. */
-  isComplete(): boolean;
   client?: GitHubAppClient;
 }
 
@@ -136,10 +134,9 @@ export function createGitHubAppRoutes(deps: GitHubAppRoutesDeps): express.Router
     const given = typeof req.query.state === 'string' ? req.query.state : '';
     return Boolean(kept && given && same(kept, given));
   };
-  /** Back to the setup screen, saying how the round trip ended. */
+  /** Back to the Deployment page, whose GitHub connection row says how the round trip ended. */
   const finish = (res: express.Response, outcome: string): void => {
-    const page = deps.isComplete() ? '/deployment' : '/';
-    res.redirect(`${deps.publicFrontendUrl}${page}?github=${encodeURIComponent(outcome)}`);
+    res.redirect(`${deps.publicFrontendUrl}/deployment?github=${encodeURIComponent(outcome)}`);
   };
   const installUrl = (slug: string, state: string): string =>
     `https://github.com/apps/${encodeURIComponent(slug)}/installations/new?state=${encodeURIComponent(state)}`;
