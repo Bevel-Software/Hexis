@@ -2052,6 +2052,17 @@ export class VersionControlService implements IVersionControlService {
    * worker; push is the worker's job; there's no synchronous `Change`
    * object to return because the commit hasn't happened yet.
    */
+  private onTheChangeQueue: (workspaceId: string, wsPath: string) => boolean = () => false;
+
+  /**
+   * Say which writes are committed by the change queue's runner: a file of a
+   * space on its default branch. A lock released over such a path asks for
+   * no commit of its own.
+   */
+  changesFollowTheQueue(of: (workspaceId: string, wsPath: string) => boolean): void {
+    this.onTheChangeQueue = of;
+  }
+
   async releaseLock(
     workspaceId: string,
     branch: string,
@@ -2094,7 +2105,10 @@ export class VersionControlService implements IVersionControlService {
     // A draft with no checkout: the write was a save held in the database, as
     // its author, and the bundler commits it. Nothing is queued: the queue's
     // commit would make a checkout to commit in.
-    const saved = await this.writesToStore(workspaceId);
+    // A space's default branch: the write went to the nodes and is on the
+    // change queue already (build note 22). A second commit asked for here
+    // would race the runner's and carry another message.
+    const saved = (await this.writesToStore(workspaceId)) || this.onTheChangeQueue(workspaceId, targetPath);
     if (!saved) {
       await this.pendingCommits.enqueue({
         workspaceId,
