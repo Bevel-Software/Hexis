@@ -1,3 +1,5 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../../shared/git-branch-args.js';
 import type { Server as HttpServer } from 'node:http';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -29,14 +31,14 @@ import { registerVersionControlTools } from '../version-control.tools.js';
 
 const execFileAsync = promisify(execFile);
 const KB_DIR = 'knowledge-base';
-const DRAFT = 'ann/draft';
+const DRAFT = primaryBranch('ann/draft');
 const WS = encodeURIComponent(DRAFT);
 const ME = { id: 'u1', email: 'mem@x.io', name: 'Mem', role: 'member' };
 const BRANCH_MODEL = { defaultBranch: 'main', protectedBranches: ['main'] };
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
-  return (await execFileAsync('git', args, { cwd, env })).stdout.toString();
+  return (await execFileAsync('git', gitArgsWithBranchNames('primary', args), { cwd, env })).stdout.toString();
 }
 
 let root: string;
@@ -72,26 +74,26 @@ async function commit(seed: string, files: Record<string, string>, message: stri
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'vc-tools-store-reads-'));
   upstream = path.join(root, 'upstream.git');
-  await git(root, ['init', '-q', '--bare', '-b', 'main', upstream]);
+  await git(root, ['init', '-q', '--bare', '-b', primaryBranch('main'), upstream]);
   const seed = path.join(root, 'seed');
   await fs.mkdir(seed);
-  await git(seed, ['init', '-q', '-b', 'main']);
+  await git(seed, ['init', '-q', '-b', primaryBranch('main')]);
   await commit(seed, {
     'roles.yaml': 'roles:\n  Admin:\n    - admin@x.io\n  Member:\n    - mem@x.io\n',
     'access.md': '---\nread:\n  - everyone\nwrite:\n  - Member\n---\n',
     'Page.md': '# v1\n',
     'Other.md': '# other\n',
-  }, 'main');
+  }, primaryBranch('main'));
   await git(seed, ['checkout', '-q', '-b', DRAFT]);
   // Notes.md is closed to everyone at the draft's first commit and open at
   // its tip: a read verdict taken at the old commit refuses it.
   firstDraftCommit = await commit(seed, { 'Page.md': '# v2\n', 'Notes.md': '---\nread:\n  - deny everyone\n---\n# notes v2\n' }, 'draft v2');
   await commit(seed, { 'Page.md': '# v3\n', 'New.md': '# new\n', 'Notes.md': '---\nread:\n  - everyone\n---\n# notes v3\n' }, 'draft v3');
   // main moves on too, with a change the draft does not have.
-  await git(seed, ['checkout', '-q', 'main']);
+  await git(seed, ['checkout', '-q', primaryBranch('main')]);
   await commit(seed, { 'Other.md': '# other, later\n' }, 'main later');
   await git(seed, ['remote', 'add', 'origin', upstream]);
-  await git(seed, ['push', '-q', 'origin', 'main', DRAFT]);
+  await git(seed, ['push', '-q', 'origin', primaryBranch('main'), DRAFT]);
 });
 
 afterEach(async () => {
@@ -105,7 +107,7 @@ const checkoutDir = () => path.join(root, 'workspaces', WS, KB_DIR);
 const exists = (p: string) => fs.access(p).then(() => true, () => false);
 
 function services(): { ws: WorkspaceService; gitService: GitService } {
-  const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, realDisk(), new NodeGitRunner());
+  const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: primaryBranch('main') }, realDisk(), new NodeGitRunner());
   ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), repositoryDir()));
   const gitService = realGitService(ws, realVersionControlHooks(), testKbContext({ kbDirName: KB_DIR, branchModel: BRANCH_MODEL }));
   gitService.readCheckoutlessFromStore();
@@ -181,15 +183,15 @@ async function everyRead(base: string, draftShas: string[]): Promise<Record<stri
     changes: await call(base, 'list_file_changes', { path: 'Page.md' }),
     atChange: await call(base, 'read_file_at', { path: 'Page.md', at: draftShas[1] }),
     atOwnBranch: await call(base, 'read_file_at', { path: 'Page.md', at: DRAFT }),
-    atMain: await call(base, 'read_file_at', { path: 'Other.md', at: 'main' }),
+    atMain: await call(base, 'read_file_at', { path: 'Other.md', at: primaryBranch('main') }),
     oneChange: await call(base, 'compare_file', { path: 'Page.md', at: draftShas[0] }),
-    mainToDraft: await call(base, 'compare_file', { path: 'Page.md', from: 'main', to: DRAFT }),
-    draftToMain: await call(base, 'compare_file', { path: 'Other.md', from: DRAFT, to: 'main' }),
+    mainToDraft: await call(base, 'compare_file', { path: 'Page.md', from: primaryBranch('main'), to: DRAFT }),
+    draftToMain: await call(base, 'compare_file', { path: 'Other.md', from: DRAFT, to: primaryBranch('main') }),
     notesAtOwnBranch: await call(base, 'read_file_at', { path: 'Notes.md', at: DRAFT }),
-    notesMainToDraft: await call(base, 'compare_file', { path: 'Notes.md', from: 'main', to: DRAFT }),
-    notesDraftToMain: await call(base, 'compare_file', { path: 'Notes.md', from: DRAFT, to: 'main' }),
+    notesMainToDraft: await call(base, 'compare_file', { path: 'Notes.md', from: primaryBranch('main'), to: DRAFT }),
+    notesDraftToMain: await call(base, 'compare_file', { path: 'Notes.md', from: DRAFT, to: primaryBranch('main') }),
     status: await call(base, 'branch_status', {}),
-    statusAgainstMain: await call(base, 'branch_status', { base: 'main' }),
+    statusAgainstMain: await call(base, 'branch_status', { base: primaryBranch('main') }),
   };
 }
 
@@ -200,7 +202,7 @@ describe('the history tools on a draft with no checkout', () => {
     // As on a deployment: the default branch has its checkout. The shared
     // repository's HEAD names main, and it still holds an old local head of
     // the draft, from before its checkout was removed.
-    await ws.getOrCreateForBranch('main');
+    await ws.getOrCreateForBranch(primaryBranch('main'));
     await git(root, ['-C', repositoryDir(), 'symbolic-ref', 'HEAD', 'refs/heads/main']);
     await git(root, ['-C', repositoryDir(), 'update-ref', `refs/heads/${DRAFT}`, firstDraftCommit]);
     const draftShas = (await git(path.join(root, 'seed'), ['log', '--format=%H', DRAFT, '--', 'Page.md'])).trim().split('\n');
@@ -217,7 +219,7 @@ describe('the history tools on a draft with no checkout', () => {
     expect(JSON.stringify(fromStore.notesAtOwnBranch.body)).toContain('# notes v3');
     expect(JSON.stringify(fromStore.notesMainToDraft.body)).toContain('+# notes v3');
     expect(JSON.stringify(fromStore.mainToDraft.body)).toContain('+# v3');
-    expect(fromStore.status.body).toMatchObject({ branch: DRAFT, uncommittedPaths: [], forkBase: 'main' });
+    expect(fromStore.status.body).toMatchObject({ branch: DRAFT.replace(/^~primary~/, ''), uncommittedPaths: [], forkBase: 'main' });
     expect(fromStore.statusAgainstMain.body).toMatchObject({ base: 'main' });
     expect((fromStore.statusAgainstMain.body as { changedPaths: string[] }).changedPaths.sort()).toEqual(['New.md', 'Notes.md', 'Page.md']);
 

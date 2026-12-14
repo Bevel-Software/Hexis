@@ -96,7 +96,7 @@ function makeRow(overrides: Partial<{
     id: overrides.id ?? 'tok-1',
     userId: overrides.userId ?? 'user-1',
     tokenHash: overrides.tokenHash ?? 'hash-1',
-    label: overrides.label ?? 'My laptop',
+    label: overrides.label ?? 'My laptop', kind: 'key',
     createdAt: overrides.createdAt ?? new Date('2026-01-01T00:00:00Z'),
     lastUsedAt: overrides.lastUsedAt ?? null,
     revokedAt: overrides.revokedAt ?? null,
@@ -143,6 +143,7 @@ describe('ExternalApiKeyService', () => {
       expect(inserted).not.toHaveProperty('plaintext');
 
       expect(result.summary).toEqual({
+        kind: 'key',
         id: 'tok-42',
         label: 'My laptop',
         createdAt: row.createdAt.getTime(),
@@ -365,6 +366,7 @@ describe('ExternalApiKeyService', () => {
 
       expect(summaries).toHaveLength(2);
       expect(summaries[0]).toEqual({
+        kind: 'key',
         id: 'a',
         label: rows[0].label,
         createdAt: rows[0].createdAt.getTime(),
@@ -399,7 +401,7 @@ describe('ExternalApiKeyService', () => {
         {
           id: 'a',
           label: aliceKey.label,
-          kind: aliceKey.kind,
+          kind: 'key',
           createdAt: aliceKey.createdAt.getTime(),
           lastUsedAt: aliceKey.lastUsedAt!.getTime(),
           revokedAt: null,
@@ -412,7 +414,7 @@ describe('ExternalApiKeyService', () => {
         {
           id: 'b',
           label: bobKey.label,
-          kind: bobKey.kind,
+          kind: 'key',
           createdAt: bobKey.createdAt.getTime(),
           lastUsedAt: null,
           revokedAt: bobKey.revokedAt!.getTime(),

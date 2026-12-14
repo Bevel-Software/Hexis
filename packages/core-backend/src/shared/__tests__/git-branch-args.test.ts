@@ -85,10 +85,16 @@ describe('gitArgsWithBranchNames', () => {
     expect(gitArgsWithBranchNames('docs', args)).toEqual(args);
   });
 
-  it('answers the arguments as they came for the first repository, and for a key that is none', () => {
+  it('leaves another repository alone in the first repository and ignores an invalid key', () => {
     const args = ['checkout', docs('main')];
     expect(gitArgsWithBranchNames(PRIMARY_REPOSITORY_KEY, args)).toEqual(args);
     expect(gitArgsWithBranchNames('Not A Key', args)).toEqual(args);
+  });
+
+  it('strips the first repository prefix too', () => {
+    const ref = branchRefFor(PRIMARY_REPOSITORY_KEY, 'alice/a');
+    expect(gitArgsWithBranchNames(PRIMARY_REPOSITORY_KEY, ['checkout', ref])).toEqual(['checkout', 'alice/a']);
+    expect(gitArgsWithBranchNames(PRIMARY_REPOSITORY_KEY, ['push', 'origin', `HEAD:refs/heads/${ref}`])).toEqual(['push', 'origin', 'HEAD:refs/heads/alice/a']);
   });
 
   it('does not change the list it was given', () => {

@@ -40,7 +40,7 @@ describe('RolesAdminService', () => {
   };
   beforeEach(() => build());
 
-  const role = async (canonical: string) => (await svc.getRoster(ADA.email)).find((r) => r.canonical === canonical)!;
+  const role = async (canonical: string) => (await svc.getRoster()).find((r) => r.canonical === canonical)!;
   const refusal = async (work: Promise<unknown>): Promise<RolesAdminError> => {
     const err = await work.then(
       () => null,
@@ -52,7 +52,7 @@ describe('RolesAdminService', () => {
 
   describe('the roster', () => {
     it('lists every role with its members, the groups it is assigned to, and what kind of role it is', async () => {
-      const roster = await svc.getRoster(ADA.email);
+      const roster = await svc.getRoster();
       expect(roster.map((r) => r.canonical)).toEqual(['admin', 'product', 'leads', 'create spaces']);
       expect(await role('admin')).toMatchObject({
         displayName: 'Admin',

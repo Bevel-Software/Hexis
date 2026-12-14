@@ -72,12 +72,12 @@ describe('GroupsAdminService', () => {
     expect(err).toBeInstanceOf(GroupsAdminError);
     return err as GroupsAdminError;
   };
-  const group = async (canonical: string) => (await service.getRoster(ADMIN.email)).groups.find((g) => g.canonical === canonical);
+  const group = async (canonical: string) => (await service.getRoster()).groups.find((g) => g.canonical === canonical);
 
   describe('the roster', () => {
     it('lists the manual groups with their members, the rules that name them and the roles assigned to them', async () => {
       await write('Knowledge/Sales/access.md', '---\n---\nread:\n  - group/GTM Team\n  - Design\n  - Sales\n');
-      const roster = await service.getRoster(ADMIN.email);
+      const roster = await service.getRoster();
       expect(roster.mode).toBe('manual');
       expect(roster.groups.map((g) => g.canonical)).toEqual(['gtm team', 'design']);
       expect(await group('gtm team')).toMatchObject({
@@ -96,14 +96,14 @@ describe('GroupsAdminService', () => {
     it('counts for a group the rules that name the group: a bare name a role has is the role\'s', async () => {
       await build({ roles: { Admin: ['ada@x.io'], Sales: [] }, groups: {}, syncedGroups: { Sales: ['sy@x.io'] } });
       await write('Knowledge/access.md', '---\n---\nread:\n  - Sales\n  - group/Sales\n');
-      const sales = (await service.getRoster(ADMIN.email)).groups[0];
+      const sales = (await service.getRoster()).groups[0];
       expect(sales.ruleCount).toBe(1);
       expect(await access.canRead(WS, 'sy@x.io', 'Knowledge/Page.md')).toBe(true);
     });
 
     it('lists the directory\'s groups, sorted, and not the manual ones, once groups come from the directory', async () => {
       await build({ roles: { Admin: ['ada@x.io'] }, groups: { Old: ['o@x.io'] }, syncedGroups: { Platform: ['zed@x.io', 'amy@x.io'] } });
-      const roster = await service.getRoster(ADMIN.email);
+      const roster = await service.getRoster();
       expect(roster.mode).toBe('idp');
       expect(roster.groups.map((g) => [g.displayName, g.members])).toEqual([['Platform', ['amy@x.io', 'zed@x.io']]]);
       expect(await service.listActiveGroupNames()).toEqual(['Platform']);

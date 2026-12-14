@@ -28,7 +28,7 @@ import { usersDbDouble } from './users-db-double.js';
 
 export const KB = 'knowledge-base';
 /** A draft's workspace: the rules are the same on every branch. */
-export const WS = 'alice/feature';
+export const WS = '~primary~alice%2Ffeature';
 export const SPACE_ID = 'space-all';
 export const CALLER = { id: 'u-1', email: 'alice@bevel.software', name: 'Alice' };
 
@@ -82,7 +82,7 @@ export async function routesWorld(seed: RoutesWorldSeed = {}): Promise<RoutesWor
     id: SPACE_ID,
     app: 'knowledge',
     name: 'All',
-    kind: 'git',
+    kind: 'space',
     repositoryKey: repositoryKeyOfWorkspaceId(WS),
     folder: '',
     formerNames: [],

@@ -1,10 +1,12 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import type { Server as HttpServer } from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_BRANCH, pluginDisplayNameOf, pluginIdentityOf, type AuthUser } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH, pluginDisplayNameOf, pluginIdentityOf, type AuthUser } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 import { releasedPlacesOf, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 import type { WorkspaceService } from '../../workspace/index.js';
 import { PluginProvisionService } from '../plugin-provision.service.js';
@@ -39,7 +41,7 @@ const ALICE: AuthUser = { id: 'u-alice', email: 'alice@x.io', name: 'Alice' } as
 
 /** The URL the tool definition points a caller at, with the placeholder resolved. */
 function toolUrl(base: string): string {
-  return (CREATE_PLUGIN.tool_call_template as { url: string }).url.replace('${API_URL}', base);
+  return (CREATE_PLUGIN.tool_call_template as unknown as { url: string }).url.replace('${API_URL}', base);
 }
 
 interface Harness {
@@ -81,7 +83,7 @@ async function makeHarness(
   const workspaceService = withWorkingCopyReads(workspaceStub, KB) as unknown as WorkspaceService;
   // The real rules, kept in memory, over one space that is the whole repository.
   const spaces = [
-    { id: 'space-all', app: 'knowledge', name: 'All', kind: 'git', repositoryKey: repositoryKeyOfWorkspaceId(WS), folder: '', formerNames: [] } as SpaceView,
+    { id: 'space-all', app: 'knowledge', name: 'All', kind: 'space', repositoryKey: repositoryKeyOfWorkspaceId(WS), folder: '', formerNames: [] } as SpaceView,
   ];
   const { access, rules } = accessOverMemory(await rolesGroupsOf({ roles: { Admin: ['admin@x.io'] } }), { spaces });
   rules.addSpace('space-all', 'All');

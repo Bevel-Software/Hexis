@@ -1,3 +1,5 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../../shared/git-branch-args.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { testKbContext } from '../../../../__tests__/kb-context.js';
 import { execFile } from 'node:child_process';
@@ -18,7 +20,7 @@ async function mkTmpRoot(): Promise<string> {
 }
 
 async function runGit(cwd: string, args: string[]): Promise<void> {
-  await execFileAsync('git', args, {
+  await execFileAsync('git', gitArgsWithBranchNames('primary', args), {
     cwd,
     env: { ...process.env, GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 't@x.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 't@x.com' },
   });
@@ -31,21 +33,21 @@ async function runGit(cwd: string, args: string[]): Promise<void> {
  */
 async function seedWorkspace(root: string, workspaceId: string): Promise<{ upstream: string; repo: string }> {
   const upstream = path.join(root, 'upstream.git');
-  await runGit(root, ['init', '--bare', '-b', 'current-company-state', upstream]);
+  await runGit(root, ['init', '--bare', '-b', primaryBranch('current-company-state'), upstream]);
 
   // A scratch clone to create the initial branches, then push them upstream.
   // Can't pass `-b current-company-state` because the bare repo has no refs yet;
   // instead we init a regular repo on that branch and wire up origin manually.
   const seed = path.join(root, '.seed');
   await fs.mkdir(seed);
-  await runGit(seed, ['init', '-b', 'current-company-state']);
+  await runGit(seed, ['init', '-b', primaryBranch('current-company-state')]);
   await runGit(seed, ['remote', 'add', 'origin', upstream]);
   await runGit(seed, ['commit', '--allow-empty', '-m', 'init']);
-  await runGit(seed, ['branch', 'target-company-state']);
-  await runGit(seed, ['branch', 'alice/draft-one']);
+  await runGit(seed, ['branch', primaryBranch('target-company-state')]);
+  await runGit(seed, ['branch', primaryBranch('alice/draft-one')]);
   await runGit(seed, [
     'push', 'origin',
-    'current-company-state', 'target-company-state', 'alice/draft-one',
+    primaryBranch('current-company-state'), primaryBranch('target-company-state'), primaryBranch('alice/draft-one'),
   ]);
   // Point upstream's HEAD at current-company-state so a fresh clone checks it out.
   await runGit(upstream, ['symbolic-ref', 'HEAD', 'refs/heads/current-company-state']);
@@ -90,10 +92,10 @@ describe('GitService.listBranches', () => {
 
     const branches = await svc.listBranches(workspaceId);
     const names = branches.map((b) => b.name).sort();
-    expect(names).toEqual(['alice/draft-one', 'current-company-state', 'target-company-state']);
+    expect(names).toEqual([primaryBranch('alice/draft-one'), primaryBranch('current-company-state'), primaryBranch('target-company-state')]);
 
     const protectedBranches = branches.filter((b) => b.isProtected).map((b) => b.name).sort();
-    expect(protectedBranches).toEqual(['current-company-state', 'target-company-state']);
+    expect(protectedBranches).toEqual([primaryBranch('current-company-state'), primaryBranch('target-company-state')]);
     // Under the per-branch workspace model `BranchInfo` no longer carries an
     // `isCurrent` flag — the workspace's identity IS the current branch.
     // Consumers derive it as `branch.name === decodeURIComponent(workspaceId)`.
@@ -127,9 +129,9 @@ describe('GitService.listBranches', () => {
     // by constructing a fresh GitService instance — separate in-memory state).
     const pusher = path.join(root, '.pusher');
     await runGit(root, ['clone', upstream, pusher]);
-    await runGit(pusher, ['checkout', '-b', 'bob/draft-two']);
+    await runGit(pusher, ['checkout', '-b', primaryBranch('bob/draft-two')]);
     await runGit(pusher, ['commit', '--allow-empty', '-m', 'bob change']);
-    await runGit(pusher, ['push', 'origin', 'bob/draft-two']);
+    await runGit(pusher, ['push', 'origin', primaryBranch('bob/draft-two')]);
 
     const freshSvc = new GitService(
       stubWorkspaceService(workspaceId, path.join(root, workspaceId)),
@@ -137,7 +139,7 @@ describe('GitService.listBranches', () => {
       testKbContext(),
     );
     const branches = await freshSvc.listBranches(workspaceId);
-    expect(branches.map((b) => b.name)).toContain('bob/draft-two');
+    expect(branches.map((b) => b.name)).toContain(primaryBranch('bob/draft-two'));
   });
 
   it('serves the known branch list when origin is unreachable (fetch failure is swallowed)', async () => {
@@ -154,7 +156,7 @@ describe('GitService.listBranches', () => {
     // Should not throw and should return the refs we already had on disk.
     const branches = await svc.listBranches(workspaceId);
     const names = branches.map((b) => b.name).sort();
-    expect(names).toEqual(['alice/draft-one', 'current-company-state', 'target-company-state']);
+    expect(names).toEqual([primaryBranch('alice/draft-one'), primaryBranch('current-company-state'), primaryBranch('target-company-state')]);
   });
 
   it('returns local branches before remote-only ones, then alphabetically', async () => {
@@ -170,9 +172,9 @@ describe('GitService.listBranches', () => {
     // local-first then alphabetical.
     const branches = await svc.listBranches(workspaceId);
     expect(branches.map((b) => b.name)).toEqual([
-      'current-company-state',
-      'alice/draft-one',
-      'target-company-state',
+      primaryBranch('current-company-state'),
+      primaryBranch('alice/draft-one'),
+      primaryBranch('target-company-state'),
     ]);
   });
 
@@ -190,12 +192,12 @@ describe('GitService.listBranches', () => {
     // it; with the implicit fetch skipped it must not appear yet.
     const pusher = path.join(root, '.pusher');
     await runGit(root, ['clone', upstream, pusher]);
-    await runGit(pusher, ['checkout', '-b', 'carol/draft-three']);
+    await runGit(pusher, ['checkout', '-b', primaryBranch('carol/draft-three')]);
     await runGit(pusher, ['commit', '--allow-empty', '-m', 'carol change']);
-    await runGit(pusher, ['push', 'origin', 'carol/draft-three']);
+    await runGit(pusher, ['push', 'origin', primaryBranch('carol/draft-three')]);
 
     const branches = await svc.listBranches(workspaceId);
-    expect(branches.map((b) => b.name)).not.toContain('carol/draft-three');
+    expect(branches.map((b) => b.name)).not.toContain(primaryBranch('carol/draft-three'));
   });
 
   // A listing is the one moment the platform sees origin's set of branches,
@@ -216,7 +218,7 @@ describe('GitService.listBranches', () => {
 
     expect(seen).toHaveLength(1);
     expect(seen[0]).toEqual(branches.map((b) => b.name));
-    expect(seen[0]).toContain('alice/draft-one');
+    expect(seen[0]).toContain(primaryBranch('alice/draft-one'));
   });
 
   it('still serves the listing when the listener throws', async () => {
@@ -229,7 +231,7 @@ describe('GitService.listBranches', () => {
     svc.setBranchesListedListener(() => { throw new Error('listener blew up'); });
 
     await expect(svc.listBranches(workspaceId)).resolves.toEqual(
-      expect.arrayContaining([expect.objectContaining({ name: 'alice/draft-one' })]),
+      expect.arrayContaining([expect.objectContaining({ name: primaryBranch('alice/draft-one') })]),
     );
   });
 
@@ -263,12 +265,12 @@ describe('GitService.listBranches', () => {
     const branches = await svc.listBranches(workspaceId);
 
     expect(branches.map((b) => b.name)).toEqual([
-      'current-company-state',
-      'alice/draft-one',
-      'target-company-state',
-      ...drafts,
+      primaryBranch('current-company-state'),
+      primaryBranch('alice/draft-one'),
+      primaryBranch('target-company-state'),
+      ...drafts.map(primaryBranch),
     ]);
-    expect(branches[0]).toEqual({ name: 'current-company-state', isProtected: true, hasRemote: true });
+    expect(branches[0]).toEqual({ name: primaryBranch('current-company-state'), isProtected: true, hasRemote: true });
     for (const b of branches) expect(Object.keys(b).sort()).toEqual(['hasRemote', 'isProtected', 'name']);
     expect(commands.filter((c) => c === 'rev-list')).toEqual([]);
     // Its fetch, and the two reads of what the repository holds — whatever
@@ -306,12 +308,12 @@ describe('GitService.branchCounts', () => {
     await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
-  const draftWs = encodeURIComponent('alice/draft-one');
+  const draftWs = encodeURIComponent(primaryBranch('alice/draft-one'));
 
   /** The draft's own workspace, on the draft, three commits ahead of what it shared. */
   async function seedDraft(): Promise<{ upstream: string; repo: string }> {
     const { upstream, repo } = await seedWorkspace(root, draftWs);
-    await runGit(repo, ['checkout', '-q', 'alice/draft-one']);
+    await runGit(repo, ['checkout', '-q', primaryBranch('alice/draft-one')]);
     for (const m of ['one', 'two', 'three']) await runGit(repo, ['commit', '--allow-empty', '-m', m]);
     return { upstream, repo };
   }
@@ -324,9 +326,9 @@ describe('GitService.branchCounts', () => {
     const { upstream, repo } = await seedDraft();
     // A teammate shares one commit on the same draft, which this clone fetches.
     const pusher = path.join(root, '.pusher');
-    await runGit(root, ['clone', '-q', '-b', 'alice/draft-one', upstream, pusher]);
+    await runGit(root, ['clone', '-q', '-b', primaryBranch('alice/draft-one'), upstream, pusher]);
     await runGit(pusher, ['commit', '--allow-empty', '-m', 'teammate']);
-    await runGit(pusher, ['push', '-q', 'origin', 'alice/draft-one']);
+    await runGit(pusher, ['push', '-q', 'origin', primaryBranch('alice/draft-one')]);
     await runGit(repo, ['fetch', '-q', 'origin']);
 
     const { runner, commands } = recordingRunner();
@@ -340,9 +342,9 @@ describe('GitService.branchCounts', () => {
     await runGit(repo, ['branch', '--unset-upstream']);
     // `target-company-state` moves on by two commits; `current-company-state` stays.
     const pusher = path.join(root, '.pusher');
-    await runGit(root, ['clone', '-q', '-b', 'target-company-state', upstream, pusher]);
+    await runGit(root, ['clone', '-q', '-b', primaryBranch('target-company-state'), upstream, pusher]);
     for (const m of ['t1', 't2']) await runGit(pusher, ['commit', '--allow-empty', '-m', m]);
-    await runGit(pusher, ['push', '-q', 'origin', 'target-company-state']);
+    await runGit(pusher, ['push', '-q', 'origin', primaryBranch('target-company-state')]);
     await runGit(repo, ['fetch', '-q', 'origin']);
 
     const { runner, commands } = recordingRunner();

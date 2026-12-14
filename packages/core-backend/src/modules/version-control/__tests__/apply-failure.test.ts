@@ -582,7 +582,7 @@ describe('change-request-apply-failed on the bus', () => {
 // ── Read back through the summary ───────────────────────────────────────────
 
 describe('VersionControlService — a refusal clears when a change makes it obsolete', () => {
-  const approveArgs = [7, 'Plugins/x/SKILL.md', ADMIN, [], 'h', 'main', null, 'ws'] as const;
+  const approveArgs = [7, 'Plugins/x/SKILL.md', ADMIN, [] as import('@bevel-software/platform-shared').PullRequestFile[], 'h', 'main', null, 'ws'] as const;
   const EARLIER = new Date(Date.now() - 60_000);
 
   /** A gate-bound markdown file's approval state, as the change-request review returns it. */

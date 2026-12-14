@@ -126,10 +126,10 @@ describe.skipIf(!PG_ADMIN_URL)('migration 0020 — a request body becomes its de
       await runCoreMigrations(db, coreMigrationsDir());
 
       expect(await rowsOf(db)).toEqual([
-        { branch: 'ada/draft', body: 'Please take a look.\n\n## Why now\n\nBecause.', updatedAt: null },
-        { branch: 'bo/clean', body: 'P2 - Planned\n\nJust prose.', updatedAt: null },
+        { branch: '~primary~ada/draft', body: 'Please take a look.\n\n## Why now\n\nBecause.', updatedAt: null },
+        { branch: '~primary~bo/clean', body: 'P2 - Planned\n\nJust prose.', updatedAt: null },
         {
-          branch: 'rita/join-research',
+          branch: '~primary~rita/join-research',
           body: [
             'Rita \\(rita@x\\.io\\) asked for **Owner** on Research\\.',
             '',
@@ -156,11 +156,11 @@ describe.skipIf(!PG_ADMIN_URL)('migration 0020 — a request body becomes its de
       await db
         .update(changeRequests)
         .set({ body: 'Lead.\n\n## Affected owners\n\nI mean the GTM ones.' })
-        .where(eq(changeRequests.sourceBranch, 'bo/clean'));
+        .where(eq(changeRequests.sourceBranch, '~primary~bo/clean'));
 
       await runCoreMigrations(db, coreMigrationsDir());
 
-      const bo = (await rowsOf(db)).find((r) => r.branch === 'bo/clean');
+      const bo = (await rowsOf(db)).find((r) => r.branch === '~primary~bo/clean');
       expect(bo?.body).toBe('Lead.\n\n## Affected owners\n\nI mean the GTM ones.');
     },
     PG_TEST_TIMEOUT,
@@ -177,7 +177,7 @@ describe.skipIf(!PG_ADMIN_URL)('migration 0020 — a request body becomes its de
 
       await runCoreMigrations(db, coreMigrationsDir());
 
-      const rita = (await rowsOf(db)).find((r) => r.branch === 'rita/join-research');
+      const rita = (await rowsOf(db)).find((r) => r.branch === '~primary~rita/join-research');
       expect(rita?.body).toContain('> I maintain these pages now');
       expect(rita?.body).not.toContain('<!--');
       expect(await ledgerRows(db)).toEqual([
@@ -200,7 +200,7 @@ describe.skipIf(!PG_ADMIN_URL)('migration 0020 — a request body becomes its de
       `);
       await db.execute(sql`
         create trigger refuse_rita before update on change_requests
-        for each row when (old.source_branch = 'rita/join-research') execute function refuse_rita()
+        for each row when (old.source_branch = '~primary~rita/join-research') execute function refuse_rita()
       `);
       const before = await rowsOf(db);
 
@@ -213,8 +213,8 @@ describe.skipIf(!PG_ADMIN_URL)('migration 0020 — a request body becomes its de
       await db.execute(sql`drop trigger refuse_rita on change_requests`);
       await runCoreMigrations(db, coreMigrationsDir());
       const rows = await rowsOf(db);
-      expect(rows.find((r) => r.branch === 'ada/draft')?.body).toBe('Please take a look.\n\n## Why now\n\nBecause.');
-      expect(rows.find((r) => r.branch === 'rita/join-research')?.body).not.toContain('<!--');
+      expect(rows.find((r) => r.branch === '~primary~ada/draft')?.body).toBe('Please take a look.\n\n## Why now\n\nBecause.');
+      expect(rows.find((r) => r.branch === '~primary~rita/join-research')?.body).not.toContain('<!--');
       expect((await ledgerRows(db)).map((r) => r.name)).toEqual([LEDGER_ROW]);
     },
     PG_TEST_TIMEOUT,

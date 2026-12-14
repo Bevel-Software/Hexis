@@ -1,3 +1,5 @@
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -19,12 +21,12 @@ import { GitDraftStore, GitStoreObjects, StoreLockingFilesystem, type DraftSaveR
  */
 
 const execFileAsync = promisify(execFile);
-const KB = { kbDirName: 'knowledge-base', defaultBranch: 'main' };
-const DRAFT = 'ann/draft';
+const KB = { kbDirName: 'knowledge-base', defaultBranch: primaryBranch('main') };
+const DRAFT = primaryBranch('ann/draft');
 const WS = encodeURIComponent(DRAFT);
 const ANN = { id: 'u-ann', email: 'ann@x.io', name: 'Ann', role: 'member' };
 const ENV = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
-const git = async (cwd: string, args: string[]) => (await execFileAsync('git', args, { cwd, env: ENV })).stdout.toString().trim();
+const git = async (cwd: string, args: string[]) => (await execFileAsync('git', gitArgsWithBranchNames('primary', args), { cwd, env: ENV })).stdout.toString().trim();
 
 let root: string;
 let upstream: string;
@@ -46,11 +48,11 @@ afterAll(() => {
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'store-locking-'));
   upstream = path.join(root, 'upstream.git');
-  await git(root, ['init', '-q', '--bare', '-b', 'main', upstream]);
+  await git(root, ['init', '-q', '--bare', '-b', primaryBranch('main'), upstream]);
   const seed = path.join(root, 'seed');
   await fs.mkdir(path.join(seed, 'KnowledgeBase', 'Team'), { recursive: true });
   await fs.mkdir(path.join(seed, 'tools'));
-  await git(seed, ['init', '-q', '-b', 'main']);
+  await git(seed, ['init', '-q', '-b', primaryBranch('main')]);
   await fs.writeFile(path.join(seed, 'KnowledgeBase', 'Guide.md'), '# Guide\n');
   await fs.writeFile(path.join(seed, 'KnowledgeBase', 'Team', 'Alpha.md'), '---\nread:\n  - everyone\n---\n# Alpha\n');
   await fs.writeFile(path.join(seed, 'tools', 'run.sh'), '#!/bin/sh\n');
@@ -60,10 +62,10 @@ beforeEach(async () => {
   await fs.writeFile(path.join(root, 'link-target'), 'KnowledgeBase');
   const linkBlob = await git(seed, ['hash-object', '-w', path.join(root, 'link-target')]);
   await git(seed, ['update-index', '--add', '--cacheinfo', `120000,${linkBlob},docs`]);
-  await git(seed, ['commit', '-qm', 'main']);
+  await git(seed, ['commit', '-qm', primaryBranch('main')]);
   await git(seed, ['checkout', '-q', '-b', DRAFT]);
   await git(seed, ['remote', 'add', 'origin', upstream]);
-  await git(seed, ['push', '-q', 'origin', 'main', DRAFT]);
+  await git(seed, ['push', '-q', 'origin', primaryBranch('main'), DRAFT]);
 });
 
 afterEach(async () => {
@@ -127,7 +129,7 @@ async function setUp() {
   const fsys = new StoreLockingFilesystem(
     place.workspaceDir,
     { versionControl: vc, workspaceId: WS, branch: DRAFT, user: ANN as never, kbDirName: KB.kbDirName },
-    { repoDir: place.repoDir, store: new GitDraftStore(new NodeGitRunner(), repositoryDir()), saves: table, read: place.read, pluginsDir: 'Plugins' },
+    { repoDir: place.repoDir, store: new GitDraftStore(new NodeGitRunner(), repositoryDir()), saves: table, read: place.read, },
   );
   return { ws, table, vc, fsys };
 }
@@ -254,7 +256,7 @@ describe('the lock-aware filesystem of a draft with no checkout', () => {
     const notes = table.rows.get(`${WS} KnowledgeBase/Team/Notes.md`)!;
     Object.assign(notes, { authorEmail: 'bob@x.io', authorName: 'Bob' });
     // What a save says: its file, content, mode and person (a save put back is a new row saying the same).
-    const said = () => [...table.rows.values()].map((row) => ({ path: row.path, blobId: row.blobId, mode: row.mode, authorEmail: row.authorEmail, authorName: row.authorName, touchesAccess: row.touchesAccess }));
+    const said = () => [...table.rows.values()].map((row) => ({ path: row.path, blobId: row.blobId, mode: row.mode, authorEmail: row.authorEmail, authorName: row.authorName }));
     const before = said();
 
     // The folder moves, then an edit lands where nothing can (below a file): everything is undone.

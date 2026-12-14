@@ -132,7 +132,7 @@ describe("plugin.json's excludeTools, through the service's call template and a 
 
     const { template, tools } = await registered('docs');
 
-    expect((template as { config: { mcpServers: Record<string, unknown> } }).config.mcpServers.docs).toMatchObject({
+    expect((template as unknown as { config: { mcpServers: Record<string, unknown> } }).config.mcpServers.docs).toMatchObject({
       exclude_tools: ['paid'],
     });
     expect(tools).toEqual(['docs.docs.echo']);
@@ -149,7 +149,7 @@ describe("plugin.json's excludeTools, through the service's call template and a 
 
     const { template, tools } = await registered('probe');
 
-    expect((template as { config: { mcpServers: Record<string, unknown> } }).config.mcpServers.probe).toMatchObject({
+    expect((template as unknown as { config: { mcpServers: Record<string, unknown> } }).config.mcpServers.probe).toMatchObject({
       exclude_tools: ['extra'],
     });
     expect(tools).toEqual(['probe.probe.probe']);

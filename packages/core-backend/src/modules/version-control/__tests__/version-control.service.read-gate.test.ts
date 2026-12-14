@@ -1,3 +1,5 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { describe, it, expect, vi } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import type { AuthUser } from '@bevel-software/platform-shared';
@@ -25,12 +27,12 @@ import type { ChangeReadVerdict, IChangeReadGate } from '../../access-model/inde
 const USER: AuthUser = { id: 'user-1', email: 'alice@example.com', name: 'Alice' };
 const KB = 'knowledge-base';
 // One of the branches the backend test config marks protected.
-const PROTECTED = 'target-company-state';
-const DRAFT = 'alice/propose-plan';
+const PROTECTED = primaryBranch('target-company-state');
+const DRAFT = primaryBranch('alice/propose-plan');
 const WS = 'ws-1';
 
 function gateThat(verdict: ChangeReadVerdict) {
-  const judge = vi.fn(async () => verdict);
+  const judge = vi.fn(async (..._args: unknown[]) => verdict);
   const assertMayChange = vi.fn(async (workspaceId: string, email: string, wsPath: string, kind: 'file' | 'dir') => {
     const v = await judge(workspaceId, email, wsPath, kind);
     if (v.allowed) return;
@@ -44,10 +46,10 @@ function makeService(opts: {
   gate?: IChangeReadGate;
   writable?: boolean;
 }) {
-  const acquire = vi.fn(async () => ({ acquired: true, lock: {} as never }));
+  const acquire = vi.fn(async (..._args: unknown[]) => ({ acquired: true, lock: {} as never }));
   const accessControl = {
-    canWrite: vi.fn(async () => opts.writable ?? true),
-    eligibleWriters: vi.fn(async () => ({ roles: [], users: [] })),
+    canWrite: vi.fn(async (..._args: unknown[]) => opts.writable ?? true),
+    eligibleWriters: vi.fn(async (..._args: unknown[]) => ({ roles: [], users: [] })),
   } as unknown as IAccessControl;
   const svc = new VersionControlService(
     {} as unknown as Database,
@@ -56,7 +58,7 @@ function makeService(opts: {
     {} as IChangeRequestReviewService,
     {} as WorkspaceService,
     accessControl,
-    { acquire, get: vi.fn(async () => null) } as unknown as FileLockService,
+    { acquire, get: vi.fn(async (..._args: unknown[]) => null) } as unknown as FileLockService,
     {} as PendingCommitsService,
     testKbContext({ kbDirName: KB }),
     opts.gate ?? gateThat({ allowed: true, via: 'readable' }).gate,

@@ -364,7 +364,7 @@ async function start(): Promise<string> {
   const registry = new ToolRegistry();
   registryRef = registry;
   const toolAuth = createToolAuthMiddleware(externalApiKeyService, internalToken);
-  const resolve = createToolContextResolver({ authService, workspaceService, versionControlService, events, kbDirName: 'knowledge-base', creatorAccess: { planForCreate: async () => null, grantInExtractedFile: async () => null, noteAccessFileWritten: () => {} } });
+  const resolve = createToolContextResolver({ authService, workspaceService, versionControlService, events, kbDirName: 'knowledge-base', creatorAccess: { grantForCreate: async () => {} } });
   const toolHandler = createToolHandlerFactory(resolve);
 
   const router = express.Router();

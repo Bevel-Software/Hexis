@@ -67,7 +67,7 @@ async function startPlatform(seeded: Record<string, string> = {}) {
   const seed = join(root, 'seed');
   await cp(defaultKbTemplateDir(), seed, { recursive: true });
   await writeFile(join(seed, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
-  await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '# Guide\n');
+  await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '---\nid: guide\n---\n# Guide\n');
   for (const [file, text] of Object.entries(seeded)) {
     await mkdir(dirname(join(seed, file)), { recursive: true });
     await writeFile(join(seed, file), text);
@@ -93,7 +93,7 @@ async function startPlatform(seeded: Record<string, string> = {}) {
     tenantId: 'bevel', externalApiKeyPrefix: 'bevel_', internalTokenPrefix: 'bevel-internal_',
     uploadTokenPrefix: 'bevel-upload_', mcpOAuthTokenPrefix: 'bevel-mcp_',
     workspacesRoot: join(root, 'workspaces'), backupsRoot,
-    spillRoot: join(root, 'spills'), agentUploadsRoot: join(root, 'uploads'), docExtractCacheRoot: join(root, 'extracts'),
+     agentUploadsRoot: join(root, 'uploads'), docExtractCacheRoot: join(root, 'extracts'),
     jwtSecret: 'spaces-whole-test-secret', adminEmail: 'admin@example.com', adminPassword: 'test-password',
     oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
     kbRepoUrl: repository, kbDirName: KB, gitUsername: '', gitToken: '',
@@ -145,6 +145,17 @@ async function startPlatform(seeded: Record<string, string> = {}) {
 type Space = { id: string; name: string; app: string; source: string; repositoryKey: string; defaultBranch: string; folder: string };
 
 describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
+  it('resolves the default plain name before a tool opens its branch', async () => {
+    const p = await startPlatform();
+    const status = await p.tool('branch_status', { branch: 'main' });
+    expect(status.status, JSON.stringify(status.body)).toBe(200);
+    expect(status.body).toMatchObject({ branch: 'main', isProtected: true, hasRemote: true });
+    expect(p.core.kb.defaultBranch).toBe('~primary~main');
+    // The service accepts references, not the plain name the tool caller used.
+    await expect(p.core.workspaceService.getOrCreateForBranch('main')).rejects.toThrow();
+    expect((await p.core.workspaceService.getOrCreateForBranch('~primary~main')).id).toBe('~primary~main');
+  }, PG_TEST_TIMEOUT);
+
   it(
     'starts with the folders of the one repository as spaces, named after them',
     async () => {
@@ -155,18 +166,18 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
       const spaces = res.body.spaces as Space[];
       expect(spaces.map((s) => `${s.app}:${s.name}`).sort()).toEqual(['knowledge:KnowledgeBase', 'skills:Plugins', 'skills:Skills']);
       for (const space of spaces) {
-        expect(space).toMatchObject({ source: 'first', repositoryKey: 'primary', defaultBranch: 'main', folder: space.name });
+        expect(space).toMatchObject({ source: 'first', repositoryKey: 'primary', defaultBranch: '~primary~main', folder: space.name });
       }
       // The nodes follow: the seeded page is a node of the knowledge space.
       const knowledge = spaces.find((s) => s.name === 'KnowledgeBase')!;
       const nodes = new DbNodeStore(p.core.db);
       const page = await eventually('the node of the seeded page', () => nodes.byPath(knowledge.id, 'Guide.md'));
-      expect(page).toMatchObject({ kind: 'page', content: '# Guide\n' });
+      expect(page).toMatchObject({ kind: 'page', publicId: 'guide', content: '---\nid: guide\n---\n# Guide\n' });
 
       // And they follow a save: the page an agent changes is the node's content once its commit is made.
       const saved = await p.tool('write_file', { branch: 'main', path: `${KB}/KnowledgeBase/Guide.md`, content: '# Guide\n\nRead me first.\n', mode: 'overwrite' });
       expect(saved.status, JSON.stringify(saved.body)).toBe(200);
-      // The page has no id, so the platform writes one into it (D87): the node carries the text and that id.
+      // The node keeps the page's id through the save (D87).
       const changed = await eventually('the node of the changed page, with its id', async () => {
         const node = await nodes.byPath(knowledge.id, 'Guide.md');
         return node?.content?.includes('Read me first.') && node.publicId ? node : null;
@@ -410,19 +421,19 @@ describe.skipIf(!PG_ADMIN_URL)('roles and groups through the whole server', () =
 
       // Imported: the file's rules are rows on the space, and they decide.
       await eventually('the rules of the space', async () => (await rulesOfSpace()).length > 0);
-      expect(await access.canRead('main', FAY, guide)).toBe(true);
-      expect(await access.canRead('main', ZED, guide)).toBe(false);
+      expect(await access.canRead('~primary~main', FAY, guide)).toBe(true);
+      expect(await access.canRead('~primary~main', ZED, guide)).toBe(false);
       const imported = await imports();
       expect(imported).toBeGreaterThan(0);
 
       // A grant through the route applies at once and is recorded.
       const nodes = new DbNodeStore(p.core.db);
       const page = await eventually('the node of the page', () => nodes.byPath(knowledge.id, 'Guide.md'));
-      const granted = await p.call('POST', '/workspace/main/access/grant', {
+      const granted = await p.call('POST', '/workspace/~primary~main/access/grant', {
         path: `${KB}/${guide}`, kind: 'file', verb: 'read', principal: { kind: 'user', email: ZED, displayName: 'Zed' },
       });
       expect(granted.status, JSON.stringify(granted.body)).toBe(200);
-      expect(await access.canRead('main', ZED, guide)).toBe(true);
+      expect(await access.canRead('~primary~main', ZED, guide)).toBe(true);
       const record = await p.call('GET', `/access/changes?node=${page.id}`);
       expect(record.status).toBe(200);
       expect(record.body.changes).toMatchObject([{ action: 'grant', verb: 'read', principalEmail: ZED, before: [], after: ['read'] }]);
@@ -430,7 +441,7 @@ describe.skipIf(!PG_ADMIN_URL)('roles and groups through the whole server', () =
       // A group that is renamed keeps its rules.
       const renamed = await p.call('PATCH', '/admin/groups/field%20team', { newDisplayName: 'Field Crew' });
       expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
-      expect(await access.canRead('main', FAY, guide)).toBe(true);
+      expect(await access.canRead('~primary~main', FAY, guide)).toBe(true);
       expect((await p.core.accessRules.ruleCounts()).filter((c) => c.kind === 'group')).toEqual([{ kind: 'group', name: 'Field Crew', rules: 1 }]);
     },
     PG_TEST_TIMEOUT,
@@ -476,8 +487,8 @@ describe.skipIf(!PG_ADMIN_URL)('roles and groups through the whole server', () =
       });
       expect(await rulesOfSpace()).toEqual(before);
       expect(await imports()).toBe(imported);
-      expect(await access.canRead('main', 'stranger@example.com', guide)).toBe(false);
-      expect(await access.canRead('main', FAY, guide)).toBe(true);
+      expect(await access.canRead('~primary~main', 'stranger@example.com', guide)).toBe(false);
+      expect(await access.canRead('~primary~main', FAY, guide)).toBe(true);
       // The file people wrote is replaced by the generated one, on the git host too.
       await eventually('the generated access.md on the git host', async () => {
         const text = await p.committed(p.repository, 'KnowledgeBase/access.md');
@@ -507,6 +518,7 @@ describe.skipIf(!PG_ADMIN_URL)('branches of a space kept in a repository of its 
       const page = `${KB}/Team Handbook/Welcome.md`;
       const first = await p.tool('write_file', { branch: 'main', path: page, content: WELCOME });
       expect(first.status, JSON.stringify(first.body)).toBe(200);
+      await eventually('the initial page on the remote', async () => (await p.committed(join(p.backupsRoot, 'managed-repositories', 'team-handbook', 'knowledge-base.git'), 'Welcome.md')) === WELCOME);
 
       // A draft of the space: forked in its repository, answered by its plain name.
       const draft = await p.tool('create_branch', { branch: 'main', name: 'admin/handbook-edit', space: 'Team Handbook' });
@@ -562,8 +574,8 @@ describe.skipIf(!PG_ADMIN_URL)('branches of a space kept in a repository of its 
     PG_TEST_TIMEOUT,
   );
 
-  // Fault: after a draft of the space is made and proposed, create_branch from the first repository's `main` answers 500 "git branch failed: not a git repository".
-  it.fails(
+  // Both repository defaults are qualified, so the first repository is not mistaken for the space.
+  it(
     'makes a first-repository draft beside a space kept in a repository of its own, and does not take it as the space\'s',
     async () => {
       const p = await startPlatform();
@@ -574,6 +586,7 @@ describe.skipIf(!PG_ADMIN_URL)('branches of a space kept in a repository of its 
       });
       const page = `${KB}/Team Handbook/Welcome.md`;
       expect((await p.tool('write_file', { branch: 'main', path: page, content: WELCOME })).status).toBe(200);
+      await eventually('the initial page on the remote', async () => (await p.committed(join(p.backupsRoot, 'managed-repositories', 'team-handbook', 'knowledge-base.git'), 'Welcome.md')) === WELCOME);
       // As in the test above: a draft of the space, written and proposed.
       const draft = await p.tool('create_branch', { branch: 'main', name: 'admin/handbook-edit', space: 'Team Handbook' });
       const name = (draft.body.branch as { name: string }).name;
@@ -692,7 +705,7 @@ describe.skipIf(!PG_ADMIN_URL)('access.md written from the rules through the who
       const granted = await p.tool('set_access', { path: `${KB}/KnowledgeBase/Team`, action: 'grant', verb: 'write', principal: `Zed <${ZED}>` });
       expect(granted.status, JSON.stringify(granted.body)).toBe(200);
       expect(granted.body.changed).toBe(true);
-      expect(await p.core.accessControl.canWrite('main', ZED, 'KnowledgeBase/Team/Plan.md')).toBe(true);
+      expect(await p.core.accessControl.canWrite('~primary~main', ZED, 'KnowledgeBase/Team/Plan.md')).toBe(true);
       // The record names the change.
       const record = (await p.core.accessRules.changes({ nodeId: team.id, limit: 10 }))[0];
       expect(record).toMatchObject({ action: 'grant', verb: 'write', principalEmail: ZED });
@@ -751,7 +764,7 @@ describe.skipIf(!PG_ADMIN_URL)('access.md written from the rules through the who
       });
       // The same node, and with it the same rules.
       expect(crew.id).toBe(team.id);
-      expect(await p.core.accessControl.canWrite('main', ZED, 'KnowledgeBase/Crew/Plan.md')).toBe(true);
+      expect(await p.core.accessControl.canWrite('~primary~main', ZED, 'KnowledgeBase/Crew/Plan.md')).toBe(true);
       expect((await p.core.accessRules.snapshot()).rules.filter((rule) => rule.node.id === team.id)).toMatchObject([
         { verb: 'write', deny: false, principal: { kind: 'person', email: ZED } },
       ]);

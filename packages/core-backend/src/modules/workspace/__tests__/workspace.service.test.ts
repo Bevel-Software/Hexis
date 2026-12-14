@@ -1,3 +1,5 @@
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { realDisk } from '../../../__tests__/real-disk.js';
@@ -21,7 +23,7 @@ async function mkTmpRoot(): Promise<string> {
 }
 
 async function runGit(cwd: string, args: string[]): Promise<void> {
-  await execFileAsync('git', args, {
+  await execFileAsync('git', gitArgsWithBranchNames('primary', args), {
     cwd,
     env: {
       ...process.env,
@@ -32,7 +34,7 @@ async function runGit(cwd: string, args: string[]): Promise<void> {
 }
 
 async function gitOut(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync('git', args, { cwd });
+  const { stdout } = await execFileAsync('git', gitArgsWithBranchNames('primary', args), { cwd });
   return stdout.trim();
 }
 
@@ -112,8 +114,8 @@ describe('WorkspaceService — branch-keyed identity', () => {
   });
 
   it('workspaceIdForBranch encodes branches with "/" so they fit a single dir segment', () => {
-    expect(workspaceIdForBranch('target-company-state')).toBe('target-company-state');
-    expect(workspaceIdForBranch('alice/feature')).toBe('alice%2Ffeature');
+    expect(workspaceIdForBranch(primaryBranch('target-company-state'))).toBe(primaryBranch('target-company-state'));
+    expect(workspaceIdForBranch(primaryBranch('alice/feature'))).toBe(primaryWorkspaceId('alice/feature'));
   });
 
   it('a malformed workspace id (bad percent-escape) rejects as a 400 BranchNameError, not a 500', async () => {
@@ -128,30 +130,30 @@ describe('WorkspaceService — branch-keyed identity', () => {
   });
 
   it('returns workspace info derived from the branch — no .workspace.json on disk', async () => {
-    const { workspaceId, workspaceDir } = await seedBranchWorkspace(root, 'target-company-state');
+    const { workspaceId, workspaceDir } = await seedBranchWorkspace(root, primaryBranch('target-company-state'));
     const svc = newWorkspaceService(root, 'https://github.com/Bevel-Software/knowledge-base.git', testKbContext(), realDisk());
-    const info = await svc.getOrCreateForBranch('target-company-state');
+    const info = await svc.getOrCreateForBranch(primaryBranch('target-company-state'));
 
     expect(info.id).toBe(workspaceId);
-    expect(info.name).toBe('target-company-state');
+    expect(info.name).toBe(primaryBranch('target-company-state'));
     expect(info.absolutePath).toBe(workspaceDir);
     expect(info.kbDirName).toBe('knowledge-base');
     expect(await svc.getWorkspacePath(workspaceId)).toBe(workspaceDir);
   });
 
   it('two branches map to distinct directories', async () => {
-    const a = await seedBranchWorkspace(root, 'target-company-state');
-    const b = await seedBranchWorkspace(root, 'alice/feature');
+    const a = await seedBranchWorkspace(root, primaryBranch('target-company-state'));
+    const b = await seedBranchWorkspace(root, primaryBranch('alice/feature'));
     const svc = newWorkspaceService(root, 'https://github.com/Bevel-Software/knowledge-base.git', testKbContext(), realDisk());
 
-    const infoA = await svc.getOrCreateForBranch('target-company-state');
-    const infoB = await svc.getOrCreateForBranch('alice/feature');
+    const infoA = await svc.getOrCreateForBranch(primaryBranch('target-company-state'));
+    const infoB = await svc.getOrCreateForBranch(primaryBranch('alice/feature'));
 
     expect(infoA.absolutePath).toBe(a.workspaceDir);
     expect(infoB.absolutePath).toBe(b.workspaceDir);
     expect(infoA.absolutePath).not.toBe(infoB.absolutePath);
     // alice%2Ffeature lands in a single dir segment, not nested.
-    expect(infoB.absolutePath).toBe(path.join(root, 'alice%2Ffeature'));
+    expect(infoB.absolutePath).toBe(path.join(root, primaryWorkspaceId('alice/feature')));
   });
 
   it('refuses a FILE squatting the clone path instead of wiping it, and leaves the bytes alone', async () => {
@@ -160,13 +162,13 @@ describe('WorkspaceService — branch-keyed identity', () => {
     // state a human put the deployment in, and ENOTDIR from the `.git` probe
     // beneath it is absence like any other, so nothing distinguishes the two
     // unless the clone path itself is checked. It must never be deleted.
-    const workspaceDir = path.join(root, workspaceIdForBranch('target-company-state'));
+    const workspaceDir = path.join(root, workspaceIdForBranch(primaryBranch('target-company-state')));
     await fs.mkdir(workspaceDir, { recursive: true });
     const squatter = path.join(workspaceDir, 'knowledge-base');
     await fs.writeFile(squatter, 'not a clone', 'utf8');
 
     const svc = newWorkspaceService(root, 'https://github.com/Bevel-Software/knowledge-base.git', testKbContext(), realDisk());
-    await expect(svc.getOrCreateForBranch('target-company-state')).rejects.toThrow(
+    await expect(svc.getOrCreateForBranch(primaryBranch('target-company-state'))).rejects.toThrow(
       /"knowledge-base" in this workspace exists but is not a directory/,
     );
     expect(await fs.readFile(squatter, 'utf8')).toBe('not a clone');
@@ -179,17 +181,17 @@ describe('WorkspaceService — branch-keyed identity', () => {
   });
 
   it('getOrCreateForUser falls back to target-company-state when no branch is supplied', async () => {
-    await seedBranchWorkspace(root, 'target-company-state');
+    await seedBranchWorkspace(root, primaryBranch('target-company-state'));
     const svc = newWorkspaceService(root, 'https://github.com/Bevel-Software/knowledge-base.git', testKbContext(), realDisk());
     const info = await svc.getOrCreateForUser({ id: 'u', email: 'a@b.c', name: 'A' });
-    expect(info.id).toBe(workspaceIdForBranch('target-company-state'));
+    expect(info.id).toBe(workspaceIdForBranch(primaryBranch('target-company-state')));
   });
 
   it('getOrCreateForUser respects an explicit branch override', async () => {
-    await seedBranchWorkspace(root, 'alice/feature');
+    await seedBranchWorkspace(root, primaryBranch('alice/feature'));
     const svc = newWorkspaceService(root, 'https://github.com/Bevel-Software/knowledge-base.git', testKbContext(), realDisk());
-    const info = await svc.getOrCreateForUser({ id: 'u', email: 'a@b.c', name: 'A' }, 'alice/feature');
-    expect(info.id).toBe(workspaceIdForBranch('alice/feature'));
+    const info = await svc.getOrCreateForUser({ id: 'u', email: 'a@b.c', name: 'A' }, primaryBranch('alice/feature'));
+    expect(info.id).toBe(workspaceIdForBranch(primaryBranch('alice/feature')));
   });
 });
 
@@ -203,7 +205,7 @@ describe('WorkspaceService.createDirectory', () => {
 
   beforeEach(async () => {
     root = await mkTmpRoot();
-    const seeded = await seedBranchWorkspace(root, 'target-company-state');
+    const seeded = await seedBranchWorkspace(root, primaryBranch('target-company-state'));
     workspaceDir = seeded.workspaceDir;
     repoDir = path.join(workspaceDir, 'knowledge-base');
     workspaceId = seeded.workspaceId;
@@ -315,7 +317,7 @@ describe('WorkspaceService.writeFile — expectedContent', () => {
 
   beforeEach(async () => {
     root = await mkTmpRoot();
-    const seeded = await seedBranchWorkspace(root, 'target-company-state');
+    const seeded = await seedBranchWorkspace(root, primaryBranch('target-company-state'));
     workspaceDir = seeded.workspaceDir;
     workspaceId = seeded.workspaceId;
     svc = newWorkspaceService(root, 'https://github.com/Bevel-Software/knowledge-base.git', testKbContext(), realDisk());
@@ -456,7 +458,7 @@ describe('WorkspaceService.withPathTurn', () => {
 
   beforeEach(async () => {
     root = await mkTmpRoot();
-    const seeded = await seedBranchWorkspace(root, 'target-company-state');
+    const seeded = await seedBranchWorkspace(root, primaryBranch('target-company-state'));
     workspaceDir = seeded.workspaceDir;
     workspaceId = seeded.workspaceId;
     svc = newWorkspaceService(root, 'https://github.com/Bevel-Software/knowledge-base.git', testKbContext(), realDisk());
@@ -740,7 +742,7 @@ describe('WorkspaceService.assertContentMatches', () => {
 
   beforeEach(async () => {
     root = await mkTmpRoot();
-    const seeded = await seedBranchWorkspace(root, 'target-company-state');
+    const seeded = await seedBranchWorkspace(root, primaryBranch('target-company-state'));
     workspaceDir = seeded.workspaceDir;
     workspaceId = seeded.workspaceId;
     svc = newWorkspaceService(root, 'https://github.com/Bevel-Software/knowledge-base.git', testKbContext(), realDisk());
@@ -784,7 +786,7 @@ describe('WorkspaceService.createFolderZip', () => {
 
   beforeEach(async () => {
     root = await mkTmpRoot();
-    const seeded = await seedBranchWorkspace(root, 'target-company-state');
+    const seeded = await seedBranchWorkspace(root, primaryBranch('target-company-state'));
     workspaceDir = seeded.workspaceDir;
     repoDir = path.join(workspaceDir, 'knowledge-base');
     workspaceId = seeded.workspaceId;
@@ -966,19 +968,19 @@ describe('WorkspaceService — clone bootstrap & sibling reference', () => {
     await fs.mkdir(workspacesRoot, { recursive: true });
 
     upstream = path.join(root, 'upstream.git');
-    await runGit(root, ['init', '--bare', '-b', 'target-company-state', upstream]);
+    await runGit(root, ['init', '--bare', '-b', primaryBranch('target-company-state'), upstream]);
 
     const seed = path.join(root, '.seed');
     await fs.mkdir(seed);
-    await runGit(seed, ['init', '-b', 'target-company-state']);
+    await runGit(seed, ['init', '-b', primaryBranch('target-company-state')]);
     await runGit(seed, ['remote', 'add', 'origin', upstream]);
     await fs.writeFile(path.join(seed, 'marker.txt'), 'on-target', 'utf-8');
     await runGit(seed, ['add', '.']);
     await runGit(seed, ['commit', '-m', 'init target']);
-    await runGit(seed, ['checkout', '-b', 'alice/draft']);
+    await runGit(seed, ['checkout', '-b', primaryBranch('alice/draft')]);
     await fs.writeFile(path.join(seed, 'marker.txt'), 'on-draft', 'utf-8');
     await runGit(seed, ['commit', '-am', 'draft change']);
-    await runGit(seed, ['push', 'origin', 'target-company-state', 'alice/draft']);
+    await runGit(seed, ['push', 'origin', primaryBranch('target-company-state'), primaryBranch('alice/draft')]);
   });
 
   afterEach(async () => {
@@ -987,7 +989,7 @@ describe('WorkspaceService — clone bootstrap & sibling reference', () => {
 
   it('clones a branch on first bootstrap and checks out the right ref', async () => {
     const svc = newWorkspaceService(workspacesRoot, upstream, testKbContext(), realDisk());
-    const info = await svc.getOrCreateForBranch('target-company-state');
+    const info = await svc.getOrCreateForBranch(primaryBranch('target-company-state'));
 
     const repo = path.join(info.absolutePath, 'knowledge-base');
     expect(await gitOut(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])).toBe('target-company-state');
@@ -997,9 +999,9 @@ describe('WorkspaceService — clone bootstrap & sibling reference', () => {
   it('uses an existing sibling clone as a --reference and stays dissociated', async () => {
     const svc = newWorkspaceService(workspacesRoot, upstream, testKbContext(), realDisk());
     // First branch: plain clone — becomes the sibling for the next bootstrap.
-    await svc.getOrCreateForBranch('target-company-state');
+    await svc.getOrCreateForBranch(primaryBranch('target-company-state'));
     // Second branch: should borrow the first clone's objects, then dissociate.
-    const info = await svc.getOrCreateForBranch('alice/draft');
+    const info = await svc.getOrCreateForBranch(primaryBranch('alice/draft'));
     const repo = path.join(info.absolutePath, 'knowledge-base');
 
     expect(await gitOut(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])).toBe('alice/draft');
@@ -1024,7 +1026,7 @@ describe('WorkspaceService — clone bootstrap & sibling reference', () => {
   // therefore track exactly one upstream ref through exactly one refspec.
   it('stamps a single fetch refspec and upstream ref on a fresh clone', async () => {
     const svc = newWorkspaceService(workspacesRoot, upstream, testKbContext(), realDisk());
-    const info = await svc.getOrCreateForBranch('target-company-state');
+    const info = await svc.getOrCreateForBranch(primaryBranch('target-company-state'));
     const repo = path.join(info.absolutePath, 'knowledge-base');
 
     expect(await gitOut(repo, ['config', '--get-all', 'remote.origin.fetch']))
@@ -1040,15 +1042,15 @@ describe('WorkspaceService — clone bootstrap & sibling reference', () => {
   // repairs them rather than waiting for a failed pull.
   it('repairs a drifted config on a clone that already exists on disk', async () => {
     // A clone that survived a process restart, laid out like prod.
-    const workspaceDir = path.join(workspacesRoot, workspaceIdForBranch('alice/draft'));
+    const workspaceDir = path.join(workspacesRoot, workspaceIdForBranch(primaryBranch('alice/draft')));
     const repo = path.join(workspaceDir, 'knowledge-base');
     await fs.mkdir(workspaceDir, { recursive: true });
-    await runGit(workspacesRoot, ['clone', '-b', 'alice/draft', upstream, repo]);
+    await runGit(workspacesRoot, ['clone', '-b', primaryBranch('alice/draft'), upstream, repo]);
     await runGit(repo, ['config', '--add', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*']);
     await runGit(repo, ['config', '--add', 'branch.alice/draft.merge', 'refs/heads/target-company-state']);
 
     const svc = newWorkspaceService(workspacesRoot, upstream, testKbContext(), realDisk());
-    await svc.getOrCreateForBranch('alice/draft');
+    await svc.getOrCreateForBranch(primaryBranch('alice/draft'));
 
     expect(await gitOut(repo, ['config', '--get-all', 'remote.origin.fetch']))
       .toBe('+refs/heads/*:refs/remotes/origin/*');
@@ -1063,8 +1065,8 @@ describe('WorkspaceService — clone bootstrap & sibling reference', () => {
     const cloned: string[] = [];
     svc.setWorkspaceClonedListener((id) => cloned.push(id));
 
-    await svc.getOrCreateForBranch('alice/draft');
-    expect(cloned).toEqual([workspaceIdForBranch('alice/draft')]);
+    await svc.getOrCreateForBranch(primaryBranch('alice/draft'));
+    expect(cloned).toEqual([workspaceIdForBranch(primaryBranch('alice/draft'))]);
   });
 });
 
@@ -1084,7 +1086,7 @@ describe('WorkspaceService — symbolic links', () => {
 
   beforeEach(async () => {
     root = await mkTmpRoot();
-    const seeded = await seedBranchWorkspace(root, 'main');
+    const seeded = await seedBranchWorkspace(root, primaryBranch('main'));
     workspaceDir = seeded.workspaceDir;
     workspaceId = seeded.workspaceId;
     svc = newWorkspaceService(root, 'https://github.com/Bevel-Software/knowledge-base.git', testKbContext(), realDisk());
@@ -1223,9 +1225,9 @@ describe('WorkspaceService.sweepOrphanedWorkspaces', () => {
   });
 
   it('removes the clone of a branch that is not in the known set', async () => {
-    const { workspaceId, workspaceDir } = await seedBranchWorkspace(root, 'target-company-state');
+    const { workspaceId, workspaceDir } = await seedBranchWorkspace(root, primaryBranch('target-company-state'));
     const svc = newWorkspaceService(root, 'https://github.com/Bevel-Software/knowledge-base.git', testKbContext(), realDisk());
-    await svc.getOrCreateForBranch('target-company-state');
+    await svc.getOrCreateForBranch(primaryBranch('target-company-state'));
 
     // The branch vanishes from the known set; the sweep reclaims its clone.
     const { removed } = await svc.sweepOrphanedWorkspaces([]);
@@ -1242,7 +1244,7 @@ describe('WorkspaceService.readAllKbFiles', () => {
 
   beforeEach(async () => {
     root = await mkTmpRoot();
-    const seeded = await seedBranchWorkspace(root, 'target-company-state');
+    const seeded = await seedBranchWorkspace(root, primaryBranch('target-company-state'));
     repoRoot = path.join(seeded.workspaceDir, 'knowledge-base');
     workspaceId = seeded.workspaceId;
     svc = newWorkspaceService(root, 'https://github.com/Bevel-Software/knowledge-base.git', testKbContext(), realDisk());
@@ -1300,7 +1302,7 @@ describe('WorkspaceService.unzipFile — per-entry write guard', () => {
 
   beforeEach(async () => {
     root = await mkTmpRoot();
-    const seeded = await seedBranchWorkspace(root, 'target-company-state');
+    const seeded = await seedBranchWorkspace(root, primaryBranch('target-company-state'));
     workspaceDir = seeded.workspaceDir;
     repoDir = path.join(workspaceDir, 'knowledge-base');
     workspaceId = seeded.workspaceId;
@@ -1661,7 +1663,7 @@ describe('WorkspaceService.unzipFile — per-entry write guard', () => {
     await fs.writeFile(path.join(repoDir, 'shared-later.zip'), zip.toBuffer());
     const synced: string[] = [];
     svc.setDiffService({ syncFromDisk: async (_ws: string, p: string) => void synced.push(p) } as unknown as IDiffService);
-    const pending = new PushNeedsAgentResolutionError('target-company-state', 'knowledge-base/out/page.md', 'rejected', 'retry later', 'refused');
+    const pending = new PushNeedsAgentResolutionError(primaryBranch('target-company-state'), 'knowledge-base/out/page.md', 'rejected', 'retry later', 'refused');
     const landing: ArchiveLanding = {
       writeFiles: async (writes) => {
         for (const w of writes) {
@@ -1724,7 +1726,7 @@ describe('WorkspaceService — every operation resolves inside the repository', 
 
   beforeEach(async () => {
     root = await mkTmpRoot();
-    const seeded = await seedBranchWorkspace(root, 'target-company-state');
+    const seeded = await seedBranchWorkspace(root, primaryBranch('target-company-state'));
     workspaceDir = seeded.workspaceDir;
     repoDir = path.join(workspaceDir, 'knowledge-base');
     workspaceId = seeded.workspaceId;

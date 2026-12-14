@@ -1,9 +1,11 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 import { accessOverMemory } from '../../../__tests__/real-access.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { releasedPlacesOf } from '../../../__tests__/released-places.js';
@@ -40,7 +42,7 @@ describe('the routes of a request to edit a skill', () => {
 
   beforeEach(async () => {
     const rolesGroups = await rolesGroupsOf({ roles: { Admin: [ADMIN] } });
-    const space = { id: 'space-all', app: 'knowledge', name: 'All', kind: 'git', repositoryKey: repositoryKeyOfWorkspaceId(WS), folder: '', formerNames: [] } as SpaceView;
+    const space = { id: 'space-all', app: 'knowledge', name: 'All', kind: 'space', repositoryKey: repositoryKeyOfWorkspaceId(WS), folder: '', formerNames: [] } as SpaceView;
     const made = accessOverMemory(rolesGroups, { spaces: [space] });
     access = made.access;
     made.rules.addSpace(space.id, 'All');

@@ -28,7 +28,7 @@ const DRAFT = workspaceIdForBranch('ali/draft');
 const DOCS = workspaceIdForBranch(branchRefFor('docs', 'main'));
 
 const spaceOf = (id: string, workspaceId: string): SpaceView =>
-  ({ id, app: 'knowledge', name: id, kind: 'git', repositoryKey: repositoryKeyOfWorkspaceId(workspaceId), folder: '', formerNames: [] }) as SpaceView;
+  ({ id, app: 'knowledge', name: id, kind: 'space', repositoryKey: repositoryKeyOfWorkspaceId(workspaceId), folder: '', formerNames: [] }) as SpaceView;
 
 const SPACES = [spaceOf('home', HOME), spaceOf('docs', DOCS)];
 const rulesFile = (body: string) => `---\n---\n${body}`;

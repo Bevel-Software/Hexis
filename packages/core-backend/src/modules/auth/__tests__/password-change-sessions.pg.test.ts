@@ -54,7 +54,7 @@ describe.skipIf(!PG_ADMIN_URL)('a password change and the sessions opened before
     app.use(express.json());
     app.use('/api', createAuthRoutes(auth, createAuthMiddleware(auth), [], true, { shared: new MemorySharedState(), attemptKeySecret: 'a-secret' }));
     await new Promise<void>((resolve) => {
-      server = app.listen(0, resolve);
+      server = app.listen(0, () => resolve());
     });
     const address = server.address();
     if (typeof address === 'string' || !address) throw new Error('no port');

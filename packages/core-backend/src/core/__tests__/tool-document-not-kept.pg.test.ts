@@ -126,6 +126,9 @@ async function startPlatform() {
   const core = await createCoreServices(config, { mirrorSharedBindings: false });
   stops.push(() => stopCore(core));
   server.on('request', await createCoreServer(core, {}, { boot: false }));
+  await core.workspaceService.getOrCreateForBranch('~primary~main');
+  await core.spaces.service.seedFirstSpaces();
+  for (const space of await core.spaces.service.list()) await core.spaces.sync.syncSpace(space.id);
   const login = await fetch(`${baseUrl}/api/auth/login`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: config.adminEmail, password: config.adminPassword }),

@@ -12,8 +12,8 @@ import { configureSpaces, firstSpaces } from './__tests__/space-addresses';
 // at import. In the browser that is `loadServerConfig()`; here it is this,
 // pinned to the historical two-branch pair the suites assert against.
 configureBranchModel({
-  defaultBranch: 'target-company-state',
-  protectedBranches: ['current-company-state', 'target-company-state'],
+  defaultBranch: '~primary~target-company-state',
+  protectedBranches: ['~primary~current-company-state', '~primary~target-company-state'],
 });
 
 function createInMemoryStorage(): Storage {

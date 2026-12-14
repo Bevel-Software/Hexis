@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const gitApi = vi.hoisted(() => ({
@@ -31,7 +32,7 @@ describe('ensureKnowledgeSuggestionWorkspace: branch reuse', () => {
     gitApi.createBranch.mockResolvedValue(undefined);
     const target = await ensureKnowledgeSuggestionWorkspace(rae);
     // The id slice keeps two users with colliding email localparts apart.
-    expect(target.branch).toBe('suggestions/reader-u9-1234-/knowledge');
+    expect(target.branch).toBe(primaryBranch('suggestions/reader-u9-1234-/knowledge'));
     expect(gitApi.deleteBranch).not.toHaveBeenCalled();
   });
 
@@ -51,10 +52,10 @@ describe('ensureKnowledgeSuggestionWorkspace: branch reuse', () => {
 
     expect(gitApi.deleteBranch).toHaveBeenCalledWith(
       expect.any(String),
-      'suggestions/reader-u9-1234-/knowledge',
+      primaryBranch('suggestions/reader-u9-1234-/knowledge'),
     );
     expect(gitApi.createBranch).toHaveBeenCalledTimes(2);
-    expect(target.branch).toBe('suggestions/reader-u9-1234-/knowledge');
+    expect(target.branch).toBe(primaryBranch('suggestions/reader-u9-1234-/knowledge'));
   });
 
   it('falls back to plain reuse when the reset itself is refused', async () => {
@@ -83,7 +84,7 @@ describe('ensureKnowledgeSuggestionWorkspace: branch reuse', () => {
 
   it('never touches the branch when the caller already has an open request on it', async () => {
     listMine.mockResolvedValue([
-      { number: 12, state: 'open', branch: 'suggestions/reader-u9-1234-/knowledge' },
+      { number: 12, state: 'open', branch: primaryBranch('suggestions/reader-u9-1234-/knowledge') },
     ]);
     const target = await ensureKnowledgeSuggestionWorkspace(rae);
     expect(target.existingCr).not.toBeNull();

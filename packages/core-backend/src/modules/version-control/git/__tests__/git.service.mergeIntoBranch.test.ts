@@ -1,3 +1,5 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../../shared/git-branch-args.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -17,8 +19,8 @@ import { runGit, gitOut, stubVersionControlHooks, stubWorkspaceService } from '.
  * parents. Pushed only when `publish` is asked for.
  */
 
-const TARGET = 'target-company-state';
-const DRAFT = 'ada/draft';
+const TARGET = primaryBranch('target-company-state');
+const DRAFT = primaryBranch('ada/draft');
 const USER = { id: 'u1', email: 'ada@x.io', name: 'Ada Lovelace' };
 /** The authorizer a resolution needs; here every resolution is the caller's to make. */
 const allow = async (): Promise<void> => {};

@@ -54,7 +54,7 @@ const KB_DIR = 'knowledge-base';
 /** A draft branch — not one `testKbContext` protects. */
 const DRAFT = 'draft';
 /** A branch the test context protects, where the lock gate's write rules apply. */
-const PROTECTED = 'target-company-state';
+const PROTECTED = '~primary~target-company-state';
 const PUBLIC_BASE = 'https://kb.example.com';
 const ACCESS_FILE_SENTENCE =
   'access.md is written by Hexis from the access settings and is not edited; change access in the Share dialog.';
@@ -376,7 +376,7 @@ const send = (
   fetch(`${base}/api/agent/uploads/${encodeURIComponent(token)}?filename=${encodeURIComponent(filename)}`, {
     method: 'POST',
     headers: { 'content-type': contentType },
-    body: data,
+    body: new Uint8Array(data),
   });
 
 interface ApplyAnswer {
@@ -2235,7 +2235,7 @@ describe('the token travels in the path or in a header', () => {
     fetch(`${base}/api/agent/uploads?filename=${encodeURIComponent(filename)}`, {
       method: 'POST',
       headers: { 'content-type': contentType, 'x-upload-token': token },
-      body: data,
+      body: new Uint8Array(data),
     });
 
   it('takes the token as a header on the bare address, and the apply lands those bytes', async () => {

@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../../__tests__/branch-refs';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -44,7 +45,7 @@ vi.mock('../../../version-control/services/lock.api', async (importOriginal) => 
   acquireLock: vi.fn(async () => ({
     acquired: true,
     lock: {
-      branch: 'alice/draft',
+      branch: primaryBranch('alice/draft'),
       path: 'Knowledge/Foo.md',
       holderUserId: 'u1',
       holderName: 'Test User',
@@ -72,7 +73,7 @@ vi.mock('../../../version-control/services/lock.api', async (importOriginal) => 
 // that commits to the suggestions branch and opens the change request. The
 // spy is the assertion surface; the branch-name helper stays real.
 const proposeMock = vi.hoisted(() =>
-  vi.fn(async () => ({ branch: 'suggestions/reader-u9/knowledge' })),
+  vi.fn(async () => ({ branch: primaryBranch('suggestions/reader-u9/knowledge') })),
 );
 vi.mock('../../../change-requests/services/propose.api', async (importOriginal) => {
   const actual =
@@ -162,7 +163,7 @@ import { configureSpaces, firstSpaces } from '../../../../__tests__/space-addres
 
 let injectPendingFromTest: ((value?: string) => void) | null = null;
 
-function makeStatus(branch = 'alice/draft'): WorkingTreeStatus {
+function makeStatus(branch = primaryBranch("alice/draft")): WorkingTreeStatus {
   return {
     branch,
     hasUpstream: true,
@@ -295,6 +296,8 @@ function ViewerHarness({
   /** Renderers a deployment registers, as the enterprise overlay's `.html` one. */
   renderers?: FileRendererDef[];
 }) {
+  branch = branch && !branch.startsWith('~') ? primaryBranch(branch) : branch;
+
   const [openFileContent, setOpenFileContent] = useState(initialContent);
   const [savedContent, setSavedContent] = useState(initialContent);
   const [pendingFileContent, setPendingFileContent] = useState<string | null>(null);
@@ -319,7 +322,7 @@ function ViewerHarness({
       }
     : null;
   const workspace: WorkspaceContextValue = {
-    workspaceId: 'ws-1',
+    workspaceId: encodeURIComponent(primaryBranch("ws-1")),
     kbDirName,
     fileTree,
     bootstrapError: null,
@@ -494,7 +497,7 @@ describe('FileViewer', () => {
     vi.mocked(acquireLockMock).mockImplementation(async () => ({
       acquired: true,
       lock: {
-        branch: 'alice/draft',
+        branch: primaryBranch('alice/draft'),
         path: 'Knowledge/Foo.md',
         holderUserId: 'u1',
         holderName: 'Test User',
@@ -626,7 +629,7 @@ describe('FileViewer', () => {
     // backend at commit time — the editor is not disabled based on branch
     // name. The informational strip that used to explain the protected branch
     // is gone; nothing narrates the branch to the reader here anymore.
-    render(<ViewerHarness initialContent="official" branch="current-company-state" />);
+    render(<ViewerHarness initialContent="official" branch={primaryBranch("current-company-state")} />);
     // `toBeEnabled`, not `toBeInTheDocument`: the header disables Edit when
     // someone else holds the lock, so presence alone would pass on a branch
     // that had gone read-only — the opposite of what this test claims.
@@ -644,7 +647,7 @@ describe('FileViewer', () => {
       eligible: { roles: ['Admin', 'Product Manager'], users: [] },
       owners: EMPTY_ELIGIBLE,
     };
-    render(<ViewerHarness initialContent="official" branch="target-company-state" />);
+    render(<ViewerHarness initialContent="official" branch={primaryBranch("target-company-state")} />);
     // Read-only means the Edit affordance withdraws…
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
@@ -666,7 +669,7 @@ describe('FileViewer', () => {
       eligible: { roles: ['Admin'], users: [] },
       owners: EMPTY_ELIGIBLE,
     };
-    render(<ViewerHarness initialContent="draft content" branch="alice/draft" />);
+    render(<ViewerHarness initialContent="draft content" branch={primaryBranch("alice/draft")} />);
     expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
     expect(screen.queryByText(/You don't have permission to edit/i)).not.toBeInTheDocument();
     expect(accessMock.fetchFileAccess).not.toHaveBeenCalled();
@@ -685,7 +688,7 @@ describe('FileViewer', () => {
     render(
       <ViewerHarness
         initialContent="my scratch notes"
-        branch="alice/draft"
+        branch={primaryBranch("alice/draft")}
         filePath="notes/scratch.md"
       />,
     );
@@ -728,14 +731,14 @@ describe('FileViewer', () => {
     render(
       <ViewerHarness
         initialContent="sales doc"
-        branch="target-company-state"
+        branch={primaryBranch("target-company-state")}
         filePath="knowledge-base/Knowledge/Sales/Foo.md"
       />,
     );
 
     await waitFor(() => {
       expect(accessMock.fetchFileAccess).toHaveBeenCalledWith(
-        'ws-1',
+        primaryBranch('ws-1'),
         'Knowledge/Sales/Foo.md',
       );
     });
@@ -764,7 +767,7 @@ describe('FileViewer', () => {
       ),
     );
     const user = userEvent.setup();
-    render(<ViewerHarness initialContent="official" branch="target-company-state" />);
+    render(<ViewerHarness initialContent="official" branch={primaryBranch("target-company-state")} />);
 
     // Editor stays writable (default-allow) — the Edit button is present.
     const editButton = await screen.findByRole('button', { name: 'Edit' });
@@ -785,7 +788,7 @@ describe('FileViewer', () => {
   // plain words, and Edit says the same on hover.
   it('says who is editing a page someone else has open', async () => {
     vi.mocked(getLockMock).mockResolvedValueOnce({
-      branch: 'alice/draft',
+      branch: primaryBranch('alice/draft'),
       path: 'knowledge-base/Knowledge/Foo.md',
       holderUserId: 'u2',
       holderName: 'Dana Lee',
@@ -811,7 +814,7 @@ describe('FileViewer', () => {
       vi.mocked(acquireLockMock).mockResolvedValueOnce({
         acquired: false,
         lock: {
-          branch: 'alice/draft',
+          branch: primaryBranch('alice/draft'),
           path: 'knowledge-base/Knowledge/Foo.md',
           holderUserId: 'u-juan',
           holderName: 'Juan V.',
@@ -886,7 +889,7 @@ describe('FileViewer', () => {
 
     expect(releaseLockMock).toHaveBeenCalledTimes(1);
     expect(releaseLockMock).toHaveBeenCalledWith(
-      'ws-1', 'alice/draft', 'knowledge-base/Knowledge/Foo.md', undefined, { keepalive: true },
+      primaryBranch('ws-1'), primaryBranch('alice/draft'), 'knowledge-base/Knowledge/Foo.md', undefined, { keepalive: true },
     );
     // No write of the unsaved text happened on the way out.
     expect(saved).toEqual([]);
@@ -1246,7 +1249,7 @@ describe('FileViewer', () => {
     render(
       <ViewerHarness
         initialContent="contested"
-        branch="target-company-state"
+        branch={primaryBranch("target-company-state")}
         authUser={{ id: 'u-bob', email: 'bob@example.com', name: 'Bob' }}
         changeRequests={[{ number: 33, title: 'Tighten the wording', who: 'Ali Raza' }]}
       />,
@@ -1267,7 +1270,7 @@ describe('FileViewer', () => {
     render(
       <ViewerHarness
         initialContent="contested"
-        branch="target-company-state"
+        branch={primaryBranch("target-company-state")}
         authUser={{ id: 'u-bob', email: 'bob@example.com', name: 'Bob' }}
         changeRequests={[{ number: 33, title: 'Tighten the wording', who: 'Ali Raza' }]}
       />,
@@ -1300,7 +1303,7 @@ describe('FileViewer', () => {
     const { rerender } = render(
       <ViewerHarness
         initialContent="outgoing"
-        branch="target-company-state"
+        branch={primaryBranch("target-company-state")}
         filePath="knowledge-base/Knowledge/Other.md"
         changeRequests={[{ number: 34, title: 'Tighten the wording', who: 'Ali Raza' }]}
       />,
@@ -1313,7 +1316,7 @@ describe('FileViewer', () => {
     rerender(
       <ViewerHarness
         initialContent="incoming"
-        branch="target-company-state"
+        branch={primaryBranch("target-company-state")}
         filePath="knowledge-base/Knowledge/Foo.md"
         changeRequests={[{ number: 34, title: 'Tighten the wording', who: 'Ali Raza' }]}
       />,
@@ -1377,7 +1380,7 @@ describe('FileViewer: proposing a change without write access', () => {
       owners: EMPTY_ELIGIBLE,
     };
     proposeMock.mockClear();
-    proposeMock.mockResolvedValue({ branch: 'suggestions/reader-u9/knowledge' });
+    proposeMock.mockResolvedValue({ branch: primaryBranch('suggestions/reader-u9/knowledge') });
     myCrsMock.mockClear();
     myCrsMock.mockResolvedValue([]);
     readBranchMock.mockClear();
@@ -1387,7 +1390,7 @@ describe('FileViewer: proposing a change without write access', () => {
   it('offers Propose changes exactly where Edit is refused', async () => {
     denyWrite();
     render(
-      <ViewerHarness initialContent="official" branch="target-company-state" authUser={reader} />,
+      <ViewerHarness initialContent="official" branch={primaryBranch("target-company-state")} authUser={reader} />,
     );
     expect(
       await screen.findByRole('button', { name: 'Propose changes' }),
@@ -1397,7 +1400,7 @@ describe('FileViewer: proposing a change without write access', () => {
 
   it('does not offer Propose changes to someone who can simply edit', async () => {
     render(
-      <ViewerHarness initialContent="official" branch="target-company-state" authUser={reader} />,
+      <ViewerHarness initialContent="official" branch={primaryBranch("target-company-state")} authUser={reader} />,
     );
     expect(await screen.findByRole('button', { name: 'Edit' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Propose changes' })).not.toBeInTheDocument();
@@ -1409,7 +1412,7 @@ describe('FileViewer: proposing a change without write access', () => {
     render(
       <ViewerHarness
         initialContent="official"
-        branch="target-company-state"
+        branch={primaryBranch("target-company-state")}
         authUser={reader}
         captureTyped
       />,
@@ -1453,14 +1456,14 @@ describe('FileViewer: proposing a change without write access', () => {
   it('seeds a second proposal from the proposed version, and edits stack', async () => {
     denyWrite();
     myCrsMock.mockResolvedValue([
-      { number: 12, state: 'open', branch: 'suggestions/reader-u9/knowledge' },
+      { number: 12, state: 'open', branch: primaryBranch('suggestions/reader-u9/knowledge') },
     ]);
     readBranchMock.mockResolvedValue('first proposed paragraph');
     const user = userEvent.setup();
     render(
       <ViewerHarness
         initialContent="official"
-        branch="target-company-state"
+        branch={primaryBranch("target-company-state")}
         authUser={reader}
         captureTyped
       />,
@@ -1473,7 +1476,7 @@ describe('FileViewer: proposing a change without write access', () => {
     const textarea = await screen.findByRole('textbox');
     expect(textarea).toHaveValue('first proposed paragraph');
     expect(readBranchMock).toHaveBeenCalledWith(
-      'suggestions/reader-u9/knowledge',
+      primaryBranch('suggestions/reader-u9/knowledge'),
       'Knowledge/Foo.md',
     );
 
@@ -1492,14 +1495,14 @@ describe('FileViewer: proposing a change without write access', () => {
   it('closes without sending when nothing was typed over the open proposal', async () => {
     denyWrite();
     myCrsMock.mockResolvedValue([
-      { number: 12, state: 'open', branch: 'suggestions/reader-u9/knowledge' },
+      { number: 12, state: 'open', branch: primaryBranch('suggestions/reader-u9/knowledge') },
     ]);
     readBranchMock.mockResolvedValue('first proposed paragraph');
     const user = userEvent.setup();
     render(
       <ViewerHarness
         initialContent="official"
-        branch="target-company-state"
+        branch={primaryBranch("target-company-state")}
         authUser={reader}
         captureTyped
       />,
@@ -1523,14 +1526,14 @@ describe('FileViewer: proposing a change without write access', () => {
   it('withdraws Version history while a proposal is open, and returns it on Discard', async () => {
     denyWrite();
     myCrsMock.mockResolvedValue([
-      { number: 12, state: 'open', branch: 'suggestions/reader-u9/knowledge' },
+      { number: 12, state: 'open', branch: primaryBranch('suggestions/reader-u9/knowledge') },
     ]);
     readBranchMock.mockResolvedValue('first proposed paragraph');
     const user = userEvent.setup();
     render(
       <ViewerHarness
         initialContent="official"
-        branch="target-company-state"
+        branch={primaryBranch("target-company-state")}
         authUser={reader}
         captureTyped
       />,
@@ -1551,7 +1554,7 @@ describe('FileViewer: proposing a change without write access', () => {
     render(
       <ViewerHarness
         initialContent="official"
-        branch="target-company-state"
+        branch={primaryBranch("target-company-state")}
         authUser={reader}
         captureTyped
       />,
@@ -1719,7 +1722,7 @@ describe('FileViewer: nothing open', () => {
    */
   it('does not offer to open on the branch it is switching away from', async () => {
     render(
-      <ViewerHarness filePath={null} fileTree={TREE} branch="alice/draft" routeBranch="main" />,
+      <ViewerHarness filePath={null} fileTree={TREE} branch={primaryBranch("alice/draft")} routeBranch={primaryBranch('main')} />,
     );
     expect(await screen.findByRole('button', { name: /Handbook/ })).toBeDisabled();
   });
@@ -1730,7 +1733,7 @@ describe('FileViewer: nothing open', () => {
    * be disabled for good for a deployment on it.
    */
   it('offers pages on a branch whose name contains a percent sign', async () => {
-    render(<ViewerHarness filePath={null} fileTree={TREE} branch="my%20branch" />);
+    render(<ViewerHarness filePath={null} fileTree={TREE} branch={primaryBranch("my%20branch")} />);
     expect(await screen.findByRole('button', { name: /Handbook/ })).toBeEnabled();
   });
 
@@ -1810,7 +1813,7 @@ describe('FileViewer: the starter-pack question', () => {
   ];
   // The pack lands on the default branch, so the question is asked there —
   // the branch the test setup pins as the default.
-  const DEFAULT = 'target-company-state';
+  const DEFAULT = primaryBranch('target-company-state');
 
   afterEach(() => {
     starterPacksMock.fetchStarterPacks.mockReset().mockResolvedValue({
@@ -2015,7 +2018,7 @@ describe('FileViewer: opening straight into the editor', () => {
     render(
       <ViewerHarness
         initialContent="official"
-        branch="target-company-state"
+        branch={primaryBranch("target-company-state")}
         filePath={NEW_PAGE}
         routeState={{ startEditing: true }}
       />,

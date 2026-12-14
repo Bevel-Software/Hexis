@@ -1,3 +1,5 @@
+import { gitArgsWithBranchNames } from '../../../../shared/git-branch-args.js';
+import { primaryBranch, primaryWorkspaceId } from '../../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { testKbContext } from '../../../../__tests__/kb-context.js';
 import { execFile } from 'node:child_process';
@@ -20,7 +22,7 @@ async function mkTmpRoot(): Promise<string> {
 }
 
 async function runGit(cwd: string, args: string[]): Promise<void> {
-  await execFileAsync('git', args, {
+  await execFileAsync('git', gitArgsWithBranchNames('primary', args), {
     cwd,
     env: {
       ...process.env,
@@ -39,7 +41,7 @@ async function seedWorkspace(
   const workspaceDir = path.join(root, workspaceId);
   const repo = path.join(workspaceDir, PROCESS_MAP_DIR);
   await fs.mkdir(repo, { recursive: true });
-  await runGit(repo, ['init', '-b', 'current-company-state']);
+  await runGit(repo, ['init', '-b', primaryBranch('current-company-state')]);
   // CI runners have no global user.email / user.name. The local `runGit`
   // helper sets author/committer via env vars, but `svc.commitFile` spawns
   // its own git process that doesn't see them — so pin identity in the repo
@@ -106,14 +108,14 @@ describe('GitService.diffFileBetweenBranches', () => {
     );
 
     await commitFile(repo, 'Knowledge/Foo.md', 'line one\n', 'base');
-    await runGit(repo, ['checkout', '-b', 'alice/edit-foo']);
+    await runGit(repo, ['checkout', '-b', primaryBranch('alice/edit-foo')]);
     await commitFile(repo, 'Knowledge/Foo.md', 'line one\nline two\n', 'add line two');
 
     const { diff } = await svc.diffFileBetweenBranches(
       workspaceId,
       'Knowledge/Foo.md',
-      'current-company-state',
-      'alice/edit-foo',
+      primaryBranch('current-company-state'),
+      primaryBranch('alice/edit-foo'),
     );
     expect(diff).toContain('diff --git a/Knowledge/Foo.md b/Knowledge/Foo.md');
     expect(diff).toContain('+line two');
@@ -124,15 +126,15 @@ describe('GitService.diffFileBetweenBranches', () => {
     const svc = new GitService(stubWorkspaceService(workspaceId, workspaceDir), new VersionControlHooks(), testKbContext());
     await commitFile(repo, 'Knowledge/Foo.md', 'line one\n', 'base');
     await commitFile(repo, 'Docs/a.md', 'a\n', 'a folder');
-    const base = (await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repo })).stdout.trim();
-    await runGit(repo, ['checkout', '-b', 'alice/edit-foo']);
+    const base = (await execFileAsync('git', gitArgsWithBranchNames('primary', ['rev-parse', 'HEAD']), { cwd: repo })).stdout.trim();
+    await runGit(repo, ['checkout', '-b', primaryBranch('alice/edit-foo')]);
     await commitFile(repo, 'Knowledge/Foo.md', 'line one\nline two\n', 'add line two');
-    const tip = (await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repo })).stdout.trim();
+    const tip = (await execFileAsync('git', gitArgsWithBranchNames('primary', ['rev-parse', 'HEAD']), { cwd: repo })).stdout.trim();
 
     const asked: unknown[] = [];
     // Local branches only: each side resolves to the one commit it was served from.
     const sides = { from: [base], to: [tip] };
-    const { diff } = await svc.diffFileBetweenBranches(workspaceId, 'Knowledge/Foo.md', 'current-company-state', 'alice/edit-foo', async (s) => {
+    const { diff } = await svc.diffFileBetweenBranches(workspaceId, 'Knowledge/Foo.md', primaryBranch('current-company-state'), primaryBranch('alice/edit-foo'), async (s) => {
       asked.push(s);
     });
     expect(diff).toContain('+line two');
@@ -143,14 +145,14 @@ describe('GitService.diffFileBetweenBranches', () => {
       asked.push(s);
       throw new VersionControlValidationError('not yours to read');
     };
-    await expect(svc.diffFileBetweenBranches(workspaceId, 'Docs', 'current-company-state', 'alice/edit-foo', refuse)).rejects.toThrow(/not yours to read/);
+    await expect(svc.diffFileBetweenBranches(workspaceId, 'Docs', primaryBranch('current-company-state'), primaryBranch('alice/edit-foo'), refuse)).rejects.toThrow(/not yours to read/);
     expect(asked).toEqual([sides, sides]);
   });
 
   it('fails closed when a lookup of a side\'s other tip fails for any reason but absence: no diff, the verdict never asked', async () => {
     const { workspaceDir, repo } = await seedWorkspace(root, workspaceId);
     await commitFile(repo, 'Knowledge/Foo.md', 'line one\n', 'base');
-    await runGit(repo, ['checkout', '-b', 'alice/edit-foo']);
+    await runGit(repo, ['checkout', '-b', primaryBranch('alice/edit-foo')]);
     await commitFile(repo, 'Knowledge/Foo.md', 'line one\nline two\n', 'add line two');
     const inner = new NodeGitRunner();
     // The secondary lookup (`refs/remotes/origin/alice/edit-foo`, absent in
@@ -161,7 +163,7 @@ describe('GitService.diffFileBetweenBranches', () => {
       defaultTimeoutMs: inner.defaultTimeoutMs,
       credentials: inner.credentials,
       run: async (cwd: string, args: string[], opts?: object) => {
-        if (failure && args[0] === 'rev-parse' && args.includes('refs/remotes/origin/alice/edit-foo')) throw failure;
+        if (failure && args[0] === 'rev-parse' && args.includes('refs/remotes/origin/~primary~alice/edit-foo')) throw failure;
         return inner.run(cwd, args, opts as never);
       },
     } as unknown as IGitRunner;
@@ -173,12 +175,12 @@ describe('GitService.diffFileBetweenBranches', () => {
       new GitRunError('git rev-parse timed out', { timedOut: true }),
     ]) {
       failure = f;
-      await expect(svc.diffFileBetweenBranches(workspaceId, 'Knowledge/Foo.md', 'current-company-state', 'alice/edit-foo', authorize)).rejects.toBe(f);
+      await expect(svc.diffFileBetweenBranches(workspaceId, 'Knowledge/Foo.md', primaryBranch('current-company-state'), primaryBranch('alice/edit-foo'), authorize)).rejects.toBe(f);
     }
     expect(asked).toEqual([]);
     // An absent ref is the one answer that is "no such commit": the diff goes on.
     failure = null;
-    expect((await svc.diffFileBetweenBranches(workspaceId, 'Knowledge/Foo.md', 'current-company-state', 'alice/edit-foo', authorize)).diff).toContain('+line two');
+    expect((await svc.diffFileBetweenBranches(workspaceId, 'Knowledge/Foo.md', primaryBranch('current-company-state'), primaryBranch('alice/edit-foo'), authorize)).diff).toContain('+line two');
     expect(asked).toHaveLength(1);
   });
 
@@ -191,15 +193,15 @@ describe('GitService.diffFileBetweenBranches', () => {
     );
 
     await commitFile(repo, 'Knowledge/Same.md', 'unchanged\n', 'base');
-    await runGit(repo, ['checkout', '-b', 'alice/no-changes']);
+    await runGit(repo, ['checkout', '-b', primaryBranch('alice/no-changes')]);
     // no edits to Same.md on the new branch
     await commitFile(repo, 'Knowledge/Other.md', 'sidecar\n', 'unrelated edit');
 
     const { diff } = await svc.diffFileBetweenBranches(
       workspaceId,
       'Knowledge/Same.md',
-      'current-company-state',
-      'alice/no-changes',
+      primaryBranch('current-company-state'),
+      primaryBranch('alice/no-changes'),
     );
     expect(diff).toBe('');
   });
@@ -213,14 +215,14 @@ describe('GitService.diffFileBetweenBranches', () => {
     );
 
     await commitFile(repo, 'Knowledge/Old.md', 'going away\n', 'base');
-    await runGit(repo, ['checkout', '-b', 'alice/cleanup']);
+    await runGit(repo, ['checkout', '-b', primaryBranch('alice/cleanup')]);
     await deleteFileCommit(repo, 'Knowledge/Old.md', 'remove Old.md');
 
     const { diff } = await svc.diffFileBetweenBranches(
       workspaceId,
       'Knowledge/Old.md',
-      'current-company-state',
-      'alice/cleanup',
+      primaryBranch('current-company-state'),
+      primaryBranch('alice/cleanup'),
     );
     expect(diff).toContain('deleted file mode');
     expect(diff).toContain('-going away');
@@ -235,14 +237,14 @@ describe('GitService.diffFileBetweenBranches', () => {
     );
 
     await commitFile(repo, 'Knowledge/Seed.md', 'seed\n', 'base');
-    await runGit(repo, ['checkout', '-b', 'alice/add-new']);
+    await runGit(repo, ['checkout', '-b', primaryBranch('alice/add-new')]);
     await commitFile(repo, 'Knowledge/New.md', 'brand new\n', 'add New.md');
 
     const { diff } = await svc.diffFileBetweenBranches(
       workspaceId,
       'Knowledge/New.md',
-      'current-company-state',
-      'alice/add-new',
+      primaryBranch('current-company-state'),
+      primaryBranch('alice/add-new'),
     );
     expect(diff).toContain('new file mode');
     expect(diff).toContain('+brand new');
@@ -256,19 +258,19 @@ describe('GitService.diffFileBetweenBranches', () => {
     // to reach it is through refs/remotes/origin/target-company-state.
     const remoteDir = path.join(root, 'origin.git');
     await fs.mkdir(remoteDir, { recursive: true });
-    await runGit(remoteDir, ['init', '--bare', '-b', 'current-company-state']);
+    await runGit(remoteDir, ['init', '--bare', '-b', primaryBranch('current-company-state')]);
     await runGit(repo, ['remote', 'add', 'origin', remoteDir]);
 
     await commitFile(repo, 'Knowledge/Foo.md', 'base\n', 'base');
-    await runGit(repo, ['push', '-u', 'origin', 'current-company-state']);
+    await runGit(repo, ['push', '-u', 'origin', primaryBranch('current-company-state')]);
 
-    await runGit(repo, ['checkout', '-b', 'target-company-state']);
+    await runGit(repo, ['checkout', '-b', primaryBranch('target-company-state')]);
     await commitFile(repo, 'Knowledge/Foo.md', 'target version\n', 'target edit');
-    await runGit(repo, ['push', '-u', 'origin', 'target-company-state']);
+    await runGit(repo, ['push', '-u', 'origin', primaryBranch('target-company-state')]);
 
     // Move off target so we can delete the local head.
-    await runGit(repo, ['checkout', 'current-company-state']);
-    await runGit(repo, ['branch', '-D', 'target-company-state']);
+    await runGit(repo, ['checkout', primaryBranch('current-company-state')]);
+    await runGit(repo, ['branch', '-D', primaryBranch('target-company-state')]);
 
     const svc = new GitService(
       stubWorkspaceService(workspaceId, workspaceDir),
@@ -279,8 +281,8 @@ describe('GitService.diffFileBetweenBranches', () => {
     const { diff } = await svc.diffFileBetweenBranches(
       workspaceId,
       'Knowledge/Foo.md',
-      'current-company-state',
-      'target-company-state',
+      primaryBranch('current-company-state'),
+      primaryBranch('target-company-state'),
     );
     expect(diff).toContain('+target version');
     expect(diff).toContain('-base');
@@ -302,14 +304,14 @@ describe('GitService.diffFileBetweenBranches', () => {
     );
 
     await commitFile(repo, 'Knowledge/Foo.md', 'baseline\n', 'base');
-    await runGit(repo, ['checkout', '-b', 'alice/edit-foo']);
+    await runGit(repo, ['checkout', '-b', primaryBranch('alice/edit-foo')]);
     await commitFile(repo, 'Knowledge/Foo.md', 'baseline\nedit\n', 'edit');
 
     const { diff } = await svc.diffFileBetweenBranches(
       workspaceId,
       'knowledge-base/Knowledge/Foo.md',
-      'current-company-state',
-      'alice/edit-foo',
+      primaryBranch('current-company-state'),
+      primaryBranch('alice/edit-foo'),
     );
     expect(diff).toContain('+edit');
   });
@@ -327,7 +329,7 @@ describe('GitService.diffFileBetweenBranches', () => {
     );
 
     await commitFile(repo, 'Knowledge/Foo.md', 'baseline\n', 'base');
-    await runGit(repo, ['checkout', '-b', 'alice/edit-foo']);
+    await runGit(repo, ['checkout', '-b', primaryBranch('alice/edit-foo')]);
     // Edit on disk but DO NOT commit — mimics the user typing in the editor
     // and pressing save before sharing.
     await writeFile(repo, 'Knowledge/Foo.md', 'baseline\nfresh edit\n');
@@ -335,8 +337,8 @@ describe('GitService.diffFileBetweenBranches', () => {
     const { diff } = await svc.diffFileBetweenBranches(
       workspaceId,
       'Knowledge/Foo.md',
-      'current-company-state',
-      'alice/edit-foo',
+      primaryBranch('current-company-state'),
+      primaryBranch('alice/edit-foo'),
     );
     expect(diff).toContain('+fresh edit');
   });
@@ -352,15 +354,15 @@ describe('GitService.diffFileBetweenBranches', () => {
     );
 
     await commitFile(repo, 'Knowledge/Seed.md', 'seed\n', 'base');
-    await runGit(repo, ['checkout', '-b', 'alice/draft']);
+    await runGit(repo, ['checkout', '-b', primaryBranch('alice/draft')]);
     // Brand-new file, never committed — only on disk.
     await writeFile(repo, 'Knowledge/Brandnew.md', 'fresh content\n');
 
     const { diff } = await svc.diffFileBetweenBranches(
       workspaceId,
       'Knowledge/Brandnew.md',
-      'current-company-state',
-      'alice/draft',
+      primaryBranch('current-company-state'),
+      primaryBranch('alice/draft'),
     );
     expect(diff).toContain('new file mode');
     expect(diff).toContain('+fresh content');
@@ -375,14 +377,14 @@ describe('GitService.diffFileBetweenBranches', () => {
     );
 
     await commitFile(repo, 'Knowledge/Seed.md', 'seed\n', 'base');
-    await runGit(repo, ['checkout', '-b', 'alice/draft']);
+    await runGit(repo, ['checkout', '-b', primaryBranch('alice/draft')]);
     await writeFile(repo, 'Knowledge/Brandnew.md', 'fresh content\n');
 
     const { diff } = await svc.diffFileBetweenBranches(
       workspaceId,
       'Knowledge/Brandnew.md',
-      'alice/draft',
-      'current-company-state',
+      primaryBranch('alice/draft'),
+      primaryBranch('current-company-state'),
     );
     expect(diff).toContain('deleted file mode');
     expect(diff).toContain('-fresh content');
@@ -397,7 +399,7 @@ describe('GitService.diffFileBetweenBranches', () => {
     );
 
     await commitFile(repo, 'Knowledge/Foo.md', 'baseline\n', 'base');
-    await runGit(repo, ['checkout', '-b', 'alice/edit-foo']);
+    await runGit(repo, ['checkout', '-b', primaryBranch('alice/edit-foo')]);
     await commitFile(repo, 'Knowledge/Foo.md', 'baseline\ndraft edit\n', 'edit on draft');
     // Now compare with "from = current draft" so the working tree (draft
     // version) sits on the from side and current-company-state on the to
@@ -407,8 +409,8 @@ describe('GitService.diffFileBetweenBranches', () => {
     const { diff } = await svc.diffFileBetweenBranches(
       workspaceId,
       'Knowledge/Foo.md',
-      'alice/edit-foo',
-      'current-company-state',
+      primaryBranch('alice/edit-foo'),
+      primaryBranch('current-company-state'),
     );
     expect(diff).toContain('-draft edit');
   });
@@ -425,8 +427,8 @@ describe('GitService.diffFileBetweenBranches', () => {
       svc.diffFileBetweenBranches(
         workspaceId,
         'Knowledge/Foo.md',
-        'current-company-state',
-        'current-company-state',
+        primaryBranch('current-company-state'),
+        primaryBranch('current-company-state'),
       ),
     ).rejects.toBeInstanceOf(VersionControlValidationError);
   });
@@ -444,7 +446,7 @@ describe('GitService.diffFileBetweenBranches', () => {
       svc.diffFileBetweenBranches(
         workspaceId,
         'Knowledge/Foo.md',
-        'current-company-state',
+        primaryBranch('current-company-state'),
         'does-not-exist',
       ),
     ).rejects.toBeInstanceOf(VersionControlValidationError);
@@ -462,8 +464,8 @@ describe('GitService.diffFileBetweenBranches', () => {
       svc.diffFileBetweenBranches(
         workspaceId,
         '../etc/passwd',
-        'current-company-state',
-        'target-company-state',
+        primaryBranch('current-company-state'),
+        primaryBranch('target-company-state'),
       ),
     ).rejects.toBeInstanceOf(VersionControlValidationError);
   });
@@ -480,7 +482,7 @@ describe('GitService.diffFileBetweenBranches', () => {
       svc.diffFileBetweenBranches(
         workspaceId,
         'Knowledge/Foo.md',
-        'current-company-state',
+        primaryBranch('current-company-state'),
         'alice/$(whoami)',
       ),
     ).rejects.toBeInstanceOf(BranchNameError);
@@ -504,15 +506,15 @@ describe('GitService.diffFileBetweenBranches', () => {
     await writeFile(repo, relPath, 'base content\n');
     await svc.commitFile(workspaceId, user, relPath, 'base');
 
-    await runGit(repo, ['checkout', '-b', 'alice/feature']);
+    await runGit(repo, ['checkout', '-b', primaryBranch('alice/feature')]);
     await writeFile(repo, relPath, 'base content\nfeature edit\n');
     await svc.commitFile(workspaceId, user, relPath, 'feature edit');
 
     const { diff } = await svc.diffFileBetweenBranches(
       workspaceId,
       relPath,
-      'current-company-state',
-      'alice/feature',
+      primaryBranch('current-company-state'),
+      primaryBranch('alice/feature'),
     );
     expect(diff).toContain('feature edit');
   });

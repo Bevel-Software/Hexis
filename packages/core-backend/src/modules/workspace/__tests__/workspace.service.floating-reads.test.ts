@@ -1,3 +1,5 @@
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -17,12 +19,12 @@ import type { WorkspaceService } from '../workspace.service.js';
  */
 
 const execFileAsync = promisify(execFile);
-const KB = { kbDirName: 'knowledge-base', defaultBranch: 'main' };
-const DRAFT = 'ann/draft';
+const KB = { kbDirName: 'knowledge-base', defaultBranch: primaryBranch('main') };
+const DRAFT = primaryBranch('ann/draft');
 const WS = encodeURIComponent(DRAFT);
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync('git', args, {
+  const { stdout } = await execFileAsync('git', gitArgsWithBranchNames('primary', args), {
     cwd,
     env: { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' },
   });
@@ -70,9 +72,9 @@ beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'ws-floating-'));
   upstream = path.join(root, 'upstream.git');
   seed = path.join(root, 'seed');
-  await git(root, ['init', '-q', '--bare', '-b', 'main', upstream]);
+  await git(root, ['init', '-q', '--bare', '-b', primaryBranch('main'), upstream]);
   await fs.mkdir(seed);
-  await git(seed, ['init', '-q', '-b', 'main']);
+  await git(seed, ['init', '-q', '-b', primaryBranch('main')]);
   await git(seed, ['remote', 'add', 'origin', upstream]);
   for (const [rel, content] of Object.entries({
     'roles.yaml': 'roles: {}\n',
@@ -86,8 +88,8 @@ beforeEach(async () => {
     await fs.writeFile(path.join(seed, rel), content);
   }
   await git(seed, ['add', '-A']);
-  await git(seed, ['commit', '-qm', 'main']);
-  await git(seed, ['push', '-q', 'origin', 'main']);
+  await git(seed, ['commit', '-qm', primaryBranch('main')]);
+  await git(seed, ['push', '-q', 'origin', primaryBranch('main')]);
   await git(seed, ['branch', DRAFT]);
   // The draft changes one file, adds one, and removes one.
   draftTip = await commit(DRAFT, 'draft', { 'Both.md': '# Both, by the draft\n', 'Team/Mine.md': '# Mine\n', 'Dropped.md': null });
@@ -121,7 +123,7 @@ function service(floating = true): WorkspaceService {
   const table = savesTable();
   const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), runner);
   svc.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(runner, repositoryDir()), table);
-  svc.writeDraftsToStoreWith({ store: new GitDraftStore(runner, repositoryDir()), saves: table, pluginsDir: 'Plugins' });
+  svc.writeDraftsToStoreWith({ store: new GitDraftStore(runner, repositoryDir()), saves: table, });
   if (floating) svc.readDraftsOverDefaultBranch(new FloatingReads(runner, repositoryDir()));
   return svc;
 }
@@ -130,7 +132,7 @@ const read = (svc: WorkspaceService, rel: string) => svc.readFile(WS, rel).catch
 
 /** The default branch moves on after the draft left it. */
 async function mainMovesOn(): Promise<string> {
-  return commit('main', 'news', {
+  return commit(primaryBranch('main'), 'news', {
     'Guide.md': '# Guide, as main has it now\n',
     'Both.md': '# Both, by main\n',
     'Gone.md': null,
@@ -157,9 +159,9 @@ describe('a draft with no checkout is read over the default branch as it stands 
 
     // The draft's branch did not move, nothing was made on disk, and nothing was pushed.
     expect(await exists(checkoutDir())).toBe(false);
-    expect((await git(upstream, ['rev-parse', `refs/heads/${DRAFT}`])).trim()).toBe(draftTip);
+    expect((await git(upstream, ['rev-parse', `refs/heads/${DRAFT.replace(/^~primary~/, '')}`])).trim()).toBe(draftTip);
     expect((await git(repositoryDir(), ['rev-parse', `refs/remotes/origin/${DRAFT}`])).trim()).toBe(draftTip);
-    expect((await git(upstream, ['for-each-ref', '--format=%(refname)'])).trim().split('\n').sort()).toEqual([`refs/heads/${DRAFT}`, 'refs/heads/main']);
+    expect((await git(upstream, ['for-each-ref', '--format=%(refname)'])).trim().split('\n').sort()).toEqual([`refs/heads/${DRAFT.replace(/^~primary~/, '')}`, 'refs/heads/main']);
 
     // It is read at a commit made for reading, of its tip and the default branch's; its own commit is still named.
     const place = await svc.readPlaceOf(WS);
@@ -176,15 +178,15 @@ describe('a draft with no checkout is read over the default branch as it stands 
     expect(place.store!.commit).toBe(draftTip);
     expect(place.store!.tip).toBe(draftTip);
 
-    await git(seed, ['checkout', '-q', 'main']);
-    await git(seed, ['branch', 'ann/fresh']);
-    await git(seed, ['push', '-q', 'origin', 'ann/fresh']);
+    await git(seed, ['checkout', '-q', primaryBranch('main')]);
+    await git(seed, ['branch', primaryBranch('ann/fresh')]);
+    await git(seed, ['push', '-q', 'origin', primaryBranch('ann/fresh')]);
     const main = await mainMovesOn();
     const later = service();
-    const fresh = await later.readPlaceOf(encodeURIComponent('ann/fresh'));
+    const fresh = await later.readPlaceOf(encodeURIComponent(primaryBranch('ann/fresh')));
     expect(fresh.store!.commit).toBe(main);
     expect(fresh.store!.tip).not.toBe(main);
-    expect(await later.readFile(encodeURIComponent('ann/fresh'), 'News.md')).toBe('# News\n');
+    expect(await later.readFile(encodeURIComponent(primaryBranch('ann/fresh')), 'News.md')).toBe('# News\n');
   }, 120_000);
 
   it('reads the draft at its own commit, as before, when drafts are not read over the default branch', async () => {
@@ -209,7 +211,7 @@ describe('a draft with no checkout is read over the default branch as it stands 
 
   it("follows the default branch's checkout, a commit it has not pushed yet included", async () => {
     const svc = service();
-    const mainDir = path.join(await svc.getWorkspacePath('main'), 'knowledge-base');
+    const mainDir = path.join(await svc.getWorkspacePath(primaryBranch('main')), 'knowledge-base');
     await fs.writeFile(path.join(mainDir, 'Guide.md'), '# Guide, committed on main, not pushed\n');
     await git(mainDir, ['commit', '-qam', 'local']);
     expect(await read(svc, 'Guide.md')).toBe('# Guide, committed on main, not pushed\n');
@@ -219,7 +221,7 @@ describe('a draft with no checkout is read over the default branch as it stands 
   it('reads the default branch itself as it is', async () => {
     await mainMovesOn();
     const svc = service();
-    const main = await svc.readPlaceOf('main');
+    const main = await svc.readPlaceOf(primaryBranch('main'));
     expect(main.store).not.toBeNull();
     expect(main.store!.commit).toBe(main.store!.tip);
   }, 120_000);
@@ -230,7 +232,7 @@ describe('the commit a draft is read at', () => {
     // The draft made a file where main later made a folder, and a folder where main later made a file.
     await commit(DRAFT, 'shapes', { Shape: 'a file, by the draft\n', 'Nest/inner.md': '# inner\n' });
     const tip = (await git(seed, ['rev-parse', 'HEAD'])).trim();
-    const main = await commit('main', 'shapes on main', { 'Shape/deep.md': '# deep\n', Nest: 'a file, by main\n', 'Other.md': '# Other\n' });
+    const main = await commit(primaryBranch('main'), 'shapes on main', { 'Shape/deep.md': '# deep\n', Nest: 'a file, by main\n', 'Other.md': '# Other\n' });
     const svc = service();
     expect(await read(svc, 'Shape')).toBe('a file, by the draft\n');
     // Below a file there is nothing: the read fails as the disk fails it, not by any failure.

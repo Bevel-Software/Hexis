@@ -55,7 +55,7 @@ describe('RolesAdminService — capabilities, and the rules that name a role', (
   });
 
   it('roster: capability metadata, legacy flag, members and groups apart, and the rules that name each role', async () => {
-    const roster = await service.getRoster(ADMIN.email);
+    const roster = await service.getRoster();
     const admin = roster.find((r) => r.canonical === 'admin')!;
     expect(admin.capability).toMatchObject({ groupAssignable: true });
     expect(admin.capability?.description).toContain('configuration');

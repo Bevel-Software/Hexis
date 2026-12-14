@@ -1,3 +1,5 @@
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -28,12 +30,12 @@ const execFileAsync = promisify(execFile);
  * stamped the helper and the errors stopped.
  */
 
-const BRANCH = 'main';
-const OLD_DRAFT = 'someone/an-old-draft';
+const BRANCH = primaryBranch('main');
+const OLD_DRAFT = primaryBranch('someone/an-old-draft');
 const KB_DIR = 'knowledge-base';
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync('git', args, {
+  const { stdout } = await execFileAsync('git', gitArgsWithBranchNames('primary', args), {
     cwd,
     env: {
       ...process.env,
@@ -90,7 +92,7 @@ function service(token: string | null) {
   return newWorkspaceService(
     workspacesRoot,
     () => upstream,
-    testKbContext({ kbDirName: KB_DIR, branchModel: { defaultBranch: BRANCH, protectedBranches: [BRANCH] } }),
+    testKbContext({ kbDirName: KB_DIR, branchModel: { defaultBranch: BRANCH.replace(/^~primary~/, ''), protectedBranches: [BRANCH.replace(/^~primary~/, '')] } }),
     new NodeFs(),
     new NodeGitRunner(undefined, gitCredentials('x-access-token', token)),
   );

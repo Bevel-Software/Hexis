@@ -19,7 +19,7 @@ function row(workspaceId: string, id = `row-${workspaceId}`): PendingCommit {
     branch: 'feat/x',
     path: 'Foo.md',
     authorEmail: 'alice@example.com',
-    authorName: 'Alice',
+    authorName: 'Alice', madeByEmail: null, madeByName: null,
     queuedAt: new Date('2026-01-01T00:00:00Z'),
     status: 'running',
     attempts: 0,

@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../__tests__/branch-refs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -40,7 +41,7 @@ vi.mock('../../modules/workspace/hooks/useWorkspaceState', () => ({
 }));
 vi.mock('../../modules/git/hooks/useGitState', () => ({
   useGitState: (): GitContextValue => ({
-    status: { branch: 'main', hasUpstream: true, unmergedFromUpstream: false },
+    status: { branch: primaryBranch('main'), hasUpstream: true, unmergedFromUpstream: false },
     branches: [],
     availability: 'ready',
     lastError: null,
@@ -83,9 +84,9 @@ const PAGE_URL = '/knowledge/KnowledgeBase/Home.md';
 
 /** The spaces the server lists: the knowledge root, and one over each root an app may claim. */
 const SPACES = [
-  spaceFixture({ id: 'sp-kb', name: 'KnowledgeBase', defaultBranch: 'main' }),
-  spaceFixture({ id: 'sp-agents', name: 'Agents', defaultBranch: 'main' }),
-  spaceFixture({ id: 'sp-workflows', name: 'Workflows', defaultBranch: 'main' }),
+  spaceFixture({ id: 'sp-kb', name: 'KnowledgeBase', defaultBranch: primaryBranch('main') }),
+  spaceFixture({ id: 'sp-agents', name: 'Agents', defaultBranch: primaryBranch('main') }),
+  spaceFixture({ id: 'sp-workflows', name: 'Workflows', defaultBranch: primaryBranch('main') }),
   // Kept in another repository, in a folder named like a root an app claims.
   spaceFixture({
     id: 'sp-field',

@@ -1,3 +1,5 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -22,13 +24,13 @@ import { SkillService } from '../skills.service.js';
 
 const execFileAsync = promisify(execFile);
 const KB_DIR = 'knowledge-base';
-const DRAFT = 'ann/draft';
+const DRAFT = primaryBranch('ann/draft');
 const WS = encodeURIComponent(DRAFT);
 const ME = 'mem@x.io';
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
-  return (await execFileAsync('git', args, { cwd, env })).stdout.toString();
+  return (await execFileAsync('git', gitArgsWithBranchNames('primary', args), { cwd, env })).stdout.toString();
 }
 
 async function writeAll(dir: string, files: Record<string, string>): Promise<void> {
@@ -92,7 +94,7 @@ afterEach(async () => {
 });
 
 function services(objectsRunner: NodeGitRunner = new NodeGitRunner()) {
-  const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, realDisk(), new NodeGitRunner());
+  const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: primaryBranch('main') }, realDisk(), new NodeGitRunner());
   ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(objectsRunner, path.join(root, 'workspaces.repository', 'knowledge-base.git')));
   // The rules are the same on every branch: the draft is judged by them with no checkout.
   const access = new AccessControlService(ws, KB_DIR, realDisk(), [], new NodeGitRunner());
@@ -124,7 +126,7 @@ describe('the skills of a draft with no checkout', () => {
   it('list and load as on its checkout, and make no checkout', async () => {
     const { ws, skills } = services();
     // As on a deployment: the default branch has its checkout.
-    await ws.getOrCreateForBranch('main');
+    await ws.getOrCreateForBranch(primaryBranch('main'));
 
     const fromStore = await skillsOf(skills);
     expect(await exists(checkoutDir())).toBe(false);
@@ -154,7 +156,7 @@ describe('the skills of a draft with no checkout', () => {
     }
     await git(seed, ['push', '-q', 'origin', DRAFT]);
     const { ws, skills } = services();
-    await ws.getOrCreateForBranch('main');
+    await ws.getOrCreateForBranch(primaryBranch('main'));
     // Where git's default branch is `main`, the repository's HEAD names it: history read from HEAD has no v2.
     await git(root, ['-C', path.join(root, 'workspaces.repository', 'knowledge-base.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main']);
 
@@ -189,7 +191,7 @@ describe('the skills of a draft with no checkout', () => {
   it('say a failed read of the repository, never taking it for a missing file', async () => {
     const broken = { now: false };
     const { ws, skills } = services(flakyRunner(broken));
-    await ws.getOrCreateForBranch('main');
+    await ws.getOrCreateForBranch(primaryBranch('main'));
     // Asked of a server that has read and kept no object of the draft yet.
     broken.now = true;
     await expect(skills.getSkill(ME, 'deploy', 'notes.txt', { branch: DRAFT })).rejects.toThrow(/unreadable/);
@@ -198,7 +200,7 @@ describe('the skills of a draft with no checkout', () => {
   it('a file the skill does not have is not found, and no checkout is made', async () => {
     const broken = { now: false };
     const { ws, skills } = services(flakyRunner(broken));
-    await ws.getOrCreateForBranch('main');
+    await ws.getOrCreateForBranch(primaryBranch('main'));
     expect(JSON.stringify(await skills.listSkills(ME, { branch: DRAFT }))).toContain('deploy');
     expect(await skills.getSkill(ME, 'deploy', 'nope.txt', { branch: DRAFT })).toMatchObject({ ok: false, error: 'not_found' });
     expect(await exists(checkoutDir())).toBe(false);

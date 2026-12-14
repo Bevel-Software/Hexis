@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -107,7 +108,7 @@ describe('AddToPluginDialog', () => {
     apiMock.createEmptySkill.mockResolvedValue({
       repoRelativePath: 'Plugins/GTM/weekly-report/SKILL.md',
       workspacePath: 'knowledge-base/Plugins/GTM/weekly-report/SKILL.md',
-      branch: 'target-company-state',
+      branch: primaryBranch('target-company-state'),
       direct: true,
     });
     Object.defineProperty(navigator, 'clipboard', {
@@ -169,7 +170,7 @@ describe('AddToPluginDialog: starting an empty SKILL.md', () => {
     apiMock.createEmptySkill.mockResolvedValue({
       repoRelativePath: 'Plugins/GTM/weekly-report/SKILL.md',
       workspacePath: 'knowledge-base/Plugins/GTM/weekly-report/SKILL.md',
-      branch: 'target-company-state',
+      branch: primaryBranch('target-company-state'),
       direct: true,
     });
   });
@@ -266,7 +267,7 @@ describe('AddToPluginDialog for an admin non-writer', () => {
     apiMock.createEmptySkill.mockResolvedValue({
       repoRelativePath: 'Plugins/GTM/weekly-report/SKILL.md',
       workspacePath: 'knowledge-base/Plugins/GTM/weekly-report/SKILL.md',
-      branch: 'suggestions/juan/weekly-report',
+      branch: primaryBranch('suggestions/juan/weekly-report'),
       direct: false,
     });
     const { field, create, href } = renderDialog('knowledge-base', false);

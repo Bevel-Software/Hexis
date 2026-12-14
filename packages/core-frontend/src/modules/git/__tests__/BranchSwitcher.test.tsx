@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -20,7 +21,7 @@ import { WorkspaceContext, type WorkspaceContextValue } from '../../workspace';
 
 function makeStatus(overrides: Partial<WorkingTreeStatus> = {}): WorkingTreeStatus {
   return {
-    branch: 'alice/draft',
+    branch: primaryBranch('alice/draft'),
     hasUpstream: true,
     unmergedFromUpstream: false,
     ...overrides,
@@ -59,7 +60,7 @@ const auth = {
 } as unknown as AuthContextValue;
 
 const workspace = {
-  workspaceId: 'ws-1',
+  workspaceId: encodeURIComponent(primaryBranch("ws-1")),
   openFilePath: null,
 } as unknown as WorkspaceContextValue;
 
@@ -185,7 +186,7 @@ describe('BranchSwitcher: naming a new draft', () => {
     const input = screen.getByPlaceholderText('e.g. Add owner to Checkout process');
     fireEvent.change(input, { target: { value: 'Fix the typo' } });
     fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() => expect(createBranch).toHaveBeenCalledWith(expected));
+    await waitFor(() => expect(createBranch).toHaveBeenCalledWith(primaryBranch(expected)));
   });
 
   it('never sends a name without a prefix: with nobody signed in it creates nothing', async () => {
@@ -211,7 +212,7 @@ describe('BranchSwitcher: author-can-delete affordance', () => {
     // collapses regardless of authorship — different code path from the
     // one we're trying to test here).
     return makeGit({
-      status: makeStatus({ branch: 'alice/elsewhere' }),
+      status: makeStatus({ branch: primaryBranch('alice/elsewhere') }),
       branches,
     });
   }
@@ -219,7 +220,7 @@ describe('BranchSwitcher: author-can-delete affordance', () => {
   it("shows the delete button for the current user's own published draft", () => {
     renderSwitcher(makeGitWithBranches([
       {
-        name: 'alice/my-draft',
+        name: primaryBranch('alice/my-draft'),
         isProtected: false,
         hasRemote: true,
       },
@@ -237,7 +238,7 @@ describe('BranchSwitcher: author-can-delete affordance', () => {
   it("hides the delete button for another user's draft", () => {
     renderSwitcher(makeGitWithBranches([
       {
-        name: 'bob/other-draft',
+        name: primaryBranch('bob/other-draft'),
         isProtected: false,
         hasRemote: true,
       },
@@ -267,7 +268,7 @@ describe('BranchSwitcher: author-can-delete affordance', () => {
     // origin left to authorise against.
     renderSwitcher(makeGitWithBranches([
       {
-        name: 'bob/merged-and-pruned',
+        name: primaryBranch('bob/merged-and-pruned'),
         isProtected: false,
         hasRemote: false,
       },
@@ -293,7 +294,7 @@ describe('BranchSwitcher: admin-can-delete affordance', () => {
     // Status branch is alice's elsewhere-draft so no row collides with
     // `current` (which would short-circuit canDelete regardless of admin).
     return makeGit({
-      status: makeStatus({ branch: 'alice/elsewhere' }),
+      status: makeStatus({ branch: primaryBranch('alice/elsewhere') }),
       branches,
     });
   }
@@ -301,7 +302,7 @@ describe('BranchSwitcher: admin-can-delete affordance', () => {
   it("shows the delete button on another user's draft when the current user is admin", async () => {
     renderSwitcher(makeGitWithBranches([
       {
-        name: 'bob/other-draft',
+        name: primaryBranch('bob/other-draft'),
         isProtected: false,
         hasRemote: true,
       },
@@ -334,7 +335,7 @@ describe('BranchSwitcher: admin-can-delete affordance', () => {
   it('still hides delete on protected branches (admin power does not extend here)', async () => {
     renderSwitcher(makeGitWithBranches([
       {
-        name: 'current-company-state',
+        name: primaryBranch('current-company-state'),
         isProtected: true,
         hasRemote: true,
       },
@@ -352,7 +353,7 @@ describe('BranchSwitcher: admin-can-delete affordance', () => {
 describe('BranchSwitcher: deleting a shared branch asks in the app', () => {
   const SKIP_KEY = 'hexis.skipBranchDeleteConfirm:alice@example.com';
   const shared = (name: string): BranchInfo => ({
-    name,
+    name: name.startsWith('~') ? name : primaryBranch(name),
     isProtected: false,
     hasRemote: true,
   });
@@ -375,7 +376,7 @@ describe('BranchSwitcher: deleting a shared branch asks in the app', () => {
     deleteBranch = vi.fn(async () => {}),
     authValue: AuthContextValue = auth,
   ) {
-    const git = makeGit({ status: makeStatus({ branch: 'alice/elsewhere' }), branches, deleteBranch });
+    const git = makeGit({ status: makeStatus({ branch: primaryBranch('alice/elsewhere') }), branches, deleteBranch });
     const view = renderSwitcher(git, authValue);
     fireEvent.click(screen.getByTitle('Your active shared draft'));
     return { deleteBranch, view };
@@ -421,7 +422,7 @@ describe('BranchSwitcher: deleting a shared branch asks in the app', () => {
     const { deleteBranch } = setup();
     clickDelete('alice/draft-one');
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(deleteBranch).toHaveBeenCalledWith('alice/draft-one'));
+    await waitFor(() => expect(deleteBranch).toHaveBeenCalledWith(primaryBranch('alice/draft-one')));
     expect(localStorage.getItem(SKIP_KEY)).toBeNull();
     clickDelete('alice/draft-two');
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
@@ -433,18 +434,18 @@ describe('BranchSwitcher: deleting a shared branch asks in the app', () => {
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('checkbox', { name: "Don't ask again" }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(deleteBranch).toHaveBeenCalledWith('alice/draft-one'));
+    await waitFor(() => expect(deleteBranch).toHaveBeenCalledWith(primaryBranch('alice/draft-one')));
     expect(localStorage.getItem(SKIP_KEY)).toBe('1');
 
     clickDelete('alice/draft-two');
-    await waitFor(() => expect(deleteBranch).toHaveBeenCalledWith('alice/draft-two'));
+    await waitFor(() => expect(deleteBranch).toHaveBeenCalledWith(primaryBranch('alice/draft-two')));
     expect(screen.queryByRole('dialog')).toBeNull();
 
     // A reload: everything remounts; only the browser's storage remains.
     view.unmount();
     const again = setup([shared('alice/draft-three')]);
     clickDelete('alice/draft-three');
-    await waitFor(() => expect(again.deleteBranch).toHaveBeenCalledWith('alice/draft-three'));
+    await waitFor(() => expect(again.deleteBranch).toHaveBeenCalledWith(primaryBranch('alice/draft-three')));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
@@ -452,14 +453,14 @@ describe('BranchSwitcher: deleting a shared branch asks in the app', () => {
     localStorage.setItem(SKIP_KEY, '1');
     const { deleteBranch } = setup();
     clickDelete('alice/draft-one');
-    await waitFor(() => expect(deleteBranch).toHaveBeenCalledWith('alice/draft-one'));
+    await waitFor(() => expect(deleteBranch).toHaveBeenCalledWith(primaryBranch('alice/draft-one')));
     expect(screen.queryByRole('dialog')).toBeNull();
 
     askBeforeBranchDelete('Alice@Example.com');
     expect(localStorage.getItem(SKIP_KEY)).toBeNull();
     clickDelete('alice/draft-two');
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(deleteBranch).toHaveBeenCalledWith('alice/draft-two'));
+    await waitFor(() => expect(deleteBranch).toHaveBeenCalledWith(primaryBranch('alice/draft-two')));
   });
 
   it('a "Don\'t ask again" ticked and then cancelled stores nothing', async () => {
@@ -482,7 +483,7 @@ describe('BranchSwitcher: deleting a shared branch asks in the app', () => {
     const { deleteBranch } = setup([shared('bob/draft')], undefined, bob);
     clickDelete('bob/draft');
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(deleteBranch).toHaveBeenCalledWith('bob/draft'));
+    await waitFor(() => expect(deleteBranch).toHaveBeenCalledWith(primaryBranch('bob/draft')));
   });
 
   it('asks every time when the browser cannot store the choice, and a ticked box still deletes', async () => {
@@ -495,19 +496,19 @@ describe('BranchSwitcher: deleting a shared branch asks in the app', () => {
     let dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('checkbox', { name: "Don't ask again" }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(deleteBranch).toHaveBeenCalledWith('alice/draft-one'));
+    await waitFor(() => expect(deleteBranch).toHaveBeenCalledWith(primaryBranch('alice/draft-one')));
 
     clickDelete('alice/draft-two');
     dialog = await screen.findByRole('dialog');
     expect(deleteBranch).toHaveBeenCalledTimes(1);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(deleteBranch).toHaveBeenCalledWith('alice/draft-two'));
+    await waitFor(() => expect(deleteBranch).toHaveBeenCalledWith(primaryBranch('alice/draft-two')));
   });
 
   it('deletes a branch with no shared copy without a question', async () => {
     const { deleteBranch } = setup([{ ...shared('bob/merged'), hasRemote: false }]);
     fireEvent.click(screen.getByLabelText('Delete this draft (no longer shared)'));
-    await waitFor(() => expect(deleteBranch).toHaveBeenCalledWith('bob/merged'));
+    await waitFor(() => expect(deleteBranch).toHaveBeenCalledWith(primaryBranch('bob/merged')));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
@@ -540,7 +541,7 @@ describe('BranchSwitcher: the draft in the address', () => {
     defaultBranch: '~team-handbook~main',
     folder: '',
   });
-  const branchOf = (name: string, isProtected = false): BranchInfo => ({ name, isProtected, hasRemote: true });
+  const branchOf = (name: string, isProtected = false): BranchInfo => ({ name: name.startsWith('~') ? name : primaryBranch(name), isProtected, hasRemote: true });
 
   function Address() {
     const { pathname, search, hash } = useLocation();
@@ -560,7 +561,7 @@ describe('BranchSwitcher: the draft in the address', () => {
       branches,
       ...(opts.createBranch ? { createBranch: opts.createBranch } : {}),
     });
-    const ws = { workspaceId: 'ws-1', openFilePath: opts.openFilePath ?? null } as unknown as WorkspaceContextValue;
+    const ws = { workspaceId: encodeURIComponent(primaryBranch("ws-1")), openFilePath: opts.openFilePath ?? null } as unknown as WorkspaceContextValue;
     const view = render(
       <MemoryRouter initialEntries={[at]}>
         <ConfirmProvider>
@@ -624,7 +625,7 @@ describe('BranchSwitcher: the draft in the address', () => {
     const createBranch = vi.fn(async () => {});
     renderAt('/knowledge/KnowledgeBase/Team/Plan.md', DEFAULT_BRANCH, [branchOf(DEFAULT_BRANCH, true)], { createBranch });
     startDraft('Fix the typo');
-    await waitFor(() => expect(createBranch).toHaveBeenCalledWith('alice/fix-the-typo'));
+    await waitFor(() => expect(createBranch).toHaveBeenCalledWith(primaryBranch('alice/fix-the-typo')));
     await waitFor(() => expect(address()).toBe('/knowledge/KnowledgeBase/Team/Plan.md?draft=alice%2Ffix-the-typo'));
   });
 

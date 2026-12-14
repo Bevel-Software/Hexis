@@ -38,8 +38,8 @@ import { defaultBranchWriteVerdicts } from '../index.js';
  */
 
 const KB = 'knowledge-base';
-const MAIN = 'main';
-const DRAFT = 'eng/draft';
+const MAIN = '~primary~main';
+const DRAFT = '~primary~eng/draft';
 const ADMIN = 'admin@x.io';
 const ENG = 'eng@x.io';
 
@@ -127,9 +127,9 @@ beforeAll(async () => {
   // The default branch is a real clone with its rules COMMITTED: a verdict is
   // judged at its HEAD, as a direct write is. The draft stays a plain tree;
   // nothing is judged at a ref there.
-  await git(join(wsDir(MAIN), KB), 'init', '-q', '-b', MAIN);
+  await git(join(wsDir(MAIN), KB), 'init', '-q', '-b', 'main');
   await commitMain('rules');
-  const kb = testKbContext({ kbDirName: KB, branchModel: { defaultBranch: MAIN, protectedBranches: [MAIN] } });
+  const kb = testKbContext({ kbDirName: KB, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } });
   const workspaceService = {
     getWorkspacePath: async (id: string) => join(root, id),
     ensureRemotesFetched: async () => undefined,
@@ -196,7 +196,6 @@ beforeAll(async () => {
     undefined,
     undefined,
     undefined,
-    async () => 'THE PLATFORM GUIDE\n',
   );
   registerSkillsTools(new ToolRegistry(), router, toolAuth, toolHandler, skills, undefined, {
     accessControl: counted,
@@ -204,15 +203,7 @@ beforeAll(async () => {
     // The skill's files as committed: read off the default branch's clone
     // with git, as the server reads them, so a deletion on disk alone does
     // not reach the verdict.
-    committedFiles: {
-      commitAtRef: async (workspaceId, ref) => (await git(join(root, workspaceId, KB), 'rev-parse', '--verify', `${ref}^{commit}`)).trim(),
-      listFilesAtRef: async (workspaceId, ref, folder) => {
-        if (listingFails) throw listingFails;
-        listedAt.push(ref);
-        const out = await git(join(root, workspaceId, KB), 'ls-tree', '-r', '-z', '--name-only', ref, '--', folder);
-        return out.split('\0').filter((line) => line.length > 0);
-      },
-    },
+    
   }, releasedPlacesOf(kb));
   app.use('/api', router);
   server = await new Promise<HttpServer>((r) => {
@@ -443,65 +434,6 @@ describe('read_file carries canWrite for the file read', () => {
     expect((await call<Read>('read_file', { branch: MAIN, path: `${KB}/Notes/locked.md` })).canWrite).toBe(false);
     expect((await call<Read>('read_file', { branch: DRAFT, path: `${KB}/Notes/locked.md` })).canWrite).toBe(false);
     expect((await call<Read>('read_file', { branch: MAIN, path: `${KB}/Notes/locked.md` }, ADMIN)).canWrite).toBe(true);
-  });
-
-  it('answers for the knowledge base\'s own file at the root AGENTS.md', async () => {
-    const read = await call<Read>('read_file', { branch: MAIN, path: `${KB}/AGENTS.md` }, ENG);
-    expect(read.content).toContain('THE PLATFORM GUIDE');
-    // Root write is Admin's; the file's own frontmatter opens it to everyone.
-    expect(read.canWrite).toBe(true);
-  });
-
-  it('gives the default branch\'s AGENTS.md verdict on a draft that deleted the file', async () => {
-    const onDraft = join(wsDir(DRAFT), KB, 'AGENTS.md');
-    await rm(onDraft);
-    try {
-      for (const as of [ADMIN, ENG]) {
-        const main = await call<Read>('read_file', { branch: MAIN, path: `${KB}/AGENTS.md` }, as);
-        const draft = await call<Read>('read_file', { branch: DRAFT, path: `${KB}/AGENTS.md` }, as);
-        // The draft serves the platform's guide alone; what lands is still the default branch's file.
-        expect(draft.content).not.toContain('Our conventions');
-        expect(draft.content).toBe('THE PLATFORM GUIDE\n');
-        expect(main.canWrite, as).toBe(true);
-        expect(draft.canWrite, as).toBe(true);
-      }
-    } finally {
-      await writeFile(onDraft, MAIN_TREE['AGENTS.md']);
-    }
-  });
-
-  it('gives false on a draft that added AGENTS.md when the default branch has none', async () => {
-    const onMain = join(wsDir(MAIN), KB, 'AGENTS.md');
-    // Gone from the default branch as COMMITTED, where the verdict is judged,
-    // not only from its working tree.
-    await rm(onMain);
-    await commitMain('no AGENTS.md');
-    try {
-      for (const as of [ADMIN, ENG]) {
-        const main = await call<Read>('read_file', { branch: MAIN, path: `${KB}/AGENTS.md` }, as);
-        const draft = await call<Read>('read_file', { branch: DRAFT, path: `${KB}/AGENTS.md` }, as);
-        expect(draft.content).toContain('Our conventions');
-        expect(main.canWrite, as).toBe(false);
-        expect(draft.canWrite, as).toBe(false);
-      }
-    } finally {
-      await writeFile(onMain, MAIN_TREE['AGENTS.md']);
-      await commitMain('AGENTS.md again');
-    }
-  });
-
-  it('asks the default branch\'s read hook before judging AGENTS.md from a draft, and gives false on refusal', async () => {
-    const path = `${KB}/AGENTS.md`;
-    const allowed = await call<Read>('read_file', { branch: DRAFT, path }, ADMIN);
-    expect(allowed.canWrite).toBe(true);
-    expect(readsNoted).toContainEqual({ branch: MAIN, wsPath: path });
-    // The draft read itself is allowed; only the look at the default branch's file is refused.
-    refuseRead = (branch, wsPath) => branch === MAIN && wsPath === path;
-    writeChecks = [];
-    const refused = await call<Read>('read_file', { branch: DRAFT, path }, ADMIN);
-    expect(refused.content).toContain('Our conventions');
-    expect(refused.canWrite).toBe(false);
-    expect(writeChecks).toEqual([]);
   });
 });
 

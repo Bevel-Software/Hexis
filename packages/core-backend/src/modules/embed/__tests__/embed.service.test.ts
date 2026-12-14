@@ -20,7 +20,7 @@ import { secondRepositorySpace } from '../../../__tests__/released-places.js';
 import type { SpaceView } from '../../spaces/index.js';
 
 const KB = 'knowledge-base';
-const BRANCH = TEST_BRANCH_MODEL.defaultBranch;
+const BRANCH = testKbContext().defaultBranch;
 const REPO = 'Data/Thing.md';
 const WS = `${KB}/${REPO}`;
 const PAGE = '# Thing\n\nWhat it is.\n';
@@ -314,6 +314,7 @@ describe('EmbedService: loading', () => {
     const { service } = build();
     const { token } = await service.mintForUser({ userId: USER.id, reference: `${REPO}#what-it-is` });
     const view = await service.loadFile(token);
+    if (!view.canRead) throw new Error('Expected a readable page');
     expect(view.heading).toBe('what-it-is');
     // The WHOLE page, still: the heading says where to start reading, and a
     // save writes the file the way the app's file page writes it.
@@ -338,6 +339,7 @@ describe('EmbedService: loading', () => {
     const { service } = build({ files: { [`${KB}/${repo}`]: 'bytes' } });
     const { token } = await service.mintForUser({ userId: USER.id, reference: repo });
     const view = await service.loadFile(token);
+    if (!view.canRead) throw new Error('Expected a readable page');
     expect(view.contentIsText).toBe(isText);
     // A byte renderer is handed NO content — it reads `/api/embed/raw` under
     // this same token, which keeps a document out of a JSON payload.
@@ -815,6 +817,7 @@ describe('EmbedService: saving as a writer', () => {
     const { service, workspaceService } = build({ files: { [WS]: png } });
     const { token } = await service.mintForUser({ userId: USER.id, reference: REPO });
     const view = await service.loadFile(token);
+    if (!view.canRead) throw new Error('Expected a readable page');
     expect(view.contentIsText).toBe(false);
     expect(view.canWrite).toBe(false);
     await expect(service.save(token, '# replaced')).rejects.toThrow(EmbedAccessError);
@@ -901,7 +904,7 @@ describe('EmbedService: proposing as a non-writer', () => {
     const { token } = await service.mintForUser({ userId: USER.id, reference: REPO });
     const result = await service.propose(token, 'proposed text');
 
-    const branch = 'suggestions/alice-u-1/knowledge';
+    const branch = '~primary~suggestions/alice-u-1/knowledge';
     expect(versionControlService.createBranch).toHaveBeenCalledWith(encodeURIComponent(BRANCH), branch, BRANCH);
     // As the person: on a draft with no checkout the write is their save.
     expect(workspaceService.writeFile).toHaveBeenCalledWith(encodeURIComponent(branch), WS, 'proposed text', { author: expect.objectContaining({ email: USER.email, name: USER.name }) });

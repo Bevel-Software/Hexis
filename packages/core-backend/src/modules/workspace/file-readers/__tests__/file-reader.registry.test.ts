@@ -10,7 +10,6 @@ import { createFileReaderRegistry } from '../file-reader.registry.js';
 import { ImageReader } from '../image-reader.js';
 import { BinaryReader, LegacyOfficeReader, TextReader } from '../text-reader.js';
 import { OCTET_STREAM_FALLBACK_NOTE, contentModeOf, fileTypeOf, needsContent } from '../content-mode.js';
-import { FRONTMATTER_CARRIER_EXTENSIONS, canCarryFrontmatter } from '@bevel-software/platform-shared';
 
 /**
  * Routing tests for THE file-reader registry: one lookup (`readerFor`) decides
@@ -183,39 +182,20 @@ describe('file-reader registry routing', () => {
   });
 });
 
-/**
- * `canCarryFrontmatter` (platform-shared) is the one predicate that decides
- * which files may hold their own access rules; it is derived from this
- * registry. Pinned here so the two cannot drift: a carrier extension must be
- * served by a text-editable text reader, and no extension a non-text reader
- * claims may ever count as a carrier.
- */
-describe('frontmatter carriers follow the registry', () => {
-  it('the carriers are pinned exactly', () => {
-    // So an emptied or widened list fails here and the loop below cannot pass vacuously.
-    expect([...FRONTMATTER_CARRIER_EXTENSIONS].sort()).toEqual(['.md', '.tool']);
-  });
-
-  it('every carrier extension is claimed by no specialised reader and reads as editable text', () => {
+describe('text files have no specialised reader', () => {
+  it('reads Markdown and tool manuals as editable text', () => {
     const owned = new Set(registry.ownedExtensions());
-    expect(FRONTMATTER_CARRIER_EXTENSIONS.length).toBeGreaterThan(0);
-    for (const ext of FRONTMATTER_CARRIER_EXTENSIONS) {
+    for (const ext of ['.md', '.tool']) {
       expect(owned.has(ext), ext).toBe(false);
       const reader = registry.readerFor(`Notes/note${ext}`);
       expect(reader.textEditable, ext).toBe(true);
       expect(reader.fileKind, ext).toBe('text');
-      expect(canCarryFrontmatter(`Notes/note${ext}`), ext).toBe(true);
-      // Case-sensitive, as the resolver is: `NOTE.MD` carries no enforced rule.
-      expect(canCarryFrontmatter(`Notes/NOTE${ext.toUpperCase()}`), ext).toBe(false);
     }
   });
 
-  it('no extension a reader claims is a carrier, and neither is an extensionless file', () => {
-    for (const ext of registry.ownedExtensions()) {
-      expect(canCarryFrontmatter(`Sales/file${ext}`), ext).toBe(false);
-    }
-    for (const p of ['Sales/Report.pdf', 'Sales/Deck.pptx', 'Sales/Logo.png', 'Sales/blob', 'Sales/.hidden', 'notes.txt']) {
-      expect(canCarryFrontmatter(p), p).toBe(false);
+  it('uses the same text reader for extensionless files and unknown text names', () => {
+    for (const file of ['notes', '.hidden', 'notes.txt', 'NOTE.MD']) {
+      expect(registry.readerFor(file)).toBeInstanceOf(TextReader);
     }
   });
 });

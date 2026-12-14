@@ -323,7 +323,7 @@ describe('ToolManualService — MCP OAuth auto-discovery decoration', () => {
       expect(stale.variables?.[0].oauth?.clientId).toBe('client-A');
 
       const live = await svc.liveDeclaration('user@example.com', 'hubspot', 'HUBSPOT_TOKEN');
-      expect(live?.manual.name).toBe('hubspot');
+      expect(live?.manual?.name).toBe('hubspot');
       expect(live?.variable?.oauth).toEqual({ clientId: 'client-B', ...HUBSPOT_ENDPOINTS, scopes: ['crm.read'] });
     });
 
@@ -373,7 +373,7 @@ describe('ToolManualService — MCP OAuth auto-discovery decoration', () => {
         providerForDeclaredClient: async () => ({ status: 'unsupported' as const, reason: 'no authorization-server metadata' }),
       }).liveDeclaration('user@example.com', 'hubspot', 'HUBSPOT_TOKEN');
       expect(stuck?.variable?.oauth).toEqual({ clientId: 'owner-app' });
-      expect(stuck?.manual.setup).toEqual({ kind: 'oauth-manual', reason: 'no authorization-server metadata' });
+      expect(stuck?.manual?.setup).toEqual({ kind: 'oauth-manual', reason: 'no authorization-server metadata' });
       warn.mockRestore();
     });
 
@@ -467,7 +467,7 @@ describe('ToolManualService — MCP OAuth auto-discovery decoration', () => {
       const svc = svcWith({ statusFor });
       // The zero-config variable is synthesised by the catalog, not declared in any file.
       const bare = await svc.liveDeclaration('user@example.com', 'notion', 'MCP_OAUTH');
-      expect(bare?.manual.name).toBe('notion');
+      expect(bare?.manual?.name).toBe('notion');
       expect(bare?.variable).toBeUndefined();
       expect(statusFor).not.toHaveBeenCalled();
 

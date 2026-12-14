@@ -148,14 +148,14 @@ describe('choosing a repository on GitHub', () => {
     expect(settings.resolve('githubRepository')).toBe('acme/kb');
     expect(phaseRuns()).toBe(1);
     // The repository said what it calls its trunk.
-    expect(kb.defaultBranch).toBe('trunk');
-    expect([...kb.protectedBranches]).toEqual(['trunk']);
+    expect(kb.defaultBranch).toBe('~primary~trunk');
+    expect([...kb.protectedBranches]).toEqual(['~primary~trunk']);
   });
 
   it('names the usual branch for a repository that is empty', async () => {
     const { save, kb } = listen({ github: { outcome: 'connected', branches: [], defaultBranch: null, empty: true } });
     expect((await save(CHOICE)).status).toBe(200);
-    expect(kb.defaultBranch).toBe('main');
+    expect(kb.defaultBranch).toBe('~primary~main');
   });
 
   it('keeps the branches an admin named over the repository trunk', async () => {

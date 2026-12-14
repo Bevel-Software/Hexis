@@ -679,7 +679,7 @@ describe('POST /setup/settings — the folder names on the completing save', () 
       const body = await res.json();
       expect(body.complete).toBe(true);
       expect(body.restartRequired).toBe(false);
-      expect(kb.defaultBranch).toBe('production');
+      expect(kb.defaultBranch).toBe('~primary~production');
     }));
 
   it('still asks for a restart over a branch change once a branch model is in effect', () =>

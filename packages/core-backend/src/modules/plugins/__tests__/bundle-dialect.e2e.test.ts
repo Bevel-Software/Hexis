@@ -1,9 +1,11 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 import { testKbContext } from '../../../__tests__/kb-context.js';
 
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
@@ -113,7 +115,7 @@ describe('bundle dialect, end to end', () => {
       kb,
     );
     linkService = withSpaces(
-      new PluginLinksService(workspaceService, { runPendingCommit: async () => undefined }, access, new AccessMutationService(workspaceService, access, kb.kbDirName), skills, links, kb),
+      new PluginLinksService(workspaceService, { runPendingCommit: async () => undefined }, access, new AccessMutationService({ accessControl: access, rules: access.fixture.live, spaces: () => access.fixture.theSpaces(), principals: access.rolesGroups }), skills, links, kb),
       kb,
     );
   });

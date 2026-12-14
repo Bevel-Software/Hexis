@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { KbPluginSource } from '../discovery/kb-plugin-source.js';
@@ -5,7 +6,8 @@ import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DEFAULT_BRANCH, personalPluginFolderName } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH, personalPluginFolderName } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 import type { AuthUser } from '@bevel-software/platform-shared';
 import type { WorkspaceService } from '../../workspace/index.js';
 import { PluginProvisionError, PluginProvisionService } from '../plugin-provision.service.js';

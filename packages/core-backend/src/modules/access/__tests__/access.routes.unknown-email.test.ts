@@ -276,7 +276,7 @@ describe('a grant to an email with no account', () => {
     const BOT = { name: 'release-helper', email: 'release-helper@agent.hexis' };
     h = await makeHarness({ kbPeople: [KNOWN, BOT], accounts: [KNOWN.email, BOT.email], bots: [BOT.email] });
     const body = (await (
-      await fetch(`${h.baseUrl}/api/workspace/${encodeURIComponent(WS)}/access/suggest?q=${encodeURIComponent('re')}`)
+      await fetch(`${h!.baseUrl}/api/workspace/${encodeURIComponent(WS)}/access/suggest?q=${encodeURIComponent('re')}`)
     ).json()) as { people: { email: string }[]; bots: { email: string }[] };
     expect(body.people.map((p) => p.email)).toContain(KNOWN.email);
     expect(body.people.map((p) => p.email)).not.toContain(BOT.email);
@@ -291,7 +291,7 @@ describe('a grant to an email with no account', () => {
       bots: [BOT, RETIRED],
     });
     const body = (await (
-      await fetch(`${h.baseUrl}/api/workspace/${encodeURIComponent(WS)}/access/suggest?q=release`)
+      await fetch(`${h!.baseUrl}/api/workspace/${encodeURIComponent(WS)}/access/suggest?q=release`)
     ).json()) as { bots: { email: string }[] };
     expect(body.bots.map((b) => b.email)).toEqual([BOT]);
   });
@@ -301,7 +301,7 @@ describe('a grant to an email with no account', () => {
     h = await makeHarness({ kbPeople: [KNOWN, BOT], accounts: [KNOWN.email, BOT.email], bots: [BOT.email] });
     const ask = async (q: string) =>
       (await (
-        await fetch(`${h.baseUrl}/api/workspace/${encodeURIComponent(WS)}/access/suggest?q=${encodeURIComponent(q)}`)
+        await fetch(`${h!.baseUrl}/api/workspace/${encodeURIComponent(WS)}/access/suggest?q=${encodeURIComponent(q)}`)
       ).json()) as { people: { email: string }[]; accountsKnown: boolean };
     const typed = await ask(BOT.email);
     expect(typed.people.map((p) => p.email)).not.toContain(BOT.email);
@@ -325,7 +325,7 @@ describe('a grant to an email with no account', () => {
 
     const body = (await (
       await fetch(
-        `${h.baseUrl}/api/workspace/${encodeURIComponent(WS)}/access/suggest?q=${encodeURIComponent(EXACT.email)}`,
+        `${h!.baseUrl}/api/workspace/${encodeURIComponent(WS)}/access/suggest?q=${encodeURIComponent(EXACT.email)}`,
       )
     ).json()) as { people: { email: string; hasAccount: boolean }[]; accountsKnown?: boolean };
 

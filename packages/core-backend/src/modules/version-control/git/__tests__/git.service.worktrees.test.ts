@@ -1,3 +1,5 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../../shared/git-branch-args.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { testKbContext } from '../../../../__tests__/kb-context.js';
 import { execFile } from 'node:child_process';
@@ -23,11 +25,11 @@ import { newWorkspaceService } from '../../../../__tests__/workspace-service.js'
  */
 
 const execFileAsync = promisify(execFile);
-const TARGET = 'current-company-state';
+const TARGET = primaryBranch('current-company-state');
 const ALICE: AuthUser = { id: 'u-alice', email: 'alice@example.com', name: 'Alice' };
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync('git', args, {
+  const { stdout } = await execFileAsync('git', gitArgsWithBranchNames('primary', args), {
     cwd,
     env: {
       ...process.env,
@@ -56,13 +58,13 @@ beforeEach(async () => {
   await fs.writeFile(path.join(seed, 'base.md'), 'base\n');
   await git(seed, ['add', '-A']);
   await git(seed, ['commit', '-m', 'init']);
-  for (const draft of ['alice/a', 'bob/b']) {
+  for (const draft of [primaryBranch('alice/a'), primaryBranch('bob/b')]) {
     await git(seed, ['checkout', '-q', '-b', draft, TARGET]);
-    await fs.writeFile(path.join(seed, `${draft.split('/')[0]}.md`), `${draft}\n`);
+    await fs.writeFile(path.join(seed, `${draft.replace(/^~primary~/, '').split('/')[0]}.md`), `${draft.replace(/^~primary~/, '')}\n`);
     await git(seed, ['add', '-A']);
     await git(seed, ['commit', '-m', `on ${draft}`]);
   }
-  await git(seed, ['push', '-q', upstream, TARGET, 'alice/a', 'bob/b']);
+  await git(seed, ['push', '-q', upstream, TARGET, primaryBranch('alice/a'), primaryBranch('bob/b')]);
 
   const mutex = new WorkspaceMutex();
   const runner = new NodeGitRunner();
@@ -86,30 +88,30 @@ const checkoutOf = (branch: string) => path.join(workspacesRoot, id(branch), 'kn
 
 describe('GitService over worktrees', () => {
   it('lands two commits requested at the same time in two worktrees, and pushes both', async () => {
-    await workspaces.getOrCreateForBranch('alice/a');
-    await workspaces.getOrCreateForBranch('bob/b');
-    await fs.writeFile(path.join(checkoutOf('alice/a'), 'alice.md'), 'alice edits\n');
-    await fs.writeFile(path.join(checkoutOf('bob/b'), 'bob.md'), 'bob edits\n');
+    await workspaces.getOrCreateForBranch(primaryBranch('alice/a'));
+    await workspaces.getOrCreateForBranch(primaryBranch('bob/b'));
+    await fs.writeFile(path.join(checkoutOf(primaryBranch('alice/a')), 'alice.md'), 'alice edits\n');
+    await fs.writeFile(path.join(checkoutOf(primaryBranch('bob/b')), 'bob.md'), 'bob edits\n');
 
     const [a, b] = await Promise.all([
-      gitService.commitFile(id('alice/a'), ALICE, 'knowledge-base/alice.md', 'alice edits'),
-      gitService.commitFile(id('bob/b'), ALICE, 'knowledge-base/bob.md', 'bob edits'),
+      gitService.commitFile(id(primaryBranch('alice/a')), ALICE, 'knowledge-base/alice.md', 'alice edits'),
+      gitService.commitFile(id(primaryBranch('bob/b')), ALICE, 'knowledge-base/bob.md', 'bob edits'),
     ]);
     expect(a).not.toBeNull();
     expect(b).not.toBeNull();
-    await Promise.all([gitService.push(id('alice/a'), ALICE), gitService.push(id('bob/b'), ALICE)]);
+    await Promise.all([gitService.push(id(primaryBranch('alice/a')), ALICE), gitService.push(id(primaryBranch('bob/b')), ALICE)]);
 
     expect(await git(upstream, ['show', 'alice/a:alice.md'])).toBe('alice edits\n');
     expect(await git(upstream, ['show', 'bob/b:bob.md'])).toBe('bob edits\n');
     // Each push left its branch tracking its own remote branch.
-    expect((await git(checkoutOf('alice/a'), ['rev-parse', '--abbrev-ref', '@{upstream}'])).trim()).toBe('origin/alice/a');
-    expect((await git(checkoutOf('bob/b'), ['status', '--porcelain'])).trim()).toBe('');
+    expect((await git(checkoutOf(primaryBranch('alice/a')), ['rev-parse', '--abbrev-ref', '@{upstream}'])).trim()).toBe('origin/alice/a');
+    expect((await git(checkoutOf(primaryBranch('bob/b')), ['status', '--porcelain'])).trim()).toBe('');
   });
 
   it("answers a change request's files and merges it exactly as a clone of the same remote does", async () => {
     await workspaces.getOrCreateForBranch(TARGET);
-    await workspaces.getOrCreateForBranch('alice/a');
-    const onWorktrees = await gitService.changedFilesForPr(id(TARGET), TARGET, 'alice/a');
+    await workspaces.getOrCreateForBranch(primaryBranch('alice/a'));
+    const onWorktrees = await gitService.changedFilesForPr(id(TARGET), TARGET, primaryBranch('alice/a'));
 
     // The same question asked of a full clone of the same remote.
     const cloneRoot = path.join(root, 'clones');
@@ -118,26 +120,26 @@ describe('GitService over worktrees', () => {
     await git(root, ['clone', '-q', '-b', TARGET, upstream, clone]);
     const clones = newWorkspaceService(cloneRoot, upstream, testKbContext(), new NodeFs());
     const onClones = await new GitService(clones, new VersionControlHooks(), testKbContext()).changedFilesForPr(
-      id(TARGET), TARGET, 'alice/a',
+      id(TARGET), TARGET, primaryBranch('alice/a'),
     );
     expect(onWorktrees).toEqual(onClones);
 
     await gitService.mergeChangeRequest(
-      id(TARGET), 'alice/a', TARGET, { subject: 'Merge alice/a (#1)', body: '' }, ALICE,
+      id(TARGET), primaryBranch('alice/a'), TARGET, { subject: 'Merge alice/a (#1)', body: '' }, ALICE,
     );
     expect(await git(upstream, ['show', `${TARGET}:alice.md`])).toBe('alice/a\n');
   });
 
   it('deletes a branch whose own worktree is open, and removing that workspace takes the worktree and its ref', async () => {
     await workspaces.getOrCreateForBranch(TARGET);
-    await workspaces.getOrCreateForBranch('alice/a');
+    await workspaces.getOrCreateForBranch(primaryBranch('alice/a'));
 
-    await gitService.deleteBranch(id(TARGET), 'alice/a', ALICE, { systemCleanup: true });
-    await workspaces.deleteWorkspace(id('alice/a'));
+    await gitService.deleteBranch(id(TARGET), primaryBranch('alice/a'), ALICE, { systemCleanup: true });
+    await workspaces.deleteWorkspace(id(primaryBranch('alice/a')));
 
     await expect(git(upstream, ['rev-parse', '--verify', 'refs/heads/alice/a'])).rejects.toThrow();
     await expect(git(workspaces.repository.dir, ['rev-parse', '--verify', 'refs/heads/alice/a'])).rejects.toThrow();
-    await expect(fs.access(checkoutOf('alice/a'))).rejects.toThrow();
+    await expect(fs.access(checkoutOf(primaryBranch('alice/a')))).rejects.toThrow();
     expect((await git(checkoutOf(TARGET), ['status', '--porcelain'])).trim()).toBe('');
   });
 
@@ -149,10 +151,10 @@ describe('GitService over worktrees', () => {
     // the open: nothing may wait for itself.
     await workspaces.getOrCreateForBranch(TARGET);
     const all = Promise.all([
-      workspaces.getOrCreateForBranch('bob/b'),
-      gitService.status(id('bob/b')),
+      workspaces.getOrCreateForBranch(primaryBranch('bob/b')),
+      gitService.status(id(primaryBranch('bob/b'))),
       gitService.listBranches(id(TARGET), { freshFetch: true }),
-      gitService.status(id('bob/b')),
+      gitService.status(id(primaryBranch('bob/b'))),
     ]);
     let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -165,32 +167,32 @@ describe('GitService over worktrees', () => {
     } finally {
       if (timeout) clearTimeout(timeout);
     }
-    expect((await git(checkoutOf('bob/b'), ['rev-parse', '--abbrev-ref', 'HEAD'])).trim()).toBe('bob/b');
+    expect((await git(checkoutOf(primaryBranch('bob/b')), ['rev-parse', '--abbrev-ref', 'HEAD'])).trim()).toBe('bob/b');
   });
 
   it('lists branches from one fetch of the repository, strictly', async () => {
     await workspaces.getOrCreateForBranch(TARGET);
     const branches = await gitService.listBranches(id(TARGET), { freshFetch: true, strictFetch: true });
-    expect(branches.map((b) => b.name).sort()).toEqual(['alice/a', 'bob/b', TARGET].sort());
+    expect(branches.map((b) => b.name).sort()).toEqual([primaryBranch('alice/a'), primaryBranch('bob/b'), TARGET].sort());
     expect(gitService.lastRemoteContact()?.ok).toBe(true);
   });
 
   it("does not list another worktree's local branch once origin no longer has it, so the orphan sweep can take it", async () => {
     await workspaces.getOrCreateForBranch(TARGET);
-    await workspaces.getOrCreateForBranch('bob/b');
+    await workspaces.getOrCreateForBranch(primaryBranch('bob/b'));
     // Deleted on the host while its worktree stays open: the repository
     // still holds bob/b's local ref, as bob's clone held it.
-    await git(upstream, ['branch', '-D', 'bob/b']);
+    await git(upstream, ['branch', '-D', primaryBranch('bob/b')]);
 
     const fromTarget = await gitService.listBranches(id(TARGET), { freshFetch: true, strictFetch: true });
-    expect(fromTarget.map((b) => b.name).sort()).toEqual(['alice/a', TARGET].sort());
+    expect(fromTarget.map((b) => b.name).sort()).toEqual([primaryBranch('alice/a'), TARGET].sort());
     // A clone never saw another branch's local ref either: listed from its
     // own worktree, a branch is its own.
-    const fromBob = await gitService.listBranches(id('bob/b'), { freshFetch: true });
-    expect(fromBob.find((b) => b.name === 'bob/b')?.hasRemote).toBe(false);
+    const fromBob = await gitService.listBranches(id(primaryBranch('bob/b')), { freshFetch: true });
+    expect(fromBob.find((b) => b.name === primaryBranch('bob/b'))?.hasRemote).toBe(false);
 
     const { removed } = await workspaces.sweepOrphanedWorkspaces(fromTarget.map((b) => b.name));
-    expect(removed).toEqual([id('bob/b')]);
+    expect(removed).toEqual([id(primaryBranch('bob/b'))]);
     await expect(git(workspaces.repository.dir, ['rev-parse', '--verify', 'refs/heads/bob/b'])).rejects.toThrow();
   });
 });
@@ -229,20 +231,20 @@ describe('GitService and the repository administrator', () => {
     };
     const service = new GitService(recorded, new VersionControlHooks(), testKbContext(), mutex, null, recordingRunner);
     await recorded.getOrCreateForBranch(TARGET);
-    await recorded.getOrCreateForBranch('alice/a');
+    await recorded.getOrCreateForBranch(primaryBranch('alice/a'));
 
     await service.fetch(id(TARGET));
-    await service.changedFilesForPr(id(TARGET), TARGET, 'alice/a');
-    await fs.writeFile(path.join(checkoutOf('alice/a'), 'alice.md'), 'alice edits\n');
-    await service.commitFile(id('alice/a'), ALICE, 'knowledge-base/alice.md', 'alice edits');
-    await service.push(id('alice/a'), ALICE);
-    await service.status(id('alice/a'));
+    await service.changedFilesForPr(id(TARGET), TARGET, primaryBranch('alice/a'));
+    await fs.writeFile(path.join(checkoutOf(primaryBranch('alice/a')), 'alice.md'), 'alice edits\n');
+    await service.commitFile(id(primaryBranch('alice/a')), ALICE, 'knowledge-base/alice.md', 'alice edits');
+    await service.push(id(primaryBranch('alice/a')), ALICE);
+    await service.status(id(primaryBranch('alice/a')));
     // A merge stamps the committer's name and email into the config.
     const merged = await service.mergeChangeRequest(
-      id(TARGET), 'alice/a', TARGET, { subject: 'alice edits (#1)', body: '' }, ALICE,
+      id(TARGET), primaryBranch('alice/a'), TARGET, { subject: 'alice edits (#1)', body: '' }, ALICE,
     );
     expect(merged.kind).toBe('merged');
-    await service.deleteBranch(id(TARGET), 'alice/a', ALICE, { systemCleanup: true });
+    await service.deleteBranch(id(TARGET), primaryBranch('alice/a'), ALICE, { systemCleanup: true });
 
     // The subcommand, past leading `-c key=value` / `-C dir` options.
     const sub = (args: string[]) => {

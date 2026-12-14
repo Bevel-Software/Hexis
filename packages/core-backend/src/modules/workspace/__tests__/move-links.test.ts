@@ -144,7 +144,7 @@ describe('planMoveLinks', () => {
   it(`more than ${MOVE_LINK_EDIT_CAP} edited files is refused, saying how to split or switch off`, async () => {
     const files: Record<string, string> = { [`${KB}/Old/One.md`]: 'x\n' };
     for (let i = 0; i <= MOVE_LINK_EDIT_CAP; i++) files[`${KB}/Pages/P${i}.md`] = '[one](../Old/One.md)\n';
-    const writeRefusal = vi.fn(async () => null);
+    const writeRefusal = vi.fn(async (..._args: unknown[]) => null);
     const plan = await planMoveLinks(inputOf(files, { writeRefusal }));
     expect(plan.overCap).toMatch(/201 files.*rewriteLinks: false/s);
     expect(plan.overCap).toMatch(/subfolder/);
@@ -163,7 +163,7 @@ describe('planMoveLinks', () => {
       [`${KB}/B.md`]: '[one](Old/One.md)\n',
       [`${KB}/Searched.md`]: 'mentions Old but links nowhere\n',
     };
-    const readRefused = vi.fn(async () => false);
+    const readRefused = vi.fn(async (..._args: unknown[]) => false);
     const writeRefusal = vi.fn(async (_lockAt: string, path: string) =>
       path.endsWith('B.md') ? 'refused: not in this session' : null);
     const plan = await planMoveLinks(inputOf(files, { readRefused, writeRefusal }));

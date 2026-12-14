@@ -5,16 +5,12 @@ import { parseRoleContent } from '../../roles-groups/index.js';
 import { sharedFileRulesSection } from '../../agent-instructions/index.js';
 import {
   CORE_SECTION_IDS,
-  PLATFORM_GUIDE_SEPARATOR,
   WORKING_WITH_FILES_SECTION_ID,
   agentGuideSections,
   composeAgentGuide,
   coreAgentGuideSections,
-  guideStartText,
-  isAgentGuidePath,
   isManagedGuide,
   joinGuideSections,
-  withPlatformGuideAppended,
   type AgentGuideSection,
 } from '../agent-guide.js';
 
@@ -68,28 +64,6 @@ describe('the guide is composed from the platform\'s sections', () => {
     // placeholder comes out as the folder it is.
     const odd = await composeAgentGuide({ ...DEFAULT_KB_LAYOUT, knowledgeBaseDir: '{{skillsDir}}', skillsDir: 'Playbooks' });
     expect(odd).toContain(sharedFileRulesSection({ ...DEFAULT_KB_LAYOUT, knowledgeBaseDir: '{{skillsDir}}', skillsDir: 'Playbooks' }, ''));
-  });
-
-  it('says it is served, not written, and names the one file it is read as', async () => {
-    const guide0 = await composeAgentGuide(DEFAULT_KB_LAYOUT);
-    const start = section(guide0, '## Start here').replace(/\s+/g, ' ');
-    expect(start).toContain('`get_agent_guide({ body: { section: "all" } })` returns the whole guide');
-    // By id, not by heading: the section shows an AGENTS.md snippet whose own `##` heading sits in a code fence.
-    const finding = (await agentGuideSections(DEFAULT_KB_LAYOUT)).find((s) => s.id === 'how-agents-find-things')!.body.replace(/\s+/g, ' ');
-    expect(finding).toContain('`read_file` on `AGENTS.md` returns that file first, then the start of this guide');
-    expect(finding).toContain('never copy this guide into either: the platform serves it');
-    // The old header, which proved a file on disk was the platform's, is gone
-    // from the served text — or every read would look like a stale copy.
-    expect(isManagedGuide(await composeAgentGuide(DEFAULT_KB_LAYOUT))).toBe(false);
-    // One name on every deployment: a name saved for the written guide changes nothing.
-    const stale = await composeAgentGuide({ ...DEFAULT_KB_LAYOUT, agentsFile: 'HEXIS.md' });
-    expect(stale).not.toContain('HEXIS.md');
-    expect(stale).toBe(await composeAgentGuide(DEFAULT_KB_LAYOUT));
-    // And points at the preamble first, before the platform mechanics.
-    const guide = await composeAgentGuide(DEFAULT_KB_LAYOUT);
-    expect(guide.indexOf('mcp-description.md')).toBeLessThan(guide.indexOf('## Directory Structure'));
-    // One line ending throughout, whatever the checkout wrote the files with.
-    expect(guide).not.toContain('\r');
   });
 
   it('serves the guide as sections with titles, the whole being the sections joined', async () => {
@@ -181,18 +155,6 @@ describe('the guide is composed from the platform\'s sections', () => {
     expect(guide).not.toContain('## HTML views');
   });
 
-  it('answers a read of AGENTS.md with the start section and every section by id, not the whole guide', async () => {
-    const sections = await agentGuideSections(DEFAULT_KB_LAYOUT, undefined, { defaultBranch: 'main' });
-    const text = guideStartText(sections);
-    const start = sections.find((s) => s.id === 'start-here')!;
-    expect(text.startsWith(start.body)).toBe(true);
-    for (const s of sections) expect(text).toContain(`- \`${s.id}\`: ${s.title}`);
-    expect(text).not.toContain(sections.find((s) => s.id === 'access-control')!.body);
-    // A guide a distribution left without a start section is answered whole.
-    const without = sections.filter((s) => s.id !== 'start-here');
-    expect(guideStartText(without)).toBe(joinGuideSections(without));
-  });
-
   it("refuses a hook that drops or empties the onboarding section, which the platform's onboard prompt points at", async () => {
     await expect(
       composeAgentGuide(DEFAULT_KB_LAYOUT, (sections) => sections.filter((s) => s.id !== 'onboarding')),
@@ -243,29 +205,6 @@ describe('the guide is composed from the platform\'s sections', () => {
     expect(guide).not.toContain('{{kbDirName}}');
     // Core's own default when none is given.
     expect(await composeAgentGuide(DEFAULT_KB_LAYOUT)).toContain('`knowledge-base/KnowledgeBase/Foo.md`');
-  });
-
-  it('puts the knowledge base\'s own file first, then a separator, then the guide — and nothing before the guide when the file is empty', () => {
-    const joined = withPlatformGuideAppended('# Acme\r\n\r\nWrite tickets in the present tense.\r\n\r\n', 'THE GUIDE\n');
-    expect(joined).toBe(`# Acme\n\nWrite tickets in the present tense.\n\n${PLATFORM_GUIDE_SEPARATOR}\n\nTHE GUIDE\n`);
-    expect(PLATFORM_GUIDE_SEPARATOR.startsWith('---\n')).toBe(true);
-    // A file with nothing in it has nothing to put first.
-    expect(withPlatformGuideAppended('', 'THE GUIDE\n')).toBe('THE GUIDE\n');
-    expect(withPlatformGuideAppended('\n\n', 'THE GUIDE\n')).toBe('THE GUIDE\n');
-    // Their whitespace is markdown and stays: indentation is code, two
-    // trailing spaces are a hard break.
-    expect(withPlatformGuideAppended('    code\nline  \nnext\n', 'THE GUIDE\n')).toBe(
-      `    code\nline  \nnext\n\n${PLATFORM_GUIDE_SEPARATOR}\n\nTHE GUIDE\n`,
-    );
-  });
-
-  it('answers at AGENTS.md in the repository root, and nowhere else', () => {
-    expect(isAgentGuidePath('AGENTS.md')).toBe(true);
-    expect(isAgentGuidePath('/AGENTS.md')).toBe(true);
-    expect(isAgentGuidePath('Handbook/AGENTS.md')).toBe(false);
-    expect(isAgentGuidePath('agents.md')).toBe(false);
-    expect(isAgentGuidePath('HEXIS.md')).toBe(false);
-    expect(isAgentGuidePath('')).toBe(false);
   });
 
   it('recognises a copy an earlier release wrote to disk by its header line, and nothing else', () => {

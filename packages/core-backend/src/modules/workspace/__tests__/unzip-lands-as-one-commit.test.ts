@@ -1,3 +1,4 @@
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { execFile } from 'node:child_process';
@@ -67,7 +68,7 @@ const CFO = 'cfo@x.io';
 const execFileAsync = promisify(execFile);
 const git = async (cwd: string, ...args: string[]): Promise<string> =>
   (
-    await execFileAsync('git', ['-C', cwd, '-c', 'user.email=t@x.io', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args])
+    await execFileAsync('git', gitArgsWithBranchNames('primary', ['-C', cwd, '-c', 'user.email=t@x.io', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args]))
   ).stdout;
 
 /** The version-control service's lock and commit rules, over the repository at `repoDir`. */
@@ -186,8 +187,8 @@ const kb = testKbContext({ kbDirName: KB });
 
 /** `onBranch`'s checkout holding `tree`, committed, with the services over it. */
 async function seed(onBranch: string, tree: Record<string, string | Buffer>): Promise<void> {
-  branch = onBranch;
-  workspaceId = encodeURIComponent(onBranch);
+  branch = onBranch.startsWith('~') ? onBranch : `~primary~${onBranch}`;
+  workspaceId = encodeURIComponent(branch);
   workspaceDir = path.join(root, workspaceId);
   repoDir = path.join(workspaceDir, KB);
   for (const [rel, content] of Object.entries(tree)) {

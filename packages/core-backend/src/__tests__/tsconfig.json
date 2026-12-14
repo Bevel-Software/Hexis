@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.json",
+  "include": ["../**/*.test.ts"],
+  "exclude": [],
+  "compilerOptions": { "noEmit": true }
+}

@@ -29,7 +29,7 @@ async function write(repo: string, rel: string, contents: string): Promise<void>
 /** Three spaces, each a folder of the repository. `Data` is in none. */
 const SPACES = ['KnowledgeBase', 'Skills', 'Plugins'].map(
   (folder) =>
-    ({ id: `space-${folder}`, app: 'knowledge', name: folder, kind: 'git', repositoryKey: repositoryKeyOfWorkspaceId(WS), folder, formerNames: [] }) as SpaceView,
+    ({ id: `space-${folder}`, app: 'knowledge', name: folder, kind: 'space', repositoryKey: repositoryKeyOfWorkspaceId(WS), folder, formerNames: [] }) as SpaceView,
 );
 
 function stubWorkspaceService(workspaceDir: string): WorkspaceService {

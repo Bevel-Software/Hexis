@@ -126,7 +126,7 @@ describe('FileLockService coordinates on one canonical path', () => {
    * workspace containment second (403).
    */
   describe('refuses a path the file verbs would refuse', () => {
-    const REFUSED: [string, string, new () => Error][] = [
+    const REFUSED: [string, string, new (message: string) => Error][] = [
       ['climbs out of the workspace', '../etc/passwd', VersionControlValidationError],
       ['climbs out from inside', 'knowledge-base/../../etc/passwd', VersionControlValidationError],
       ['launders back inside', 'knowledge-base/x/../y.md', VersionControlValidationError],

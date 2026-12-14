@@ -1,3 +1,5 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../../shared/git-branch-args.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -20,12 +22,12 @@ import { FloatingReads, GitStoreObjects, type WorkspaceService } from '../../../
 const execFileAsync = promisify(execFile);
 const KB_DIR = 'knowledge-base';
 // Sorts between the other branches, so the listing's order (its own branch first) is seen.
-const DRAFT = 'nina/draft';
+const DRAFT = primaryBranch('nina/draft');
 const WS = encodeURIComponent(DRAFT);
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
-  return (await execFileAsync('git', args, { cwd, env })).stdout.toString();
+  return (await execFileAsync('git', gitArgsWithBranchNames('primary', args), { cwd, env })).stdout.toString();
 }
 
 let root: string;
@@ -48,21 +50,21 @@ afterAll(() => {
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'git-store-reads-'));
   upstream = path.join(root, 'upstream.git');
-  await git(root, ['init', '-q', '--bare', '-b', 'main', upstream]);
+  await git(root, ['init', '-q', '--bare', '-b', primaryBranch('main'), upstream]);
   const seed = path.join(root, 'seed');
   await fs.mkdir(seed);
-  await git(seed, ['init', '-q', '-b', 'main']);
+  await git(seed, ['init', '-q', '-b', primaryBranch('main')]);
   await fs.writeFile(path.join(seed, 'roles.yaml'), 'roles: {}\n');
   await git(seed, ['add', '-A']);
-  await git(seed, ['commit', '-qm', 'main']);
-  for (const branch of [DRAFT, 'bob/other', 'zed/last']) {
-    await git(seed, ['checkout', '-q', '-b', branch, 'main']);
+  await git(seed, ['commit', '-qm', primaryBranch('main')]);
+  for (const branch of [DRAFT, primaryBranch('bob/other'), primaryBranch('zed/last')]) {
+    await git(seed, ['checkout', '-q', '-b', branch, primaryBranch('main')]);
     await fs.writeFile(path.join(seed, `${branch.replace('/', '-')}.md`), `# ${branch}\n`);
     await git(seed, ['add', '-A']);
     await git(seed, ['commit', '-qm', branch]);
   }
   await git(seed, ['remote', 'add', 'origin', upstream]);
-  await git(seed, ['push', '-q', 'origin', 'main', DRAFT, 'bob/other', 'zed/last']);
+  await git(seed, ['push', '-q', 'origin', primaryBranch('main'), DRAFT, primaryBranch('bob/other'), primaryBranch('zed/last')]);
 });
 
 afterEach(async () => {
@@ -70,7 +72,7 @@ afterEach(async () => {
 });
 
 function services(floating = false) {
-  const ws: WorkspaceService = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, realDisk(), new NodeGitRunner());
+  const ws: WorkspaceService = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: primaryBranch('main') }, realDisk(), new NodeGitRunner());
   ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')));
   // As a deployment reads a draft: over the default branch as it stands now.
   if (floating) ws.readDraftsOverDefaultBranch(new FloatingReads(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')));
@@ -92,16 +94,16 @@ describe('a file\'s history on a draft with no checkout', () => {
       await git(seed, ['add', '-A']);
       await git(seed, ['commit', '-qm', `page ${text.trim()}`]);
     }
-    await git(seed, ['checkout', '-q', 'main']);
+    await git(seed, ['checkout', '-q', primaryBranch('main')]);
     await fs.writeFile(path.join(seed, 'Page.md'), '# only on main\n');
     await git(seed, ['add', '-A']);
     await git(seed, ['commit', '-qm', 'main page']);
     const mainOnly = (await git(seed, ['rev-parse', 'HEAD'])).trim();
-    await git(seed, ['push', '-q', 'origin', 'main', DRAFT]);
+    await git(seed, ['push', '-q', 'origin', primaryBranch('main'), DRAFT]);
     const draftShas = (await git(seed, ['log', '--format=%H', DRAFT, '--', 'Page.md'])).trim().split('\n');
 
     const { ws, gitService } = services();
-    await ws.getOrCreateForBranch('main');
+    await ws.getOrCreateForBranch(primaryBranch('main'));
     // Where git's default branch is `main`, the repository's HEAD names it: an answer read from HEAD is main's.
     await git(root, ['-C', path.join(root, 'workspaces.repository', 'knowledge-base.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main']);
 
@@ -137,16 +139,16 @@ describe('a draft read over the default branch as it stands now keeps its own hi
     await git(seed, ['add', '-A']);
     await git(seed, ['commit', '-qm', 'page']);
     const draftTip = (await git(seed, ['rev-parse', 'HEAD'])).trim();
-    await git(seed, ['checkout', '-q', 'main']);
+    await git(seed, ['checkout', '-q', primaryBranch('main')]);
     await fs.writeFile(path.join(seed, 'News.md'), '# news on main\n');
     await fs.writeFile(path.join(seed, 'roles.yaml'), 'roles: {}\n# edited on main\n');
     await git(seed, ['add', '-A']);
     await git(seed, ['commit', '-qm', 'main news']);
     const mainOnly = (await git(seed, ['rev-parse', 'HEAD'])).trim();
-    await git(seed, ['push', '-q', 'origin', 'main', DRAFT]);
+    await git(seed, ['push', '-q', 'origin', primaryBranch('main'), DRAFT]);
 
     const { ws, gitService } = services(true);
-    await ws.getOrCreateForBranch('main');
+    await ws.getOrCreateForBranch(primaryBranch('main'));
     // The files are read with the default branch's news.
     expect(await ws.readFile(WS, 'News.md')).toBe('# news on main\n');
     expect(await ws.readFile(WS, 'Page.md')).toBe('# by the draft\n');
@@ -168,15 +170,15 @@ describe('branch status and branch list of a draft with no checkout', () => {
   it('answer as its checkout answers, and make no checkout', async () => {
     const { ws, gitService } = services();
     // As on a deployment: the default branch and another draft have checkouts.
-    await ws.getOrCreateForBranch('main');
-    await ws.getOrCreateForBranch('bob/other');
+    await ws.getOrCreateForBranch(primaryBranch('main'));
+    await ws.getOrCreateForBranch(primaryBranch('bob/other'));
 
     const answers = async () => ({ status: await gitService.status(WS), counts: await gitService.branchCounts(WS), branches: await gitService.listBranches(WS) });
     const fromStore = await answers();
     expect(await exists(checkoutDir())).toBe(false);
     expect(fromStore.status).toEqual({ branch: DRAFT, hasUpstream: true, unmergedFromUpstream: false });
     expect(fromStore.counts).toEqual({ ahead: 0, behind: 0 });
-    expect(fromStore.branches.map((b) => b.name)).toEqual(expect.arrayContaining(['main', DRAFT, 'bob/other', 'zed/last']));
+    expect(fromStore.branches.map((b) => b.name)).toEqual(expect.arrayContaining([primaryBranch('main'), DRAFT, primaryBranch('bob/other'), primaryBranch('zed/last')]));
 
     await ws.getOrCreateForBranch(DRAFT);
     expect(await exists(checkoutDir())).toBe(true);
@@ -201,7 +203,7 @@ describe('the history of a binary file on a draft with no checkout', () => {
     const [removed, second, first] = (await git(seed, ['log', '--format=%H', DRAFT, '--', 'blob.bin'])).trim().split('\n');
 
     const { ws, gitService } = services();
-    await ws.getOrCreateForBranch('main');
+    await ws.getOrCreateForBranch(primaryBranch('main'));
     const bytesOf = async () => {
       const read = async (sha: string, side: 'after' | 'before') => {
         const got = await gitService.fileBytesAtCommit(WS, `${KB_DIR}/blob.bin`, sha, side);

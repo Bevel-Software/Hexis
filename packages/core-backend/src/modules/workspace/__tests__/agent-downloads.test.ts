@@ -194,7 +194,6 @@ async function start(options: StartOptions = {}): Promise<Started> {
     undefined,
     undefined,
     undefined,
-    undefined,
     store,
   );
   // The identifier the composition root wires, over REAL signed sessions and
@@ -1305,7 +1304,6 @@ describe('what agents are told', () => {
       { recoveryBotEmail: 'r@x', hooks: new VersionControlHooks(), notes: new ToolDescriptionNotes() },
       new RoutineWritePolicyService(),
       {} as never,
-      undefined,
       undefined,
       undefined,
       undefined,

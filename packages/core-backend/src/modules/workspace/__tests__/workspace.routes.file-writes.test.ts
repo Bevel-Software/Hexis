@@ -30,7 +30,7 @@ import type { WorkspaceService } from '../workspace.service.js';
 
 const USER_ID = 'user-1';
 const USER = { id: USER_ID, email: 'alice@example.com', name: 'Alice' };
-const WS = 'target-company-state';
+const WS = '~primary~target-company-state';
 const KB = 'knowledge-base';
 const FILE = `${KB}/mcp-description.md`;
 

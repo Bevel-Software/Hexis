@@ -63,7 +63,7 @@ beforeEach(async () => {
   hooks = realVersionControlHooks();
   hooks.onCommitValidation(vi.fn(async () => ({ ok: true, mustFix: [], warnings: [], rawOutput: '' })));
   // What the git layer reports landing — the one place every commit is announced from.
-  hooks.onCommitLanded((change) => landed.push(change));
+  hooks.onCommitLanded((change) => void landed.push(change));
   const svc = realGitService(
     { getWorkspacePath: async () => root } as unknown as WorkspaceService,
     hooks,
@@ -89,7 +89,7 @@ afterEach(async () => {
 const fsLayer = () =>
   new LockingFilesystem(
     { basePath: root, contained: true },
-    { versionControl, workspaceId: WS, branch: 'feature-test', user: USER, kbDirName: KB },
+    { versionControl, workspaceId: WS, branch: '~primary~feature-test', user: USER, kbDirName: KB },
   );
 
 /** The paths each release kind was called with. */
@@ -134,7 +134,7 @@ describe('LockingFilesystem.moveWithEdits', () => {
     expect(heard()).toEqual([
       {
         workspaceId: WS,
-        branch: 'feature-test',
+        branch: '~primary~feature-test',
         byUser: USER,
         paths: [
           `${KB}/Index.md`,
@@ -273,7 +273,7 @@ describe('LockingFilesystem.moveWithEdits', () => {
     expect(heard()).toEqual([
       {
         workspaceId: WS,
-        branch: 'feature-test',
+        branch: '~primary~feature-test',
         byUser: USER,
         paths: [
           `${KB}/Index.md`,

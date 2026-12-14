@@ -16,13 +16,9 @@ import { BranchNotFoundError, RemoteBranchGoneError } from '../../../shared/doma
 
 const USER = { id: 'user-1', email: 'alice@example.com', name: 'Alice' };
 
-const stubCreatorAccess: ICreatorAccess = {
-  planForCreate: async () => null,
-  grantInExtractedFile: async () => null,
-  noteAccessFileWritten: () => {},
-};
+const stubCreatorAccess: ICreatorAccess = { grantForCreate: async () => {} };
 
-const emptyTree: FileTreeEntry = { name: 'knowledge-base', path: '', type: 'directory', children: [] };
+const emptyTree: FileTreeEntry = { name: 'knowledge-base', relativePath: '', type: 'directory', children: [] };
 
 /**
  * `GET /api/workspace` is where a browser learns that the branch in its URL

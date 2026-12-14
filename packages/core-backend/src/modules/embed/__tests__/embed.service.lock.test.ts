@@ -25,7 +25,7 @@ import { EmbedLockedError } from '../embed.errors.js';
  */
 
 const KB = 'knowledge-base';
-const BRANCH = TEST_BRANCH_MODEL.defaultBranch;
+const BRANCH = testKbContext().defaultBranch;
 const WS_ID = encodeURIComponent(BRANCH);
 const REPO = 'Data/Thing.md';
 const WS = `${KB}/${REPO}`;
@@ -42,7 +42,7 @@ function noDocExtract(): DocExtractService {
     ok: false,
     message: 'this suite reads no document-format file',
   });
-  return { extract } satisfies Pick<DocExtractService, 'extract'> as DocExtractService;
+  return { extract } satisfies Pick<DocExtractService, 'extract'> as unknown as DocExtractService;
 }
 
 function build() {

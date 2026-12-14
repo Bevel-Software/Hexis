@@ -1,3 +1,4 @@
+import { primaryBranch } from './branch-refs.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { repositoryKeyOfWorkspaceId, workspaceIdForBranch } from '../shared/workspace-id.js';
@@ -26,7 +27,7 @@ const RULE_FILE_MAX_BYTES = 256 * 1024;
  * step the first time they are asked for (`rolesFromFixture`). The
  * repository is the default branch's, as the workspace service places it.
  */
-export function fixtureRolesGroups(workspace: FixtureWorkspace, kbDirName: string, defaultBranch = 'main'): IRolesGroups {
+export function fixtureRolesGroups(workspace: FixtureWorkspace, kbDirName: string, defaultBranch = primaryBranch('main')): IRolesGroups {
   return rolesFromFixture(async () => path.join(await workspace.getWorkspacePath(workspaceIdForBranch(defaultBranch)), kbDirName));
 }
 
@@ -86,7 +87,7 @@ export class FixtureRules {
         id: FIXTURE_SPACE_ID,
         app: 'knowledge',
         name: 'Fixture',
-        kind: 'git',
+        kind: 'space',
         repositoryKey: this.repositoryKey(),
         folder: '',
         formerNames: [],
@@ -102,7 +103,7 @@ export class FixtureRules {
     const ready = () => this.ready();
     return {
       snapshot: async () => (await ready(), rules.snapshot()),
-      write: async (by, fn, outer) => (await ready(), rules.write(by, fn, outer)),
+      write: async (by, fn) => (await ready(), rules.write(by, fn)),
       nodeAt: async (target) => (await ready(), rules.nodeAt(target)),
       nodeById: async (nodeId) => (await ready(), rules.nodeById(nodeId)),
       erasePerson: async (email, by) => (await ready(), rules.erasePerson(email, by)),
@@ -174,7 +175,7 @@ export class FixtureAccessControlService extends AccessControlService {
     // for a suite whose stub knows one workspace only, the first one a
     // question names.
     const asked: { workspaceId: string | null } = { workspaceId: null };
-    const defaultId = workspaceIdForBranch(options.defaultBranch || 'main');
+    const defaultId = workspaceIdForBranch(options.defaultBranch || primaryBranch('main'));
     const repoDir = async (): Promise<string> => {
       const found: string[] = [];
       for (const id of [defaultId, asked.workspaceId]) {

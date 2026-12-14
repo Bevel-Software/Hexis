@@ -443,7 +443,7 @@ describe('a managed sign-in: refresh through the broker', () => {
     try {
       const stored = row({ tokens: expired });
       const { db, captured } = makeFakeDb([[stored]]);
-      const refresher: ManagedTokenRefresher = { refresh: vi.fn(() => new Promise(() => {})) };
+      const refresher: ManagedTokenRefresher = { refresh: vi.fn(() => new Promise<Awaited<ReturnType<ManagedTokenRefresher['refresh']>>>(() => {})) };
       const vault = new DbSecretsVaultService(db, ENC_KEY, () => 5_000_000, scopeOf);
       vault.setManagedTokenHandlers({ refresher });
       const resolving = vault.resolve(USER, KEY);

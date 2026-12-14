@@ -1,9 +1,11 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { KbPluginSource } from '../discovery/kb-plugin-source.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 
 import type { WorkspaceService } from '../../workspace/index.js';
 import { registerSkillsTools, type SkillService } from '../../skills/index.js';
@@ -222,7 +224,7 @@ describe('compileMarketplace', () => {
     const registry = new ToolRegistry();
     // The routes are registered but never called here: only the DEFINITION,
     // which names the catalog, is under test.
-    registerSkillsTools(registry, express.Router(), () => undefined, () => () => undefined, catalog);
+    registerSkillsTools(registry, express.Router(), () => undefined, () => async () => undefined, catalog);
     const listSkills = (await registry.listExternal({ userEmail: 'sam@x.io' })).find((t) => t.name === 'list_skills');
     expect(listSkills?.description).toContain('`legacy-pitch`');
   });

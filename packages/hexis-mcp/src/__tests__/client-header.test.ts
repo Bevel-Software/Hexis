@@ -116,13 +116,13 @@ describe('the REST reads (getJson)', () => {
   });
 
   it('keeps the client header and drops the key on a redirect to another host', async () => {
-    // localhost and 127.0.0.1 are different origins, so fetch treats the
+    // The two ports are different origins, so fetch treats the
     // redirect as cross-origin: it strips Authorization, not custom headers.
     const redirector = http.createServer((req, res) => {
       res.writeHead(307, { Location: `${base}${req.url}` });
       res.end();
     });
-    await new Promise<void>((resolve) => redirector.listen(0, 'localhost', resolve));
+    await new Promise<void>((resolve) => redirector.listen(0, '127.0.0.1', resolve));
     try {
       const key = 'bevel_k';
       const client = 'claude-code/2.1.3';
@@ -130,7 +130,7 @@ describe('the REST reads (getJson)', () => {
       expect(seen[0]!.authorization).toBe(`Bearer ${key}`); // a direct read carries the key
       seen.length = 0;
       const port = (redirector.address() as { port: number }).port;
-      await fetchAgentInstructions({ baseUrl: `http://localhost:${port}`, connectionKey: key, client });
+      await fetchAgentInstructions({ baseUrl: `http://127.0.0.1:${port}`, connectionKey: key, client });
       expect(seen[0]!['x-bevel-client']).toBe('claude-code/2.1.3');
       expect(seen[0]!.authorization).toBeUndefined();
     } finally {

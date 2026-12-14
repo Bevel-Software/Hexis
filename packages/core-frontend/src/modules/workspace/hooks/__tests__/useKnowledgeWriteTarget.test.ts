@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../../__tests__/branch-refs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
@@ -37,7 +38,7 @@ vi.mock('../useMergedWorkspaceTree', () => ({
 import { useKnowledgeWriteTarget } from '../useKnowledgeWriteTarget';
 
 const ROOT = 'kb/KnowledgeBase';
-const DRAFT = 'alice/draft';
+const DRAFT = primaryBranch('alice/draft');
 let writable = new Set<string>();
 let readable = new Set<string>();
 
@@ -78,7 +79,7 @@ async function settledTarget(over: Partial<typeof workspace.current> = {}, shown
 beforeEach(() => {
   writable = new Set();
   readable = new Set();
-  workspace.current = { workspaceId: 'ws-1', workspaceBranch: 'target-company-state', kbDirName: 'kb', openFilePath: null };
+  workspace.current = { workspaceId: 'ws-1', workspaceBranch: primaryBranch('target-company-state'), kbDirName: 'kb', openFilePath: null };
   merged.tree = FOLDERS;
   batch.mockReset().mockImplementation(async (_ws, paths, verb = 'write') => ({
     results: Object.fromEntries(paths.map((p) => [p, (verb === 'read' ? readable : writable).has(p)])),

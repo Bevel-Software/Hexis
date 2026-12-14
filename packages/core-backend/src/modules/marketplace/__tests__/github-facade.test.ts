@@ -76,7 +76,7 @@ function makeKeys() {
       byToken.set(plaintext, { tokenId: `tok-${byToken.size + 1}`, user, label, kind });
       return {
         plaintext,
-        summary: { id: `tok-${byToken.size}`, label, kind, createdAt: Date.now(), lastUsedAt: null, revokedAt: null },
+        summary: { id: `tok-${byToken.size}`, label, kind, createdAt: Date.now(), lastUsedAt: null, deletedAt: null, agentPath: null, botUserId: null, revokedBy: null, revokedAt: null },
       };
     },
   };

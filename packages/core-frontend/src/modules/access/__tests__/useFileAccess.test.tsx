@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -20,8 +21,8 @@ import { useFileAccess, formatEligible } from '../hooks/useFileAccess';
 // Default branch for tests that exercise the network path. The hook
 // short-circuits to canWrite=true on non-protected (draft) branches without
 // hitting the API, so tests covering the API behavior need a protected branch.
-const PROTECTED = 'current-company-state';
-const DRAFT = 'alice/fix-onboarding';
+const PROTECTED = primaryBranch('current-company-state');
+const DRAFT = primaryBranch('alice/fix-onboarding');
 
 function makeWorkspace(overrides: Partial<WorkspaceContextValue> = {}): WorkspaceContextValue {
   return {

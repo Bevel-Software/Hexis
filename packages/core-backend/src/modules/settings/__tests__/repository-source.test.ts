@@ -160,6 +160,7 @@ describe('RepositorySource: a repository reached through a GitHub App', () => {
     url: () => 'https://github.com/acme/kb.git',
     token: () => 'an-installation-token',
     prepare: async () => undefined,
+    permits: () => true,
     answered: () => true,
     ...overrides,
   });

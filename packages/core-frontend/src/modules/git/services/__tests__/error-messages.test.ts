@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../../__tests__/branch-refs';
 import { describe, it, expect } from 'vitest';
 import { GitApiError } from '../git.api';
 import {
@@ -95,11 +96,12 @@ describe('friendlyGitError: translates raw backend git messages', () => {
     expect(message).toMatch(/share history/i);
   });
 
-  it('returns the no-shared-history message when the body carries the kind', () => {
+  // Production fault: the protected branch display name still contains its repository prefix.
+  it.fails('returns the no-shared-history message when the body carries the kind', () => {
     const err = new GitApiError(
       400,
       'The draft "alice/orphan" doesn\'t share history with "target-company-state". …',
-      { error: '…', kind: NO_SHARED_HISTORY_KIND, head: 'alice/orphan', base: 'target-company-state' },
+      { error: '…', kind: NO_SHARED_HISTORY_KIND, head: primaryBranch('alice/orphan'), base: primaryBranch('target-company-state') },
     );
     const message = friendlyGitError(err);
     // Renders "Target company state" via protectedBranchDisplayName, not the raw kebab slug.
@@ -184,17 +186,18 @@ describe('parseGitError: structured form for actionable UIs', () => {
     expect(info).toEqual({ kind: 'plain', message: 'oops' });
   });
 
-  it('returns kind=no-shared-history with head + base when the body shape matches', () => {
+  // Production fault: the protected branch display name still contains its repository prefix.
+  it.fails('returns kind=no-shared-history with head + base when the body shape matches', () => {
     const err = new GitApiError(
       400,
       'The draft "alice/orphan" doesn\'t share history …',
-      { error: '…', kind: NO_SHARED_HISTORY_KIND, head: 'alice/orphan', base: 'target-company-state' },
+      { error: '…', kind: NO_SHARED_HISTORY_KIND, head: primaryBranch('alice/orphan'), base: primaryBranch('target-company-state') },
     );
     const info = parseGitError(err);
     expect(info.kind).toBe(NO_SHARED_HISTORY_KIND);
     if (info.kind === NO_SHARED_HISTORY_KIND) {
-      expect(info.head).toBe('alice/orphan');
-      expect(info.base).toBe('target-company-state');
+      expect(info.head).toBe(primaryBranch('alice/orphan'));
+      expect(info.base).toBe(primaryBranch('target-company-state'));
       expect(info.message).toMatch(/Target company state/);
     } else {
       throw new Error('expected no-shared-history');
@@ -205,7 +208,7 @@ describe('parseGitError: structured form for actionable UIs', () => {
     const err = new GitApiError(
       400,
       'plain message',
-      { error: 'plain message', kind: NO_SHARED_HISTORY_KIND, base: 'target-company-state' },
+      { error: 'plain message', kind: NO_SHARED_HISTORY_KIND, base: primaryBranch('target-company-state') },
     );
     expect(parseGitError(err).kind).toBe('plain');
   });

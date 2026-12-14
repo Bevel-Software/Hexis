@@ -14,7 +14,7 @@ import type { GitService } from '../../git/git.service.js';
  * first is not undone by an approval in flight. On a real Postgres.
  */
 
-const FILE = { path: 'Team/page.md', status: 'modified', additions: 1, deletions: 0, sha: '', rawUrl: '' } as never;
+const FILE = { path: 'Team/page.md', status: 'modified', additions: 1, deletions: 0, sha: '', rawUrl: '', isBinary: false } satisfies import('@bevel-software/platform-shared').PullRequestFile;
 
 describe.skipIf(!PG_ADMIN_URL)("a bot's approval and the person behind it", () => {
   let db: Database;

@@ -19,7 +19,7 @@ const READER = 'ali@example.com';
 const space = (over: Partial<SpaceSummary>): SpaceSummary => ({
   id: 'space-1',
   app: 'knowledge',
-  name: 'Handbook',
+  name: 'Handbook', description: '',
   kind: 'space',
   source: 'hexis',
   repositoryKey: 'handbook',
@@ -40,6 +40,7 @@ async function harness(opts: { email?: string | null; hidden?: string[] } = {}) 
     space({ id: 'space-2', name: 'Finance', repositoryKey: 'finance' }),
     space({ id: 'space-3', app: 'skills', name: 'Skills', source: 'first', repositoryKey: 'primary', folder: 'Skills' }),
   ];
+  const personal: Array<{ person: { userId: string; email: string; fullName: string }; app: 'knowledge' | 'skills' }> = [];
   const created: CreateSpaceRequest[] = [];
   const updated: Array<{ id: string; request: UpdateSpaceRequest }> = [];
   const removed: string[] = [];
@@ -56,7 +57,12 @@ async function harness(opts: { email?: string | null; hidden?: string[] } = {}) 
   app.use(
     '/api/spaces',
     createSpacesRoutes({
+      nameOf: async () => 'Mira',
       spaces: {
+        ensurePersonal: async (person, app) => {
+          personal.push({ person, app });
+          return space({ id: 'personal-space', name: `${person.fullName}'s ${app === 'knowledge' ? 'Knowledge' : 'Skills and Tools'}`, app, kind: 'personal', source: 'database', repositoryKey: null, defaultBranch: null });
+        },
         list: async (only) => table.filter((s) => !only || s.app === only),
         get: async (id) => table.find((s) => s.id === id) ?? null,
         create: async (request) => {
@@ -86,6 +92,7 @@ async function harness(opts: { email?: string | null; hidden?: string[] } = {}) 
       },
       mayManage: async (who) => who === MANAGER,
       owns: async (who, s) => {
+        if (s.kind === 'personal') return true;
         if (s.name === 'Skills') throw new Error('the rules of this space cannot be read');
         return who === MANAGER && s.name === 'Handbook';
       },
@@ -107,7 +114,7 @@ async function harness(opts: { email?: string | null; hidden?: string[] } = {}) 
     const text = await res.text();
     return { status: res.status, body: text ? (JSON.parse(text) as Record<string, unknown>) : null };
   };
-  return { call, created, updated, removed };
+  return { call, created, updated, removed, personal };
 }
 
 const names = (body: Record<string, unknown> | null) => (body!.spaces as SpaceSummary[]).map((s) => s.name);
@@ -284,5 +291,28 @@ describe('making, changing and removing a space', () => {
       expect(res.status).toBe(404);
       expect(res.body!.kind).toBe('space-not-found');
     }
+  });
+});
+
+describe('POST /api/spaces/personal', () => {
+  it.each(['knowledge', 'skills'] as const)('makes the caller personal space of %s without the management capability', async (app) => {
+    const h = await harness({ email: READER });
+    const answer = await h.call('POST', '/personal', { app, userId: 'somebody-else', fullName: 'Not the caller' });
+    expect(answer.status).toBe(200);
+    expect(h.personal).toEqual([{ person: { userId: MANAGER_ID, email: READER, fullName: 'Mira' }, app }]);
+    expect(answer.body?.space).toMatchObject({ kind: 'personal', source: 'database', app, owned: true, defaultBranch: null });
+    expect(h.created).toEqual([]);
+  });
+
+  it('requires a signed in caller', async () => {
+    const h = await harness({ email: null });
+    expect((await h.call('POST', '/personal', { app: 'knowledge' })).status).toBe(401);
+    expect(h.personal).toEqual([]);
+  });
+
+  it('refuses an app that is not a space app', async () => {
+    const h = await harness({ email: READER });
+    expect((await h.call('POST', '/personal', { app: 'files' })).status).toBe(400);
+    expect(h.personal).toEqual([]);
   });
 });

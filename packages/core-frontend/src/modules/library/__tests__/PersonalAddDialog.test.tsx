@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -94,7 +95,7 @@ describe('PersonalAddDialog', () => {
     apiMock.createEmptySkill.mockResolvedValue({
       repoRelativePath: 'Plugins/scratch/SKILL.md',
       workspacePath: 'knowledge-base/Plugins/scratch/SKILL.md',
-      branch: 'target-company-state',
+      branch: primaryBranch('target-company-state'),
       direct: true,
     });
     Object.defineProperty(navigator, 'clipboard', {

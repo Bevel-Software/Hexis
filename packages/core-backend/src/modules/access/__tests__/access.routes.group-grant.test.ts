@@ -1,3 +1,4 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, afterEach } from 'vitest';
 
 import { CALLER, KB, routesWorld, rulesFile, type RoutesWorld, type RoutesWorldSeed } from './access-routes-world.js';
@@ -42,9 +43,9 @@ describe('group principals on the share surface', () => {
     const res = await h.post('grant', { path: `${KB}/Sales`, kind: 'folder', verb: 'read', principal: { kind: 'group', group: 'GTM Team' } });
     expect(res.status).toBe(200);
     expect(await h.rulesAt('Sales')).toEqual(['read group/GTM Team']);
-    expect(await h.access.canRead('main', MEMBER, 'Sales/Page.md')).toBe(true);
-    expect(await h.access.canWrite('main', MEMBER, 'Sales/Page.md')).toBe(false);
-    expect(await h.access.canRead('main', OUTSIDER, 'Sales/Page.md')).toBe(false);
+    expect(await h.access.canRead(primaryBranch('main'), MEMBER, 'Sales/Page.md')).toBe(true);
+    expect(await h.access.canWrite(primaryBranch('main'), MEMBER, 'Sales/Page.md')).toBe(false);
+    expect(await h.access.canRead(primaryBranch('main'), OUTSIDER, 'Sales/Page.md')).toBe(false);
     // Open clients are told that listings may have changed.
     expect(h.emitted).toHaveBeenCalledWith(expect.objectContaining({ kind: 'fs-tree-changed' }));
   });
@@ -54,7 +55,7 @@ describe('group principals on the share surface', () => {
     const res = await h.post('grant', { path: `${KB}/Sales`, kind: 'folder', verb: 'write', principal: { kind: 'role', role: 'Sales' } });
     expect(res.status).toBe(200);
     expect(await h.rulesAt('Sales')).toEqual(['write role/Sales']);
-    expect(await h.access.canWrite('main', MEMBER, 'Sales/Page.md')).toBe(true);
+    expect(await h.access.canWrite(primaryBranch('main'), MEMBER, 'Sales/Page.md')).toBe(true);
   });
 
   it('grants the built-in everyone as itself, which is no role of the deployment', async () => {
@@ -62,7 +63,7 @@ describe('group principals on the share surface', () => {
     const res = await h.post('grant', { path: `${KB}/Sales`, kind: 'folder', verb: 'read', principal: { kind: 'role', role: 'Everyone' } });
     expect(res.status).toBe(200);
     expect(await h.rulesAt('Sales')).toEqual(['read everyone']);
-    expect(await h.access.canRead('main', OUTSIDER, 'Sales/Page.md')).toBe(true);
+    expect(await h.access.canRead(primaryBranch('main'), OUTSIDER, 'Sales/Page.md')).toBe(true);
   });
 
   it('404s an unknown group with a typed body', async () => {
@@ -90,8 +91,8 @@ describe('group principals on the share surface', () => {
     expect(asRole.status).toBe(200);
     expect(await h.rulesAt('Sales')).toEqual(['read group/Product', 'write role/Product']);
     // The group's member reads through the group and does not write through the role of the same name.
-    expect(await h.access.canRead('main', MEMBER, 'Sales/Page.md')).toBe(true);
-    expect(await h.access.canWrite('main', MEMBER, 'Sales/Page.md')).toBe(false);
+    expect(await h.access.canRead(primaryBranch('main'), MEMBER, 'Sales/Page.md')).toBe(true);
+    expect(await h.access.canWrite(primaryBranch('main'), MEMBER, 'Sales/Page.md')).toBe(false);
   });
 
   it('suggest lists roles and groups without withholding a shared name, plus the deprecated plugins alias', async () => {
@@ -124,7 +125,7 @@ describe('group principals on the share surface', () => {
     const res = await h.post('grant', { path: `${KB}/Sales`, kind: 'folder', verb: 'read', principal: { kind: 'group', group: 'Product' } });
     expect(res.status).toBe(200);
     expect(await h.rulesAt('Sales')).toEqual(['read group/Product', CALLER_WRITES]);
-    expect(await h.access.canRead('main', MEMBER, 'Sales/Page.md')).toBe(true);
+    expect(await h.access.canRead(primaryBranch('main'), MEMBER, 'Sales/Page.md')).toBe(true);
   });
 
   it('a group named with its group/ prefix is the same group', async () => {
@@ -148,7 +149,7 @@ describe('group principals on the share surface', () => {
     expect(hiddenBody).toMatchObject({ kind: 'unknown-group', group: 'GTM Team' });
     expect(JSON.stringify(hiddenBody).replaceAll('GTM Team', 'Ghost Team')).toBe(JSON.stringify(ghostBody));
     expect(await h.rulesAt('Sales')).toEqual([CALLER_WRITES]);
-    expect(await h.access.canRead('main', MEMBER, 'Sales/Page.md')).toBe(false);
+    expect(await h.access.canRead(primaryBranch('main'), MEMBER, 'Sales/Page.md')).toBe(false);
   });
 
   it('revokes a group: its rule goes, and its members no longer read', async () => {
@@ -156,11 +157,11 @@ describe('group principals on the share surface', () => {
       groups: { 'GTM Team': [MEMBER] },
       files: { 'Sales/access.md': rulesFile('read:\n  - group/GTM Team\n  - Admin') },
     });
-    expect(await h.access.canRead('main', MEMBER, 'Sales/Page.md')).toBe(true);
+    expect(await h.access.canRead(primaryBranch('main'), MEMBER, 'Sales/Page.md')).toBe(true);
     const res = await h.post('revoke', { path: `${KB}/Sales`, kind: 'folder', principal: { kind: 'group', group: 'GTM Team' } });
     expect(res.status).toBe(200);
     expect(await h.rulesAt('Sales')).toEqual(['read role/Admin']);
-    expect(await h.access.canRead('main', MEMBER, 'Sales/Page.md')).toBe(false);
+    expect(await h.access.canRead(primaryBranch('main'), MEMBER, 'Sales/Page.md')).toBe(false);
   });
 
   it('a revoke that names a group that does not exist changes nothing and says so', async () => {
@@ -182,7 +183,7 @@ describe('group principals on the share surface', () => {
     const res = await h.post('revoke', { path: `${KB}/Sales`, kind: 'folder', principal: { kind: 'role', role: 'Sales' } });
     expect(res.status).toBe(200);
     expect(await h.rulesAt('Sales')).toEqual(['write role/Admin']);
-    expect(await h.access.canWrite('main', MEMBER, 'Sales/Page.md')).toBe(false);
+    expect(await h.access.canWrite(primaryBranch('main'), MEMBER, 'Sales/Page.md')).toBe(false);
   });
 });
 
@@ -207,16 +208,16 @@ describe('token kinds at the route boundary', () => {
       expect(res.status).toBe(400);
     }
     expect(await h.rulesAt('Sales')).toEqual([]);
-    expect(await h.access.canWrite('main', OUTSIDER, 'Sales/Page.md')).toBe(false);
+    expect(await h.access.canWrite(primaryBranch('main'), OUTSIDER, 'Sales/Page.md')).toBe(false);
   });
 
   it("revoking 'role/Everyone' takes an everyone grant away", async () => {
     h = await asAdmin({ files: { 'Sales/access.md': rulesFile('read:\n  - everyone\n  - Admin') } });
-    expect(await h.access.canRead('main', OUTSIDER, 'Sales/Page.md')).toBe(true);
+    expect(await h.access.canRead(primaryBranch('main'), OUTSIDER, 'Sales/Page.md')).toBe(true);
     const res = await h.post('revoke', { path: `${KB}/Sales`, kind: 'folder', principal: { kind: 'role', role: 'role/Everyone' } });
     expect(res.status).toBe(200);
     expect(await h.rulesAt('Sales')).toEqual(['read role/Admin']);
-    expect(await h.access.canRead('main', OUTSIDER, 'Sales/Page.md')).toBe(false);
+    expect(await h.access.canRead(primaryBranch('main'), OUTSIDER, 'Sales/Page.md')).toBe(false);
   });
 
   it('granting a group that shares the name of a role already granted is not swallowed as a repeat', async () => {
@@ -225,11 +226,11 @@ describe('token kinds at the route boundary', () => {
       groups: { Product: [MEMBER] },
       files: { 'Sales/access.md': rulesFile('read:\n  - role/Product') },
     });
-    expect(await h.access.canRead('main', MEMBER, 'Sales/Page.md')).toBe(false);
+    expect(await h.access.canRead(primaryBranch('main'), MEMBER, 'Sales/Page.md')).toBe(false);
     const res = await h.post('grant', { path: `${KB}/Sales`, kind: 'folder', verb: 'read', principal: { kind: 'group', group: 'Product' } });
     expect(res.status).toBe(200);
     expect(await h.rulesAt('Sales')).toEqual(['read group/Product', 'read role/Product']);
-    expect(await h.access.canRead('main', MEMBER, 'Sales/Page.md')).toBe(true);
+    expect(await h.access.canRead(primaryBranch('main'), MEMBER, 'Sales/Page.md')).toBe(true);
   });
 
   const BOTH = rulesFile('write:\n  - role/Product\n  - group/Product');
@@ -240,8 +241,8 @@ describe('token kinds at the route boundary', () => {
     const res = await h.post('revoke', { path: `${KB}/Sales`, kind: 'folder', principal: { kind: 'role', role: 'Product' } });
     expect(res.status).toBe(200);
     expect(await h.rulesAt('Sales')).toEqual(['write group/Product']);
-    expect(await h.access.canWrite('main', MEMBER, 'Sales/Page.md')).toBe(true);
-    expect(await h.access.canWrite('main', ROLE_MEMBER, 'Sales/Page.md')).toBe(false);
+    expect(await h.access.canWrite(primaryBranch('main'), MEMBER, 'Sales/Page.md')).toBe(true);
+    expect(await h.access.canWrite(primaryBranch('main'), ROLE_MEMBER, 'Sales/Page.md')).toBe(false);
   });
 
   it("revoking the group while a role of the same name is granted leaves the role's grant", async () => {
@@ -249,7 +250,7 @@ describe('token kinds at the route boundary', () => {
     const res = await h.post('revoke', { path: `${KB}/Sales`, kind: 'folder', principal: { kind: 'group', group: 'Product' } });
     expect(res.status).toBe(200);
     expect(await h.rulesAt('Sales')).toEqual(['write role/Product']);
-    expect(await h.access.canWrite('main', MEMBER, 'Sales/Page.md')).toBe(false);
-    expect(await h.access.canWrite('main', ROLE_MEMBER, 'Sales/Page.md')).toBe(true);
+    expect(await h.access.canWrite(primaryBranch('main'), MEMBER, 'Sales/Page.md')).toBe(false);
+    expect(await h.access.canWrite(primaryBranch('main'), ROLE_MEMBER, 'Sales/Page.md')).toBe(true);
   });
 });

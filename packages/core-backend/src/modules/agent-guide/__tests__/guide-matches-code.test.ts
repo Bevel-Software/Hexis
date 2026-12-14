@@ -16,7 +16,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import { hexisTools } from '../../../__tests__/hexis-catalog.js';
 import { agentGuideDir } from '../../../assets.js';
-import { GROUPS_YAML, SYNCED_GROUPS_YAML } from '../../access-model/index.js';
+
 import { platformInstructions } from '../../agent-instructions/index.js';
 import { BUNDLE_FILE } from '../../plugins/index.js';
 import type { UtcpTool } from '../../tool-registry/index.js';
@@ -220,12 +220,12 @@ describe('the guide names the folders and files kb-layout.ts defines', () => {
 
   it('names the platform files and reserved folders by their defined names', async () => {
     const guide = (await agentGuideSections(DEFAULT_KB_LAYOUT)).map((s) => s.body).join('\n');
-    for (const name of [...FIXED_PLATFORM_FILE_NAMES, GROUPS_YAML, SYNCED_GROUPS_YAML, PREAMBLE_FILE, BUNDLE_FILE, DATA_DIR, AGENTS_DIR, WORKFLOWS_DIR]) {
+    for (const name of [...FIXED_PLATFORM_FILE_NAMES, PREAMBLE_FILE, BUNDLE_FILE, DATA_DIR, AGENTS_DIR, WORKFLOWS_DIR]) {
       expect(guide, name).toContain(name);
     }
     // A lowercase `.yaml` or `.json` file the guide names is one of the
     // platform's: a misspelt one (`group.yaml`) is a file nothing reads.
-    const known = new Set([...FIXED_PLATFORM_FILE_NAMES, GROUPS_YAML, SYNCED_GROUPS_YAML, PLUGIN_MANIFEST_FILE, PLUGIN_MCP_FILE, BUNDLE_FILE]);
+    const known = new Set([...FIXED_PLATFORM_FILE_NAMES, PLUGIN_MANIFEST_FILE, PLUGIN_MCP_FILE, BUNDLE_FILE]);
     const files = inlineCode(guide).flatMap((code) => [...code.matchAll(/(?:^|\/)([a-z][a-z.-]*\.(?:yaml|json))$/g)].map((m) => m[1]!));
     expect(files.filter((file) => !known.has(file))).toEqual([]);
   });

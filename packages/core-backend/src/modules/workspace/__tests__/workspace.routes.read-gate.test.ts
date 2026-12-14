@@ -29,11 +29,7 @@ const KB = 'knowledge-base';
 
 const allow = (p: string) => !p.includes('Secret');
 
-const stubCreatorAccess: ICreatorAccess = {
-  planForCreate: async () => null,
-  grantInExtractedFile: async () => null,
-  noteAccessFileWritten: () => {},
-};
+const stubCreatorAccess: ICreatorAccess = { grantForCreate: async () => {} };
 
 
 interface Harness {

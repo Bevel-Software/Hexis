@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,10 +12,11 @@ import {
   personalLeafHoldsId,
   personalPluginFolderName,
   personalPluginFolderOf,
-  DEFAULT_BRANCH,
+  DEFAULT_BRANCH as DEFAULT_GIT_BRANCH,
   DEFAULT_KB_LAYOUT,
   type AuthUser,
 } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { FixtureAccessControlService } from '../../../__tests__/real-access.js';
 import { assertRepoRootNameFree } from '../../kb-fs/index.js';
@@ -79,13 +81,13 @@ async function harness(seedOfTest: Record<string, string> = {}) {
     }
   });
   const workspaceService = {
-    getOrCreateForBranch: vi.fn(async () => ({ id: WS })),
-    getWorkspacePath: vi.fn(async () => dir),
-    openForReading: vi.fn(async () => ({ id: WS })),
-    readPlaceOf: vi.fn(async () => ({ repoDir: path.join(dir, KB), store: null })),
+    getOrCreateForBranch: vi.fn(async (..._args: unknown[]) => ({ id: WS })),
+    getWorkspacePath: vi.fn(async (..._args: unknown[]) => dir),
+    openForReading: vi.fn(async (..._args: unknown[]) => ({ id: WS })),
+    readPlaceOf: vi.fn(async (..._args: unknown[]) => ({ repoDir: path.join(dir, KB), store: null })),
     writeFile,
   } as unknown as WorkspaceService;
-  const commits = { runPendingCommit: vi.fn(async () => undefined) };
+  const commits = { runPendingCommit: vi.fn(async (..._args: unknown[]) => undefined) };
   const kb = testKbContext({ kbDirName: KB });
   const access = new FixtureAccessControlService(workspaceService, KB);
   const svc = new PluginProvisionService(
@@ -371,7 +373,7 @@ describe('the personal knowledge folder', () => {
     // `x-b-7` is b-7's, private, and also ends in `-7`. Ann (id 7) has no folder, or one made by hand with no rules.
     const seven = { id: '7', email: 'ann@x.io', name: 'Ann' } as AuthUser;
     const xi = { name: 'Xi', email: 'x@x.io' };
-    for (const hers of [{}, { 'KnowledgeBase/personal/ann-7/planted.md': 'x\n' }]) {
+    for (const hers of [{}, { 'KnowledgeBase/personal/ann-7/planted.md': 'x\n' }] as Record<string, string>[]) {
       const h = await harness({ ...hers, 'KnowledgeBase/personal/x-b-7/access.md': privateTo(xi) });
       // Her own is made; Xi's is neither handed over nor named.
       expect(await h.svc.ensurePersonalKnowledgeFolder(seven)).toEqual({ path: 'KnowledgeBase/personal/ann-7', created: true });
@@ -472,7 +474,7 @@ describe('the name personal under the plugins root is reserved', () => {
   it('refuses a plugin created as personal, in any spelling, saying the name is reserved', async () => {
     const h = await harness();
     for (const name of ['personal', 'Personal', ' PERSONAL ', 'personal-x']) {
-      await expect(h.svc.createPlugin(ALI, name)).rejects.toMatchObject({
+      await expect(h.svc.createPlugin(ALI, name, 'Plugins')).rejects.toMatchObject({
         status: 422,
         message: expect.stringContaining('reserved for personal folders'),
       });

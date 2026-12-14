@@ -1,3 +1,4 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
@@ -93,7 +94,7 @@ async function toolWorld(seed: RoutesWorldSeed = {}): Promise<ToolWorld> {
     { recoveryBotEmail: 'recovery-bot@bevel.local', hooks: new VersionControlHooks(), notes: new ToolDescriptionNotes() },
     new RoutineWritePolicyService(),
     {} as never,
-    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
     createAccessTools({
       accessControl: world.access,
       mutation: world.mutation,
@@ -161,7 +162,7 @@ describe('get_access and set_access', () => {
     expect(granted.body.changed).toBe(true);
     expect(granted.body.write).toContainEqual({ principal: expect.stringMatching(new RegExp(`<${BOB_EMAIL}>$`)), from: 'this item' });
     expect(await t.world.rulesAt('Sales')).toContain(`write ${BOB_EMAIL}`);
-    expect(await t.world.access.canWrite('main', BOB_EMAIL, 'Sales/Deal.md')).toBe(true);
+    expect(await t.world.access.canWrite(primaryBranch('main'), BOB_EMAIL, 'Sales/Deal.md')).toBe(true);
 
     // The same grant again changes nothing.
     expect((await set(OLIVE, `${KB}/Sales`, 'grant', 'write', BOB)).body.changed).toBe(false);
@@ -170,14 +171,14 @@ describe('get_access and set_access', () => {
     expect(denied.status, JSON.stringify(denied.body)).toBe(200);
     expect(denied.body.changed).toBe(true);
     expect(denied.body.denied).toContainEqual(expect.stringMatching(new RegExp(`^deny .*<${BOB_EMAIL}>$`)));
-    expect(await t.world.access.canWrite('main', BOB_EMAIL, 'Sales/Deal.md')).toBe(false);
-    expect(await t.world.access.canWrite('main', BOB_EMAIL, 'Sales')).toBe(true);
+    expect(await t.world.access.canWrite(primaryBranch('main'), BOB_EMAIL, 'Sales/Deal.md')).toBe(false);
+    expect(await t.world.access.canWrite(primaryBranch('main'), BOB_EMAIL, 'Sales')).toBe(true);
 
     const revoked = await set(OLIVE, `${KB}/Sales`, 'revoke', 'write', BOB);
     expect(revoked.status, JSON.stringify(revoked.body)).toBe(200);
     expect(revoked.body.changed).toBe(true);
     expect(await t.world.rulesAt('Sales')).not.toContain(`write ${BOB_EMAIL}`);
-    expect(await t.world.access.canWrite('main', BOB_EMAIL, 'Sales')).toBe(false);
+    expect(await t.world.access.canWrite(primaryBranch('main'), BOB_EMAIL, 'Sales')).toBe(false);
   });
 
   it('spells a person whose name is not known as an access.md does: the part of the address before the @, in the holders and the denials', async () => {
@@ -297,7 +298,7 @@ describe('get_access and set_access', () => {
     expect((res.body as unknown as { path: string }).path).toBe(`${KB}/Sales`);
     expect(res.body.error).toContain(`${KB}/Sales`);
     expect(await t.world.allRules()).toBe(before);
-    expect(await t.world.access.canWrite('main', BOB_EMAIL, 'Sales/Deal.md')).toBe(true);
+    expect(await t.world.access.canWrite(primaryBranch('main'), BOB_EMAIL, 'Sales/Deal.md')).toBe(true);
   });
 
   it('refuses a person who may read but not write the target, and changes nothing', async () => {
@@ -306,7 +307,7 @@ describe('get_access and set_access', () => {
     const res = await set(STRANGER, `${KB}/Sales`, 'grant', 'write', `Sam <${STRANGER}>`);
     expect(res.status).toBe(403);
     expect(await t.world.allRules()).toBe(before);
-    expect(await t.world.access.canWrite('main', STRANGER, 'Sales')).toBe(false);
+    expect(await t.world.access.canWrite(primaryBranch('main'), STRANGER, 'Sales')).toBe(false);
   });
 
   it('records every change, with who made it and what it was', async () => {

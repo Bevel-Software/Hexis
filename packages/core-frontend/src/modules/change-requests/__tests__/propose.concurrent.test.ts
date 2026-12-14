@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 /**
@@ -51,7 +52,7 @@ import {
   type KnowledgeSuggestionTarget,
 } from '../services/propose.api';
 
-const BRANCH = 'suggestions/biz2-05a2cfde/knowledge';
+const BRANCH = primaryBranch('suggestions/biz2-05a2cfde/knowledge');
 const rae = { email: 'biz2@bevel.software', id: '05a2cfde-1111-2222-3333' };
 
 /** What both racing flows hold: no request of their own yet. */

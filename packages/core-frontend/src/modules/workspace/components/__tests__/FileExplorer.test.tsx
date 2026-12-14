@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, cleanup, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -175,7 +176,7 @@ function makeAuth(user: AuthUser | null = null): AuthContextValue {
 function makeGit(): GitContextValue {
   return {
     status: {
-      branch: 'alice/draft',
+      branch: primaryBranch('alice/draft'),
       hasUpstream: true,
       unmergedFromUpstream: false,
     },
@@ -292,6 +293,7 @@ function renderExplorer(opts: RenderOptions = {}) {
   const atPath = (path: string) => (wrapped ? kbPath(path) : path);
   const bannerTarget = opts.uploadTarget ?? KNOWLEDGE_UPLOAD_TARGET;
   const workspace: WorkspaceContextValue = makeWorkspaceFixture({
+    workspaceId: primaryBranch('ws-1'),
     fileTree,
     uploadErrors: opts.uploadError ? new Map([[bannerTarget, opts.uploadError]]) : new Map(),
     uploadNotices: opts.uploadNotice ? new Map([[bannerTarget, opts.uploadNotice]]) : new Map(),
@@ -309,7 +311,7 @@ function renderExplorer(opts: RenderOptions = {}) {
     // The two travel together in the app — `WorkspaceInfo.id` is
     // `encodeURIComponent(branch)` and `workspaceBranch` is its decode — so
     // the fixture must not hand out a pair that cannot exist.
-    workspaceBranch: decodeURIComponent(opts.workspaceId ?? 'ws-1'),
+    workspaceBranch: decodeURIComponent(opts.workspaceId ?? primaryBranch('ws-1')),
   });
   const registry = makeRegistry({ folderMenuItems: opts.folderMenuItems ?? [], apps: opts.apps ?? [] });
   const ui = (ws: WorkspaceContextValue, mine: Map<string, number>) => (
@@ -333,8 +335,8 @@ function renderExplorer(opts: RenderOptions = {}) {
                             {
                               number: n,
                               title: 'Suggested change',
-                              branch: 'suggestions/me/knowledge',
-                              base: 'main',
+                              branch: primaryBranch('suggestions/me/knowledge'),
+                              base: primaryBranch('main'),
                               state: 'open',
                               createdAt: '2026-08-01T00:00:00.000Z',
                               touchedNodePaths: opts.crFiles?.map(atPath) ?? [p],
@@ -732,7 +734,7 @@ describe('FileExplorer right-click: Download menu (per-path access)', () => {
     await openMenuOn('brief.md');
 
     expect(accessCalls()).toHaveLength(1);
-    expect(accessCalls()[0]).toContain(`/api/workspace/ws-1/access?path=${encodeURIComponent(kbPath('brief.md'))}`);
+    expect(accessCalls()[0]).toContain(`/api/workspace/~primary~ws-1/access?path=${encodeURIComponent(kbPath('brief.md'))}`);
     expect(accessCalls()[0]).toContain('kind=file');
     const item = screen.getByRole('menuitem', { name: 'Download' });
     expect(item).not.toHaveAttribute('aria-disabled');
@@ -945,7 +947,7 @@ describe('FileExplorer right-click: Download menu (per-path access)', () => {
 
     expect(downloadCalls()).toHaveLength(1);
     const url = downloadCalls()[0];
-    expect(url).toContain('/api/workspace/ws-1/file/raw');
+    expect(url).toContain('/api/workspace/~primary~ws-1/file/raw');
     expect(url).toContain(`path=${encodeURIComponent(kbPath('brief.md'))}`);
     expect(url).toContain('download=1');
     expect(createObjectURL).toHaveBeenCalled();
@@ -988,7 +990,7 @@ describe('FileExplorer right-click: Download menu (per-path access)', () => {
 
       expect(downloadCalls()).toHaveLength(1);
       const url = downloadCalls()[0];
-      expect(url).toContain('/api/workspace/ws-1/folder/zip');
+      expect(url).toContain('/api/workspace/~primary~ws-1/folder/zip');
       expect(url).toContain(`path=${encodeURIComponent(kbPath('reports'))}`);
       expect(url).toContain('download=1');
       expect(anchorDownloadValues).toContain('reports.zip');
@@ -2239,8 +2241,8 @@ describe('FileExplorer: delete and move ask first', () => {
   // applied, so a case that protects `main` does not leak into the next suite.
   afterEach(() => {
     configureBranchModel({
-      defaultBranch: 'target-company-state',
-      protectedBranches: ['current-company-state', 'target-company-state'],
+      defaultBranch: primaryBranch('target-company-state'),
+      protectedBranches: [primaryBranch('current-company-state'), primaryBranch('target-company-state')],
     });
   });
 
@@ -2437,7 +2439,7 @@ describe('FileExplorer: delete and move ask first', () => {
     });
 
     it('drops an open confirmation when the workspace changes under it', async () => {
-      const { moveEntry, switchWorkspace } = renderExplorer({ fileTree: TREE, workspaceId: 'draft-a' });
+      const { moveEntry, switchWorkspace } = renderExplorer({ fileTree: TREE, workspaceId: encodeURIComponent(primaryBranch("draft-a")) });
       await dropOn('Sales', CONTRACT);
       expect(screen.getByRole('dialog')).toBeInTheDocument();
       await act(async () => {
@@ -2484,9 +2486,9 @@ describe('FileExplorer: delete and move ask first', () => {
     });
 
     it('warns that a move into a folder the caller cannot write will be refused', async () => {
-      configureBranchModel({ defaultBranch: 'main', protectedBranches: ['main'] });
+      configureBranchModel({ defaultBranch: primaryBranch('main'), protectedBranches: [primaryBranch('main')] });
       answerAccess({}, {}, { canWrite: false });
-      renderExplorer({ fileTree: TREE, workspaceId: 'main' });
+      renderExplorer({ fileTree: TREE, workspaceId: encodeURIComponent(primaryBranch("main")) });
       await dropOn('Sales', CONTRACT);
       expect(await screen.findByRole('note')).toHaveTextContent(
         "You can't write to Sales — the move will be refused.",
@@ -2496,13 +2498,13 @@ describe('FileExplorer: delete and move ask first', () => {
         .map((c) => String(c[0]))
         .find((u) => u.includes('/access?'));
       expect(writable).toContain(
-        `/api/workspace/main/access?path=${encodeURIComponent('KnowledgeBase/Sales')}&kind=folder`,
+        `/api/workspace/~primary~main/access?path=${encodeURIComponent('KnowledgeBase/Sales')}&kind=folder`,
       );
     });
 
     it('adds no refusal warning when the caller can write the destination', async () => {
-      configureBranchModel({ defaultBranch: 'main', protectedBranches: ['main'] });
-      renderExplorer({ fileTree: TREE, workspaceId: 'main' });
+      configureBranchModel({ defaultBranch: primaryBranch('main'), protectedBranches: [primaryBranch('main')] });
+      renderExplorer({ fileTree: TREE, workspaceId: encodeURIComponent(primaryBranch("main")) });
       await openMoveDialog('Sales', CONTRACT);
       expect(screen.queryAllByRole('note')).toHaveLength(0);
     });
@@ -2782,13 +2784,13 @@ describe('FileExplorer: delete and move ask first', () => {
     });
 
     it('asks the destination FOLDER, repo-relative, for the file being moved', async () => {
-      renderExplorer({ fileTree: TREE, workspaceId: 'main' });
+      renderExplorer({ fileTree: TREE, workspaceId: encodeURIComponent(primaryBranch("main")) });
       await openMoveDialog('Sales', CONTRACT);
 
       const url = mockAuthFetch.mock.calls
         .map((c) => String(c[0]))
         .find((u) => u.includes('/access/prospective'))!;
-      expect(url).toContain('/api/workspace/main/access/prospective');
+      expect(url).toContain('/api/workspace/~primary~main/access/prospective');
       expect(url).toContain(`from=${encodeURIComponent('KnowledgeBase/Legal/contract.pdf')}`);
       expect(url).toContain(`toDir=${encodeURIComponent('KnowledgeBase/Sales')}`);
     });
@@ -2844,7 +2846,7 @@ describe('FileExplorer: delete and move ask first', () => {
     });
 
     it('asks about a folder being dragged too, and names what its move costs', async () => {
-      const { moveEntry } = renderExplorer({ fileTree: TREE, workspaceId: 'main' });
+      const { moveEntry } = renderExplorer({ fileTree: TREE, workspaceId: encodeURIComponent(primaryBranch("main")) });
       // A folder's rules are the `access.md` files inside it, and they travel
       // with it — the resolver counts them where they land, so the question
       // is worth asking for a folder as much as for a file.
@@ -3326,8 +3328,8 @@ describe('FileExplorer: an empty tree says why', () => {
   });
   afterEach(() => {
     configureBranchModel({
-      defaultBranch: 'target-company-state',
-      protectedBranches: ['current-company-state', 'target-company-state'],
+      defaultBranch: primaryBranch('target-company-state'),
+      protectedBranches: [primaryBranch('current-company-state'), primaryBranch('target-company-state')],
     });
   });
 
@@ -3342,7 +3344,7 @@ describe('FileExplorer: an empty tree says why', () => {
 
   it('says the knowledge base is empty, with the create hint, when nothing was withheld and the caller may write', () => {
     // A draft branch: writable without asking.
-    renderExplorer({ fileTree: seeded([]), workspaceId: 'alice%2Fdraft' });
+    renderExplorer({ fileTree: seeded([]), workspaceId: encodeURIComponent(primaryBranch("alice/draft")) });
     const notice = screen.getByTestId('tree-empty-notice');
     expect(notice).toHaveTextContent(/^This knowledge base is empty\./);
     expect(screen.getByTestId('tree-empty-create-hint')).toBeInTheDocument();
@@ -3351,13 +3353,13 @@ describe('FileExplorer: an empty tree says why', () => {
   });
 
   it('still says "empty" when the only root entry is .bevelignore', () => {
-    renderExplorer({ fileTree: seeded([], {}, [fileAt(`${KBD}/.bevelignore`)]), workspaceId: 'alice%2Fdraft' });
+    renderExplorer({ fileTree: seeded([], {}, [fileAt(`${KBD}/.bevelignore`)]), workspaceId: encodeURIComponent(primaryBranch("alice/draft")) });
     expect(screen.getByTestId('tree-empty-notice')).toHaveTextContent('This knowledge base is empty.');
   });
 
   it('leaves the create hint out when the caller may not write at the root', async () => {
     mockAuthFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ canWrite: false }) });
-    renderExplorer({ fileTree: seeded([]), workspaceId: 'target-company-state' });
+    renderExplorer({ fileTree: seeded([]), workspaceId: encodeURIComponent(primaryBranch("target-company-state")) });
     await waitFor(() => expect(mockAuthFetch).toHaveBeenCalled());
     const url = mockAuthFetch.mock.calls[0][0] as string;
     expect(url).toContain('/access?path=KnowledgeBase&kind=folder');
@@ -3367,7 +3369,7 @@ describe('FileExplorer: an empty tree says why', () => {
 
   it('asks about the KB clone folder, not the workspace root, for a tree that predates the split', async () => {
     mockAuthFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ canWrite: false }) });
-    renderExplorer({ fileTree: rootedAtCheckout(dirAt('.', [dirAt(KBD)])), workspaceId: 'target-company-state' });
+    renderExplorer({ fileTree: rootedAtCheckout(dirAt('.', [dirAt(KBD)])), workspaceId: encodeURIComponent(primaryBranch("target-company-state")) });
     await waitFor(() => expect(mockAuthFetch).toHaveBeenCalled());
     expect(mockAuthFetch.mock.calls[0][0] as string).toContain(`/access?path=${KBD}&kind=folder`);
     expect(screen.getByTestId('tree-empty-notice')).toHaveTextContent('This knowledge base is empty.');
@@ -3376,7 +3378,7 @@ describe('FileExplorer: an empty tree says why', () => {
 
   it('shows the create hint on a protected branch once the root is known writable', async () => {
     mockAuthFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ canWrite: true }) });
-    renderExplorer({ fileTree: seeded([]), workspaceId: 'target-company-state' });
+    renderExplorer({ fileTree: seeded([]), workspaceId: encodeURIComponent(primaryBranch("target-company-state")) });
     expect(await screen.findByTestId('tree-empty-create-hint')).toBeInTheDocument();
   });
 
@@ -3409,7 +3411,7 @@ describe('FileExplorer: an empty tree says why', () => {
     renderExplorer({
       fileTree: seeded([], {}, [dirAt(`${KBD}/Agents`, [fileAt(`${KBD}/Agents/Planner.md`)])]),
       apps: [hostingApp(['Agents'])],
-      workspaceId: 'alice%2Fdraft',
+      workspaceId: encodeURIComponent(primaryBranch("alice/draft")),
     });
     expect(screen.getByTestId('tree-empty-notice')).toHaveTextContent('This knowledge base is empty.');
     expect(screen.getByTestId('tree-empty-create-hint')).toBeInTheDocument();
@@ -3421,7 +3423,7 @@ describe('FileExplorer: an empty tree says why', () => {
         dirAt('.', [dirAt(KBD, [dirAt(`${KBD}/Pipelines`, [fileAt(`${KBD}/Pipelines/run.workflow`)])])]),
       ),
       apps: [hostingApp(['Pipelines'])],
-      workspaceId: 'alice%2Fdraft',
+      workspaceId: encodeURIComponent(primaryBranch("alice/draft")),
     });
     expect(screen.queryByText('Pipelines')).not.toBeInTheDocument();
     expect(screen.getByTestId('tree-empty-notice')).toHaveTextContent('This knowledge base is empty.');
@@ -3909,7 +3911,7 @@ describe("FileExplorer folder menu: a deployment's own entries", () => {
     // The fixture's workspace is `ws-1`, which this model leaves unprotected —
     // so the write lookup short-circuits and no test here answers `/access`
     // unless it is about a protected branch and says so.
-    configureBranchModel({ defaultBranch: 'main', protectedBranches: ['main'] });
+    configureBranchModel({ defaultBranch: primaryBranch('main'), protectedBranches: [primaryBranch('main')] });
   });
 
   /** The labels of the open menu's items, top to bottom. */
@@ -4023,7 +4025,7 @@ describe("FileExplorer folder menu: a deployment's own entries", () => {
 
     expect(appliesTo).toHaveBeenCalledWith({
       path: kbPath('reports'),
-      branch: 'ws-1',
+      branch: primaryBranch('ws-1'),
       canWrite: true,
       branchProtected: false,
     } satisfies FolderMenuContext);
@@ -4034,20 +4036,20 @@ describe("FileExplorer folder menu: a deployment's own entries", () => {
     const appliesTo = vi.fn(() => true);
     renderExplorer({
       fileTree: TREE,
-      workspaceId: 'main',
+      workspaceId: encodeURIComponent(primaryBranch("main")),
       folderMenuItems: [anEntry({ id: 'new-thing', appliesTo })],
     });
     await openMenuOn('reports');
     await waitFor(() =>
       expect(appliesTo).toHaveBeenCalledWith(
-        expect.objectContaining({ branch: 'main', branchProtected: true, canWrite: false }),
+        expect.objectContaining({ branch: primaryBranch('main'), branchProtected: true, canWrite: false }),
       ),
     );
     // Asked as a folder, repo-relative — the question the access route answers.
     // (The menu's Download preflight asks about the same row on the same
     // route, workspace-relative; this is the write lookup, not that one.)
     expect(mockAuthFetch.mock.calls.map((c) => String(c[0]))).toContain(
-      `/api/workspace/main/access?path=${encodeURIComponent('reports')}&kind=folder`,
+      `/api/workspace/~primary~main/access?path=${encodeURIComponent('reports')}&kind=folder`,
     );
   });
 
@@ -4059,7 +4061,7 @@ describe("FileExplorer folder menu: a deployment's own entries", () => {
     });
 
     answerCanWrite(false);
-    renderExplorer({ fileTree: TREE, workspaceId: 'main', folderMenuItems: [writableOnly] });
+    renderExplorer({ fileTree: TREE, workspaceId: encodeURIComponent(primaryBranch("main")), folderMenuItems: [writableOnly] });
     await openMenuOn('reports');
     await waitFor(() => expect(mockAuthFetch).toHaveBeenCalled());
     await act(async () => {});
@@ -4068,7 +4070,7 @@ describe("FileExplorer folder menu: a deployment's own entries", () => {
     cleanup();
 
     answerCanWrite(true);
-    renderExplorer({ fileTree: TREE, workspaceId: 'main', folderMenuItems: [writableOnly] });
+    renderExplorer({ fileTree: TREE, workspaceId: encodeURIComponent(primaryBranch("main")), folderMenuItems: [writableOnly] });
     await openMenuOn('reports');
     expect(await screen.findByRole('menuitem', { name: 'New thing' })).toBeInTheDocument();
   });
@@ -4121,7 +4123,7 @@ describe("FileExplorer folder menu: a deployment's own entries", () => {
           throw new Error('no idea');
         },
       });
-      renderExplorer({ fileTree: TREE, workspaceId: 'main', folderMenuItems: [broken] });
+      renderExplorer({ fileTree: TREE, workspaceId: encodeURIComponent(primaryBranch("main")), folderMenuItems: [broken] });
       await openMenuOn('reports');
       await waitFor(() => expect(mockAuthFetch).toHaveBeenCalled());
       await act(async () => {});
@@ -4179,7 +4181,7 @@ describe("FileExplorer folder menu: a deployment's own entries", () => {
     // The action is told exactly what the predicate was told.
     expect(seen!.folder).toEqual({
       path: kbPath('reports'),
-      branch: 'ws-1',
+      branch: primaryBranch('ws-1'),
       canWrite: true,
       branchProtected: false,
     } satisfies FolderMenuContext);
@@ -4226,7 +4228,7 @@ describe("FileExplorer folder menu: a deployment's own entries", () => {
       const createDirectory = vi.fn().mockRejectedValue(new Error(refusal));
       renderExplorer({
         fileTree: TREE,
-        workspaceId: 'main',
+        workspaceId: encodeURIComponent(primaryBranch("main")),
         createDirectory,
         folderMenuItems: [
           anEntry({
@@ -4511,7 +4513,7 @@ describe('FileExplorer: a document the server could not read', () => {
   });
 
   function renderWithBus() {
-    const workspace = makeWorkspaceFixture({ fileTree: inCheckout(TREE) });
+    const workspace = makeWorkspaceFixture({ workspaceId: primaryBranch('ws-1'), fileTree: inCheckout(TREE) });
     render(
       <MemoryRouter>
         <AuthContext.Provider value={makeAuth()}>
@@ -4538,7 +4540,7 @@ describe('FileExplorer: a document the server could not read', () => {
 
   it('shows the notice under the row of the file, with the reason after "Could not be read:"', () => {
     const { push } = renderWithBus();
-    push({ workspaceId: 'ws-1', path: damaged, reason: "could not extract the PDF's text (Bad (uncompressed) XRef entry: 4R)" });
+    push({ workspaceId: primaryBranch('ws-1'), path: damaged, reason: "could not extract the PDF's text (Bad (uncompressed) XRef entry: 4R)" });
     const notice = screen.getByTestId('tree-unreadable-notice');
     expect(notice).toHaveTextContent("Could not be read: could not extract the PDF's text (Bad (uncompressed) XRef entry: 4R)");
     // Under THAT row: the row's own element is the one right before it.
@@ -4550,7 +4552,7 @@ describe('FileExplorer: a document the server could not read', () => {
 
   it('words a timeout as the mock does, and Dismiss removes it for good', () => {
     const { push } = renderWithBus();
-    push({ workspaceId: 'ws-1', path: damaged, reason: 'extracting its text took longer than 10 seconds' });
+    push({ workspaceId: primaryBranch('ws-1'), path: damaged, reason: 'extracting its text took longer than 10 seconds' });
     expect(screen.getByTestId('tree-unreadable-notice')).toHaveTextContent(
       'Could not be read: extracting its text took longer than 10 seconds.',
     );
@@ -4560,15 +4562,15 @@ describe('FileExplorer: a document the server could not read', () => {
 
   it('shows nothing for a file in another workspace, or for another file', () => {
     const { push } = renderWithBus();
-    push({ workspaceId: 'someone%2Felse', path: damaged, reason: 'x' });
-    push({ workspaceId: 'ws-1', path: kbPath('Legal/Terms-2026.md.pdf'), reason: 'x' });
+    push({ workspaceId: encodeURIComponent(primaryBranch("someone/else")), path: damaged, reason: 'x' });
+    push({ workspaceId: primaryBranch('ws-1'), path: kbPath('Legal/Terms-2026.md.pdf'), reason: 'x' });
     expect(screen.queryByTestId('tree-unreadable-notice')).toBeNull();
   });
 
   it('keeps nothing for a row that was not on screen when the failure was pushed', () => {
     const { push } = renderWithBus();
     expect(screen.queryByText('Hidden.pdf')).toBeNull();
-    push({ workspaceId: 'ws-1', path: kbPath('Archive/Old/Hidden.pdf'), reason: 'x' });
+    push({ workspaceId: primaryBranch('ws-1'), path: kbPath('Archive/Old/Hidden.pdf'), reason: 'x' });
     fireEvent.click(screen.getByText('Old'));
     expect(screen.getByText('Hidden.pdf')).toBeInTheDocument();
     expect(screen.queryByTestId('tree-unreadable-notice')).toBeNull();
@@ -4600,10 +4602,10 @@ describe('FileExplorer: the Personal entry', () => {
     mockAuthFetch.mockReset();
     // The fixture's workspace (`ws-1`) is the default branch: the folder is
     // made there, and only there.
-    configureBranchModel({ defaultBranch: 'ws-1', protectedBranches: ['ws-1'] });
+    configureBranchModel({ defaultBranch: primaryBranch('ws-1'), protectedBranches: [primaryBranch('ws-1')] });
   });
   afterEach(() => {
-    configureBranchModel({ defaultBranch: 'main', protectedBranches: ['main'] });
+    configureBranchModel({ defaultBranch: primaryBranch('main'), protectedBranches: [primaryBranch('main')] });
   });
 
   it('shows "Personal", marked private, above Knowledge before the folder exists', () => {
@@ -4745,7 +4747,7 @@ describe('FileExplorer: the Personal entry', () => {
     try {
       const createFile = vi.fn();
       const dispatchUpload = vi.fn();
-      renderExplorer({ fileTree: tree(), user: ALI, createFile, dispatchUpload, workspaceId: 'ali%2Fdraft' });
+      renderExplorer({ fileTree: tree(), user: ALI, createFile, dispatchUpload, workspaceId: encodeURIComponent(primaryBranch("ali/draft")) });
       await addPageUnderPersonal('notes.md');
       await act(async () => {
         fireEvent.drop(within(personalRow()!).getByText('Personal'), {

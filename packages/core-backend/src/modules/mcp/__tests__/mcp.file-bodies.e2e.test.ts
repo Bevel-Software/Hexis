@@ -85,7 +85,7 @@ async function startPlatform(readFileBody?: (userId: string, ref: string) => Pro
   // Content-Type the call arrived with, so a missing boundary or a malformed part fails here.
   app.post('/api/third-party/boards/:board/documents', express.raw({ type: 'multipart/form-data' }), async (req, res) => {
     const contentType = req.headers['content-type'] ?? '';
-    const form = await new Response(req.body as Buffer, { headers: { 'content-type': contentType } }).formData();
+    const form = await new Response(new Uint8Array(req.body as Buffer), { headers: { 'content-type': contentType } }).formData();
     const parts: ReceivedForm['parts'] = [];
     for (const [name, value] of form.entries()) {
       parts.push(typeof value === 'string' ? { name, text: value } : { name, text: await value.text(), filename: value.name, type: value.type });
@@ -203,7 +203,7 @@ async function connect(baseUrl: string): Promise<Client> {
   return client;
 }
 
-const toolText = (res: { content?: unknown }) => (res.content as Array<{ text: string }>)[0].text;
+const toolText = (res: unknown) => ((res as { content: Array<{ text: string }> }).content)[0].text;
 
 afterEach(async () => {
   for (const c of cleanups.splice(0)) await c().catch(() => {});

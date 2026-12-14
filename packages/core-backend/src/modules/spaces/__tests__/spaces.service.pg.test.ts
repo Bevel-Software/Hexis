@@ -102,7 +102,7 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
         ['skills', 'Skills', 'first', 'Skills', 'primary'],
       ]);
       // Every path written before spaces existed leads where it led.
-      expect(directory.resolve('main', 'KnowledgeBase/a.md')).toMatchObject({ repositoryKey: 'primary', branch: 'main', path: 'KnowledgeBase/a.md' });
+      expect(directory.resolve('main', 'KnowledgeBase/a.md')).toMatchObject({ repositoryKey: 'primary', branch: '~primary~main', path: 'KnowledgeBase/a.md' });
     });
 
     it('are made when first asked for, on a deployment set up after it started', async () => {
@@ -149,7 +149,7 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
         mirror: null,
       });
       // A first space is read on the deployment's own default branch.
-      expect((await service.list('knowledge')).find((s) => s.source === 'first')?.defaultBranch).toBe('main');
+      expect((await service.list('knowledge')).find((s) => s.source === 'first')?.defaultBranch).toBe('~primary~main');
       // The repository starts empty. Its first owner is a rule on the top of
       // the space, named by address, and said to the access model once saved.
       expect(ensureManagedRepository).toHaveBeenCalledWith('team-handbook', 'main');

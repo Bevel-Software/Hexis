@@ -27,7 +27,7 @@ const wsId = workspaceIdForBranch(DEFAULT_BRANCH);
 const NAME = 'qa-standup-notes';
 const AAA = 'Plugins/personal-aaa/skills/qa-standup-notes';
 const ZZZ = 'Plugins/personal-zzz/skills/qa-standup-notes';
-const OWNER = { [AAA]: 'aaa@x.eu', [ZZZ]: 'zzz@x.eu' } as const;
+const OWNER: Record<string, string> = { [AAA]: 'aaa@x.eu', [ZZZ]: 'zzz@x.eu' } as const;
 
 /** Each person reads their own personal folder and nothing of the other's. */
 function readsOwn(email: string, p: string): boolean {

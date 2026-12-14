@@ -1,3 +1,5 @@
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { NodeFs } from '../../kb-fs/node-fs.js';
@@ -30,10 +32,10 @@ const execFileAsync = promisify(execFile);
  * nowhere else.
  */
 
-const BRANCH = 'main';
+const BRANCH = primaryBranch('main');
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync('git', args, {
+  const { stdout } = await execFileAsync('git', gitArgsWithBranchNames('primary', args), {
     cwd,
     env: {
       ...process.env,
@@ -81,7 +83,7 @@ function service(
   return newWorkspaceService(
     workspacesRoot,
     kbRepoUrl,
-    testKbContext({ branchModel: { defaultBranch: BRANCH, protectedBranches: [BRANCH] } }),
+    testKbContext({ branchModel: { defaultBranch: BRANCH.replace(/^~primary~/, ''), protectedBranches: [BRANCH.replace(/^~primary~/, '')] } }),
     new NodeFs(),
     gitRunner,
     setAsideRoot,
@@ -344,7 +346,7 @@ describe('what surrounds the setting aside of one working copy', () => {
     const [first, second] = await Promise.all([svc.getOrCreateForBranch(BRANCH), svc.getOrCreateForBranch(BRANCH)]);
 
     expect(moves).toBe(1);
-    expect(first.repoDir).toBe(second.repoDir);
+    expect(first.absolutePath).toBe(second.absolutePath);
     expect(await setAside()).toHaveLength(1);
     expect(await fs.readFile(path.join(cloneDir(), 'marker.txt'), 'utf8')).toBe('new repository');
   });
@@ -378,7 +380,7 @@ describe('what surrounds the setting aside of one working copy', () => {
     const [first, second] = await Promise.all([svc.getOrCreateForBranch(BRANCH), svc.getOrCreateForBranch(BRANCH)]);
 
     expect(moves).toBe(1);
-    expect(first.repoDir).toBe(second.repoDir);
+    expect(first.absolutePath).toBe(second.absolutePath);
     expect(await setAside()).toHaveLength(1);
     expect(await fs.readFile(path.join(cloneDir(), 'marker.txt'), 'utf8')).toBe('new repository');
     // And the clone both were served is whole: its address is the new one.

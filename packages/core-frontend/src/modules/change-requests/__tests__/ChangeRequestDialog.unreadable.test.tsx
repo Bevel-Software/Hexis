@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -57,7 +58,7 @@ import { WorkspaceApiError } from '../../workspace/services/workspace.api';
 import { BranchUnavailableError } from '../utils/readFailure';
 
 /** What `test-setup.ts` pins the default branch to. */
-const MAIN = 'target-company-state';
+const MAIN = primaryBranch('target-company-state');
 const CR_BRANCH = 'ali.raza/payroll-bands';
 const PATH = 'Knowledge/Finance/Payroll/bands.yaml';
 
@@ -75,7 +76,7 @@ const CR: PullRequestSummary = {
   author: { login: 'user-abc', name: 'Ali' },
   appAuthor: { name: 'Ali' },
   branch: CR_BRANCH,
-  base: 'main',
+  base: primaryBranch('main'),
   state: 'open',
   createdAt: '2026-09-17T00:00:00.000Z',
   touchedNodePaths: [],

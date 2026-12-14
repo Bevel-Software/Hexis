@@ -136,7 +136,7 @@ afterEach(async () => {
 function makeVersionControl() {
   return {
     getLock: vi.fn(async () => null),
-    acquireLock: vi.fn(async () => ({ acquired: true, lock: { holderUserId: USER.id, holderName: USER.name } })),
+    acquireLock: vi.fn(async (_w: string, _b: string, _p: string) => ({ acquired: true, lock: { holderUserId: USER.id, holderName: USER.name } })),
     // A batch's ownership check answers the lock the acquire granted.
     heartbeatLock: vi.fn(async () => ({ holderUserId: USER.id, holderName: USER.name })),
     releaseLock: vi.fn(async () => null),
@@ -158,11 +158,7 @@ const allowAll = {
   eligibleWritersAtRef: async () => [],
 } as unknown as IAccessControl;
 
-const stubCreatorAccess = {
-  planForCreate: async () => null,
-  grantInExtractedFile: async () => null,
-  noteAccessFileWritten: () => {},
-} as unknown as ICreatorAccess;
+const stubCreatorAccess = { grantForCreate: async () => {} } as unknown as ICreatorAccess;
 
 async function listen(app: express.Express): Promise<{ server: Server; baseUrl: string }> {
   const server = await new Promise<Server>((resolve) => {
@@ -202,8 +198,8 @@ describe('workspace tools refuse the git folder', () => {
   let server: Server | undefined;
   let baseUrl = '';
   let versionControl: ReturnType<typeof makeVersionControl>;
-  let unzipSpy: ReturnType<typeof vi.spyOn>;
-  let bootstrappedSpy: ReturnType<typeof vi.spyOn>;
+  let unzipSpy: import('vitest').MockInstance<ReturnType<typeof newWorkspaceService>['unzipFile']>;
+  let bootstrappedSpy: import('vitest').MockInstance<ReturnType<typeof newWorkspaceService>['hasBootstrappedWorkspace']>;
   let getFilesystem: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
@@ -246,7 +242,6 @@ describe('workspace tools refuse the git folder', () => {
       new RoutineWritePolicyService(),
       {} as never,
       // Skill check, change gate, uploads, guide, downloads, starter packs, disk: not this harness's business.
-      undefined,
       undefined,
       undefined,
       undefined,

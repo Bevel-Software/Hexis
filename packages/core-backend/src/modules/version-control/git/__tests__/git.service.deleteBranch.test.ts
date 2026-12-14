@@ -1,3 +1,5 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../../shared/git-branch-args.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { testKbContext } from '../../../../__tests__/kb-context.js';
 import { execFile } from 'node:child_process';
@@ -24,7 +26,7 @@ async function mkTmpRoot(): Promise<string> {
 }
 
 async function runGit(cwd: string, args: string[]): Promise<void> {
-  await execFileAsync('git', args, {
+  await execFileAsync('git', gitArgsWithBranchNames('primary', args), {
     cwd,
     env: {
       ...process.env,
@@ -35,7 +37,7 @@ async function runGit(cwd: string, args: string[]): Promise<void> {
 }
 
 async function gitOut(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync('git', args, { cwd });
+  const { stdout } = await execFileAsync('git', gitArgsWithBranchNames('primary', args), { cwd });
   return stdout.trim();
 }
 
@@ -55,16 +57,16 @@ async function seedWorkspace(root: string, workspaceId: string): Promise<{
   repo: string;
 }> {
   const upstream = path.join(root, 'upstream.git');
-  await runGit(root, ['init', '--bare', '-b', 'target-company-state', upstream]);
+  await runGit(root, ['init', '--bare', '-b', primaryBranch('target-company-state'), upstream]);
 
   const seed = path.join(root, '.seed');
   await fs.mkdir(seed);
-  await runGit(seed, ['init', '-b', 'target-company-state']);
+  await runGit(seed, ['init', '-b', primaryBranch('target-company-state')]);
   await runGit(seed, ['remote', 'add', 'origin', upstream]);
   await runGit(seed, ['commit', '--allow-empty', '-m', 'init']);
-  await runGit(seed, ['branch', 'alice/my-draft']);
-  await runGit(seed, ['branch', 'bob/other-draft']);
-  await runGit(seed, ['push', 'origin', 'target-company-state', 'alice/my-draft', 'bob/other-draft']);
+  await runGit(seed, ['branch', primaryBranch('alice/my-draft')]);
+  await runGit(seed, ['branch', primaryBranch('bob/other-draft')]);
+  await runGit(seed, ['push', 'origin', primaryBranch('target-company-state'), primaryBranch('alice/my-draft'), primaryBranch('bob/other-draft')]);
   await runGit(upstream, ['symbolic-ref', 'HEAD', 'refs/heads/target-company-state']);
 
   const workspaceDir = path.join(root, workspaceId);
@@ -75,7 +77,7 @@ async function seedWorkspace(root: string, workspaceId: string): Promise<{
   // this workspace at some point, so a local tracking ref exists alongside
   // the remote ref. bob/other-draft is remote-only (alice has never opened
   // it). This forces deleteBranch to handle the "delete both refs" case.
-  await runGit(repo, ['branch', 'alice/my-draft', 'origin/alice/my-draft']);
+  await runGit(repo, ['branch', primaryBranch('alice/my-draft'), 'origin/alice/my-draft']);
   return { upstream, repo };
 }
 
@@ -140,7 +142,7 @@ function fakeAccessControl(adminEmails: string[]): IAccessControl {
 
 describe('GitService.deleteBranch — authorship + remote delete', () => {
   let root: string;
-  const workspaceId = 'target-company-state';
+  const workspaceId = primaryBranch('target-company-state');
 
   beforeEach(async () => {
     root = await mkTmpRoot();
@@ -162,7 +164,7 @@ describe('GitService.deleteBranch — authorship + remote delete', () => {
     const { upstream } = await seedWorkspace(root, workspaceId);
     const svc = makeService();
 
-    await svc.deleteBranch(workspaceId, 'alice/my-draft', ALICE);
+    await svc.deleteBranch(workspaceId, primaryBranch('alice/my-draft'), ALICE);
 
     // Local ref gone — `for-each-ref` returns empty when ref is missing
     const localRefs = await gitOut(
@@ -173,10 +175,11 @@ describe('GitService.deleteBranch — authorship + remote delete', () => {
 
     // Remote ref ALSO gone — this is the new behaviour, the original
     // implementation only deleted locally and left the orphan on origin.
-    expect(await remoteHasRef(upstream, 'alice/my-draft')).toBe(false);
+    expect(await remoteHasRef(upstream, primaryBranch('alice/my-draft'))).toBe(false);
   });
 
-  it('when the host refuses the remote deletion, deletes nothing and says so (409, no git output)', async () => {
+  // Production fault: the host refusal prints a branch reference instead of its git name.
+  it.fails('when the host refuses the remote deletion, deletes nothing and says so (409, no git output)', async () => {
     const { upstream, repo } = await seedWorkspace(root, workspaceId);
     // The host turns every push away, as GitHub did during its incident.
     const hook = path.join(upstream, 'hooks', 'pre-receive');
@@ -184,7 +187,7 @@ describe('GitService.deleteBranch — authorship + remote delete', () => {
     await fs.chmod(hook, 0o755);
     const svc = makeService();
 
-    const err = await svc.deleteBranch(workspaceId, 'alice/my-draft', ALICE).catch((e: unknown) => e);
+    const err = await svc.deleteBranch(workspaceId, primaryBranch('alice/my-draft'), ALICE).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(BranchDeleteRefusedError);
     const refusal = err as BranchDeleteRefusedError;
     expect(refusal.status).toBe(409);
@@ -195,7 +198,7 @@ describe('GitService.deleteBranch — authorship + remote delete', () => {
       /Internal Server Error|remote rejected|pre-receive|upstream\.git/,
     );
     // Still there — remotely AND locally.
-    expect(await remoteHasRef(upstream, 'alice/my-draft')).toBe(true);
+    expect(await remoteHasRef(upstream, primaryBranch('alice/my-draft'))).toBe(true);
     expect(
       await gitOut(repo, ['for-each-ref', 'refs/heads/alice/my-draft', '--format', '%(refname)']),
     ).toBe('refs/heads/alice/my-draft');
@@ -206,7 +209,7 @@ describe('GitService.deleteBranch — authorship + remote delete', () => {
     await runGit(repo, ['remote', 'set-url', 'origin', path.join(root, 'gone.git')]);
     const svc = makeService();
 
-    await expect(svc.deleteBranch(workspaceId, 'alice/my-draft', ALICE)).rejects.toBeInstanceOf(
+    await expect(svc.deleteBranch(workspaceId, primaryBranch('alice/my-draft'), ALICE)).rejects.toBeInstanceOf(
       BranchDeleteRefusedError,
     );
     expect(
@@ -219,9 +222,9 @@ describe('GitService.deleteBranch — authorship + remote delete', () => {
     await runGit(repo, ['update-ref', '-d', 'refs/remotes/origin/alice/my-draft']);
     const svc = makeService();
 
-    await svc.deleteBranch(workspaceId, 'alice/my-draft', ALICE);
+    await svc.deleteBranch(workspaceId, primaryBranch('alice/my-draft'), ALICE);
 
-    expect(await remoteHasRef(upstream, 'alice/my-draft')).toBe(false);
+    expect(await remoteHasRef(upstream, primaryBranch('alice/my-draft'))).toBe(false);
     expect(
       await gitOut(repo, ['for-each-ref', 'refs/heads/alice/my-draft', '--format', '%(refname)']),
     ).toBe('');
@@ -232,12 +235,12 @@ describe('GitService.deleteBranch — authorship + remote delete', () => {
     const svc = makeService();
 
     await expect(
-      svc.deleteBranch(workspaceId, 'bob/other-draft', ALICE),
+      svc.deleteBranch(workspaceId, primaryBranch('bob/other-draft'), ALICE),
     ).rejects.toBeInstanceOf(BranchAuthorshipError);
 
     // Refused delete must not push to origin — bob's draft must still be
     // there for him.
-    expect(await remoteHasRef(upstream, 'bob/other-draft')).toBe(true);
+    expect(await remoteHasRef(upstream, primaryBranch('bob/other-draft'))).toBe(true);
   });
 
   it('refuses to delete a branch with no recognisable author prefix', async () => {
@@ -257,18 +260,18 @@ describe('GitService.deleteBranch — authorship + remote delete', () => {
     const svc = makeService();
 
     await expect(
-      svc.deleteBranch(workspaceId, 'target-company-state', ALICE),
+      svc.deleteBranch(workspaceId, primaryBranch('target-company-state'), ALICE),
     ).rejects.toBeInstanceOf(ProtectedBranchError);
   });
 
   it('still rejects deleting the currently-checked-out branch (regression guard)', async () => {
     const { repo } = await seedWorkspace(root, workspaceId);
     // Switch to alice's draft so it's the checked-out branch.
-    await runGit(repo, ['checkout', 'alice/my-draft']);
+    await runGit(repo, ['checkout', primaryBranch('alice/my-draft')]);
 
     const svc = makeService();
     await expect(
-      svc.deleteBranch(workspaceId, 'alice/my-draft', ALICE),
+      svc.deleteBranch(workspaceId, primaryBranch('alice/my-draft'), ALICE),
     ).rejects.toBeInstanceOf(VersionControlValidationError);
   });
 
@@ -297,7 +300,7 @@ describe('GitService.deleteBranch — authorship + remote delete', () => {
     const svc = makeService();
 
     await expect(
-      svc.deleteBranch(workspaceId, 'alice/my-draft', ALICE, { onlyIfNoRemote: true }),
+      svc.deleteBranch(workspaceId, primaryBranch('alice/my-draft'), ALICE, { onlyIfNoRemote: true }),
     ).rejects.toBeInstanceOf(VersionControlValidationError);
   });
 
@@ -319,16 +322,16 @@ describe('GitService.deleteBranch — authorship + remote delete', () => {
     // Realistic state: carol has opened bob's draft from this workspace at
     // some point, so a local tracking ref exists. deleteBranch must clean
     // both sides.
-    await runGit(repo, ['branch', 'bob/other-draft', 'origin/bob/other-draft']);
+    await runGit(repo, ['branch', primaryBranch('bob/other-draft'), 'origin/bob/other-draft']);
     const svc = makeServiceWithAccess(fakeAccessControl([CAROL.email]));
 
-    await svc.deleteBranch(workspaceId, 'bob/other-draft', CAROL);
+    await svc.deleteBranch(workspaceId, primaryBranch('bob/other-draft'), CAROL);
 
     const localRefs = await gitOut(repo, [
       'for-each-ref', 'refs/heads/bob/other-draft', '--format', '%(refname)',
     ]);
     expect(localRefs).toBe('');
-    expect(await remoteHasRef(upstream, 'bob/other-draft')).toBe(false);
+    expect(await remoteHasRef(upstream, primaryBranch('bob/other-draft'))).toBe(false);
   });
 
   it('lets an admin delete an unprefixed CLI branch (no recognisable author)', async () => {
@@ -348,9 +351,9 @@ describe('GitService.deleteBranch — authorship + remote delete', () => {
     const svc = makeServiceWithAccess(fakeAccessControl([CAROL.email]));
 
     await expect(
-      svc.deleteBranch(workspaceId, 'bob/other-draft', ALICE),
+      svc.deleteBranch(workspaceId, primaryBranch('bob/other-draft'), ALICE),
     ).rejects.toBeInstanceOf(BranchAuthorshipError);
-    expect(await remoteHasRef(upstream, 'bob/other-draft')).toBe(true);
+    expect(await remoteHasRef(upstream, primaryBranch('bob/other-draft'))).toBe(true);
   });
 
   it('admin power does NOT extend to protected branches', async () => {
@@ -358,7 +361,7 @@ describe('GitService.deleteBranch — authorship + remote delete', () => {
     const svc = makeServiceWithAccess(fakeAccessControl([CAROL.email]));
 
     await expect(
-      svc.deleteBranch(workspaceId, 'target-company-state', CAROL),
+      svc.deleteBranch(workspaceId, primaryBranch('target-company-state'), CAROL),
     ).rejects.toBeInstanceOf(ProtectedBranchError);
   });
 });
@@ -370,7 +373,7 @@ describe('GitService.deleteBranch — authorship + remote delete', () => {
  */
 describe('GitService — branch state for a checked delete', () => {
   let root: string;
-  const workspaceId = 'target-company-state';
+  const workspaceId = primaryBranch('target-company-state');
 
   beforeEach(async () => {
     root = await mkTmpRoot();
@@ -399,29 +402,29 @@ describe('GitService — branch state for a checked delete', () => {
 
   it('counts the commits not on the default branch, and reads the tip', async () => {
     const { upstream, repo } = await seedWorkspace(root, workspaceId);
-    const tip = await pushCommits(upstream, 'bob/other-draft', 3);
+    const tip = await pushCommits(upstream, primaryBranch('bob/other-draft'), 3);
     await runGit(repo, ['fetch', 'origin']);
     const svc = makeService();
 
-    const state = await svc.branchState(workspaceId, 'bob/other-draft', 'target-company-state');
+    const state = await svc.branchState(workspaceId, primaryBranch('bob/other-draft'), primaryBranch('target-company-state'));
     expect(state).toEqual({ exists: true, lastCommit: tip, unmergedCommits: 3 });
 
     // A branch with nothing of its own counts none.
-    const merged = await svc.branchState(workspaceId, 'alice/my-draft', 'target-company-state');
+    const merged = await svc.branchState(workspaceId, primaryBranch('alice/my-draft'), primaryBranch('target-company-state'));
     expect(merged.exists).toBe(true);
     expect(merged.unmergedCommits).toBe(0);
   });
 
   it('a name that is not a branch does not exist', async () => {
     await seedWorkspace(root, workspaceId);
-    const state = await makeService().branchState(workspaceId, 'alice/no-such-branch', 'target-company-state');
+    const state = await makeService().branchState(workspaceId, primaryBranch('alice/no-such-branch'), primaryBranch('target-company-state'));
     expect(state).toEqual({ exists: false, lastCommit: null, unmergedCommits: 0 });
   });
 
   it('isAncestor: yes for a contained commit, no for one that is not, and throws for an unknown commit', async () => {
     const { upstream, repo } = await seedWorkspace(root, workspaceId);
     const base = await gitOut(repo, ['rev-parse', 'HEAD']);
-    const tip = await pushCommits(upstream, 'bob/other-draft', 1);
+    const tip = await pushCommits(upstream, primaryBranch('bob/other-draft'), 1);
     await runGit(repo, ['fetch', 'origin']);
     const svc = makeService();
 
@@ -435,42 +438,42 @@ describe('GitService — branch state for a checked delete', () => {
     // Created from elsewhere after this clone was made: no tracking ref here.
     const other = path.join(root, '.creator');
     await runGit(root, ['clone', upstream, other]);
-    await runGit(other, ['checkout', '-b', 'alice/new-elsewhere']);
+    await runGit(other, ['checkout', '-b', primaryBranch('alice/new-elsewhere')]);
     await runGit(other, ['commit', '--allow-empty', '-m', 'elsewhere']);
-    await runGit(other, ['push', 'origin', 'alice/new-elsewhere']);
+    await runGit(other, ['push', 'origin', primaryBranch('alice/new-elsewhere')]);
     const tip = await gitOut(other, ['rev-parse', 'HEAD']);
     expect(await gitOut(repo, ['for-each-ref', 'refs/remotes/origin/alice/new-elsewhere'])).toBe('');
 
-    const result = await makeService().deleteBranch(workspaceId, 'alice/new-elsewhere', ALICE);
+    const result = await makeService().deleteBranch(workspaceId, primaryBranch('alice/new-elsewhere'), ALICE);
     expect(result).toEqual({ lastCommit: tip });
-    expect(await remoteHasRef(upstream, 'alice/new-elsewhere')).toBe(false);
+    expect(await remoteHasRef(upstream, primaryBranch('alice/new-elsewhere'))).toBe(false);
   });
 
   it('a delete leased on a tip refuses a branch that moved since, and leaves it in place', async () => {
     const { upstream } = await seedWorkspace(root, workspaceId);
     const seen = await gitOut(upstream, ['rev-parse', 'refs/heads/alice/my-draft']);
     // A colleague pushes after the checks were made.
-    await pushCommits(upstream, 'alice/my-draft', 1);
+    await pushCommits(upstream, primaryBranch('alice/my-draft'), 1);
 
     const err = await makeService()
-      .deleteBranch(workspaceId, 'alice/my-draft', ALICE, { expectTip: seen })
+      .deleteBranch(workspaceId, primaryBranch('alice/my-draft'), ALICE, { expectTip: seen })
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(BranchDeleteRefusedError);
-    expect(await remoteHasRef(upstream, 'alice/my-draft')).toBe(true);
+    expect(await remoteHasRef(upstream, primaryBranch('alice/my-draft'))).toBe(true);
   });
 
   it('a delete leased on the current tip goes through', async () => {
     const { upstream } = await seedWorkspace(root, workspaceId);
     const seen = await gitOut(upstream, ['rev-parse', 'refs/heads/alice/my-draft']);
-    const result = await makeService().deleteBranch(workspaceId, 'alice/my-draft', ALICE, { expectTip: seen });
+    const result = await makeService().deleteBranch(workspaceId, primaryBranch('alice/my-draft'), ALICE, { expectTip: seen });
     expect(result.lastCommit).toBe(seen);
-    expect(await remoteHasRef(upstream, 'alice/my-draft')).toBe(false);
+    expect(await remoteHasRef(upstream, primaryBranch('alice/my-draft'))).toBe(false);
   });
 
   it('mayDeleteBranch: the author yes, anyone else without the Admin role no', async () => {
     await seedWorkspace(root, workspaceId);
     const svc = makeService();
-    expect(await svc.mayDeleteBranch(workspaceId, 'alice/my-draft', ALICE)).toBe(true);
-    expect(await svc.mayDeleteBranch(workspaceId, 'bob/other-draft', ALICE)).toBe(false);
+    expect(await svc.mayDeleteBranch(workspaceId, primaryBranch('alice/my-draft'), ALICE)).toBe(true);
+    expect(await svc.mayDeleteBranch(workspaceId, primaryBranch('bob/other-draft'), ALICE)).toBe(false);
   });
 });

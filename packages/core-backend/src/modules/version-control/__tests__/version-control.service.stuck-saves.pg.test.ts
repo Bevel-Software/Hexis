@@ -1,3 +1,5 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -37,8 +39,8 @@ import { runGit } from '../git/__tests__/git-test-helpers.js';
  * clock is the row's `queued_at`, written as the 3 November incident had it.
  */
 
-const MAIN = 'target-company-state';
-const DRAFT = 'alice/draft';
+const MAIN = primaryBranch('target-company-state');
+const DRAFT = primaryBranch('alice/draft');
 const alice: AuthUser = { id: 'u-alice', email: 'alice@example.com', name: 'Alice' };
 const KB = 'knowledge-base';
 const NOV_2 = new Date('2026-11-02T13:28:00.000Z');
@@ -112,7 +114,7 @@ async function makeWorld(): Promise<World> {
 
   const gitCalls: World['gitCalls'] = [];
   const inner = new NodeGitRunner();
-  const runner: IGitRunner = {
+  const runner: IGitRunner = { defaultTimeoutMs: inner.defaultTimeoutMs, credentials: inner.credentials,
     run: ((cwd: string, args: string[], opts?: unknown) => {
       gitCalls.push({ cwd, args });
       return (inner.run as (c: string, a: string[], o?: unknown) => unknown)(cwd, args, opts);

@@ -53,7 +53,6 @@ function bootable(runAll: () => Promise<void>) {
         return { stop() {} };
       },
     } as BootableCore['kbStartupRunner'],
-    pluginJoinRequestJobs: { startSweeping() {} } as BootableCore['pluginJoinRequestJobs'],
     // The declared jobs: the sweeps and the start-up tidy among them.
     state: {
       jobs: {

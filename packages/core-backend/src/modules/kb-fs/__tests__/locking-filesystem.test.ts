@@ -1140,11 +1140,7 @@ describe('LockingFilesystem refuses to create anything outside the repository fo
   const CORRECTED = 'knowledge-base/KnowledgeBase/Reviews/PR-12.html';
 
   function makeCreatorAccess() {
-    return {
-      planForCreate: vi.fn().mockResolvedValue(null),
-      grantInExtractedFile: vi.fn().mockResolvedValue(null),
-      noteAccessFileWritten: vi.fn(),
-    };
+    return { grantForCreate: vi.fn(async () => {}) };
   }
 
   function layer(versionControl: IVersionControlService) {
@@ -1152,7 +1148,7 @@ describe('LockingFilesystem refuses to create anything outside the repository fo
     const validateWrite = vi.fn();
     const fsLayer = new LockingFilesystem(
       { basePath: root, contained: true },
-      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, creatorAccess, validateWrite },
+      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, creatorAccess },
     );
     return { fsLayer, creatorAccess, validateWrite };
   }
@@ -1171,7 +1167,7 @@ describe('LockingFilesystem refuses to create anything outside the repository fo
     expect(versionControl.releaseLock).not.toHaveBeenCalled();
     expect(versionControl.releaseLockNoCommit).not.toHaveBeenCalled();
     expect(versionControl.commitChanges).not.toHaveBeenCalled();
-    expect(creatorAccess.planForCreate).not.toHaveBeenCalled();
+    expect(creatorAccess.grantForCreate).not.toHaveBeenCalled();
     expect(validateWrite).not.toHaveBeenCalled();
     await expect(fs.access(path.join(root, 'KnowledgeBase'))).rejects.toBeDefined();
   }
@@ -1247,7 +1243,7 @@ describe('LockingFilesystem refuses to create anything outside the repository fo
     const { fsLayer, creatorAccess, validateWrite } = layer(versionControl);
     await expect(fsLayer.writeFile('knowledge-base/../stray.md', 'x')).rejects.toBeInstanceOf(VersionControlValidationError);
     expect(versionControl.acquireLock).not.toHaveBeenCalled();
-    expect(creatorAccess.planForCreate).not.toHaveBeenCalled();
+    expect(creatorAccess.grantForCreate).not.toHaveBeenCalled();
     expect(validateWrite).not.toHaveBeenCalled();
     await expect(fs.access(path.join(root, 'stray.md'))).rejects.toBeDefined();
   });

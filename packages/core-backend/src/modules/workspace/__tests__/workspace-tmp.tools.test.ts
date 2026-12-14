@@ -42,9 +42,9 @@ import { AlwaysHeldLease } from '../../../__tests__/always-held-lease.js';
 
 const KB_DIR = 'knowledge-base';
 /** A draft: writes are not gated. */
-const DRAFT = 'main';
+const DRAFT = '~primary~main';
 /** A protected branch of the test branch model: writes are judged. */
-const PROTECTED = TEST_BRANCH_MODEL.defaultBranch;
+const PROTECTED = testKbContext().defaultBranch;
 /** The calling user, whose staged files the ref reaches. */
 const ME = 'u';
 /** Somebody else, whose staged files it does not. */
@@ -247,9 +247,6 @@ async function start(): Promise<string> {
     // The upload store: enough of it that the upload tools are mounted, so
     // their refusal of a ref is asserted rather than assumed.
     { maxBytes: 1, issue: async () => { throw new Error('not reached'); } } as never,
-    undefined,
-    // The download store, for the same reason: `request_file_download` is
-    // mounted, and its `paths` list is refused a ref like any other input.
     { assertCanIssue: () => { throw new Error('not reached'); } } as never,
     undefined,
     undefined,

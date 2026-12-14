@@ -16,11 +16,7 @@ import { createAuthMiddleware, AUTH_COOKIE_NAME } from '../../auth/auth.middlewa
 import type { ICreatorAccess } from '../../access-model/creator.js';
 import { FolderTooLargeError, type WorkspaceService } from '../workspace.service.js';
 
-const stubCreatorAccess: ICreatorAccess = {
-  planForCreate: async () => null,
-  grantInExtractedFile: async () => null,
-  noteAccessFileWritten: () => {},
-};
+const stubCreatorAccess: ICreatorAccess = { grantForCreate: async () => {} };
 
 /**
  * Contract test for the `?download=1` flavours of the workspace routes:

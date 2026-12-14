@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import { GitSyncFailedBanner } from '../components/GitSyncFailedBanner';
@@ -13,7 +14,7 @@ const { openWorkspacePath } = vi.hoisted(() => ({ openWorkspacePath: vi.fn() }))
 vi.mock('../../workspace', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../workspace')>()),
   // `branch`: the one the tab stands on, which says whether a file has an address.
-  useFileNav: () => ({ openFile: vi.fn(), openWorkspacePath, branch: 'feat/x' }),
+  useFileNav: () => ({ openFile: vi.fn(), openWorkspacePath, branch: primaryBranch("feat/x") }),
 }));
 
 /**
@@ -69,7 +70,7 @@ function emit(event: {
 
 /** The workspace the banner stands in: what it reads of it, and nothing else. */
 function workspaceValue(overrides: Partial<WorkspaceContextValue> = {}): WorkspaceContextValue {
-  return { workspaceId: 'ws-1', kbDirName: 'knowledge-base', ...overrides } as WorkspaceContextValue;
+  return { workspaceId: encodeURIComponent(primaryBranch("ws-1")), kbDirName: 'knowledge-base', ...overrides } as WorkspaceContextValue;
 }
 
 function renderBanner(workspace: Partial<WorkspaceContextValue> = {}) {
@@ -86,8 +87,8 @@ function renderBanner(workspace: Partial<WorkspaceContextValue> = {}) {
 
 const FAILED = {
   kind: 'git-sync-failed',
-  workspaceId: 'ws-1',
-  branch: 'feat/x',
+  workspaceId: encodeURIComponent(primaryBranch("ws-1")),
+  branch: primaryBranch("feat/x"),
   reason: 'git push failed: fatal: Authentication failed',
 };
 
@@ -127,7 +128,7 @@ describe('GitSyncFailedBanner', () => {
     bus.emit(FAILED);
     expect(screen.queryByRole('alert')).not.toBeNull();
 
-    bus.emit({ kind: 'git-sync-recovered', workspaceId: 'ws-1', branch: 'feat/x' });
+    bus.emit({ kind: 'git-sync-recovered', workspaceId: encodeURIComponent(primaryBranch("ws-1")), branch: primaryBranch("feat/x") });
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -135,7 +136,7 @@ describe('GitSyncFailedBanner', () => {
     // Focus changes race with in-flight events; a failure on the branch the
     // user just left must not paint a banner over the one they are on.
     const bus = renderBanner();
-    bus.emit({ ...FAILED, workspaceId: 'ws-2', branch: 'feat/other' });
+    bus.emit({ ...FAILED, workspaceId: encodeURIComponent(primaryBranch("ws-2")), branch: 'feat/other' });
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -173,7 +174,7 @@ describe('GitSyncFailedBanner', () => {
   it('does not let another workspace recovering clear this one’s banner', () => {
     const bus = renderBanner();
     bus.emit(FAILED);
-    bus.emit({ kind: 'git-sync-recovered', workspaceId: 'ws-2', branch: 'feat/other' });
+    bus.emit({ kind: 'git-sync-recovered', workspaceId: encodeURIComponent(primaryBranch("ws-2")), branch: 'feat/other' });
     expect(screen.queryByRole('alert')).not.toBeNull();
   });
 
@@ -182,10 +183,10 @@ describe('GitSyncFailedBanner', () => {
     // A raw `===` drops every event on a `<user>/<branch>` workspace — which
     // is every feature branch — so the banner would never show, silently
     // recreating the invisible-failure bug this whole feature fixes.
-    const bus = renderBanner({ workspaceId: 'razvan-radulescu%2Ffeat' });
+    const bus = renderBanner({ workspaceId: encodeURIComponent(primaryBranch("razvan-radulescu/feat")) });
     bus.emit({
       kind: 'git-sync-failed',
-      workspaceId: 'razvan-radulescu/feat', // decoded, as the backend emits it
+      workspaceId: encodeURIComponent(primaryBranch("razvan-radulescu/feat")), // decoded, as the backend emits it
       branch: 'razvan-radulescu/feat',
       reason: 'git push failed: fatal: Authentication failed',
     });
@@ -193,7 +194,7 @@ describe('GitSyncFailedBanner', () => {
 
     bus.emit({
       kind: 'git-sync-recovered',
-      workspaceId: 'razvan-radulescu/feat',
+      workspaceId: encodeURIComponent(primaryBranch("razvan-radulescu/feat")),
       branch: 'razvan-radulescu/feat',
     });
     expect(screen.queryByRole('alert')).toBeNull();
@@ -202,20 +203,20 @@ describe('GitSyncFailedBanner', () => {
   it('keeps each branch’s failure separately — returning to a broken branch still shows it', () => {
     // A single retained record let branch B's failure overwrite branch A's;
     // switching back to A then showed nothing despite A being unresolved.
-    const bus = renderBanner({ workspaceId: 'ws-1' });
+    const bus = renderBanner({ workspaceId: encodeURIComponent(primaryBranch("ws-1")) });
     bus.emit(FAILED); // ws-1 fails
 
-    act(() => bus.rerender({ workspaceId: 'ws-2' }));
-    bus.emit({ ...FAILED, workspaceId: 'ws-2', branch: 'feat/y', reason: 'ws-2 broke too' });
+    act(() => bus.rerender({ workspaceId: encodeURIComponent(primaryBranch("ws-2")) }));
+    bus.emit({ ...FAILED, workspaceId: encodeURIComponent(primaryBranch("ws-2")), branch: 'feat/y', reason: 'ws-2 broke too' });
     expect(screen.getByRole('alert').textContent).toContain('ws-2 broke too');
 
-    act(() => bus.rerender({ workspaceId: 'ws-1' }));
+    act(() => bus.rerender({ workspaceId: encodeURIComponent(primaryBranch("ws-1")) }));
     expect(screen.getByRole('alert').textContent).toContain('feat/x');
 
     // ws-1 recovering clears only ws-1's record.
-    bus.emit({ kind: 'git-sync-recovered', workspaceId: 'ws-1', branch: 'feat/x' });
+    bus.emit({ kind: 'git-sync-recovered', workspaceId: encodeURIComponent(primaryBranch("ws-1")), branch: primaryBranch("feat/x") });
     expect(screen.queryByRole('alert')).toBeNull();
-    act(() => bus.rerender({ workspaceId: 'ws-2' }));
+    act(() => bus.rerender({ workspaceId: encodeURIComponent(primaryBranch("ws-2")) }));
     expect(screen.getByRole('alert').textContent).toContain('ws-2 broke too');
   });
 
@@ -223,11 +224,11 @@ describe('GitSyncFailedBanner', () => {
     // FileViewer is not keyed by workspace, so this component survives a branch
     // switch. A failure from the branch just left must not paint over the new
     // one — and no recovered event would ever arrive for it.
-    const bus = renderBanner({ workspaceId: 'ws-1' });
+    const bus = renderBanner({ workspaceId: encodeURIComponent(primaryBranch("ws-1")) });
     bus.emit(FAILED);
     expect(screen.queryByRole('alert')).not.toBeNull();
 
-    act(() => bus.rerender({ workspaceId: 'ws-2' }));
+    act(() => bus.rerender({ workspaceId: encodeURIComponent(primaryBranch("ws-2")) }));
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -245,8 +246,8 @@ describe('GitSyncFailedBanner', () => {
 describe('GitSyncFailedBanner — remote-sync conflict', () => {
   const CONFLICT = {
     kind: 'git-sync-failed',
-    workspaceId: 'ws-1',
-    branch: 'feat/x',
+    workspaceId: encodeURIComponent(primaryBranch("ws-1")),
+    branch: primaryBranch("feat/x"),
     reason:
       'feat/x could not be synced: Plugins/x/SKILL.md was changed in Hexis and on the git host. Resolve the conflict on feat/x in Hexis, then sync again.',
     conflictedPaths: ['Plugins/x/SKILL.md', 'Docs/a.md'],
@@ -282,7 +283,7 @@ describe('GitSyncFailedBanner — remote-sync conflict', () => {
   it('clears like any other failure once the branch syncs', () => {
     const bus = renderBanner();
     bus.emit(CONFLICT);
-    bus.emit({ kind: 'git-sync-recovered', workspaceId: 'ws-1', branch: 'feat/x' });
+    bus.emit({ kind: 'git-sync-recovered', workspaceId: encodeURIComponent(primaryBranch("ws-1")), branch: primaryBranch("feat/x") });
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });
@@ -292,8 +293,8 @@ describe('GitSyncFailedBanner — a conflict that arrives before the workspace h
     const bus = renderBanner({ kbDirName: null });
     const early = {
       kind: 'git-sync-failed',
-      workspaceId: 'ws-1',
-      branch: 'feat/x',
+      workspaceId: encodeURIComponent(primaryBranch("ws-1")),
+      branch: primaryBranch("feat/x"),
       reason: 'conflict',
       conflictedPaths: ['Docs/a.md'],
     };
@@ -319,27 +320,27 @@ describe('GitSyncFailedBanner — for a named workspace (the change-request view
   }
 
   it('follows the named workspace, not the focused one', () => {
-    const bus = renderFor('ali%2Fx', { workspaceId: 'main' });
-    bus.emit({ ...FAILED, workspaceId: 'main', branch: 'main' });
+    const bus = renderFor(encodeURIComponent(primaryBranch('ali/x')), { workspaceId: encodeURIComponent(primaryBranch("main")) });
+    bus.emit({ ...FAILED, workspaceId: encodeURIComponent(primaryBranch("main")), branch: primaryBranch('main') });
     expect(screen.queryByRole('alert')).toBeNull();
-    bus.emit({ ...FAILED, workspaceId: 'ali/x', branch: 'ali/x' });
+    bus.emit({ ...FAILED, workspaceId: encodeURIComponent(primaryBranch("ali/x")), branch: primaryBranch('ali/x') });
     expect(screen.getByRole('alert').textContent).toContain('ali/x');
-    bus.emit({ kind: 'git-sync-recovered', workspaceId: 'ali/x', branch: 'ali/x' });
+    bus.emit({ kind: 'git-sync-recovered', workspaceId: encodeURIComponent(primaryBranch("ali/x")), branch: primaryBranch('ali/x') });
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('needs no workspace context at all', () => {
-    const bus = renderFor('ali%2Fx', null);
-    bus.emit({ ...FAILED, workspaceId: 'ali/x', branch: 'ali/x' });
+    const bus = renderFor(encodeURIComponent(primaryBranch('ali/x')), null);
+    bus.emit({ ...FAILED, workspaceId: encodeURIComponent(primaryBranch("ali/x")), branch: primaryBranch('ali/x') });
     expect(screen.getByRole('alert')).toBeInTheDocument();
   });
 
   it("lists another branch's conflicted files as text — a link would open the focused branch's copy", () => {
-    const bus = renderFor('ali%2Fx', { workspaceId: 'main', kbDirName: 'knowledge-base' });
+    const bus = renderFor(encodeURIComponent(primaryBranch('ali/x')), { workspaceId: encodeURIComponent(primaryBranch("main")), kbDirName: 'knowledge-base' });
     const conflict = {
       kind: 'git-sync-failed',
-      workspaceId: 'ali/x',
-      branch: 'ali/x',
+      workspaceId: encodeURIComponent(primaryBranch("ali/x")),
+      branch: primaryBranch('ali/x'),
       reason: 'conflict',
       conflictedPaths: ['Docs/a.md'],
     };

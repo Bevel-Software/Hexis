@@ -17,7 +17,7 @@ import { DocExtractService, EXTRACTION_SCHEMA } from '../doc-extract.service.js'
 import { WorkerDocumentExtractor } from '../extract-in-worker.js';
 import { DocExtractionCache, gitBlobSha } from '../extraction-cache.js';
 import { fileExtension } from '../doc-extract.types.js';
-import { MAX_ODF_NS_ALIASES, normalizeOdfPrefixes, odfParagraphBlocks } from '../odf-text.js';
+import { odfParagraphBlocks } from '../odf-text.js';
 import { decodeXmlEntities, xmlAttrValue, xmlAttrValueByLocalName } from '../ooxml-text.js';
 
 /**
@@ -663,7 +663,8 @@ describe('DocExtractService cache', () => {
     expect(await service.getCached('a.docx', bytes)).toBeUndefined();
     await service.extract('a.docx', bytes);
     const hit = await service.getCached('a.docx', bytes);
-    expect(hit?.text).toBe('Budget line');
+    if (!hit?.ok) throw new Error('Expected cached text');
+    expect(hit.text).toBe('Budget line');
   });
 
   it('remembers a parser failure under the content key — a corrupt file is answered from the cache', async () => {
@@ -714,7 +715,8 @@ describe('DocExtractService cache', () => {
 
     // getCached honours the same format-qualified key.
     const cachedOds = await service.getCached('doc.ods', bytes);
-    expect(cachedOds?.text.split('\n')[0]).toBe('[sheet: Grid]');
+    if (!cachedOds?.ok) throw new Error('Expected cached text');
+    expect(cachedOds.text.split('\n')[0]).toBe('[sheet: Grid]');
   });
 });
 

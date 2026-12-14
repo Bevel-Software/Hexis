@@ -1,3 +1,6 @@
+import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+import { SpacesContext } from '../../spaces';
+import { firstSpaces } from '../../../__tests__/space-addresses';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -98,11 +101,13 @@ function providers(
       })}
     >
       <AdminContext.Provider value={admin(options.admin)}>
+        <SpacesContext.Provider value={{ spaces: firstSpaces(), mayManage: true, loading: false, refresh: async () => {}, put: () => {} }}>
         <WorkspaceContext.Provider value={makeWorkspaceFixture()}>
           <LibraryContext.Provider value={library(options.library)}>
             <LibraryToastProvider>{children}</LibraryToastProvider>
           </LibraryContext.Provider>
         </WorkspaceContext.Provider>
+        </SpacesContext.Provider>
       </AdminContext.Provider>
     </AuthContext.Provider>
   );
@@ -165,7 +170,7 @@ beforeEach(() => {
   serviceMocks.createEmptySkill.mockResolvedValue({
     repoRelativePath: 'Plugins/personal-u1/weekly-report/SKILL.md',
     workspacePath: 'knowledge-base/Plugins/personal-u1/weekly-report/SKILL.md',
-    branch: 'dev',
+    branch: DEFAULT_BRANCH,
     direct: true,
   });
 });
@@ -250,10 +255,11 @@ describe('creator welcome actions', () => {
     renderWelcome({ library: data });
 
     await user.click(screen.getByRole('button', { name: 'Create a plugin' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Space' }), 'Plugins');
     await user.type(screen.getByRole('textbox', { name: 'Plugin name' }), 'Design');
     await user.click(screen.getByRole('button', { name: 'Create plugin' }));
 
-    await waitFor(() => expect(serviceMocks.createPlugin).toHaveBeenCalledWith('Design', ''));
+    await waitFor(() => expect(serviceMocks.createPlugin).toHaveBeenCalledWith('Design', 'Plugins'));
     // The navigation is the LAST link of the create chain (create -> refresh
     // indexes -> navigate), so it is the settled state to wait for; asserting
     // it immediately races the refresh microtasks and flakes under CI load.
@@ -311,7 +317,7 @@ describe('creator welcome actions', () => {
             resolve({
               repoRelativePath: 'Plugins/personal-u1/weekly-report/SKILL.md',
               workspacePath: 'knowledge-base/Plugins/personal-u1/weekly-report/SKILL.md',
-              branch: 'dev',
+              branch: DEFAULT_BRANCH,
               direct: true,
             });
         }),
