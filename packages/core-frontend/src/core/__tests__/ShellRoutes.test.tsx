@@ -324,8 +324,7 @@ describe('ShellRoutes with a settings page the registry brings', () => {
       expect.arrayContaining(['/knowledge/*', '/workspace/*', '/secrets', '/connect', '/', '/auth/*', '/change-requests/:number']),
     );
 
-    // The personal space's route is checked on its own below, where it is pinned.
-    for (const pattern of owned.filter((p) => p !== PERSONAL_SPACE_ROUTE)) {
+    for (const pattern of owned) {
       // An address the pattern answers: a value for each parameter, a segment for a splat.
       const address = pattern.replace(/:\w+/g, '1').replace(/\*$/, 'x');
       const registry = makeRegistry({
@@ -336,11 +335,7 @@ describe('ShellRoutes with a settings page the registry brings', () => {
     }
   });
 
-  // Production fault: the shell mounts the personal space at /personal/:app/*,
-  // but that pattern is not in SHELL_PATHS (core/shell-paths.ts), which
-  // registrySettingsPages reads. So an app's settings page at
-  // /personal/knowledge is taken, and its route clashes with the personal space.
-  it.fails('lets no registry page take the address of the personal space', () => {
+  it('lets no registry page take the address of the personal space', () => {
     const table = createRoutesFromChildren(ShellRoutes({ apps }).props.children);
     const patterns = (routes: RouteObject[]): string[] =>
       routes.flatMap((route) => [...(route.path ? [route.path] : []), ...patterns(route.children ?? [])]);
