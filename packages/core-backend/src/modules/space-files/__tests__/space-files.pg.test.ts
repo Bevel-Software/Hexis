@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../../__tests__/pg-scratch.js';
 import type { Database } from '../../database/index.js';
 import { DbNodeStore, DbNodeVersionStore } from '../../nodes/index.js';
@@ -174,6 +174,60 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles', () => {
     expect(second.content).toContain('# Second');
     // The first keeps it.
     expect((await nodes.byPublicId(id))!.id).toBe((await files.at(space, 'first.md'))!.id);
+  });
+
+  describe('tells its listener what changed', () => {
+    let told: Array<[string, string[]]>;
+    let watched: SpaceFiles;
+    beforeAll(() => {
+      watched = new SpaceFiles({
+        nodes,
+        versions,
+        transact: (fn) => db.transaction((tx) => fn(tx)),
+        onChanged: (spaceId, paths) => told.push([spaceId, [...paths]]),
+      });
+    });
+    beforeEach(() => {
+      told = [];
+    });
+
+    it('after a write that changed the text, and not after one that did not', async () => {
+      const space = await newSpace();
+      await watched.write(space, 'tools/w.tool', 'one', null);
+      await watched.write(space, 'tools/w.tool', 'two', null);
+      await watched.write(space, 'tools/w.tool', 'two', null);
+      expect(told).toEqual([[space, ['tools/w.tool']], [space, ['tools/w.tool']]]);
+    });
+
+    it('never after a write it refused', async () => {
+      const space = await newSpace();
+      await watched.makeFolder(space, 'dir', null);
+      told = [];
+      await refusal(watched.write(space, 'dir', 'x', null));
+      await refusal(watched.write(space, 'n.tool', 'a\0b', null));
+      expect(told).toEqual([]);
+    });
+
+    it('after a remove that removed something, with the path asked, and not after one that removed nothing', async () => {
+      const space = await newSpace();
+      await watched.write(space, 'box/a.tool', 'a', null);
+      await watched.write(space, 'single.tool', 's', null);
+      told = [];
+      expect(await watched.remove(space, 'box')).toBe(1);
+      expect(await watched.remove(space, 'single.tool')).toBe(1);
+      expect(await watched.remove(space, 'nothing.tool')).toBe(0);
+      expect(told).toEqual([[space, ['box']], [space, ['single.tool']]]);
+    });
+
+    it('after a move, with both paths, and not after a move it refused', async () => {
+      const space = await newSpace();
+      await watched.write(space, 'a.tool', 'a', null);
+      await watched.write(space, 'b.tool', 'b', null);
+      told = [];
+      await watched.move(space, 'a.tool', 'tools/a.tool', null);
+      await refusal(watched.move(space, 'b.tool', 'tools/a.tool', null));
+      expect(told).toEqual([[space, ['a.tool', 'tools/a.tool']]]);
+    });
   });
 
   it('refuses a path that is no path inside a space', async () => {
