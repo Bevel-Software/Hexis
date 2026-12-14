@@ -43,14 +43,16 @@ export class DbRepositoryWork implements IRepositoryWork {
         .where(and(eq(changeRequests.state, 'open'), or(like(changeRequests.sourceBranch, ofIt), like(changeRequests.targetBranch, ofIt)))),
       // A draft's saves are its entries of the change queue that are not in a commit yet (D35).
       this.db
-        .selectDistinct({ branch: changeQueue.branch })
+        .select({ branch: changeQueue.branch, entries: sql<number>`count(*)::int` })
         .from(changeQueue)
-        .where(and(like(changeQueue.workspaceId, ofIt), eq(changeQueue.kind, 'save'), inArray(changeQueue.status, ['waiting', 'failed', 'conflict', 'applying']))),
+        .where(and(like(changeQueue.workspaceId, ofIt), eq(changeQueue.kind, 'save'), inArray(changeQueue.status, ['waiting', 'failed', 'conflict', 'applying'])))
+        .groupBy(changeQueue.branch),
       this.db.select({ count: sql<number>`count(*)::int` }).from(pendingCommits).where(like(pendingCommits.workspaceId, ofIt)),
     ]);
     // The default branch's entries are changes still being committed, not a draft's saves.
     const defaultBranch = this.defaultBranchOf(repositoryKey);
-    const onDefault = drafts.filter((draft) => draft.branch === defaultBranch).length;
+    // Each of its entries is a change waiting, not the branch once.
+    const onDefault = drafts.find((draft) => draft.branch === defaultBranch)?.entries ?? 0;
     return {
       changeRequests: requests.map((request) => request.number).sort((a, b) => a - b),
       draftsWithSaves: drafts.filter((draft) => draft.branch !== defaultBranch).map((draft) => partsOfBranchRef(draft.branch).branch).sort(),

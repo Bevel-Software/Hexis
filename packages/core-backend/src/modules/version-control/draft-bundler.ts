@@ -71,7 +71,7 @@ export interface DraftBundlerOptions {
 }
 
 /**
- * Makes a draft's saves held in the database (`draft_saves`) into commits on
+ * Makes a draft's saves held in the database (its entries of the change queue) into commits on
  * the draft, and publishes them: ONE COMMIT PER PERSON per bundle, so each
  * change is blamed on whoever made it, in the order of each person's first
  * save. Made with no checkout: a scratch index over the draft's published

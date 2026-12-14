@@ -866,7 +866,7 @@ export class WorkspaceService implements IWorkspaceService {
    * read, built by the composition root: asked with the branch reference).
    *
    * `saves`, when given, are the draft's saves not in a commit yet
-   * (`draft_saves`): every read of a branch with no checkout sees them over
+   * (its entries of the change queue): every read of a branch with no checkout sees them over
    * its commit, as a read of a checkout sees a save before its commit.
    */
   readCheckoutlessFromStore(disk: IFsProbe & ITreeWalker, objects: PerBranch<StoreObjects>, saves?: DraftSaveRows): void {

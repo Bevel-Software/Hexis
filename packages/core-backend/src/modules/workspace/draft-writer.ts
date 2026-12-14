@@ -14,7 +14,7 @@ export interface DraftSaveRecord {
   readonly authorName: string;
   /** The person behind the author, when the author is a bot. */
   readonly madeBy?: { name: string; email: string };
-  /** What the file held when it was saved, as a content id; null when no file was there (`draft_saves.base_blob_id`). */
+  /** What the file held when it was saved, as a content id; null when no file was there (`change_queue_items.base_blob_id`). */
   readonly baseBlobId: string | null;
 }
 
@@ -102,7 +102,7 @@ export const EXECUTABLE_MODE = '100755';
 
 /**
  * Writes to a draft with no checkout: a change puts its content in the store
- * and records the file's save in the database (`draft_saves`) as its author;
+ * and records the file's save in the database (the change queue) as its author;
  * nothing is written to a disk and no folder is made. Every file of one
  * `record` is recorded together, so a change of several files (a move) never
  * half-lands. The bundler later commits the draft's saves, one commit per
