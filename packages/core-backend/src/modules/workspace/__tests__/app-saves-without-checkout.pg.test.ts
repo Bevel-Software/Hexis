@@ -50,7 +50,12 @@ async function remoteRef(repository: string, ref: string): Promise<string | null
 }
 const KB = 'knowledge-base';
 
-async function startPlatform(opts: { mirror?: boolean } = {}) {
+/**
+ * `spaces`: the first spaces are made and read, as a start makes them (the
+ * startup phase itself is not run). Every file is in a space, so an agent's
+ * file tool needs them; the app's own file routes do not.
+ */
+async function startPlatform(opts: { mirror?: boolean; spaces?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'app-saves-'));
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   // The draft mirror is on by its setting. An hour between its own passes: the test makes each pass itself.
@@ -101,6 +106,10 @@ async function startPlatform(opts: { mirror?: boolean } = {}) {
   const core = await createCoreServices(config, { mirrorSharedBindings: false });
   stops.push(() => stopCore(core));
   const app = await createCoreServer(core, {}, { boot: false });
+  if (opts.spaces) {
+    await core.workspaceService.getOrCreateForBranch(core.kb.defaultBranch);
+    await core.spaces.start();
+  }
   server.on('request', app);
 
   const login = await fetch(`${baseUrl}/api/auth/login`, {
@@ -145,6 +154,8 @@ async function startPlatform(opts: { mirror?: boolean } = {}) {
     run('git', gitArgsWithBranchNames('primary', ['show', `${draft}:${path}`]), { cwd: repository }).then((r) => r.stdout, () => null);
   /** Someone else's commit on the default branch: pushed to the remote, then taken in by the default branch's checkout. */
   const mainMovesOn = async (files: Record<string, string>) => {
+    // What the server committed to main itself (the access.md of a space, a page's id) is taken in first.
+    if (opts.spaces) await run('git', gitArgsWithBranchNames('primary', [...identity, 'pull', '-q', '--rebase', repository, 'main']), { cwd: seed });
     for (const [path, content] of Object.entries(files)) await writeFile(join(seed, path), content);
     await run('git', gitArgsWithBranchNames('primary', ['add', '.']), { cwd: seed });
     await run('git', gitArgsWithBranchNames('primary', [...identity, 'commit', '-qm', 'News on main']), { cwd: seed });
@@ -271,8 +282,8 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       expect(await read('KnowledgeBase/News.md')).toBe('# News\n');
       expect(await read('KnowledgeBase/Old.md')).toBe('# Old, by the draft\n');
       expect(await read('KnowledgeBase/Mine.md')).toBe('# Mine\n');
-      // The agent reads the same.
-      expect(((await p.tool('read_file', { branch: draft, path: 'KnowledgeBase/News.md' })) as { content: string }).content).toBe('# News\n');
+      // (An agent's read of the same is in the test after this one: this
+      // deployment never started its spaces, and every agent path is in a space.)
 
       // An edit of the default branch's version of today, checked against it, and the removal of its new file.
       await p.ok('PUT', file('KnowledgeBase/Guide.md'), { content: '# Guide\n\nEdited in the draft.\n', ifMatch: '# Guide\n\nAs main has it today.\n' });
@@ -300,10 +311,39 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
     PG_TEST_TIMEOUT,
   );
 
+  // PINNED: with the first spaces started, the draft's removal of the
+  // default branch's new file is lost by the bundle: the draft reads the file
+  // again (`'# News\n'`) where the same steps with no spaces read nothing.
+  it.fails(
+    'with the spaces started: an agent reads the default branch\'s news on the draft, and the removal of it is kept by the bundle',
+    async () => {
+      const p = await startPlatform({ spaces: true });
+      const draft = 'admin/floating-spaces';
+      await p.tool('create_branch', { branch: 'main', name: draft });
+      const ws = primaryWorkspaceId(draft);
+      const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
+      const read = async (path: string) => {
+        const res = await p.call('GET', file(path));
+        return res.status === 200 ? (res.body.content as string) : null;
+      };
+      await p.ok('PUT', file('KnowledgeBase/Old.md'), { content: '# Old, by the draft\n' });
+      await p.mainMovesOn({ 'KnowledgeBase/Guide.md': '# Guide\n\nAs main has it today.\n', 'KnowledgeBase/News.md': '# News\n' });
+      expect(await read('KnowledgeBase/News.md')).toBe('# News\n');
+      // The agent reads it too, by its path in the space `KnowledgeBase`.
+      expect(((await p.tool('read_file', { branch: draft, path: 'KnowledgeBase/News.md' })) as { content: string }).content).toBe('# News\n');
+      await p.ok('DELETE', file('KnowledgeBase/News.md'));
+      expect(await read('KnowledgeBase/News.md')).toBeNull();
+      await p.ok('POST', `/workspace/${ws}/workflow/branches`, { name: 'admin/floating-spaces-child' });
+      expect(await read('KnowledgeBase/News.md')).toBeNull();
+    },
+    PG_TEST_TIMEOUT,
+  );
+
   it(
     "shows an agent's changes to review and not the default branch's, accepts and reverts them with no checkout, and keeps what is left to review once a checkout is made",
     async () => {
-      const p = await startPlatform();
+      // The agent writes `KnowledgeBase/…`: a path in the space of that name.
+      const p = await startPlatform({ spaces: true });
       const draft = 'admin/review';
       await p.tool('create_branch', { branch: 'main', name: draft });
       const ws = primaryWorkspaceId(draft);

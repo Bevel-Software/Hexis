@@ -616,16 +616,17 @@ describe.skipIf(!PG_ADMIN_URL)('the hosted MCP endpoint discovers the tools it h
     expect(names).toEqual(expect.arrayContaining(['read_file', 'write_file', 'list_skills', 'call_tool_chain']));
 
     // A discovered tool is callable: its own template still names its route.
-    const read = await client.callTool({ name: 'read_file', arguments: { body: { branch: 'main', path: 'access.md' } } });
+    // A file in a space: every file is in one (the root's own access.md is in none, and is refused).
+    const read = await client.callTool({ name: 'read_file', arguments: { body: { branch: 'main', path: `Skills/${OPEN_SKILL}/SKILL.md` } } });
     expect(read.isError).not.toBe(true);
-    expect(JSON.stringify(read.content)).toContain('The access a new knowledge base starts with.');
+    expect(JSON.stringify(read.content)).toContain(`Follow the ${OPEN_SKILL} steps.`);
     // And inside a chain, which calls through the same client.
     const chained = await client.callTool({
       name: 'call_tool_chain',
-      arguments: { code: "const f = await KNOWLEDGE_BASE.read_file({ body: { branch: 'main', path: 'access.md' } }); return f.path;" },
+      arguments: { code: `const f = await KNOWLEDGE_BASE.read_file({ body: { branch: 'main', path: 'Skills/${OPEN_SKILL}/SKILL.md' } }); return f.path;` },
     });
     expect(chained.isError).not.toBe(true);
-    expect(JSON.stringify(chained.content)).toContain('knowledge-base/access.md');
+    expect(JSON.stringify(chained.content)).toContain(`knowledge-base/Skills/${OPEN_SKILL}/SKILL.md`);
 
     expect(hits).toEqual({ manualListRoute: 0, revisionRoute: 0, skillRoutes: 0, platformManualRoute: 0, inlineManualRoute: 0 });
   });
