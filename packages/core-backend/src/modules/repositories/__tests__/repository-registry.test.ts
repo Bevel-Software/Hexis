@@ -38,7 +38,7 @@ const build = (rows: RepositoryRecord[]) => {
 
 describe('RepositoryRegistry', () => {
   it('knows every repository but the first, and tells the context their default branches', async () => {
-    const { kb, registry } = build([record({ key: 'primary', source: 'primary' }), record({ key: 'docs', defaultBranch: 'trunk' })]);
+    const { kb, registry } = build([record({ key: 'primary', source: 'external' }), record({ key: 'docs', defaultBranch: 'trunk' })]);
     await registry.load();
     expect(registry.otherKeys()).toEqual(['docs']);
     expect(registry.byKey('primary')).toBeNull();

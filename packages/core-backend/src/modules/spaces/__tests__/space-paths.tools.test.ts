@@ -70,7 +70,7 @@ let caller = ENG;
 const wsDir = (branch: string) => join(root, workspaceIdForBranch(branch));
 
 const repository = (key: string): RepositoryRecord =>
-  ({ id: `repo-${key}`, key, defaultBranch: 'main', source: key === 'primary' ? 'primary' : 'managed' }) as RepositoryRecord;
+  ({ id: `repo-${key}`, key, defaultBranch: 'main', source: key === 'primary' ? 'external' : 'managed' }) as RepositoryRecord;
 const space = (name: string, key: string, folder: string): SpaceRecord =>
   ({ id: `space-${name}`, app: 'knowledge', name, kind: 'space', repositoryId: `repo-${key}`, folder, formerNames: [], deletedAt: null }) as unknown as SpaceRecord;
 

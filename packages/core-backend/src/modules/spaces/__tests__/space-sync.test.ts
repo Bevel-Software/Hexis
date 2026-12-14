@@ -115,7 +115,8 @@ describe('the exchange between a repository and its host', () => {
 
   it('checks, every five minutes, only the mirrors edited on both sides, and one that fails does not stop the next', async () => {
     const table = [
-      repository({ key: 'primary', source: 'primary', syncDirection: 'both' }),
+      // The first repository: on a host, with its address, as its row now says.
+      repository({ key: 'primary', source: 'external', url: 'https://git.example.com/acme/kb' }),
       repository({ key: 'kept', source: 'managed' }),
       repository({ key: 'backup', syncDirection: 'hexis' }),
       repository({ key: 'broken', syncDirection: 'both' }),
@@ -131,6 +132,22 @@ describe('the exchange between a repository and its host', () => {
     expect(h.recorded[1]!.outcome).toEqual({ commit: 'c', error: null });
     const [job] = h.sync.jobs();
     expect(job).toMatchObject({ runs: 'once', everyMs: 5 * 60_000 });
+  });
+
+  // Production fault: checkAll (space-sync.ts) skips a repository that is not
+  // external or not synced both ways, but never asks isFirstRepository. The
+  // first repository's row is external with its address now (D113, migration
+  // 0038), and a row synced both ways before keeps that. The check then
+  // exchanges the first repository with its host every five minutes. It
+  // should skip it, as space-bin.ts and the mirror request do.
+  it.fails('skips the first repository in the five-minute check, however its row is synced', async () => {
+    const table = [
+      repository({ key: 'primary', source: 'external', url: 'https://git.example.com/acme/kb', syncDirection: 'both' }),
+      repository({ key: 'shared', syncDirection: 'both' }),
+    ];
+    const h = harness({ '~shared~main': { branch: '~shared~main', outcome: 'up-to-date', to: 'c' } }, table);
+    await h.sync.checkAll();
+    expect(h.asked).toEqual(['~shared~main']);
   });
 
   it('brings the mirrored pull requests along after each exchange, whatever came of the sync, and survives their failure', async () => {
