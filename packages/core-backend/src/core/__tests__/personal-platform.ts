@@ -153,7 +153,7 @@ export async function startPersonalPlatform(opts: {
         const res = await fetch(`${baseUrl}/api${url}`, {
           method,
           headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream' },
-          ...(body === undefined ? {} : { body }),
+          ...(body === undefined ? {} : { body: new Uint8Array(body) }),
         });
         return { status: res.status, bytes: Buffer.from(await res.arrayBuffer()) };
       },

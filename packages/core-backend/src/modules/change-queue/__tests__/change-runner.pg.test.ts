@@ -53,6 +53,11 @@ const commitAs = async (repo: { work: string }, entry: ChangeQueueEntry, paths: 
   return git(repo.work, 'rev-parse', 'HEAD');
 };
 
+/** For a runner given no file that is not text (3cbd4729c): its bytes are never asked for. */
+const noBytes = async (): Promise<Buffer> => {
+  throw new Error('this test queues no file that is not text');
+};
+
 describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
   let db: Database;
   let close: () => Promise<void>;
@@ -111,6 +116,8 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
     const deps = {
       queue,
       checkoutDir: async () => work,
+      // A file that is not text: its bytes, by blob id, from the objects of the checkout (3cbd4729c).
+      bytes: async (_entry: ChangeQueueEntry, blobId: string) => execFileSync('git', ['cat-file', 'blob', blobId], { cwd: work }),
       commit: async (entry: ChangeQueueEntry, paths: string[]): Promise<string | null> => {
         repo.commits.push({ id: entry.id, paths: [...paths] });
         repo.breakCommit(entry);
@@ -305,6 +312,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
     const runner = new ChangeRunner({
       queue,
       checkoutDir: async () => repo.work,
+      bytes: noBytes,
       commit: async (entry, paths) => {
         repo.commits.push({ id: entry.id, paths });
         addAll(repo.work, paths);
@@ -328,7 +336,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
         throw new Error('the database is gone');
       },
     });
-    const runner = new ChangeRunner({ queue: broken, checkoutDir: async () => root, commit: async () => null });
+    const runner = new ChangeRunner({ queue: broken, bytes: noBytes, checkoutDir: async () => root, commit: async () => null });
     expect(() => runner.wake('~repo-x~main')).not.toThrow();
     await expect(runner.drain('~repo-x~main')).resolves.toBeUndefined();
   });
@@ -358,7 +366,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
       await repo.runner.drain(repo.workspaceId);
       expect(history(repo)).toEqual([]);
       // A new process: its first slow look.
-      const fresh = new ChangeRunner({ queue, checkoutDir: async () => repo.work, commit: (entry, paths) => commitAs(repo, entry, paths) });
+      const fresh = new ChangeRunner({ queue, bytes: noBytes, checkoutDir: async () => repo.work, commit: (entry, paths) => commitAs(repo, entry, paths) });
       await fresh.drainAll();
       expect(history(repo).map((c) => c.message)).toEqual(['Left half-taken', 'Behind it']);
       expect((await queue.byId(left))!.status).toBe('applied');
@@ -367,7 +375,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
 
     it('not at a later call of the same runner', async () => {
       const repo = newRepo();
-      const runner = new ChangeRunner({ queue, checkoutDir: async () => repo.work, commit: (entry, paths) => commitAs(repo, entry, paths) });
+      const runner = new ChangeRunner({ queue, bytes: noBytes, checkoutDir: async () => repo.work, commit: (entry, paths) => commitAs(repo, entry, paths) });
       await runner.drainAll();
       const id = await save(repo, 'Taken', [write('f/a.md', 'a')]);
       expect((await queue.claimNext(repo.workspaceId))!.id).toBe(id);
@@ -396,6 +404,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
       const live = new ChangeRunner({
         queue,
         checkoutDir: async () => repo.work,
+        bytes: noBytes,
         commit: async (entry, paths) => {
           calls.push(entry.id);
           if (entry.id === first && calls.filter((id) => id === first).length === 1) {
@@ -410,6 +419,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
       const started = new ChangeRunner({
         queue,
         checkoutDir: async () => repo.work,
+        bytes: noBytes,
         commit: async (entry, paths) => {
           calls.push(entry.id);
           return commitAs(repo, entry, paths);
@@ -445,6 +455,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
       let paused = false;
       const live = new ChangeRunner({
         queue,
+        bytes: noBytes,
         checkoutDir: async (entry) => {
           if (entry.id === first && !paused) {
             paused = true;
@@ -457,7 +468,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
       });
       const running = live.drain(repo.workspaceId);
       await reached;
-      const started = new ChangeRunner({ queue, checkoutDir: async () => repo.work, commit: (entry, paths) => commitAs(repo, entry, paths) });
+      const started = new ChangeRunner({ queue, bytes: noBytes, checkoutDir: async () => repo.work, commit: (entry, paths) => commitAs(repo, entry, paths) });
       await started.drainAll();
       expect(history(repo).map((c) => c.message)).toEqual(['One', 'Two']);
       release();
@@ -493,6 +504,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
       const runner = new ChangeRunner({
         queue: racing,
         checkoutDir: async () => repo.work,
+        bytes: noBytes,
         commit: async (entry, paths) => {
           addAll(repo.work, paths);
           git(repo.work, '-c', 'user.name=Ann', '-c', 'user.email=ann@x.io', 'commit', '-q', '-m', entry.message ?? '');

@@ -1083,7 +1083,7 @@ describe.skipIf(!PG_ADMIN_URL).each([
     /** `request_file_upload`, the bytes POSTed to its address, then `apply_file_upload` into `destination`. */
     async function upload(filename: string, bytes: Buffer, destination: string): Promise<Answer> {
       const issued = ok(await p.admin.tool('request_file_upload', {}));
-      const sent = await fetch(`${String(issued.uploadUrl)}?filename=${encodeURIComponent(filename)}`, { method: 'POST', body: bytes });
+      const sent = await fetch(`${String(issued.uploadUrl)}?filename=${encodeURIComponent(filename)}`, { method: 'POST', body: new Uint8Array(bytes) });
       expect(sent.status, await sent.clone().text()).toBeLessThan(300);
       return p.admin.tool('apply_file_upload', { branch: 'main', token: issued.token, destination, mode: 'overwrite' });
     }
@@ -1472,6 +1472,112 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect(tree.get(`${KB}/Archive`)).toMatchObject({ type: 'directory' });
       expect(tree.get(`${KB}/Archive/old.md`)).toMatchObject({ type: 'file' });
       for (const space of ['KnowledgeBase', 'Plugins', 'Skills']) expect(tree.get(`${KB}/${space}`), space).toMatchObject({ type: 'directory' });
+    }, PG_TEST_TIMEOUT);
+  });
+
+  describe('an upload to a default branch, through nodes (3cbd4729c)', () => {
+    const q = (path: string) => `path=${encodeURIComponent(`${KB}/${s.prefix}${path}`)}`;
+    const ws = (id = s.workspaceId) => `/workspace/${encodeURIComponent(id)}`;
+    const upload = (path: string, bytes: Buffer, id?: string) => wes.raw('POST', `${ws(id)}/upload?${q(path)}`, bytes);
+    const rawOf = async (path: string, id?: string) => wes.raw('GET', `${ws(id)}/file/raw?${q(path)}`);
+    const inGit = (path: string) =>
+      run('git', ['show', `main:${s.prefix}${path}`], { cwd: s.remote, encoding: 'buffer', maxBuffer: 1 << 26 }).then(
+        (r) => Buffer.from(r.stdout as unknown as Buffer),
+        () => null,
+      );
+    const commitsOf = async (path: string) =>
+      (await git(s.remote, 'log', '--format=%an <%ae>|%s', 'main', '--', `${s.prefix}${path}`)).trim().split('\n').filter(Boolean);
+    const inTree = async (path: string) => JSON.stringify((await wes.call('GET', `${ws()}/files`)).body).includes(`"${KB}/${s.prefix}${path}"`);
+    const BIN1 = PNG;
+    const BIN2 = Buffer.concat([PNG, Buffer.from([0, 1, 2, 3, 255])]);
+
+    beforeAll(async () => {
+      ok(await p.admin.tool('mkdir', { branch: 'main', path: `${top}/Uploads` }));
+      await grant('Uploads', 'write', WES);
+    }, PG_TEST_TIMEOUT);
+
+    it('an image: read back at once byte for byte, in the tree at once; a second upload; one commit each by the caller; git holds the bytes; clean checkout', async () => {
+      const path = 'Uploads/pic.png';
+      const first = await upload(path, BIN1);
+      expect(first.status, first.bytes.toString()).toBe(200);
+      const back = await rawOf(path);
+      expect(back.status).toBe(200);
+      expect(back.bytes.equals(BIN1)).toBe(true);
+      expect(await inTree(path)).toBe(true);
+      expect((await nodeAt(path))).toMatchObject({ content: null });
+      const second = await upload(path, BIN2);
+      expect(second.status, second.bytes.toString()).toBe(200);
+      expect((await rawOf(path)).bytes.equals(BIN2)).toBe(true);
+      await eventually('the second upload in git', async () => (await inGit(path))?.equals(BIN2) === true);
+      await settled();
+      expect(await commitsOf(path)).toEqual([`${WES.name} <${WES.email}>|Update ${path}`, `${WES.name} <${WES.email}>|Add ${path}`]);
+      const checkout = await checkoutOf(p.workspacesRoot, s.remote);
+      expect((await git(checkout!, 'status', '--porcelain')).trim()).toBe('');
+      expect(await nodesAgainstGit()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+
+    it('the same bytes again: no queue entry and no commit', async () => {
+      const path = 'Uploads/same.png';
+      expect((await upload(path, BIN1)).status).toBe(200);
+      await eventually('in git', async () => (await inGit(path)) !== null);
+      await settled();
+      const entries = await queueEntries();
+      expect((await upload(path, BIN1)).status).toBe(200);
+      await settled();
+      expect(await queueEntries()).toBe(entries);
+      expect(await commitsOf(path)).toHaveLength(1);
+    }, PG_TEST_TIMEOUT);
+
+    it('plain text is written as text: a Markdown upload reads back with its id', async () => {
+      const path = 'Uploads/note.md';
+      expect((await upload(path, Buffer.from('# Note\n'))).status).toBe(200);
+      const text = '---\nid: note\n---\n# Note\n';
+      expect((await wes.call('GET', `${ws()}/file?${q(path)}`)).body).toEqual({ content: text });
+      expect((await rawOf(path)).bytes.toString('utf-8')).toBe(text);
+      expect((await nodeAt(path))!.content).toBe(text);
+      await eventually('the page in git', async () => (await inGit(path))?.toString('utf-8') === text);
+      expect(await commitsOf(path)).toHaveLength(1);
+    }, PG_TEST_TIMEOUT);
+
+    it.each([
+      ['a NUL byte', 'zero-byte.txt', Buffer.from('a\0b\n')],
+      ['invalid UTF-8', 'bad.txt', Buffer.from([0x41, 0xff, 0xfe, 0x42, 0x0a])],
+      ['CRLF line endings', 'crlf.txt', Buffer.from('one\r\ntwo\r\n')],
+      ['a byte order mark', 'bom.txt', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('with a BOM\n')])],
+      ['a lone CR', 'cr.txt', Buffer.from('one\rtwo\r')],
+    ])('%s comes back byte for byte, at once and from git', async (_what, name, bytes) => {
+      const path = `Uploads/${name}`;
+      const up = await upload(path, bytes);
+      expect(up.status, up.bytes.toString()).toBe(200);
+      const back = await rawOf(path);
+      expect(back.bytes.toString('hex')).toBe(bytes.toString('hex'));
+      await eventually('in git', async () => (await inGit(path)) !== null);
+      await settled();
+      expect((await inGit(path))!.toString('hex')).toBe(bytes.toString('hex'));
+      expect((await rawOf(path)).bytes.toString('hex')).toBe(bytes.toString('hex'));
+    }, PG_TEST_TIMEOUT);
+
+    it('refuses a folder at the path with 409 space-path-is-folder, and more than 50 MB with 413', async () => {
+      ok(await wes.call('PUT', `${ws()}/file?${q('Uploads/Box/in.txt')}`, { content: 'in\n' }));
+      const onFolder = await upload('Uploads/Box', BIN1);
+      expect(onFolder.status, onFolder.bytes.toString()).toBe(409);
+      expect(JSON.parse(onFolder.bytes.toString())).toMatchObject({ kind: 'space-path-is-folder' });
+      const big = await upload('Uploads/big.bin', Buffer.alloc(50 * 1024 * 1024 + 1, 1));
+      expect(big.status).toBe(413);
+      expect(await nodeAt('Uploads/big.bin')).toBeNull();
+    }, PG_TEST_TIMEOUT);
+
+    it('an upload on a draft is as before: no node change and no queue entry, and the draft reads it', async () => {
+      const made = ok(await p.admin.tool('create_branch', { branch: 'main', name: `admin/up-${s.prefix ? 'first' : 'kept'}`, ...s.spaceArg }));
+      const draftName = (made.branch as { name: string }).name;
+      const draftWs = `${s.workspaceId.slice(0, s.workspaceId.lastIndexOf('~') + 1)}${encodeURIComponent(draftName)}`;
+      const entries = await queueEntries();
+      const res = await p.admin.raw('POST', `${ws(draftWs)}/upload?${q('Uploads/draft.png')}`, BIN1);
+      expect(res.status, res.bytes.toString()).toBe(200);
+      expect(await nodeAt('Uploads/draft.png')).toBeNull();
+      expect(await queueEntries()).toBe(entries);
+      const back = await p.admin.raw('GET', `${ws(draftWs)}/file/raw?${q('Uploads/draft.png')}`);
+      expect(back.bytes.equals(BIN1)).toBe(true);
     }, PG_TEST_TIMEOUT);
   });
 
