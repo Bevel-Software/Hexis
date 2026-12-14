@@ -301,9 +301,9 @@ describe('SpaceSettingsPage', () => {
       expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     });
 
-    it('keeps a space the deployment was set up with in its app', async () => {
+    it('lets a space the deployment was set up with change its app, like any space', async () => {
       renderSettings(spacesServer({ list: [FIRST_KNOWLEDGE], mayManage: true }), FIRST_KNOWLEDGE.id);
-      expect(await screen.findByLabelText('App')).toBeDisabled();
+      expect(await screen.findByLabelText('App')).toBeEnabled();
     });
   });
 
@@ -515,10 +515,10 @@ describe('SpaceSettingsPage', () => {
   });
 
   describe('Remove', () => {
-    it('is not offered for a space the deployment was set up with', async () => {
+    it('is offered for a space the deployment was set up with, like any space kept by Hexis', async () => {
       renderSettings(spacesServer({ list: [FIRST_KNOWLEDGE], mayManage: true }), FIRST_KNOWLEDGE.id);
-      await screen.findByLabelText('Name');
-      expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+      expect(await screen.findByText('Delete this space')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull();
     });
 

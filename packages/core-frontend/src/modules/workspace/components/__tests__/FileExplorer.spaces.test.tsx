@@ -37,7 +37,7 @@ const FIRST: SpaceSummary = {
   description: '',
   owned: false,
   kind: 'space',
-  source: 'first',
+  source: 'hexis',
   repositoryKey: 'primary',
   defaultBranch: primaryBranch('main'),
   folder: 'KnowledgeBase',
