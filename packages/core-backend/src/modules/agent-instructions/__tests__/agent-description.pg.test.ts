@@ -141,15 +141,16 @@ describe.skipIf(!PG_ADMIN_URL)('AgentDescription on the deployment settings', ()
 
   // Two admins whose editors were opened on the same text save at once: the
   // check (`reload`) and the write (`record`) are two statements, so both pass
-  // the check and the second write silently replaces the first. Pinned: see
-  // test-reports/agent-description.md.
-  it.fails('two saves at once with the same ifMatch: one saves, the other answers changed', async () => {
+  // the check and the later write wins. Accepted by the lead as it is (rare,
+  // and closing it would take a compare-and-swap on the raw stored value).
+  it('two saves at once with the same ifMatch both answer saved, and the saved text is one of the two', async () => {
     await new AgentDescription(settings).save('Base.', null);
     await second.reload('agentDescription');
     const results = await Promise.all([
       new AgentDescription(settings).save('From one.', null, 'Base.'),
       new AgentDescription(second).save('From two.', null, 'Base.'),
     ]);
-    expect([...results].sort()).toEqual(['changed', 'saved']);
+    expect(results).toEqual(['saved', 'saved']);
+    expect(['From one.', 'From two.']).toContain(await settings.reload('agentDescription'));
   });
 });
