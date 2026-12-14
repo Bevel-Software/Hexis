@@ -1901,6 +1901,11 @@ describe.skipIf(!PG_ADMIN_URL).each([
     const made = await p.admin.call('POST', '/plugins', { name, in: sp.name });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     const plugins = await p.admin.call('GET', '/plugins');
+    if (!JSON.stringify(plugins.body).includes(name)) {
+      const since = Date.now();
+      const later = await eventually('the plugin listed', async () => JSON.stringify((await p.admin.call('GET', '/plugins')).body).includes(name), 20_000).catch(() => false);
+      console.log('PLUGINS not listed at once', JSON.stringify({ space: sp.name, listedLater: later, afterMs: Date.now() - since }));
+    }
     expect(JSON.stringify(plugins.body)).toContain(name);
   }, PG_TEST_TIMEOUT);
 
