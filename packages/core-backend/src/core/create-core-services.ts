@@ -2073,6 +2073,14 @@ async function buildCoreServices(
       },
     },
   });
+  // A merge into a default branch answers once the nodes hold it: what still
+  // waits in the queue is committed first (a read of git into the nodes is
+  // left out while anything waits), then the branch is read.
+  versionControlService.setNodesTake(async (defaultBranch) => {
+    await changeRunner.drain(workspaceIdForBranch(defaultBranch));
+    const key = repositoryKeyOfBranch(defaultBranch);
+    await nodeProjection.projectRepository(key).then(afterProjection(key));
+  });
   const releasedPlaces = new ReleasedPlaces(kb, spaceDirectory);
   // Roles are the deployment's, whatever repositories it has.
   const managesSpaces = (email: string): Promise<boolean> => accessControl.holdsCapability(email, 'manage-spaces');
