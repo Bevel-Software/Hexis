@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
+import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { KB, startPersonalPlatform, type Answer, type Person, type PersonalPlatform } from './personal-platform.js';
 
 /**
@@ -154,6 +155,48 @@ describe.skipIf(!PG_ADMIN_URL)('every file is in a space, through the whole serv
       const staged = await p.admin.tool('read_file', { branch: 'main', path: '__tmp__/nothing-staged.txt' });
       expect(staged.status).not.toBe(200);
       expect(staged.body.kind).not.toBe('space-not-found');
+    }, PG_TEST_TIMEOUT);
+  });
+
+  describe("the app's routes refuse a repository path that no space holds", () => {
+    const at = (branch: string, route: string, path: string) =>
+      `/workspace/${encodeURIComponent(workspaceIdForBranch(branch))}/${route}?path=${encodeURIComponent(`${KB}/${path}`)}`;
+    const OUTSIDE = ['roles.yaml', 'Archive/old.md', 'Agents/support.md', 'access.md'];
+
+    for (const [label, branch] of [
+      ['on the default branch', () => p.core.kb.defaultBranch],
+      ['on a draft', () => `~primary~${draft}`],
+    ] as const) {
+      it(`reads, raw reads, saves, deletes and makes folders: 404 for a path in no space, ${label}`, async () => {
+        for (const path of OUTSIDE) {
+          expect((await p.admin.call('GET', at(branch(), 'file', path))).status, path).toBe(404);
+          expect((await p.admin.raw('GET', at(branch(), 'file/raw', path))).status, path).toBe(404);
+        }
+        expect((await p.admin.call('PUT', at(branch(), 'file', 'Archive/route-new.md'), { content: 'x\n' })).status).toBe(404);
+        expect((await p.admin.call('PUT', at(branch(), 'file', 'route-root.md'), { content: 'x\n' })).status).toBe(404);
+        expect((await p.admin.call('DELETE', at(branch(), 'file', 'Archive/old.md'))).status).toBe(404);
+        const folder = await p.admin.call('POST', `/workspace/${encodeURIComponent(workspaceIdForBranch(branch()))}/directory`, { path: `${KB}/RouteElsewhere` });
+        expect(folder.status, JSON.stringify(folder.body)).toBe(404);
+        // A path in a space is served.
+        const inSpace = await p.admin.call('GET', at(branch(), 'file', 'KnowledgeBase/needle.md'));
+        expect(inSpace.status, JSON.stringify(inSpace.body)).toBe(200);
+        expect(inSpace.body.content).toContain('zebra in the knowledge base');
+        // Nothing reached the repository.
+        expect(await committed('Archive/old.md')).toBe('# Old zebra\n');
+        expect(await committed('Archive/route-new.md')).toBeNull();
+        expect(await committed('route-root.md')).toBeNull();
+        expect(await committed('RouteElsewhere/.gitkeep')).toBeNull();
+      }, PG_TEST_TIMEOUT);
+    }
+
+    it("the default branch's tree holds the spaces' folders and no file or folder outside a space", async () => {
+      const res = await p.admin.call('GET', `/workspace/${encodeURIComponent(workspaceIdForBranch(p.core.kb.defaultBranch))}/files`);
+      expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(200);
+      const text = JSON.stringify(res.body);
+      expect(text).toContain('KnowledgeBase');
+      for (const name of ['roles.yaml', 'Archive', 'Agents', 'old.md', 'support.md', '"access.md"', 'mcp-description.md']) {
+        expect(text, name).not.toContain(name);
+      }
     }, PG_TEST_TIMEOUT);
   });
 
