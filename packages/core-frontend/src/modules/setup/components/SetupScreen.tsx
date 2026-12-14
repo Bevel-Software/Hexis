@@ -5,7 +5,7 @@ import { copyToClipboard } from '../../../lib/clipboard';
 import { useAppRegistry } from '../../../core/registry';
 import { MarketplaceSection } from '../../settings/components/MarketplaceSection';
 import { DeploymentRow } from '../../settings/components/DeploymentRow';
-import { RowArrival } from '../../settings/row-arrival';
+import { RowArrival } from '../../settings';
 import { GitHubConnectionRow } from './GitHubConnectionRow';
 import { SaveBar, type SaveBarState } from './SaveBar';
 import {
