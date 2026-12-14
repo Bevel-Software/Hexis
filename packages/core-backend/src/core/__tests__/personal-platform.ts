@@ -63,7 +63,12 @@ const answerOf = async (res: Response): Promise<Answer> => {
   return { status: res.status, body };
 };
 
-export async function startPersonalPlatform() {
+export async function startPersonalPlatform(opts: {
+  /** More branches of the repository, made from `main` before the server starts. */
+  branches?: readonly string[];
+  /** More settings from the environment, as a deployment sets them. */
+  env?: Record<string, string>;
+} = {}) {
   const stops: Array<() => Promise<void>> = [];
   const root = await mkdtemp(join(tmpdir(), 'personal-spaces-'));
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
@@ -75,6 +80,7 @@ export async function startPersonalPlatform() {
   await run('git', ['init', '-q', '-b', 'main'], { cwd: seed });
   await run('git', ['add', '.'], { cwd: seed });
   await run('git', [...identity, 'commit', '-qm', 'Seed test knowledge base'], { cwd: seed });
+  for (const branch of opts.branches ?? []) await run('git', ['branch', branch], { cwd: seed });
   const repository = join(root, 'repository.git');
   await run('git', ['clone', '-q', '--bare', seed, repository]);
 
@@ -96,7 +102,7 @@ export async function startPersonalPlatform() {
     secretsEncKey: randomBytes(32).toString('base64'), internalTokenSecret: 'personal-spaces-internal-secret',
     embedSharedSecret: '', trustProxy: '', gitTimeoutMs: 30_000,
     publicBackendUrl: baseUrl, publicFrontendUrl: baseUrl, configuredPublicFrontendUrl: baseUrl,
-    settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main', PROTECTED_BRANCHES: 'main' },
+    settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main', ...opts.env },
   };
   const core = await createCoreServices(config, { mirrorSharedBindings: false });
   stops.push(() => stopCore(core));

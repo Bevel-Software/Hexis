@@ -51,7 +51,9 @@ describe('tenantConfigFrom', () => {
         kbRepoUrl: 'https://github.com/acme/kb.git',
         gitToken: 'ghp_acme',
         defaultBranch: 'main',
-        protectedBranches: ['main', 'staging'],
+        // A record written before only the default branch was protected (D124):
+        // its list is read by nothing and handed on as nothing.
+        ...({ protectedBranches: ['main', 'staging'] } as object),
         allowedEmailDomains: ['@Acme.com'],
         oidc: { issuerUrl: 'https://login.acme.com', clientId: 'cid', clientSecret: 'sec' },
       },
@@ -61,7 +63,6 @@ describe('tenantConfigFrom', () => {
       KB_REPO_URL: 'https://github.com/acme/kb.git',
       GIT_TOKEN: 'ghp_acme',
       DEFAULT_BRANCH: 'main',
-      PROTECTED_BRANCHES: 'main,staging',
       OIDC_ISSUER_URL: 'https://login.acme.com',
       OIDC_CLIENT_ID: 'cid',
       OIDC_CLIENT_SECRET: 'sec',

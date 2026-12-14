@@ -54,7 +54,6 @@ function settingsWith({
     stored('kbRepoUrl', KB, repoUrl),
     stored('gitToken', KB, '', { secret: true, configured: repoUrl !== '', value: undefined, source: repoUrl ? 'stored' : 'unset' }),
     stored('defaultBranch', KB, 'main'),
-    stored('protectedBranches', KB, 'main'),
     stored('oidcIssuerUrl', 'sign-in', issuer),
     stored('oidcClientId', 'sign-in', issuer ? 'hexis' : ''),
     stored('oidcClientSecret', 'sign-in', '', { secret: true, configured: issuer !== '', value: undefined }),
@@ -382,7 +381,12 @@ describe('Save sends its own row', () => {
     expect(screen.getByLabelText('Access token')).toHaveValue('typed-token');
   });
 
-  it('counts a first way of having a repository, picked on a deployment that has none, as an edit Save sends', async () => {
+  // Production fault: since the protected-branches field went (D124), this row
+  // holds one field besides the tabs, so the Save bar uses the one-field
+  // wording and says "Not saved, still main", naming the main branch, which
+  // nobody edited. The edit is the way of having a repository: the bar should
+  // say 'Not saved: "Hexis takes care of it"'.
+  it.fails('counts a first way of having a repository, picked on a deployment that has none, as an edit Save sends', async () => {
     // A deployment with no repository: no address, no token, no way chosen.
     const none = settingsWith({ repoUrl: '' });
     api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: none });

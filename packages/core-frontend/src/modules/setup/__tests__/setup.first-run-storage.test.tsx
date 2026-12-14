@@ -60,7 +60,6 @@ const SETTINGS: SettingStatus[] = [
   setting('kbRepoUrl'),
   setting('gitToken', { secret: true, value: undefined }),
   setting('defaultBranch'),
-  setting('protectedBranches'),
 ];
 
 const MODES: GitMode[] = ['managed', 'github-app', 'token'];
@@ -306,7 +305,6 @@ describe('SetupGate: the first-run storage question', () => {
             kbRepoUrl: 'https://gitlab.com/acme/kb.git',
             gitToken: 'glpat-secret',
             defaultBranch: 'trunk',
-            protectedBranches: 'trunk',
           }),
         ),
       );
@@ -348,7 +346,6 @@ describe('SetupGate: the first-run storage question', () => {
           expect.objectContaining({
             kbRepoUrl: 'https://gitlab.com/acme/new.git',
             defaultBranch: 'main',
-            protectedBranches: 'main',
           }),
         ),
       );

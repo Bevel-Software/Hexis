@@ -127,7 +127,7 @@ function listen(
 }
 
 const HOSTED = { kbRepoUrl: 'https://git.example.com/acme/kb.git', gitToken: 'the-token' };
-const BRANCHES = { defaultBranch: 'main', protectedBranches: 'main' };
+const BRANCHES = { defaultBranch: 'main' };
 
 describe('setup status: the choice of repository', () => {
   it('offers the ways there are, and says none is chosen on a new deployment', async () => {
@@ -160,20 +160,20 @@ describe('choosing a repository the deployment keeps', () => {
     expect([...kb.protectedBranches]).toEqual(['~primary~main']);
   });
 
-  it('keeps the branches an admin named over its own', async () => {
-    const { save, ensured, settings } = listen();
-    const res = await save({ gitMode: 'managed', defaultBranch: 'live', protectedBranches: 'live, draft' });
+  it('keeps the default branch an admin named over its own, and protects it alone', async () => {
+    const { save, ensured, settings, kb } = listen();
+    const res = await save({ gitMode: 'managed', defaultBranch: 'live' });
     expect(res.status).toBe(200);
     expect(ensured).toEqual(['live']);
     expect(settings.resolve('defaultBranch')).toBe('live');
-    expect(settings.resolve('protectedBranches')).toBe('live, draft');
+    expect(kb.defaultBranch).toBe('~primary~live');
+    expect([...kb.protectedBranches]).toEqual(['~primary~live']);
   });
 
   it('names no branches for any other way: a repository that exists is asked for its own', async () => {
     const { save, settings } = listen();
     await save({ ...HOSTED, gitMode: 'token' });
     expect(settings.resolve('defaultBranch')).toBe('');
-    expect(settings.resolve('protectedBranches')).toBe('');
   });
 
   it('refuses the choice when the repository cannot be created, and stores nothing', async () => {
@@ -335,7 +335,7 @@ describe('a deployment that answered everything and serves nobody', () => {
   });
 
   it('is got going the same way when it booted onto a repository it could not reach', async () => {
-    Object.assign(process.env, { KB_REPO_URL: HOSTED.kbRepoUrl, GIT_TOKEN: HOSTED.gitToken, DEFAULT_BRANCH: 'main', PROTECTED_BRANCHES: 'main' });
+    Object.assign(process.env, { KB_REPO_URL: HOSTED.kbRepoUrl, GIT_TOKEN: HOSTED.gitToken, DEFAULT_BRANCH: 'main' });
     const { save, status, phase, managed } = listen({ kb: testKbContext(), bootFailed: true, unreachable: isHosted });
     expect(await status()).toMatchObject({ complete: false, repository: { mode: 'token' } });
 

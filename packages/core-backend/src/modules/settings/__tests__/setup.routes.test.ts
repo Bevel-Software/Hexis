@@ -672,7 +672,6 @@ describe('POST /setup/settings — the folder names on the completing save', () 
           ...completing,
           skillsDir: 'skills',
           defaultBranch: 'production',
-          protectedBranches: 'production,staging',
         },
       });
       expect(res.status).toBe(200);
@@ -680,13 +679,15 @@ describe('POST /setup/settings — the folder names on the completing save', () 
       expect(body.complete).toBe(true);
       expect(body.restartRequired).toBe(false);
       expect(kb.defaultBranch).toBe('~primary~production');
+      // The default branch is the only protected one.
+      expect([...kb.protectedBranches]).toEqual(['~primary~production']);
     }));
 
   it('still asks for a restart over a branch change once a branch model is in effect', () =>
     withoutBranchEnv(async () => {
       const { base } = listen(true, undefined, connectedCheck().check);
       const res = await post(base, '/api/setup/settings', {
-        settings: { ...completing, defaultBranch: 'production', protectedBranches: 'production,staging' },
+        settings: { ...completing, defaultBranch: 'production' },
       });
       expect(res.status).toBe(200);
       expect((await res.json()).restartRequired).toBe(true);

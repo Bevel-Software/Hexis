@@ -102,7 +102,7 @@ async function startPlatform(seeded: Record<string, string> = {}) {
     secretsEncKey: randomBytes(32).toString('base64'), internalTokenSecret: 'spaces-whole-internal-secret',
     embedSharedSecret: '', trustProxy: '', gitTimeoutMs: 30_000,
     publicBackendUrl: baseUrl, publicFrontendUrl: baseUrl, configuredPublicFrontendUrl: baseUrl,
-    settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main', PROTECTED_BRANCHES: 'main' },
+    settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main' },
   };
   const core = await createCoreServices(config, { mirrorSharedBindings: false });
   stops.push(() => stopCore(core));

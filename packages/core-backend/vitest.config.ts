@@ -29,13 +29,12 @@ function loadMonorepoEnv(): void {
 }
 loadMonorepoEnv();
 
-// `protected.ts` (shared) requires DEFAULT_BRANCH / PROTECTED_BRANCHES with no
-// fallback. Pin the historical two-branch values so fixtures that reference
-// `current-company-state` / `target-company-state` keep working regardless of
-// the local `.env`. Forced (not `||=`) so a dev whose `.env` mirrors a single-
-// branch prod tenant still runs the suite against the values it was written for.
+// The suite's default branch, whatever the local `.env` says. Only the
+// default branch is protected (D124): `current-company-state`, which fixtures
+// still name, is an ordinary branch. Forced (not `||=`), and the retired
+// PROTECTED_BRANCHES is taken out so a local `.env` cannot bring it back.
 process.env.DEFAULT_BRANCH = 'target-company-state';
-process.env.PROTECTED_BRANCHES = 'current-company-state,target-company-state';
+delete process.env.PROTECTED_BRANCHES;
 
 // `*.live.test.ts` files hit real third-party APIs using credentials from
 // the local `.env`. They run only when at least one supported API key is

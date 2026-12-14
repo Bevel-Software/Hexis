@@ -565,42 +565,24 @@ describe('DeploymentSettingsService — validation', () => {
   });
 
   /**
-   * The branch pair is the one rule no per-field check can express: the default
-   * has to appear in the protected list, so each name is only valid in the
-   * other's company. If it were not checked, the pair would be rejected far
-   * later — by `configureBranchModel` at the NEXT BOOT, which is a deployment
-   * that saved successfully and then would not start.
+   * Only the default branch is protected, and there is no setting for it
+   * (D124). A deployment that saved a protected list before keeps the row in
+   * its database: it is loaded like any other row, read by nothing, and a
+   * save that names the setting is refused as unknown.
    */
-  it('refuses a default branch that is not in the protected list', async () => {
-    const { db } = makeDb();
+  it('knows no protected list any more: a save naming one is refused, and a stored one is read by nothing', async () => {
+    const { db, rows } = makeDb();
+    rows.push({ key: 'protectedBranches', value: 'main,target', encrypted: false });
     const settings = new DeploymentSettingsService(db, ENC_KEY);
-    await expect(
-      settings.save({ defaultBranch: 'main', protectedBranches: 'release' }, null),
-    ).rejects.toBeInstanceOf(SettingsValidationError);
-  });
-
-  it('accepts a pair that agrees', async () => {
-    const { db } = makeDb();
-    const settings = new DeploymentSettingsService(db, ENC_KEY);
-    await settings.save({ defaultBranch: 'main', protectedBranches: 'main, release' }, null);
-    expect(settings.resolve('defaultBranch')).toBe('main');
-  });
-
-  /**
-   * Judged on the model the save WOULD produce, not on the input: setting one
-   * half against an existing other half has to be checked against the result.
-   */
-  it('checks a half-save against what is already in effect', async () => {
-    const { db } = makeDb();
-    const settings = new DeploymentSettingsService(db, ENC_KEY);
-    await settings.save({ defaultBranch: 'main', protectedBranches: 'main' }, null);
-    // Narrowing the protected list to one that excludes the standing default.
-    await expect(settings.save({ protectedBranches: 'release' }, null)).rejects.toBeInstanceOf(
-      SettingsValidationError,
-    );
-    // …and the other way: a default that the standing list does cover.
-    await settings.save({ protectedBranches: 'main, release' }, null);
-    await expect(settings.save({ defaultBranch: 'release' }, null)).resolves.toBeTruthy();
+    await settings.load();
+    expect(settings.describe().map((s) => s.key)).not.toContain('protectedBranches');
+    expect(settings.describe().map((s) => s.key)).toContain('defaultBranch');
+    await expect(settings.save({ protectedBranches: 'main' }, null)).rejects.toMatchObject({
+      problems: { protectedBranches: 'Unknown setting.' },
+    });
+    // The default branch alone is saved, with no list to agree with.
+    await settings.save({ defaultBranch: 'release' }, null);
+    expect(settings.resolve('defaultBranch')).toBe('release');
   });
 
   it('seals the SSO client secret like the git token', async () => {

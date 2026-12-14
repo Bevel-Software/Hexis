@@ -44,7 +44,6 @@ const settingsOf = (configured: boolean): SettingStatus[] => [
   setting('gitUsername'),
   setting('knowledgeBaseDir', { restartToApply: true }),
   setting('defaultBranch', configured ? { source: 'stored', configured: true, value: 'main' } : {}),
-  setting('protectedBranches', configured ? { source: 'stored', configured: true, value: 'main' } : {}),
 ];
 
 const MODES: GitMode[] = ['managed', 'token'];
