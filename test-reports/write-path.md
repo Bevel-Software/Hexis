@@ -5,9 +5,9 @@ Branch `test/write-path`, from `origin/feat/spaces-and-nodes` at `e9866870a`, wi
 below are on top. This report is the last commit; the branch head is given in the
 answer that delivered it.
 
-Scope was narrowed by the lead partway through. `ChangeRunner`, `change_queue` and the
-queue half of `SpaceFiles` are interim. The queue and runner tests already written are
-kept, but none were added after that note, and part C (whole server) was not started.
+The lead first called the queue half interim, then withdrew that: the change queue, `ChangeRunner`
+and the queue half of `SpaceFiles` are the write path and stay. The whole brief is covered,
+parts A, B and C, plus the additions of `d9817426e`.
 
 ## Suites run (last run, after every commit below)
 
@@ -24,8 +24,9 @@ Postgres 16 in Docker on port 55432, `TEST_DATABASE_URL` set, at most 2 vitest w
 | `version-control/git/__tests__/git.service.commitQueuedChange.test.ts` (new) | 3 | 0 | 0 |
 | `version-control/git/__tests__/git.service.commitChanges.test.ts` (existing) | 11 | 0 | 0 |
 | `version-control/git/__tests__/git.service.accessGating.test.ts` (existing) | 23 | 0 | 0 |
+| `core/__tests__/write-path-whole-server.pg.test.ts` (new, part C) | 2 | 0 | 0 |
 
-Total: 98 passed, 1 pinned (`it.fails`, counted as passing by vitest: 99), 9 failed.
+Total: 100 passed, 1 pinned (`it.fails`, which vitest counts as passing: 101), 9 failed.
 
 ### The 9 failures: the lead's existing suite is out of date after `d9817426e`
 
@@ -61,7 +62,7 @@ Kept (database spaces, `writeMany`, ids, versions, refusals): `space-files-write
   repository paths; message `Update N files`, `Add <path>` or `Update <path>`, or the one given; nothing
   queued when nothing changed; all or none; no author means nothing written.
 
-Queue and runner (written before the narrowing, kept, not extended):
+Queue and runner:
 - `space-files-queue.pg.test.ts`: write, remove (file, folder of three), move (file, folder), whole-
   repository space, author required, refusals, twenty concurrent writes in version order, one queue per
   repository and no waiting across repositories.
@@ -70,6 +71,16 @@ Queue and runner (written before the narrowing, kept, not extended):
   throwing listener, `wake`, the job; `drainAll` revives a stopped process's `applying` entry at its
   first call only.
 - `change-runner-git-service.pg.test.ts`: the runner wired to the real `GitService.commitQueuedChange`.
+- `write-path-whole-server.pg.test.ts` (part C), the whole server with real git, through the agent tools
+  (`write_file`, `edit_file`, `write_files`, `move_file`, `delete_folder`) on the KnowledgeBase space of the
+  first repository's default branch:
+  - Each change is in the nodes at once (`read_file` right after).
+  - 15 changes give 15 commits in the remote, in order, as admin@example.com.
+  - The batch of three is one commit with three files.
+  - The folder move and the folder delete each give one commit (fix 1).
+  - Ten saves in a row end with the last text.
+  - Twelve concurrent writes from two spaces of one repository are all applied, one commit per entry, and
+    git's text equals each node's.
 - `git.service.commitQueuedChange.test.ts` (no database): a removed folder and a moved folder are one
   commit each; another dirty file and a sibling `f/boxes` are left out.
 
@@ -86,7 +97,7 @@ Each is a commit of its own, touching production files only.
    `commitQueuedChange`, through a `foldersInScope` flag on `commitBatch`.
 2. `28a02fe51` ChangeRunner takes a change queued while its drain is ending (a wake during the end of a
    drain was lost until the 60 s look). Shown by `change-runner.pg.test.ts` "a change queued while a drain
-   is ending…". Interim code; drop with the runner.
+   is ending…".
 3. `405a8939f` SpaceFiles keeps the size limit for a text whose id was numbered (a 4 MiB text was stored at
    4194305 bytes). Shown by "numbering cannot carry a text past the size limit".
 4. `b7b2cdf24` SpaceFiles keeps a numbered id when the file is saved again without it. Before, the id
@@ -104,23 +115,24 @@ Each is a commit of its own, touching production files only.
   call. That puts back EVERY `applying` entry (`DbChangeQueue.reviveApplying`), including one a live runner on
   another server-worker holds. Run: the live runner is paused before writing entry One's files; a new runner's
   first `drainAll` revives One and commits One and Two; the live runner resumes, writes One's older text and
-  commits it. Git history: `['One', 'Two', 'One']`; `f/n.md` ends as `1` while the nodes hold `2`. A fix needs
-  claim ownership or a lease, not a few lines. Interim code: noted for whatever replaces the runner.
+  commits it. Git history: `['One', 'Two', 'One']`; `f/n.md` ends as `1` while the nodes hold `2`. Doubled commit, out of order, nodes
+  and git different. A fix needs claim ownership or a lease (an owner and claim time per `applying` entry,
+  revived only when stale), not a few lines. Source: `change-runner.ts` `drainAll` calling
+  `change-queue.store.ts` `reviveApplying`.
 
 ## Observations (not fixed)
 
 - `projectAll` in `create-core-services.ts` stops when any repository has an unsettled entry, and a `failed`
-  entry counts. `NodesFollow` checks `hasWaitingChanges`, then reads git without the workspace lock. Both are
-  interim with the queue.
+  entry counts. `NodesFollow` checks `hasWaitingChanges`, then reads git without the workspace lock. Both are for
+  the lead to weigh.
 - When `committed` throws after an entry was applied, the runner logs "could not be committed; trying again"
-  although it was committed. Interim.
+  although it was committed.
 - `DbSpaceStore.create` on a repository waits for any open `SpaceFiles` transaction on that repository (the
-  queue insert's foreign key holds a key-share lock on the repository row). Interim.
+  queue insert's foreign key holds a key-share lock on the repository row). Harmless while transactions are short.
 - A `writeMany` that gives one path twice has two `write` items (message `Update 2 files` for one file).
 
 ## Not run
 
-- Part C (whole server): `f47a75533` made it reachable (the agent file tools write repository spaces through
-  `SpaceFiles`), but it was dropped with the queue by the lead's note before I started it.
-- `VersionControlService.commitQueuedChange`'s push and refused-push logging.
+- A refused push in `VersionControlService.commitQueuedChange` (logged, commit kept). The push itself is
+  covered: the whole-server test reads its commits from the remote.
 - The lead's stale `space-files.pg.test.ts` was run but not updated (9 failures, above).
