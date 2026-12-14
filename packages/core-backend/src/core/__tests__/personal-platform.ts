@@ -79,6 +79,8 @@ export async function startPersonalPlatform(opts: {
   existing?: boolean;
   /** More files of the first repository, by their path from its root, committed with the seed. */
   seeded?: Record<string, string | Buffer>;
+  /** A database to start on, made (and filled) by the suite; a fresh scratch database otherwise. */
+  databaseUrl?: string;
 } = {}) {
   const stops: Array<() => Promise<void>> = [];
   const root = await mkdtemp(join(tmpdir(), 'personal-spaces-'));
@@ -105,7 +107,7 @@ export async function startPersonalPlatform(opts: {
   const port = (server.address() as AddressInfo).port;
   const baseUrl = `http://127.0.0.1:${port}`;
   const config: TenantConfig = {
-    port, databaseUrl: await scratchDatabaseUrl('hexis_personal_spaces'), dbSchema: 'public', nodeEnv: 'test',
+    port, databaseUrl: opts.databaseUrl ?? (await scratchDatabaseUrl('hexis_personal_spaces')), dbSchema: 'public', nodeEnv: 'test',
     tenantId: 'bevel', externalApiKeyPrefix: 'bevel_', internalTokenPrefix: 'bevel-internal_',
     uploadTokenPrefix: 'bevel-upload_', mcpOAuthTokenPrefix: 'bevel-mcp_',
     workspacesRoot: join(root, 'workspaces'), backupsRoot: join(root, 'backups'),
