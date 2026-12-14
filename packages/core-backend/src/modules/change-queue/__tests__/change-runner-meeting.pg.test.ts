@@ -211,11 +211,10 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner meeting a change that reached git',
     await r.drain();
     expect(r.shown('p.md')).toBe(BOTH);
     expect(r.log()).toEqual([
-      { author: 'Seed', message: 'Seed' },
       { author: 'Gina', message: 'In git' },
       { author: 'Gina', message: 'In git' },
       { author: 'Ann', message: 'Update p.md' },
-    ].slice(1));
+    ]);
     expect(await queue.byId(id)).toMatchObject({ status: 'applied', commitSha: git(r.work, 'rev-parse', 'HEAD') });
     expect(r.remember).toHaveBeenCalledTimes(1);
     expect(r.remember.mock.calls[0]![1]).toBe(OURS);
