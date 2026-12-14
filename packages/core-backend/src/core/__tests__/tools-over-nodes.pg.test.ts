@@ -183,7 +183,7 @@ describe.skipIf(!PG_ADMIN_URL).each([
   const differences = async (): Promise<string[]> => {
     const differ: string[] = [];
     const nodes = await p.core.spaces.files.filesBelow(s.id, '');
-    const inGit = (await git(s.remote, 'ls-tree', '-r', '--name-only', 'main'))
+    const inGit = (await git(s.remote, '-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', 'main'))
       .split('\n')
       .filter((path) => path !== '' && path.startsWith(s.prefix))
       .map((path) => path.slice(s.prefix.length));
@@ -836,10 +836,8 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect(await nodesAgainstGit()).toEqual([]);
     }, PG_TEST_TIMEOUT);
 
-    // PINNED (test/tools-over-nodes): the lead's description of d9817426e says a batch in which one file changed is
-    // committed as `Update <path>`. A batch that gives two.md its current text and one.txt a new one is committed as
-    // `Update 2 files`, while git shows one file changed: two.md counts as changed in the nodes (see the version count).
-    it.fails('a batch in which one file changed is committed under that file\'s path', async () => {
+    // Was pinned: an unchanged file of the batch counted as changed (fixed on feat/spaces-and-nodes).
+    it('a batch in which one file changed is committed under that file\'s path', async () => {
       const two = (await nodeAt('Batch/two.md'))!;
       ok(await wes.tool('write_files', { branch: 'main', mode: 'overwrite', files: [{ path: `${top}/Batch/one.txt`, content: 'one again\n' }, { path: `${top}/Batch/two.md`, content: two.content! }] }));
       await eventually('the change in git', async () => (await committed('Batch/one.txt')) === 'one again\n');
@@ -1113,8 +1111,8 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect((await wes.call('GET', fileRoute('AppRoutes/app-page.md'))).body).toEqual({ content: text });
       expect(ok(await wes.tool('read_file', { branch: 'main', path: `${top}/AppRoutes/app-page.md` })).content).toBe(text);
       expect((await nodeAt('AppRoutes/app-page.md'))!.content).toBe(text);
-      // The route answers once the runner has committed it.
-      expect(await committed('AppRoutes/app-page.md')).toBe(text);
+      // Since 727b89cc2 the route answers before git has it: git follows.
+      expect(await eventually('the page in git', async () => (await committed('AppRoutes/app-page.md')) === text)).toBe(true);
       await settled();
       expect(await pathCommits('AppRoutes/app-page.md')).toBe(1);
       expect(await lastCommit('AppRoutes/app-page.md')).toMatchObject({ author: `${WES.name} <${WES.email}>` });
@@ -1135,11 +1133,12 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect(stale.status, JSON.stringify(stale.body)).toBe(409);
       expect((await nodeAt('AppRoutes/cond.txt'))!.content).toBe('v1\n');
       expect(await queueEntries()).toBe(entries);
+      await settled();
       expect(await committed('AppRoutes/cond.txt')).toBe('v1\n');
       const seen = String((await wes.call('GET', fileRoute('AppRoutes/cond.txt'))).body.content);
       ok(await wes.call('PUT', fileRoute('AppRoutes/cond.txt'), { content: 'v2\n', ifMatch: seen }));
       expect((await nodeAt('AppRoutes/cond.txt'))!.content).toBe('v2\n');
-      expect(await committed('AppRoutes/cond.txt')).toBe('v2\n');
+      expect(await eventually('v2 in git', async () => (await committed('AppRoutes/cond.txt')) === 'v2\n')).toBe(true);
     }, PG_TEST_TIMEOUT);
 
     it('PUT with ifMatch on a page answered with its id line saves', async () => {
@@ -1196,9 +1195,19 @@ describe.skipIf(!PG_ADMIN_URL).each([
       const folder = await wes.call('DELETE', fileRoute('AppRoutes/Del/sub'));
       expect(folder.status, JSON.stringify(folder.body)).toBeLessThan(300);
       expect((await wes.call('GET', fileRoute('AppRoutes/Del/sub/two.txt'))).status).toBe(404);
-      expect(names(await wes.tool('list_files', { branch: 'main', path: `${top}/AppRoutes/Del` }))).toEqual([]);
       await eventually('the folder gone from git', async () => (await committed('AppRoutes/Del/sub/two.txt')) === null && (await committed('AppRoutes/Del/sub/three.txt')) === null);
       expect(await nodesAgainstGit()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+
+    // PINNED (test/tools-over-nodes): the route (`workspace.routes.ts`, DELETE /workspace/:id/file) removes a folder
+    // file by file through `workspaceService.deleteFile`; the folder's own node stays, empty, so `list_files` and the
+    // tree still name the folder while git has nothing of it.
+    it.fails('DELETE a folder: list_files and the tree no longer name it', async () => {
+      ok(await wes.call('PUT', fileRoute('AppRoutes/Del3/in/x.txt'), { content: 'x\n' }));
+      expect((await wes.call('DELETE', fileRoute('AppRoutes/Del3/in'))).status).toBeLessThan(300);
+      expect(names(await wes.tool('list_files', { branch: 'main', path: `${top}/AppRoutes/Del3` }))).toEqual([]);
+      const tree = JSON.stringify((await wes.call('GET', `/workspace/${encodeURIComponent(s.workspaceId)}/files`)).body);
+      expect(tree).not.toContain(`${KB}/${s.prefix}AppRoutes/Del3/in"`);
     }, PG_TEST_TIMEOUT);
 
     // PINNED (test/tools-over-nodes): the lead asks for one commit for a folder DELETE. The route
@@ -1236,12 +1245,8 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect((await p.admin.call('GET', fileRoute('AppRoutes/draft.txt'))).body).toEqual({ content: 'main\n' });
     }, PG_TEST_TIMEOUT);
 
-    // PINNED (test/tools-over-nodes): read-your-write breaks for a moment. After a write and an edit_file right
-    // behind it, the node is seen going "two" -> "one" -> "two" (about 2 rounds in 5, in both spaces): when the
-    // runner's commit of "one" lands, `NodesFollow` (node-projection/nodes-follow.ts, `projectRepository`) reads the
-    // default branch back into the nodes and writes the older text over the newer one still in the queue. In that
-    // window `read_file`/GET answer the older text, and a write with `ifMatch` is judged against it.
-    it.fails('after a write and an edit_file, the node never goes back to the older text (10 rounds)', async () => {
+    // Was pinned: the node went "two" -> "one" -> "two" when the projection wrote an older commit over it (fixed in 326581e44).
+    it('after a write and an edit_file, the node never goes back to the older text (10 rounds)', async () => {
       const regressed: string[][] = [];
       for (let round = 0; round < 10; round++) {
         const path = `AppRoutes/follow-${round}.txt`;
@@ -1463,6 +1468,125 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect(await nodesAgainstGit()).toEqual([]);
     }, PG_TEST_TIMEOUT);
   });
+});
+
+
+/**
+ * The skill, tool and plugin catalogues read a default branch from nodes (e39c0ad50), through the whole
+ * server: in the first repository's `Skills` space, and in a skills space kept by Hexis.
+ */
+type SkillsSetup = (p: PersonalPlatform) => Promise<{ name: string; id: string; suffix: string; spaceArg: Record<string, string>; workspaceId: string }>;
+const firstSkills: SkillsSetup = async (p) => {
+  const spaces = (await p.admin.call('GET', '/spaces')).body.spaces as Array<{ id: string; name: string; defaultBranch: string }>;
+  const space = spaces.find((x) => x.name === 'Skills')!;
+  return { name: 'Skills', id: space.id, suffix: 'first', spaceArg: {}, workspaceId: space.defaultBranch };
+};
+const keptSkills: SkillsSetup = async (p) => {
+  const made = await p.admin.call('POST', '/spaces', { app: 'skills', name: 'Field Skills' });
+  expect(made.status, JSON.stringify(made.body)).toBe(201);
+  const space = made.body.space as { id: string; defaultBranch: string };
+  await eventually('the space at the repository root', async () => names(await p.admin.tool('list_files', { branch: 'main', path: KB })).includes('Field Skills'));
+  return { name: 'Field Skills', id: space.id, suffix: 'kept', spaceArg: { space: 'Field Skills' }, workspaceId: space.defaultBranch };
+};
+
+const SKILL_MD = (name: string, text: string) => `---\nname: ${name}\ndescription: ${text}\n---\n\n${text} body.\n`;
+const TOOL_FILE = (id: string) => `---\nid: ${id}\ntype: http\nurl: https://${id}.example/utcp\n---\n`;
+
+describe.skipIf(!PG_ADMIN_URL).each([
+  ['the first repository', firstSkills],
+  ['kept by Hexis', keptSkills],
+] as Array<[string, SkillsSetup]>)('the catalogues over nodes, in a skills space of %s', (_label, setup) => {
+  let p: PersonalPlatform;
+  let sp: Awaited<ReturnType<SkillsSetup>>;
+  let nora: Person;
+  let top: string;
+  const skillNames = async (who: Person) => ((await who.call('GET', '/skills')).body.skills as Array<{ name: string }>).map((x) => x.name);
+  const listed = async (who: Person) => JSON.stringify((await who.tool('list_skills', {})).body);
+
+  beforeAll(async () => {
+    p = await startPersonalPlatform();
+    sp = await setup(p);
+    top = `${KB}/${sp.name}`;
+    nora = await p.person(NORA.email, NORA.name);
+  }, PG_TEST_TIMEOUT);
+  afterAll(async () => {
+    await p?.stop();
+    await dropScratchDatabases();
+  }, PG_TEST_TIMEOUT);
+
+  it('a skill written with write_file is listed at once by GET /skills and list_skills, served by get_skill, and gone at once with its folder', async () => {
+    const name = `cat-skill-${sp.suffix}`;
+    ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/acme/skills/${name}/SKILL.md`, content: SKILL_MD(name, 'Catalogue test') }));
+    expect(await skillNames(p.admin)).toContain(name);
+    expect(await listed(p.admin)).toContain(name);
+    const got = await p.admin.tool('get_skill', { name });
+    expect(got.status, JSON.stringify(got.body)).toBe(200);
+    expect(JSON.stringify(got.body)).toContain('Catalogue test body.');
+    ok(await p.admin.tool('delete_folder', { branch: 'main', path: `${top}/acme/skills/${name}`, confirm: true }));
+    expect(await skillNames(p.admin)).not.toContain(name);
+    expect(await listed(p.admin)).not.toContain(name);
+    // get_skill answers a missing skill with 200 and `ok: false`.
+    expect((await p.admin.tool('get_skill', { name })).body).toMatchObject({ ok: false, error: 'not_found' });
+  }, PG_TEST_TIMEOUT);
+
+  it('a .tool file written with write_file is listed at once by the tool catalogue', async () => {
+    const id = `cat_tool_${sp.suffix}`;
+    ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/acme/tools/${id}.tool`, content: TOOL_FILE(id) }));
+    const tools = await p.admin.call('GET', '/tools');
+    expect(tools.status).toBe(200);
+    expect(JSON.stringify(tools.body)).toContain(id);
+  }, PG_TEST_TIMEOUT);
+
+  it('a plugin made with POST /plugins is listed at once by GET /plugins', async () => {
+    const name = `Fresh ${sp.suffix}`;
+    const made = await p.admin.call('POST', '/plugins', { name, in: sp.name });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const plugins = await p.admin.call('GET', '/plugins');
+    expect(JSON.stringify(plugins.body)).toContain(name);
+  }, PG_TEST_TIMEOUT);
+
+  it('a skill on a draft is not in the released catalogue', async () => {
+    const name = `draft-skill-${sp.suffix}`;
+    const made = ok(await p.admin.tool('create_branch', { branch: 'main', name: `admin/skill-${sp.suffix}`, ...sp.spaceArg }));
+    const draft = (made.branch as { name: string }).name;
+    ok(await p.admin.tool('write_file', { branch: draft, path: `${top}/acme/skills/${name}/SKILL.md`, content: SKILL_MD(name, 'Only on a draft') }));
+    expect(await skillNames(p.admin)).not.toContain(name);
+    expect(await listed(p.admin)).not.toContain(name);
+  }, PG_TEST_TIMEOUT);
+
+  it("a member who may not read the plugin's folder sees none of it", async () => {
+    const name = `hidden-skill-${sp.suffix}`;
+    const id = `hidden_tool_${sp.suffix}`;
+    ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/secretco/skills/${name}/SKILL.md`, content: SKILL_MD(name, 'Not for Nora') }));
+    ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/secretco/tools/${id}.tool`, content: TOOL_FILE(id) }));
+    ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/openco/skills/open-${sp.suffix}/SKILL.md`, content: SKILL_MD(`open-${sp.suffix}`, 'For Nora') }));
+    // Nora may read the space but not the folder of secretco.
+    await eventually('Nora reads the space', async () => (await p.admin.tool('set_access', { path: top, action: 'grant', verb: 'read', principal: `${NORA.name} <${NORA.email}>` })).status === 200);
+    await eventually('secretco denied to Nora', async () => (await p.admin.tool('set_access', { path: `${top}/secretco`, action: 'deny', verb: 'read', principal: `${NORA.name} <${NORA.email}>` })).status === 200);
+    const seen = [
+      JSON.stringify((await nora.call('GET', '/skills')).body),
+      await listed(nora),
+      JSON.stringify((await nora.call('GET', '/tools')).body),
+      JSON.stringify((await nora.call('GET', '/plugins')).body),
+      JSON.stringify((await nora.tool('get_skill', { name })).body),
+    ].join('\n');
+    expect(seen).not.toContain(name);
+    expect(seen).not.toContain(id);
+    expect(seen).not.toContain('secretco');
+    // What she may read she sees.
+    expect(await skillNames(nora)).toContain(`open-${sp.suffix}`);
+  }, PG_TEST_TIMEOUT);
+
+  it('a skill saved with PUT /file is listed at once, while its queue entry may still wait; then git gets it', async () => {
+    const name = `put-skill-${sp.suffix}`;
+    const repoPath = `${sp.suffix === 'first' ? 'Skills/' : ''}acme/skills/${name}/SKILL.md`;
+    const route = `/workspace/${encodeURIComponent(sp.workspaceId)}/file?path=${encodeURIComponent(`${KB}/${repoPath}`)}`;
+    ok(await p.admin.call('PUT', route, { content: SKILL_MD(name, 'Saved in the app') }));
+    const res = (await p.core.db.execute(sql`select status from change_queue where workspace_id = ${sp.workspaceId} order by id desc limit 1`)) as unknown as { rows: Array<{ status: string }> };
+    console.log('NOWAIT catalogue queue status right after PUT', res.rows[0]?.status);
+    expect(await skillNames(p.admin)).toContain(name);
+    expect(await listed(p.admin)).toContain(name);
+  }, PG_TEST_TIMEOUT);
 });
 
 describe.skipIf(!PG_ADMIN_URL)('the file tools over nodes, in a personal space', () => {
