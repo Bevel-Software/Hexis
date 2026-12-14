@@ -277,7 +277,7 @@ describe('fileBodyReader', () => {
           if (wsPath.endsWith('gone.pdf')) throw enoent();
           return Buffer.from(`bytes of ${wsPath}`);
         },
-        readTmpFile: async (_ws, ownerId, ref) => {
+        readTmpFile: async (ownerId, ref) => {
           staged.push(`${ownerId}:${ref}`);
           if (ref.endsWith('gone.png')) throw new PathNotFoundError(ref);
           return Buffer.from('staged');
