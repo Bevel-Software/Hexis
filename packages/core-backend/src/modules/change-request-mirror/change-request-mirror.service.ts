@@ -46,8 +46,6 @@ export interface ChangeRequestMirrorDeps {
    * This waits for the second, and does nothing for the first.
    */
   ensurePublished(branchRef: string): Promise<void>;
-  /** The change request's address in Hexis, or null when the deployment has no public address. */
-  linkTo(changeRequestNumber: number): string | null;
   /** What a state seen on the host does to the change request. Absent: it is recorded on the mirror's row and nothing more. */
   outcomes?: HostOutcomes;
   /** The pull requests of a repository on its host. Default: the three hosts, over `fetch`. */
@@ -242,11 +240,9 @@ export class ChangeRequestMirror {
     return this.deps.hostFor ? this.deps.hostFor(target) : pullRequestHostFor(target);
   }
 
-  /** What the pull request says, and a hash of it: the change request's own words, and one line that leads back. */
+  /** What the pull request says, and a hash of it: the change request's own words, nothing added (D12). */
   private textOf(request: MirroredChangeRequest): { sent: PullRequestText; hash: string } {
-    const link = this.deps.linkTo(request.number);
-    const description = [request.description.trim(), link ? `Change request in Hexis: ${link}` : ''].filter(Boolean).join('\n\n');
-    const sent = { title: request.title, description };
+    const sent = { title: request.title, description: request.description.trim() };
     return { sent, hash: createHash('sha256').update(`${sent.title}\0${sent.description}`, 'utf8').digest('hex') };
   }
 

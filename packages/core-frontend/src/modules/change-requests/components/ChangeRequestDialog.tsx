@@ -42,6 +42,7 @@ import { MarkdownDiffViewer } from '../../review/components/MarkdownDiffViewer';
 import { CrFileTree, type CrTreeFileState } from './CrFileTree';
 import { hasOwnApproval } from '../utils/approval';
 import { branchLabel } from '../../spaces';
+import { MirrorLink } from './MirrorLink';
 
 /**
  * Extra context for the file list — NOT a filter. The dialog always shows
@@ -1169,6 +1170,7 @@ export function ChangeRequestDialog({
               <span>{author}</span>
               <span aria-hidden="true" className="text-ink-faint">·</span>
               <span className="font-mono">{branchLabel(cr.branch)}</span>
+              <MirrorLink number={cr.number} />
             </p>
           </div>
           {detail?.viewerCanEdit && !editing && (

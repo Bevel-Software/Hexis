@@ -799,6 +799,40 @@ export class VersionControlService implements IVersionControlService {
   }
 
   /**
+   * The pull request of a mirrored change request was merged on the git host
+   * (D12): the change request is merged here too, as the host did it. The
+   * merge commit is the host's; the target branch is brought up to it, and
+   * everything a merge in Hexis announces is announced. Answers whether the
+   * change request is settled now (already settled counts).
+   */
+  async recordMergedOnHost(number: number, mergeCommit: string | null, user: AuthUser): Promise<boolean> {
+    const summary = await this.prs.getPr(number);
+    if (!summary) return true;
+    if (summary.state !== 'open') return true;
+    const now = new Date();
+    const updated = await this.db
+      .update(changeRequests)
+      .set({ state: 'merged', mergedSha: mergeCommit, closedAt: now, updatedAt: now })
+      .where(and(eq(changeRequests.number, number), eq(changeRequests.state, 'open')))
+      .returning({ id: changeRequests.id });
+    if (updated.length === 0) return true;
+    this.prs.invalidateDetailCache(number);
+    await this.pullMergeTarget(summary.base, user, mergeCommit);
+    this.prs.invalidateDetailCache(number);
+    this.events?.emit({ kind: 'change-request-merged', number });
+    crLog.info(`change request #${number} ("${summary.branch}" into "${summary.base}") was merged on the git host`);
+    return true;
+  }
+
+  /** The pull request of a mirrored change request was closed on the git host without merging: closed here too (D12). */
+  async recordClosedOnHost(number: number): Promise<boolean> {
+    const summary = await this.prs.getPr(number);
+    if (!summary || summary.state !== 'open') return true;
+    await this.closeOpenRequest(summary, 'because its pull request was closed on the git host');
+    return true;
+  }
+
+  /**
    * The one write that closes an open change request without merging it:
    * closed state and closing time, guarded on `state = 'open'` so a
    * concurrent merge or withdrawal wins, then the cache, the event and the

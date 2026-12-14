@@ -88,7 +88,6 @@ import { RepositorySource, type GitMode } from '../modules/settings/repository-s
 import { AppliedEverywhere } from './applied-everywhere.js';
 import { GitHubAppConnection, githubRepositoryNameOf } from '../modules/github-app/index.js';
 import { ChangeRequestMirror, DbChangeRequestMirrorStore, DbChangeRequestReader } from '../modules/change-request-mirror/index.js';
-import { changeRequestLink, changeRequestLinkBase } from '../modules/version-control/index.js';
 import { AdvisoryLease, AdvisoryLock } from '../modules/database/advisory-lock.js';
 import {
   commitsHeldAcrossWorkers,
@@ -1986,7 +1985,6 @@ async function buildCoreServices(
   // host per change request. Opened through the change-request hook, kept in
   // step through the events of an edit, a merge and a close, and read back
   // at each exchange of the repository with its host (`SpaceSync`).
-  const changeRequestLinkBaseInEffect = changeRequestLinkBase(config.configuredPublicFrontendUrl);
   const changeRequestMirror = new ChangeRequestMirror({
     store: new DbChangeRequestMirrorStore(db),
     changeRequests: new DbChangeRequestReader(db),
@@ -1997,7 +1995,11 @@ async function buildCoreServices(
       const mirror = mirrorOfRepository?.(kbRepositories.ofBranch(branchRef));
       if (mirror && (await mirror.isAhead(branchRef))) await mirror.flush(branchRef);
     },
-    linkTo: (number) => (changeRequestLinkBaseInEffect ? changeRequestLink(number, changeRequestLinkBaseInEffect).url : null),
+    // Merged or closed on the host is merged or closed here (D12).
+    outcomes: {
+      merged: (number, mergeCommit) => versionControlService.recordMergedOnHost(number, mergeCommit, recoveryBot),
+      closed: (number) => versionControlService.recordClosedOnHost(number),
+    },
   });
   // Not awaited: the host's answer must not hold up the open's own.
   changeRequestHooks.onChangeRequestOpened(async (event) => {

@@ -777,6 +777,7 @@ export async function createCoreServer(
     core.eventBus,
     core.accessControl,
     core.kbDirName,
+    (number) => core.changeRequestMirror.linkOf(number),
   ));
   // SSE event-bus surface. The route owns its own auth gating via the
   // injected middleware (which accepts both Bearer and the `bevel_token`
