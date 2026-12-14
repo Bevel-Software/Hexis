@@ -19,6 +19,15 @@ const DEFAULT_PAGE = 1_000;
 
 type Row = typeof nodes.$inferSelect;
 
+/** The ids a node had before, with `was` added when its id changes from `was` to `now`. */
+function withFormerId(meta: unknown, was: string | null, now: string | null): string[] {
+  const kept = meta && typeof meta === 'object' && Array.isArray((meta as { formerIds?: unknown }).formerIds)
+    ? ((meta as { formerIds: unknown[] }).formerIds.filter((id) => typeof id === 'string') as string[])
+    : [];
+  const out = was && was !== now && !kept.includes(was) ? [...kept, was] : kept;
+  return now ? out.filter((id) => id !== now) : out;
+}
+
 /** The nodes, in the `nodes` table. */
 export class DbNodeStore implements INodeStore {
   constructor(private readonly db: DbExecutor) {}
@@ -28,13 +37,18 @@ export class DbNodeStore implements INodeStore {
     return row ? toRecord(row) : null;
   }
 
+  /** The node with this id now, else the one that had it before (D85: an earlier id keeps resolving). */
   async byPublicId(publicId: string, tx?: DbExecutor): Promise<NodeRecord | null> {
-    const [row] = await (tx ?? this.db)
+    const db = tx ?? this.db;
+    const [row] = await db.select().from(nodes).where(and(eq(nodes.publicId, publicId), isNull(nodes.deletedAt))).limit(1);
+    if (row) return toRecord(row);
+    const [earlier] = await db
       .select()
       .from(nodes)
-      .where(and(eq(nodes.publicId, publicId), isNull(nodes.deletedAt)))
+      .where(and(sql`${nodes.meta} -> 'formerIds' ? ${publicId}`, isNull(nodes.deletedAt)))
+      .orderBy(sql`${nodes.updatedAt} desc`)
       .limit(1);
-    return row ? toRecord(row) : null;
+    return earlier ? toRecord(earlier) : null;
   }
 
   async byPath(spaceId: string, path: string, tx?: DbExecutor): Promise<NodeRecord | null> {
@@ -129,15 +143,18 @@ export class DbNodeStore implements INodeStore {
   }
 
   private async changeFile(t: DbExecutor, live: Row, input: UpsertFileInput): Promise<UpsertFileResult> {
+    // The ids the node had before stay with it, so a link by an earlier id still finds it (D85).
+    const publicId = input.publicId ?? null;
+    const formerIds = withFormerId(live.meta, live.publicId, publicId);
     const next = {
       kind: input.kind,
       name: input.name,
       content: input.content ?? null,
       blobId: input.blobId ?? null,
       mode: input.mode ?? null,
-      meta: input.meta ?? {},
+      meta: formerIds.length > 0 ? { ...(input.meta ?? {}), formerIds } : (input.meta ?? {}),
       sizeBytes: input.sizeBytes ?? null,
-      publicId: input.publicId ?? null,
+      publicId,
       storageUrl: input.storageUrl === undefined ? live.storageUrl : input.storageUrl,
       extractedText: input.extractedText === undefined ? live.extractedText : input.extractedText,
     };

@@ -4,13 +4,15 @@ import { logger } from '../../shared/logging.js';
 
 const log = logger('id-repair');
 
-/** A Markdown file whose `id` another node already has. */
+/** A Markdown file whose id is to be written: one another node already has, or none at all. */
 export interface TakenId {
   readonly spaceId: string;
   /** The file's path inside the space. */
   readonly path: string;
-  /** The id the file declares. */
+  /** The id the file declares; for a file with none, the id formed from its name. */
   readonly id: string;
+  /** The file has no id yet: it gets `id` itself when that is free. */
+  readonly missing?: true;
 }
 
 export interface IdRepairDeps {
@@ -18,47 +20,58 @@ export interface IdRepairDeps {
   taken(id: string): Promise<boolean>;
   /** The file's text on its space's default branch; null when it is gone. */
   read(spaceId: string, path: string): Promise<string | null>;
-  /** Write the file on its space's default branch and commit it, as the platform. */
-  write(spaceId: string, path: string, text: string): Promise<void>;
+  /**
+   * Write the file on its space's default branch and commit it, as the
+   * platform. `push` false leaves the push to the last file of the space.
+   */
+  write(spaceId: string, path: string, text: string, push: boolean): Promise<void>;
 }
 
 /** Past this many numbers a clash is left as it is and said in the log. */
 const MAX_SUFFIX = 1000;
 
 /**
- * Repairs an id two Markdown files declare: the file that had it first
- * keeps it, and the later one gets the id with the next free number added
- * at its end (`fix-login` becomes `fix-login2`), written into its
- * frontmatter. An id is unique in the whole deployment.
+ * Writes the ids Markdown files carry (D78, D79, D81, D87). An id is unique
+ * in the whole deployment.
  *
- * The projection finds the clash (a later file cannot take an id a node
- * already has) and keeps the file without it; this writes the repaired id,
- * and the next projection reads it like any other.
+ * Two files that declare one id: the file that had it first keeps it, and
+ * the later one gets the id with the next free number added at its end
+ * (`fix-login` becomes `fix-login2`), written into its frontmatter. A file
+ * with no id gets one formed from its name, with a number when that is taken.
+ *
+ * The projection finds both (a later file cannot take an id a node already
+ * has; a file without one is kept without one); this writes them, a commit
+ * each and one push per space, and the next projection reads them like any
+ * other.
  */
 export class IdRepair {
   constructor(private readonly deps: IdRepairDeps) {}
 
-  async repair(clashes: readonly TakenId[]): Promise<void> {
-    for (const clash of clashes) {
+  async repair(files: readonly TakenId[]): Promise<void> {
+    // Ids handed out in this pass: the projection has not read them yet.
+    const given = new Set<string>();
+    const lastOfSpace = new Map(files.map((file, i) => [file.spaceId, i]));
+    for (const [i, file] of files.entries()) {
       try {
-        await this.repairOne(clash);
+        await this.repairOne(file, given, lastOfSpace.get(file.spaceId) === i);
       } catch (err) {
-        log.warn(`the id "${clash.id}" of ${clash.path} could not be repaired; it is tried again at the next read:`, { err });
+        log.warn(`the id of ${file.path} could not be written; it is tried again at the next read:`, { err });
       }
     }
   }
 
-  private async repairOne(clash: TakenId): Promise<void> {
-    const text = await this.deps.read(clash.spaceId, clash.path);
+  private async repairOne(file: TakenId, given: Set<string>, push: boolean): Promise<void> {
+    const text = await this.deps.read(file.spaceId, file.path);
     // Changed or gone since: the next projection judges it again.
-    if (text === null || extractFrontmatterId(text) !== clash.id) return;
-    for (let n = 2; n <= MAX_SUFFIX; n++) {
-      const candidate = `${clash.id}${n}`;
-      if (await this.deps.taken(candidate)) continue;
-      await this.deps.write(clash.spaceId, clash.path, setFrontmatterField(text, 'id', candidate));
-      log.info(`${clash.path}: the id "${clash.id}" was taken, so it is now "${candidate}"`);
+    if (text === null || extractFrontmatterId(text) !== (file.missing ? null : file.id)) return;
+    for (let n = file.missing ? 1 : 2; n <= MAX_SUFFIX; n++) {
+      const candidate = n === 1 ? file.id : `${file.id}${n}`;
+      if (given.has(candidate) || (await this.deps.taken(candidate))) continue;
+      given.add(candidate);
+      await this.deps.write(file.spaceId, file.path, setFrontmatterField(text, 'id', candidate), push);
+      log.info(file.missing ? `${file.path}: given the id "${candidate}"` : `${file.path}: the id "${file.id}" was taken, so it is now "${candidate}"`);
       return;
     }
-    log.warn(`${clash.path}: no free id was found for "${clash.id}" below the number ${MAX_SUFFIX}`);
+    log.warn(`${file.path}: no free id was found for "${file.id}" below the number ${MAX_SUFFIX}`);
   }
 }

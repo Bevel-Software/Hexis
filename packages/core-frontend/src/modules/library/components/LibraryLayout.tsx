@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { PLUGINS_DIR, SKILLS_DIR, isPersonalPluginFolder } from '@bevel-software/platform-shared';
+import { isPersonalPluginFolder } from '@bevel-software/platform-shared';
 import { cn } from '../../../lib/utils';
 import { DOCUMENT_COLUMN, documentGutters } from '../../../shared/theme/measure';
 import { HEADER_COLUMN_TOP } from '../../../shared/theme/header';
@@ -25,7 +25,7 @@ import { ConnectAgentPill } from '../../onboarding/components/ConnectAgentPill';
 import { PullRequestsForMe } from '../../git/components/PullRequestsForMe';
 import { IntegrationsSetupReminder } from './IntegrationsSetupReminder';
 import { PluginsSidebar, type SidebarContextTarget } from './PluginsSidebar';
-import { PluginsTree, RootFolderTree, SkillsTree, type RootRow } from './SkillsTree';
+import { PluginsTree, SkillsTree, type RootRow } from './SkillsTree';
 import {
   isInFirstRepository,
   isReachable,
@@ -68,11 +68,11 @@ export function LibraryLayout() {
   const { isAdmin } = useAdmin();
   const toast = useLibraryToast();
   /**
-   * The New plugin dialog, with WHERE the plugin goes: `''` is the plugins
-   * root (the nav's own verbs), a path below it is the grouping folder a
-   * person right-clicked in the Plugins tree.
+   * The New plugin dialog, with WHERE the plugin goes: a space or a folder of
+   * one, as the catalogue names it (the folder a person right-clicked in a
+   * space's tree). Absent from the nav's own verbs: the dialog asks.
    */
-  const [newPlugin, setNewPlugin] = useState<{ parent: string } | null>(null);
+  const [newPlugin, setNewPlugin] = useState<{ where?: string } | null>(null);
   const [menu, setMenu] = useState<SidebarContextTarget | null>(null);
   const menuRow = useRef<HTMLElement | null>(null);
   const { collapsed } = useSidebar();
@@ -126,35 +126,35 @@ export function LibraryLayout() {
   const [makingSpace, setMakingSpace] = useState(false);
   // The open space is the one the address names: its own page, or the page of an item that lies in it.
   const openSpaceId = useSpaceLocation()?.space.id ?? null;
-  const pluginsTree = (row?: RootRow) => (
-    <PluginsTree
-      row={row}
-      onCreatePlugin={(parent) => setNewPlugin({ parent })}
-      // A plugin cannot hold another: the verb is offered on grouping
-      // folders only — the root and folders no listed plugin owns.
-      // Closed until the plugin list has loaded: an unknown list is
-      // not an empty one. Personal spaces are named by the same rule
-      // the endpoint refuses them by — the first segment below the
-      // root carries the personal prefix — so the tree never offers a
-      // parent the endpoint will not take.
-      isGroupingFolder={(rel) => {
-        if (lib.pluginsLoading || lib.pluginsError) return false;
-        const below = rel.split('/');
-        if (below.length >= 2 && isPersonalPluginFolder(below[1]!)) return false;
-        return !pluginSummaries.some((s) => s.folders.some((f) => rel === f || rel.startsWith(`${f}/`)));
-      }}
-    />
-  );
-  /** The open space's tree, when its folder is one this sidebar's tree can draw. */
+  /** The open space's tree. */
   const spaceTree = (space: ReachableSpace, parts: SpaceRowParts) => {
-    // Kept in a repository of its own: its files are read on its own branch.
-    if (!isInFirstRepository(space)) return <SpaceFilesTree key={space.id} space={space} parts={parts} />;
-    // The trees read the checked-out content the deployment was set up with: one top-level folder of it.
-    if (space.folder === '' || space.folder.includes('/')) return null;
+    // The editable tree reads the deployment's checkout, one top-level folder
+    // of it. Any other space is read on its own branch.
+    if (!isInFirstRepository(space) || space.folder === '' || space.folder.includes('/')) {
+      return <SpaceFilesTree key={space.id} space={space} parts={parts} />;
+    }
     const row: RootRow = { label: space.name, mark: parts.mark, actions: parts.actions, current: parts.current };
-    if (space.folder === SKILLS_DIR) return <SkillsTree row={row} />;
-    if (space.folder === PLUGINS_DIR) return pluginsTree(row);
-    return <RootFolderTree dir={space.folder} testId={`space-tree-${space.id}`} row={row} />;
+    // A folder of the checkout, as the catalogue names it: `<Space>/<path in the space>`.
+    const catalogue = (rel: string) => [space.name, rel.slice(space.folder.length + 1)].filter(Boolean).join('/');
+    return (
+      <PluginsTree
+        dir={space.folder}
+        testId={`space-tree-${space.id}`}
+        row={row}
+        onCreatePlugin={(rel) => setNewPlugin({ where: catalogue(rel) })}
+        // A plugin cannot hold another: the verb is offered on grouping
+        // folders only — the root and folders no listed plugin owns.
+        // Closed until the plugin list has loaded: an unknown list is
+        // not an empty one. Personal folders are refused by the endpoint,
+        // so the tree never offers one.
+        isGroupingFolder={(rel) => {
+          if (lib.pluginsLoading || lib.pluginsError) return false;
+          if (rel.split('/').some(isPersonalPluginFolder)) return false;
+          const at = catalogue(rel);
+          return !pluginSummaries.some((s) => s.folders.some((f) => at === f || at.startsWith(`${f}/`)));
+        }}
+      />
+    );
   };
 
   const copyLink = useCallback(
@@ -206,7 +206,7 @@ export function LibraryLayout() {
           teams={teamRows}
           onContextMenu={openContextMenu}
           skillsTree={<SkillsTree />}
-          pluginsTree={pluginsTree()}
+          pluginsTree={<PluginsTree />}
           spaces={
             skillSpaces.length > 0 ? (
               <SpaceList
@@ -233,7 +233,7 @@ export function LibraryLayout() {
           y={menu.y}
           label={menu.label}
           onClose={() => setMenu(null)}
-          onCreatePlugin={() => setNewPlugin({ parent: '' })}
+          onCreatePlugin={() => setNewPlugin({})}
           onCopyLink={menu.filter ? () => void copyLink(menu.filter!) : undefined}
           // A group's roster is an administrator's to edit, on the Groups &
           // Members page. Everyone is not a group — it has no roster to open.
@@ -248,7 +248,7 @@ export function LibraryLayout() {
       {newPlugin && (
         <NewPluginDialog
           existing={existingPlugins}
-          parent={newPlugin.parent}
+          where={newPlugin.where}
           onClose={() => setNewPlugin(null)}
           onCreated={() => {
             reload();

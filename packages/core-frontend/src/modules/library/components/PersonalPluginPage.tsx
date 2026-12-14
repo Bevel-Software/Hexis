@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { DEFAULT_BRANCH, type FileTreeEntry } from '@bevel-software/platform-shared';
+import type { FileTreeEntry } from '@bevel-software/platform-shared';
+import { catalogueFileOf } from '../../spaces';
 import { isUngrouped } from '../utils/status';
 import { useNavigate } from 'react-router-dom';
 import { useLibrary, type LibraryItem } from '../state/library-data';
@@ -61,6 +62,7 @@ export function PersonalPluginPage() {
    * at an ancestor is the setter itself.
    */
   const [manageTarget, setManageTarget] = useState<FileTreeEntry | null>(null);
+  const [manageWorkspace, setManageWorkspace] = useState('');
   /**
    * The proposal whose change request is open in the review dialog — the same
    * arrangement the gallery and the plugin page hold it in, so a Proposed card
@@ -144,12 +146,13 @@ export function PersonalPluginPage() {
         // The skill's own folder, not the space's — see the page's docstring.
         onShare={
           kbDirName
-            ? (item) =>
-                setManageTarget({
-                  name: item.path.split('/').pop() ?? item.path,
-                  relativePath: `${kbDirName}/${item.path}`,
-                  type: 'directory',
-                })
+            ? (item) => {
+                // Edited on the default branch of the space that keeps the skill.
+                const file = catalogueFileOf(item.path, kbDirName);
+                if (!file) return;
+                setManageWorkspace(file.workspaceId);
+                setManageTarget({ name: item.path.split('/').pop() ?? item.path, relativePath: file.workspacePath, type: 'directory' });
+              }
             : undefined
         }
         // Your own space: everything here is yours to remove — the backend's
@@ -191,7 +194,7 @@ export function PersonalPluginPage() {
           // it, so the rules they share are edited where they were read,
           // whatever branch the ambient workspace happens to be on. Same choice
           // the skill page's Share and the gallery's make.
-          workspaceId={encodeURIComponent(DEFAULT_BRANCH)}
+          workspaceId={manageWorkspace}
           entry={manageTarget}
           // A personal skill's grant is usually its own, but one inherited from
           // a folder above it is managed where it lives — the skill page's

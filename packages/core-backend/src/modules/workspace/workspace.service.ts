@@ -44,6 +44,7 @@ import {
 } from '../../shared/domain-errors.js';
 import {
   PRIMARY_REPOSITORY_KEY,
+  branchRefFor,
   workspaceIdForBranch,
   branchForWorkspaceId,
   canonicalWorkspaceId,
@@ -1264,6 +1265,21 @@ export class WorkspaceService implements IWorkspaceService {
       if (isAbsence(err)) return false;
       throw err;
     }
+  }
+
+  /**
+   * The branch references, one per repository, of the branches this platform
+   * has heard of whose git name is `name`. What a plain draft name means at
+   * the edge (D112): a draft's name is unique in the deployment, so it names
+   * one repository; a default branch's name is in many. Never asks a remote.
+   */
+  async branchesNamed(name: string): Promise<string[]> {
+    const found: string[] = [];
+    for (const repository of this.repositories.all()) {
+      const ref = branchRefFor(repository.key, name);
+      if (await this.hasHeardOfBranch(ref)) found.push(ref);
+    }
+    return found;
   }
 
   /**

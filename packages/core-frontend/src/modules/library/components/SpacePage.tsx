@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Settings } from 'lucide-react';
-import { PLUGINS_DIR, type FileTreeEntry } from '@bevel-software/platform-shared';
+import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import '../library.css';
 import { Banner, Button, TextField } from '../../../shared/components';
 import { cn } from '../../../lib/utils';
@@ -82,10 +82,8 @@ function CatalogueSlice({ space, query }: { space: ReachableSpace; query: string
   const navigate = useNavigate();
   const { kbDirName } = useWorkspace();
   const personalLabel = personalPluginName();
-  // The catalogue names an item of the first repository by its path there,
-  // and an item of a space kept elsewhere by the space's name and the path
-  // inside it.
-  const holder = isInFirstRepository(space) ? space.folder : cataloguePrefixOf(space);
+  // The catalogue names every item by its space's name and the path inside it.
+  const holder = cataloguePrefixOf(space);
   const items = useMemo(
     () =>
       filterLibraryItems(data.items, { kind: 'all' }, query, data.teams).filter(
@@ -106,18 +104,9 @@ function CatalogueSlice({ space, query }: { space: ReachableSpace; query: string
     if (kbDirName) navigate(urlForLibraryItem(kbDirName, item));
   };
   const [makingPlugin, setMakingPlugin] = useState(false);
-  // Where a plugin made from this page goes, or null when none can be made
-  // here. A plugin is a folder under `Plugins/` of the content the deployment
-  // was set up with: that is the one place the server makes one. So the offer
-  // is for a space that is that folder, or a folder below it, and for no
-  // other space. Closed until the plugin list has answered: an unknown list
-  // is not an empty one.
-  const pluginParent =
-    isInFirstRepository(space) && folderHolds(PLUGINS_DIR, space.folder) && !data.pluginsLoading && !data.pluginsError
-      ? space.folder.slice(PLUGINS_DIR.length + 1)
-      : null;
   // Only in a space with nothing in it yet: the first thing is said in words.
-  const offerPlugin = pluginParent !== null && count === 0 && !query.trim();
+  // Closed until the plugin list has answered: an unknown list is not an empty one.
+  const offerPlugin = !data.pluginsLoading && !data.pluginsError && count === 0 && !query.trim();
 
   if (data.error) {
     return (
@@ -154,10 +143,10 @@ function CatalogueSlice({ space, query }: { space: ReachableSpace; query: string
           )}
         </section>
       </div>
-      {makingPlugin && pluginParent !== null && (
+      {makingPlugin && (
         <NewPluginDialog
           existing={[...new Set(data.pluginSummaries.map((plugin) => plugin.name))]}
-          parent={pluginParent}
+          where={holder}
           onClose={() => setMakingPlugin(false)}
           onCreated={() => {
             data.reload();

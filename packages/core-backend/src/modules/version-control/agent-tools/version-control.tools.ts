@@ -8,7 +8,8 @@ import type { IAccessControl } from '../../access/index.js';
 import { assertAgentWriteAllowed, notifyAgentRead, SESSION_ID_INPUT, type AgentAccessGate } from '../../workspace/index.js';
 import { readablePaths, assertReadableOnBranch, workspaceInRepositoryOf } from '../read-on-branch.js';
 import type { KbContext } from '../../../shared/kb-context.js';
-import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { gitBranchOf, repositoryKeyOfBranch, workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { ANSWERED_PATH_KEYS, toWorkspaceArgs, withBranchesInSpace, withOutwardPaths, type ISpaceDirectory } from '../../spaces/index.js';
 import { assertInsideRepo, normalizePathArgs } from '../../kb-fs/index.js';
 import {
   CHANGE_REQUEST_INCLUDES,
@@ -18,6 +19,13 @@ import {
 import { CHANGE_REQUEST_PATH_LIMIT } from '../change-request-ownership.js';
 import { APPLY_FAILURE_REASON_WITHHELD, fileIsReadable, pathsOf } from './change-request-read-shape.js';
 import { VersionControlDomainError } from '../../../shared/domain-errors.js';
+
+/** The `space` input of a tool that takes a branch and no path (D112). */
+const SPACE_INPUT: JsonSchema = {
+  type: 'string',
+  minLength: 1,
+  description: 'The space the branches are in: their names are read in its repository. Needed for a space kept in a repository of its own.',
+};
 
 /** `knowledge-base/KnowledgeBase/x.md` → `KnowledgeBase/x.md`; anything else unchanged. */
 function stripKbDir(path: string, kbDirName: string): string {
@@ -199,6 +207,8 @@ export function registerVersionControlTools(
    * refuses the history too.
    */
   agentAccessGate: AgentAccessGate,
+  /** The spaces: where the branches a call names, and its paths, are. Absent: taken as they come. */
+  spaces?: Pick<ISpaceDirectory, 'resolve' | 'spacePathOf'>,
 ): void {
   const { kbDirName } = kb;
   const mount = (spec: {
@@ -224,6 +234,13 @@ export function registerVersionControlTools(
     handler: ToolHandler;
   }): void => {
     const path = `/api/agent/tools/${spec.name}`;
+    // A tool that names a branch and no path takes the space its branches are in (D112).
+    const props = (spec.inputs.properties ?? {}) as Record<string, JsonSchema>;
+    const namesBranch = !spec.skipBranch || ['branch', 'sourceBranch', 'targetBranch', 'base', 'source', 'target'].some((k) => k in props);
+    const inputs: JsonSchema =
+      namesBranch && !('path' in props) && !('space' in props)
+        ? { ...spec.inputs, properties: { ...props, space: SPACE_INPUT } }
+        : spec.inputs;
     // Every version-control tool that takes a branch REQUIRES it — the injected input
     // and a hand-declared one (the fork base, the draft to switch to) alike.
     // A hand-declared one is required by its own schema, which `toolDef`
@@ -232,7 +249,7 @@ export function registerVersionControlTools(
       name: spec.name,
       description: spec.description,
       path,
-      inputs: spec.inputs,
+      inputs,
       branch: spec.skipBranch ? undefined : 'required',
       write: spec.write,
       outputs: spec.outputs,
@@ -261,7 +278,15 @@ export function registerVersionControlTools(
         // workspace literally named "undefined".
         // The normaliser also refuses a tmp ref (`__tmp__/…`) in every path
         // input: none of these tools takes one (see `kb-fs/tmp-ref.ts`).
-        (args, ctx) => spec.handler(normalizePathArgs(args, kbDirName, { tool: spec.name }), ctx),
+        async (args, ctx) => {
+          const normalized = normalizePathArgs(args, kbDirName, { tool: spec.name });
+          if (!spaces) return spec.handler(normalized, ctx);
+          // The position, as the file tools take it: the branches in the
+          // space the call names, and each path in the repository of its space.
+          const placed = toWorkspaceArgs(spaces, kbDirName, withBranchesInSpace(spaces, normalized));
+          const answer = await spec.handler(placed.args, ctx);
+          return placed.same ? answer : withOutwardPaths(answer, ANSWERED_PATH_KEYS, placed.outward);
+        },
         { write: spec.write },
       ),
     );
@@ -297,20 +322,23 @@ export function registerVersionControlTools(
       'List every draft known to the repository (protected versions + unprotected drafts, ' +
       'local and on the shared remote). Returns `{ branches: [{ name, isProtected, hasRemote }] }`; ' +
       'how far one branch is ahead or behind is `branch_status`\'s answer. ' +
-      'Takes no arguments — branch listing is repo-global, not scoped to any one draft.',
+      'With `space`, only the branches of that space\'s repository; without, every repository\'s.',
     // Repo-global: the branch set is the same from any clone, so don't require
     // (and risk cloning) a model-named branch — resolve any existing workspace.
     skipBranch: true,
-    inputs: { type: 'object', properties: {}, additionalProperties: false },
+    inputs: { type: 'object', properties: { space: SPACE_INPUT }, additionalProperties: false },
     outputs: {
       type: 'object',
       properties: { branches: { type: 'array', items: branchSchema, description: 'Every draft known to the repository, protected and unprotected.' } },
       required: ['branches'],
     },
     write: false,
-    handler: async (_args, ctx: ToolContext) => ({
-      branches: await branchesOfEveryRepository(ctx),
-    }),
+    handler: async (args, ctx: ToolContext) => {
+      if (typeof args.space !== 'string' || !spaces) return { branches: await branchesOfEveryRepository(ctx) };
+      // The space's repository: its default branch names it.
+      const { branch } = withBranchesInSpace(spaces, { space: args.space, branch: kb.defaultBranch }) as { branch: string };
+      return { branches: await ctx.versionControlService.listBranches(await repoGlobalWorkspaceId(ctx, branch)) };
+    },
   });
 
   mount({
@@ -430,7 +458,7 @@ export function registerVersionControlTools(
     inputs: {
       type: 'object',
       properties: {
-        name: { type: 'string', minLength: 1, description: 'Name of the draft to create (`<you>/<kebab-slug>` for user drafts, as the description says). Must not exist yet.' },
+        name: { type: 'string', minLength: 1, description: 'Name of the draft to create (`<you>/<kebab-slug>` for user drafts, as the description says). Must not exist yet, in any space.' },
         branch: { type: 'string', minLength: 1, description: 'Existing branch to fork the new draft from — usually the branch you are currently on.' },
       },
       required: ['name', 'branch'],
@@ -474,6 +502,16 @@ export function registerVersionControlTools(
       // draft as created.
       const workspaceId = workspaceIdForBranch(base);
       const draft = await ctx.versionControlService.draftNameFor(workspaceId, name, ctx.user);
+      // A draft is named by its plain name everywhere outside the storage
+      // layer, so that name may be taken in one repository only.
+      const elsewhere = (await ctx.workspaceService.branchesNamed(gitBranchOf(draft))).filter(
+        (ref) => repositoryKeyOfBranch(ref) !== repositoryKeyOfBranch(base),
+      );
+      if (elsewhere.length > 0) {
+        throw new ToolError(`A draft named '${gitBranchOf(draft)}' already exists in another space. Choose another name.`, 409, {
+          kind: 'branch-name-taken',
+        });
+      }
       return {
         branch: await ctx.versionControlService.createBranch(workspaceId, draft),
       };

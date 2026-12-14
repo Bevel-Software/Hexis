@@ -88,7 +88,6 @@ import { RepositorySource, type GitMode } from '../modules/settings/repository-s
 import { AppliedEverywhere } from './applied-everywhere.js';
 import { GitHubAppConnection, githubRepositoryNameOf } from '../modules/github-app/index.js';
 import { ChangeRequestMirror, DbChangeRequestMirrorStore, DbChangeRequestReader } from '../modules/change-request-mirror/index.js';
-import { changeRequestLink, changeRequestLinkBase } from '../modules/version-control/index.js';
 import { AdvisoryLease, AdvisoryLock } from '../modules/database/advisory-lock.js';
 import {
   commitsHeldAcrossWorkers,
@@ -1958,13 +1957,14 @@ async function buildCoreServices(
       const at = await inRepository(spaceId, path);
       return at ? workspaceService.readFile(at.wsId, at.wsPath).catch(() => null) : null;
     },
-    write: async (spaceId, path, text) => {
+    write: async (spaceId, path, text, push) => {
       const at = await inRepository(spaceId, path);
       if (!at) return;
       await workspaceService.writeFile(at.wsId, at.wsPath, text);
       await versionControlService.runPendingCommit(at.wsId, at.branch, at.wsPath, recoveryBot, {
         systemAuthorized: true,
         summary: `Give ${path} an id of its own`,
+        push,
       });
     },
   });
@@ -1985,7 +1985,6 @@ async function buildCoreServices(
   // host per change request. Opened through the change-request hook, kept in
   // step through the events of an edit, a merge and a close, and read back
   // at each exchange of the repository with its host (`SpaceSync`).
-  const changeRequestLinkBaseInEffect = changeRequestLinkBase(config.configuredPublicFrontendUrl);
   const changeRequestMirror = new ChangeRequestMirror({
     store: new DbChangeRequestMirrorStore(db),
     changeRequests: new DbChangeRequestReader(db),
@@ -1996,7 +1995,11 @@ async function buildCoreServices(
       const mirror = mirrorOfRepository?.(kbRepositories.ofBranch(branchRef));
       if (mirror && (await mirror.isAhead(branchRef))) await mirror.flush(branchRef);
     },
-    linkTo: (number) => (changeRequestLinkBaseInEffect ? changeRequestLink(number, changeRequestLinkBaseInEffect).url : null),
+    // Merged or closed on the host is merged or closed here (D12).
+    outcomes: {
+      merged: (number, mergeCommit) => versionControlService.recordMergedOnHost(number, mergeCommit, recoveryBot),
+      closed: (number) => versionControlService.recordClosedOnHost(number),
+    },
   });
   // Not awaited: the host's answer must not hold up the open's own.
   changeRequestHooks.onChangeRequestOpened(async (event) => {
@@ -2625,6 +2628,12 @@ async function buildCoreServices(
   const toolHandlerFactory = createToolHandlerFactory(resolveToolContext, writeAccess, {
     defaultBranch: () => kb.defaultBranch,
     isMissing: (branch) => workspaceService.isBranchMissing(branch),
+    // A plain draft name names one repository; anything else is passed on as it came.
+    inward: async (name) => {
+      if (name.startsWith('~')) return name;
+      const found = await workspaceService.branchesNamed(name);
+      return found.length === 1 ? found[0]! : name;
+    },
   });
   // The same context and connection scope, for a hosted read this process
   // calls as a function (the MCP endpoint's skill reads). The catalog says

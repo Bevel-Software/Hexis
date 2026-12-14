@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
-import { DEFAULT_BRANCH, PLUGINS_DIR, SKILLS_DIR, type FileTreeEntry } from '@bevel-software/platform-shared';
+import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import { useWorkspace, asksForFilePage, useAddressedFile } from '../../workspace';
-import { isInFirstRepository, pathBelowKbDir, useSpaceLocation } from '../../spaces';
+import { folderHolds, pathBelowKbDir, useSpaceLocation } from '../../spaces';
 import { useLibrary } from '../state/library-data';
 import type { PluginSummary } from '../services/plugins.api';
 import { pluginHoldingPath } from '../utils/plugin-summary';
@@ -17,39 +17,27 @@ import { LIBRARY_ROOT, pathForPlugin } from './library-paths';
  * `LibraryLayout` route tree as every other library page, so the sidebar is
  * the one the reader already had and nothing remounts on the way in.
  *
- * The skill and tool pages read and write the repository the deployment was
- * set up with, on its default branch, under its `Plugins/` and `Skills/`
- * folders. So a file gets such a page only there. A file of a space kept in
- * another repository, a file in a draft (`?draft=`) and a file under any
- * other folder open as the file they are, in this frame, on the branch the
- * address names.
+ * A released file of any space of Skills & Tools, in any repository, gets
+ * the skill or tool page; it is named by its catalogue path,
+ * `<Space>/<path in the space>`, as the catalogue names it. A file in a draft
+ * (`?draft=`) and a file of a Knowledge space open as the file they are, in
+ * this frame, on the branch the address names.
  *
- * Under those two folders the path is read from the REPOSITORY's root (the
- * space's folder and the path inside it), so the rules below hold whichever
- * folder a space was given.
- *
- * Resolution is STRUCTURAL, not a catalog lookup: under `Plugins/<plugin>/`, a
- * `*.tool` file is a tool page, the plugin's `mcp.json` is a tool page too
- * (which of its servers is named by `?server=`, or by the catalog when the file
- * declares only one), and everything else — under either root — is a skill
- * FOLDER whose name is the skill's id, resolved by {@link resolveSkillPath}.
+ * Resolution is STRUCTURAL, not a catalog lookup: a `*.tool` file is a tool
+ * page, a plugin's `mcp.json` is a tool page too (which of its servers is
+ * named by `?server=`, or by the catalog when the file declares only one),
+ * and everything else is a skill FOLDER whose name is the skill's id,
+ * resolved by {@link resolveSkillPath}.
  * That is what makes a skill created a moment ago open instantly: its URL
  * says everything the page needs, and `SkillPage` fetches the skill by name
  * itself. Waiting on the catalog here raced every reload and lost (the
  * just-created skill bounced to its plugin's page).
  *
- * The two roots differ only in where a FOLDER that is no skill goes: a
- * container belongs to its plugin page under `Plugins/`; under `Skills/` a
- * scope folder has no page (home). A loose FILE — a folder's `access.md`,
- * a plugin's `plugin.json`, a stray upload — opens as the plain file it is
- * under either root, HERE, inside this app: the same `FileRoute` Knowledge
- * renders, in the Library's own frame. Which app a file opens in follows
- * the folder it is in — the two roots ARE the two apps — never the viewer it
- * needs, so a person reading a plugin's manifest keeps the Skills & Tools nav
- * and switcher around it. (The plugin page was never the file either: it
- * keys on the plugin's identity, which a folder name need not be — a
- * personal space, a folder spelled unlike its manifest — so the old bounce
- * there landed on "doesn't exist" for a file plainly present.)
+ * A FOLDER that is no skill goes to the page of the plugin that holds it, or
+ * home when no plugin does. A loose FILE — a plugin's `plugin.json`, a stray
+ * upload — opens as the plain file it is, HERE, inside this app: the same
+ * `FileRoute` Knowledge renders, in the Library's own frame, so a person
+ * reading a plugin's manifest keeps the Skills & Tools nav around it.
  *
  * Router state `rawFile` asks for that raw view OUTRIGHT, whatever the URL
  * would otherwise resolve to — the tool page's "Edit the tool file", the
@@ -73,12 +61,9 @@ export function WorkspaceItemRoute() {
   const { kbDirName, fileTree } = useWorkspace();
   // The path from the repository's root: what the catalog and the two roots speak.
   const repositoryPath = pathBelowKbDir(addressed.path, kbDirName) ?? '';
-  const segments = repositoryPath.split('/');
   // What this address is, for the state below: a new address is a fresh visit.
   const splat = here ? `${here.branch}\n${repositoryPath}` : '';
   const data = useLibrary();
-  // The workspace tree as a second witness — see `resolveSkillPath`.
-  const witness = (folderRel: string) => folderHasSkillMd(fileTree, kbDirName ? `${kbDirName}/${folderRel}` : null);
   /**
    * The skill the catalog last CONFIRMED at this address. When the skill is
    * deleted while its page is up, the catalog and the tree drop it and the
@@ -108,13 +93,18 @@ export function WorkspaceItemRoute() {
   if (!here) return <Navigate to={LIBRARY_ROOT} replace />;
   // Which file an id is, is not known yet: nothing to choose a page from.
   if (addressed.resolving) return null;
-  const kbRoot = segments[0];
-  // Whether the skill and tool pages can speak for this file (see the note above).
-  const hasLibraryPages =
-    isInFirstRepository(here.space) &&
-    here.branch === DEFAULT_BRANCH &&
-    (kbRoot === PLUGINS_DIR || kbRoot === SKILLS_DIR) &&
-    segments.length >= 2;
+  // The catalogue path of the file (`<Space>/<path in the space>`), when the
+  // skill and tool pages can speak for it: a released file of a space of
+  // Skills & Tools. Null for anything else (see the note above).
+  const inside = folderHolds(here.space.folder, repositoryPath)
+    ? repositoryPath.slice(here.space.folder ? here.space.folder.length + 1 : 0)
+    : '';
+  const catalogue =
+    here.space.app === 'skills' && here.branch === here.space.defaultBranch && inside !== ''
+      ? `${here.space.name}/${inside}`
+      : null;
+  // The plugin the file is in, by the catalogue: its page is where a folder that is no skill goes.
+  const holder = catalogue !== null && !data.pluginsLoading ? pluginHoldingPath(catalogue, data.pluginSummaries) : null;
 
   /**
    * The Knowledge file route, in this frame: the same viewer, this app's nav
@@ -131,19 +121,13 @@ export function WorkspaceItemRoute() {
           hand may be the previous list's, and a plugin whose identity just
           changed would be linked by its old name. The file itself waits for
           nothing. */}
-      <PluginFileNote
-        plugin={
-          data.pluginsLoading || !isInFirstRepository(here.space)
-            ? null
-            : pluginHoldingPath(segments.join('/'), data.pluginSummaries)
-        }
-      />
+      <PluginFileNote plugin={holder} />
       <FileRoute />
     </>
   );
 
   // No skill or tool page can speak for it: the file it is.
-  if (!hasLibraryPages) return fileView();
+  if (catalogue === null) return fileView();
 
   // Asked for the raw file by name: no resolution, the editor it is. The
   // query is the same ask from a NEW tab, which has no router state — the
@@ -169,37 +153,23 @@ export function WorkspaceItemRoute() {
    */
   const rawFileView = fileView;
 
-  if (kbRoot === SKILLS_DIR) {
-    const rest = segments.slice(1);
-    const resolved = keepConfirmed(resolveSkillPath(data, `${SKILLS_DIR}/${rest.join('/')}`, rest, null, witness));
-    switch (resolved.kind) {
-      case 'skill':
-        return skillPage(resolved.name, resolved.file, resolved.provisional);
-      case 'wait':
-        return null;
-      case 'container':
-        // A scope has no page of its own — the sidebar's tree is where it is browsed.
-        return <Navigate to={LIBRARY_ROOT} replace />;
-      case 'loose-file':
-        return rawFileView();
-    }
-  }
+  // Where a folder that is no skill goes: its plugin's page, or home.
+  const homeOfFolder = () =>
+    holder ? <Navigate to={pathForPlugin(holder.name)} replace /> : data.pluginsLoading ? null : <Navigate to={LIBRARY_ROOT} replace />;
+  const pluginFolder = holder?.folders.find((f) => catalogue === f || catalogue.startsWith(`${f}/`)) ?? null;
+  // A plugin's folder alone is a folder, and its page is the plugin's.
+  if (catalogue === pluginFolder) return homeOfFolder();
+  // The path below the plugin's folder, or below the space when no plugin holds it.
+  const below = pluginFolder ?? here.space.name;
+  const tail = catalogue.slice(below.length + 1).split('/');
+  const last = tail[tail.length - 1]!;
+  // The workspace tree, asked with a catalogue path.
+  const witness = (folder: string) =>
+    folderHasSkillMd(fileTree, kbDirName ? `${kbDirName}/${[here.space.folder, folder.slice(here.space.name.length + 1)].filter(Boolean).join('/')}` : null);
 
-  const [, plugin, ...tail] = segments;
-  const last = tail[tail.length - 1];
-  // `Plugins/<plugin>` alone is a folder, and its page is the plugin's.
-  if (!plugin) return <Navigate to={LIBRARY_ROOT} replace />;
-  if (!last) return <Navigate to={pathForPlugin(plugin)} replace />;
-  const repoRel = `${PLUGINS_DIR}/${plugin}/${tail.join('/')}`;
-
-  // A `.tool` is a tool page wherever it sits. The backend finds manuals at
-  // ANY depth below `Plugins/` (`walkFiles` over the whole tree), so a manual
-  // filed inside a category folder is a real, listed tool — matching only at
-  // the plugin's top level would list it and then 404 the click.
+  // A `.tool` is a tool page wherever it sits: manuals are found at any depth.
   if (last.toLowerCase().endsWith('.tool')) {
-    const catalogSlug = data.items.find(
-      (i) => i.kind === 'integration' && i.path === repoRel,
-    )?.id;
+    const catalogSlug = data.items.find((i) => i.kind === 'integration' && i.path === catalogue)?.id;
     return <ToolPage slug={catalogSlug ?? last.slice(0, -'.tool'.length)} />;
   }
 
@@ -210,35 +180,35 @@ export function WorkspaceItemRoute() {
   // existed, the file fell through to the direct-file rule below and every
   // mcp-declared tool card bounced straight back to its plugin page.
   //
-  // Only the plugin's DIRECT child qualifies (`tail.length === 1`): the
-  // backend's discovery reads exactly `Plugins/<plugin>/mcp.json`, so an
-  // `mcp.json` nested deeper is a skill's bundled file — an example, a
-  // template — and must render as that skill's file, not as a tool page.
-  if (last === 'mcp.json' && tail.length === 1) {
+  // Only the plugin's DIRECT child qualifies: discovery reads exactly
+  // `<plugin>/mcp.json`, so an `mcp.json` nested deeper is a skill's bundled
+  // file (an example, a template) and renders as that skill's file.
+  if (last === 'mcp.json' && pluginFolder !== null && tail.length === 1) {
     const fromParam = searchParams.get('server');
     // A named server renders directly — ToolPage's own not-found handles a bad
     // slug once the secrets listing settles, exactly as it does for a typo.
     if (fromParam) return <ToolPage slug={fromParam} />;
-    const declared = data.items.filter((i) => i.kind === 'integration' && i.path === repoRel);
+    const declared = data.items.filter((i) => i.kind === 'integration' && i.path === catalogue);
     if (declared.length === 1) return <ToolPage slug={declared[0]!.id} />;
     // Several servers and nothing naming one: the bare URL is ambiguous and
     // has no page — its plugin does. With NONE known, wait for the catalog
     // (same wait-don't-guess posture as below) before drawing that inference.
     if (declared.length === 0 && data.loading) return null;
-    return <Navigate to={pathForPlugin(plugin)} replace />;
+    return homeOfFolder();
   }
 
-  // `Plugins/<plugin>/SKILL.md` makes the plugin folder itself the skill,
-  // which is what the backend's walk would report for it.
-  const resolved = keepConfirmed(resolveSkillPath(data, repoRel, tail, plugin, witness));
+  // `<plugin>/SKILL.md` makes the plugin folder itself the skill, which is
+  // what the backend's walk would report for it. A space's own folder can be no skill.
+  const selfName = pluginFolder ? pluginFolder.split('/').pop()! : null;
+  const resolved = keepConfirmed(resolveSkillPath(data, catalogue, tail, selfName, witness));
   switch (resolved.kind) {
     case 'skill':
       return skillPage(resolved.name, resolved.file, resolved.provisional);
     case 'wait':
       return null;
     case 'container':
-      // A category has no page of its own; its plugin does.
-      return <Navigate to={pathForPlugin(plugin)} replace />;
+      // A category or a scope has no page of its own; its plugin does, or home.
+      return homeOfFolder();
     case 'loose-file':
       // A file that can be no skill's — `access.md` at either level, the
       // manifest, a stray upload — is shown as the file it is.

@@ -1,11 +1,12 @@
 import { useEffect, useId, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
-import { DEFAULT_BRANCH, PLUGINS_DIR, PLUGIN_MANIFEST_FILE, type FileTreeEntry } from '@bevel-software/platform-shared';
+import { PLUGIN_MANIFEST_FILE, type FileTreeEntry } from '@bevel-software/platform-shared';
 import { cn } from '../../../lib/utils';
 import { Button } from '../../../shared/components';
 import { listFiles, readFile, useWorkspace, checkoutRoot } from '../../workspace';
-import { urlForWorkspaceFile } from '../routes/library-paths';
+import { cataloguePlaceOf } from '../../spaces';
+import { urlForItemFile } from '../routes/library-paths';
 
 /**
  * The plugin page's two smallest sections, both pure REUSE of the Knowledge
@@ -55,11 +56,7 @@ export function ManifestButton({
     <Button
       variant="quiet"
       size="sm"
-      onClick={() =>
-        navigate(urlForWorkspaceFile(`${kbDirName}/${PLUGINS_DIR}/${folder}/plugin.json`), {
-          state: { rawFile: true },
-        })
-      }
+      onClick={() => navigate(urlForItemFile(kbDirName, `${folder}/${PLUGIN_MANIFEST_FILE}`), { state: { rawFile: true } })}
       title={PLUGIN_MANIFEST_FILE}
     >
       Edit plugin settings
@@ -91,11 +88,13 @@ export function ManifestSection({
   managed: boolean;
   canWrite: boolean;
 }) {
-  const workspaceId = encodeURIComponent(DEFAULT_BRANCH);
   const navigate = useNavigate();
   const panelId = useId();
   const file = managed ? PLUGIN_MANIFEST_FILE : BUNDLE_MANIFEST_FILE;
-  const path = kbDirName ? `${kbDirName}/${PLUGINS_DIR}/${folder}/${file}` : null;
+  // Read on the default branch of the space that keeps the plugin.
+  const place = cataloguePlaceOf(folder);
+  const workspaceId = encodeURIComponent(place?.branch ?? '');
+  const path = kbDirName && place ? `${kbDirName}/${place.path}/${file}` : null;
   const [open, setOpen] = useState(false);
   // What was read, KEYED BY THE PATH it was read from: a folder change shows
   // nothing of the previous plugin's file while the new read is in flight,
@@ -171,7 +170,7 @@ export function ManifestSection({
               variant="quiet"
               size="sm"
               className="mt-2"
-              onClick={() => navigate(urlForWorkspaceFile(path), { state: { rawFile: true } })}
+              onClick={() => navigate(urlForItemFile(kbDirName!, `${folder}/${file}`), { state: { rawFile: true } })}
             >
               Edit plugin settings
             </Button>
@@ -205,11 +204,13 @@ export function ClientExtensionsSection({
   folder: string;
 }) {
   // LISTING and LINKS must agree on a branch. The links are pinned to the
-  // default branch (plugins are default-branch content), so the tree read is
-  // too — the context's workspace may sit on a draft branch, and a listing
-  // from there would render files these links then cannot open. Workspace id
-  // IS the encoded branch, by the platform's own contract.
-  const workspaceId = encodeURIComponent(DEFAULT_BRANCH);
+  // default branch of the plugin's space (plugins are default-branch content),
+  // so the tree read is too — the context's workspace may sit on a draft
+  // branch, and a listing from there would render files these links then
+  // cannot open. Workspace id IS the encoded branch, by the platform's own contract.
+  const place = cataloguePlaceOf(folder);
+  const workspaceId = encodeURIComponent(place?.branch ?? '');
+  const placePath = place?.path ?? null;
   const navigate = useNavigate();
   const { workspaceId: contextWorkspaceId, fileTree: contextTree } = useWorkspace();
   const [listings, setListings] = useState<NamespaceListing[]>([]);
@@ -229,15 +230,15 @@ export function ClientExtensionsSection({
     // Reset FIRST: on a folder change or a failed refetch, stale state would
     // keep rendering the previous plugin's files under the new plugin's name.
     setListings([]);
-    if (!kbDirName) return;
+    if (!kbDirName || placePath === null) return;
     if (reusableTree) {
-      setListings(namespaceListings(reusableTree, kbDirName, folder));
+      setListings(namespaceListings(reusableTree, kbDirName, placePath));
       return;
     }
     let live = true;
     listFiles(workspaceId)
       .then((tree) => {
-        if (live) setListings(namespaceListings(tree, kbDirName, folder));
+        if (live) setListings(namespaceListings(tree, kbDirName, placePath));
       })
       .catch(() => {
         /* the section renders nothing — a tree fetch failure is not this page's story */
@@ -245,7 +246,7 @@ export function ClientExtensionsSection({
     return () => {
       live = false;
     };
-  }, [workspaceId, kbDirName, folder, reusableTree]);
+  }, [workspaceId, kbDirName, placePath, reusableTree]);
 
   if (listings.length === 0) return null;
 
@@ -274,7 +275,7 @@ export function ClientExtensionsSection({
                     // page, and the same URL without the state renders it
                     // here in the library, exactly like its card above.
                     navigate(
-                      urlForWorkspaceFile(`${kbDirName}/${PLUGINS_DIR}/${folder}/${f}`),
+                      urlForItemFile(kbDirName!, `${folder}/${f}`),
                       f.toLowerCase().endsWith('.tool') ? undefined : { state: { rawFile: true } },
                     )
                   }
@@ -300,12 +301,11 @@ export function ClientExtensionsSection({
 function namespaceListings(
   tree: FileTreeEntry,
   kbDirName: string,
-  folder: string,
+  /** The plugin's folder from its repository's root, walked a segment at a time. */
+  repositoryPath: string,
 ): NamespaceListing[] {
   const kbRoot = checkoutRoot(tree, kbDirName);
-  // `folder` is the path below the plugins root — one segment for a top-level
-  // plugin, several for a nested one — and the tree is walked a segment at a time.
-  const pluginDir = kbRoot ? descend(kbRoot, [PLUGINS_DIR, ...folder.split('/')]) : null;
+  const pluginDir = kbRoot ? descend(kbRoot, repositoryPath.split('/')) : null;
   if (!pluginDir?.children) return [];
   const out: NamespaceListing[] = [];
   for (const child of pluginDir.children) {

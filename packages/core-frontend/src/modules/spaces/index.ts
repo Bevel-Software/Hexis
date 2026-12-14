@@ -57,7 +57,7 @@ export {
   type SpaceAddresses,
   type SpaceLocation,
 } from './utils/space-address';
-export { cataloguePlaceOf, cataloguePrefixOf, type CataloguePlace } from './utils/catalogue-place';
+export { catalogueFileOf, cataloguePlaceOf, cataloguePrefixOf, type CataloguePlace } from './utils/catalogue-place';
 export {
   defaultBranchOfRepository,
   folderHolds,

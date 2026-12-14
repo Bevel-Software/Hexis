@@ -204,22 +204,27 @@ export function SkillsTree({ row }: { row?: RootRow } = {}) {
 }
 
 /**
- * The `Plugins/` root — every plugin folder as it is on disk. A GROUPING
- * folder's row (the root, or a folder no plugin owns) offers "New plugin"
- * when the caller wires it, and the plugin is made THERE: the verb carries
- * the folder's path below the plugins root. The one verb this root has that
- * Knowledge's folders do not, injected rather than built into the tree. An
- * intent: the layout owns the dialog.
+ * One top-level folder of the checkout as a tree whose GROUPING folders (the
+ * root, or a folder no plugin owns) offer "New plugin" when the caller wires
+ * it, and the plugin is made THERE: the verb carries the folder's path from
+ * the repository's root. The one verb this tree has that Knowledge's folders
+ * do not, injected rather than built into the tree. An intent: the layout
+ * owns the dialog.
  */
 export function PluginsTree({
+  dir = PLUGINS_DIR,
+  testId = 'plugins-tree',
   onCreatePlugin,
   isGroupingFolder = () => true,
   row,
 }: {
+  /** The folder drawn, from the repository's root. */
+  dir?: string;
+  testId?: string;
   /** See {@link RootRow}. */
   row?: RootRow;
-  /** Make a plugin in `parent` — a path below the plugins root, `''` for the root. */
-  onCreatePlugin?: (parent: string) => void;
+  /** Make a plugin in a folder, given by its path from the repository's root. */
+  onCreatePlugin?: (repoRelFolder: string) => void;
   /**
    * Whether a repo-relative folder may HOLD a plugin: the root and folders no
    * plugin owns. A plugin's own folder, or anything beneath one, cannot — a
@@ -235,11 +240,10 @@ export function PluginsTree({
       if (entry.type !== 'directory') return [];
       const rel = repoRelative(entry.relativePath, kbDirName);
       if (rel === null || !isGroupingFolder(rel)) return [];
-      const parent = rel === PLUGINS_DIR ? '' : rel.slice(PLUGINS_DIR.length + 1);
-      return [{ id: 'new-plugin', label: 'New plugin', icon: <Puzzle size={14} />, onSelect: () => onCreatePlugin(parent) }];
+      return [{ id: 'new-plugin', label: 'New plugin', icon: <Puzzle size={14} />, onSelect: () => onCreatePlugin(rel) }];
     };
   }, [onCreatePlugin, isGroupingFolder, kbDirName]);
-  return <RootFolderTree dir={PLUGINS_DIR} testId="plugins-tree" menuItems={menuItems} row={row} />;
+  return <RootFolderTree dir={dir} testId={testId} menuItems={menuItems} row={row} />;
 }
 
 /**

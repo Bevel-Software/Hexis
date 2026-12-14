@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { parse as parseYaml } from 'yaml';
 import { catFileBatchBytes } from '../../shared/cat-file-batch.js';
-import { extractFrontmatter, extractFrontmatterId } from '../../shared/frontmatter-id.js';
+import { extractFrontmatter, extractFrontmatterId, resolveDeclaredId } from '../../shared/frontmatter-id.js';
 import type { IGitRunner } from '../../shared/git.contract.js';
 import { logger } from '../../shared/logging.js';
 import { isTextBytes } from '../../shared/utf8-text.js';
@@ -79,6 +79,22 @@ function foldersOf(path: string): string[] {
   const out: string[] = [];
   for (let at = path.indexOf('/'); at !== -1; at = path.indexOf('/', at + 1)) out.push(path.slice(0, at));
   return out;
+}
+
+/**
+ * The id a Markdown file is given when it has none (D87): its name in lower
+ * case, each run of other characters than letters and digits one `-`. A
+ * skill keeps the id it is already known by (its `name`, else its folder):
+ * writing another would change the skill links and allowed tools name.
+ */
+function idOfFile(input: UpsertFileInput): string {
+  if (input.kind === 'skill') {
+    const parts = input.path.split('/');
+    const frontmatter = (input.meta?.frontmatter as Record<string, unknown> | undefined) ?? {};
+    return resolveDeclaredId(frontmatter, parts.length > 1 ? parts[parts.length - 2]! : 'skill');
+  }
+  const id = baseName(input.path).replace(/\.md$/i, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
+  return id === '' ? 'page' : id;
 }
 
 /** The kind of the node of a file, from its name alone. */
@@ -342,6 +358,12 @@ export class NodeProjection {
       if (!(err instanceof NodeRefusedError) || !input.publicId) throw err;
       await this.deps.nodes.upsertFile({ ...input, publicId: null, meta: { ...input.meta, idTakenByAnotherNode: input.publicId } }, tx);
       taken.push({ spaceId: input.spaceId, path: input.path, id: input.publicId });
+      return;
+    }
+    // A Markdown file carries its id (D78, D81): one with none gets one formed
+    // from its name (D87). A generated `access.md` is the platform's own file.
+    if (!input.publicId && input.content !== null && input.kind !== ACCESS_FILE_NODE_KIND && input.path.toLowerCase().endsWith('.md')) {
+      taken.push({ spaceId: input.spaceId, path: input.path, id: idOfFile(input), missing: true });
     }
   }
 

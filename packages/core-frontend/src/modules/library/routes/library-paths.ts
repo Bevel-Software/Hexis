@@ -133,16 +133,21 @@ export function decodePluginSegment(raw: string): string {
  * reference doc, a script) — each file of a multi-file skill has its own URL,
  * and the page opens on that tab. A bare skill-folder URL opens SKILL.md.
  *
- * An item that lies in no space has no address, and so no page: its card
- * leads to the Library's home.
+ * Takes the item's catalogue path (`<Space>/<path in the space>`), as the
+ * catalogue hands it out for every space. An item that lies in no space has
+ * no address, and so no page: its card leads to the Library's home.
  */
-export function urlForItemFile(kbDirName: string, repoRelativePath: string): string {
-  return urlForWorkspaceFile(`${kbDirName}/${repoRelativePath}`);
+export function urlForItemFile(kbDirName: string, cataloguePath: string): string {
+  const place = cataloguePlaceOf(cataloguePath);
+  return (place && kbFileUrl(place.branch, `${kbDirName}/${place.path}`)) ?? LIBRARY_ROOT;
 }
 
-/** {@link urlForItemFile} for a caller that holds the file's workspace path (`<kb folder>/<path in the repository>`). */
-export function urlForWorkspaceFile(workspacePath: string): string {
-  return kbFileUrl(DEFAULT_BRANCH, workspacePath) ?? LIBRARY_ROOT;
+/**
+ * {@link urlForItemFile} for a caller that holds the file's workspace path
+ * (`<kb folder>/<path in the repository>`) and the branch it is on.
+ */
+export function urlForWorkspaceFile(workspacePath: string, branch: string = DEFAULT_BRANCH): string {
+  return kbFileUrl(branch, workspacePath) ?? LIBRARY_ROOT;
 }
 
 /** The canonical URL of one file of a skill (default: its SKILL.md). */
@@ -175,13 +180,6 @@ export function urlForLibraryItem(
   kbDirName: string,
   item: { kind: 'skill' | 'integration'; id: string; path: string },
 ): string {
-  // An item of a space kept in another repository: the library pages read and
-  // write the first repository, so it opens as its file on its space's branch.
-  const elsewhere = cataloguePlaceOf(item.path);
-  if (elsewhere) {
-    const file = item.kind === 'skill' ? `${elsewhere.path}/SKILL.md` : elsewhere.path;
-    return kbFileUrl(elsewhere.branch, `${kbDirName}/${file}`) ?? LIBRARY_ROOT;
-  }
   if (item.kind === 'integration' && item.path.endsWith('/mcp.json')) {
     return urlForMcpServer(kbDirName, item.path, item.id);
   }

@@ -48,4 +48,11 @@ export {
   type TreeOpener,
 } from './released-places.js';
 // Space paths at the edge of the agent tools: in before a handler runs, out in what it reports.
-export { toWorkspaceArgs, withOutwardPaths, type ToWorkspaceArgsOptions, type WorkspaceArgs } from './tool-space-paths.js';
+export {
+  ANSWERED_PATH_KEYS,
+  toWorkspaceArgs,
+  withBranchesInSpace,
+  withOutwardPaths,
+  type ToWorkspaceArgsOptions,
+  type WorkspaceArgs,
+} from './tool-space-paths.js';

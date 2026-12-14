@@ -11,8 +11,9 @@
  * usual answer.
  *
  * `read_file`, `list_files`, `file_stat` and `grep` read. `write_file` and
- * `edit_file` write, and `delete_file` removes where the kind allows it, on
- * the default branch only. Every other tool refuses a node address with one
+ * `edit_file` write, and `delete_file` removes where the kind allows it.
+ * Whatever branch a call names, a change applies at once (D117), and the
+ * answer says so. Every other tool refuses a node address with one
  * sentence: a node is not moved, copied or uploaded.
  */
 import {
@@ -39,7 +40,6 @@ const GREP_LINE_CHARS = 300;
 export interface NodeAddressToolsDeps {
   kinds: AddressableKinds;
   kbDirName: string;
-  defaultBranch: () => string;
   /** Asked before a node is read: the deployment's read hook, as for a file. */
   beforeRead(ctx: ToolContext, branch: string, path: string): Promise<void>;
   /** Asked before a node is written: the deployment's write hook and the run's write policy, as for a file. */
@@ -59,7 +59,7 @@ export interface NodeAddressTools {
    */
   answer(tool: string, args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> | undefined;
   /**
-   * A listing of the repository root on the default branch, with the `Nodes`
+   * A listing of the repository root, on any branch, with the `Nodes`
    * folder added for a caller who may read any kind of node.
    */
   withNodesRoot<T>(result: T, args: Record<string, unknown>, ctx: ToolContext): Promise<T>;
@@ -92,17 +92,9 @@ export function createNodeAddressTools(deps: NodeAddressToolsDeps): NodeAddressT
       { code: 'node_address', path },
     );
 
-  /** A write is made on the default branch: a node has no copy on a draft. */
-  const assertDefaultBranch = (kind: AddressableKind, branch: unknown, path: string): void => {
-    const defaultBranch = deps.defaultBranch();
-    if (branch === defaultBranch) return;
-    throw new ToolError(
-      `${kind.plural} are not part of a draft. They are the same on every branch, and a change applies at once. ` +
-        `Write "${path}" with branch "${defaultBranch}".`,
-      400,
-      { code: 'node_not_on_draft', path, branch: defaultBranch },
-    );
-  };
+  /** What a write's answer says, whatever branch the call named: a node has no copy on a draft (D117). */
+  const appliedAtOnce = (kind: AddressableKind): string =>
+    `${kind.plural} are not part of any draft: the change applies at once, for everyone, whatever branch you named.`;
 
   const listRoot = async (caller: NodeCaller): Promise<Array<{ name: string; type: 'directory'; canWrite: boolean }>> => {
     const entries = [];
@@ -219,7 +211,6 @@ export function createNodeAddressTools(deps: NodeAddressToolsDeps): NodeAddressT
     const path = args.path as string;
     if (at.level !== 'node') throw notAFile(path);
     const kind = await readableKind(at.kind, caller, path);
-    assertDefaultBranch(kind, args.branch, path);
     if (!(await kind.mayWrite(caller))) {
       throw new ToolError(`Only an Admin can change ${kind.plural.toLowerCase()}. Ask an Admin.`, 403, { code: 'admin_required', path });
     }
@@ -232,7 +223,7 @@ export function createNodeAddressTools(deps: NodeAddressToolsDeps): NodeAddressT
     const outcome = deps.decideWrite(deps.modeOf(args), path, (await kind.read(id, caller)) !== null);
     await deps.beforeWrite(ctx, args.branch as string, path);
     const written = await kind.write(id, args.content, caller);
-    return { path: pathOf(kind.kind, written.id), bytes: Buffer.byteLength(args.content, 'utf-8'), outcome };
+    return { path: pathOf(kind.kind, written.id), bytes: Buffer.byteLength(args.content, 'utf-8'), outcome, note: appliedAtOnce(kind) };
   };
 
   const edit = async (args: Record<string, unknown>, at: NodeAddress, ctx: ToolContext, caller: NodeCaller): Promise<unknown> => {
@@ -251,7 +242,7 @@ export function createNodeAddressTools(deps: NodeAddressToolsDeps): NodeAddressT
     }
     await deps.beforeWrite(ctx, args.branch as string, path);
     await kind.write(id, pieces.join(newStr), caller);
-    return { path, replaced: count };
+    return { path, replaced: count, note: appliedAtOnce(kind) };
   };
 
   const remove = async (args: Record<string, unknown>, at: NodeAddress, ctx: ToolContext, caller: NodeCaller): Promise<unknown> => {
@@ -261,7 +252,7 @@ export function createNodeAddressTools(deps: NodeAddressToolsDeps): NodeAddressT
     }
     await deps.beforeWrite(ctx, args.branch as string, path);
     await kind.remove(id, caller);
-    return { path, deleted: true };
+    return { path, deleted: true, note: appliedAtOnce(kind) };
   };
 
   return {
@@ -295,7 +286,8 @@ export function createNodeAddressTools(deps: NodeAddressToolsDeps): NodeAddressT
     async withNodesRoot(result, args, ctx) {
       const listing = result as { entries?: Array<{ name: string }> } | null;
       if (!listing || !Array.isArray(listing.entries)) return result;
-      if (args.path !== kbDirName || args.branch !== deps.defaultBranch()) return result;
+      // Nodes outside a space are on no branch, so they are listed at the root of every one.
+      if (args.path !== kbDirName) return result;
       if (listing.entries.some((entry) => entry.name === NODE_ADDRESS_ROOT)) return result;
       if ((await listRoot({ user: ctx.user })).length === 0) return result;
       return { ...listing, entries: [...listing.entries, { name: NODE_ADDRESS_ROOT, type: 'directory', canWrite: false }] } as typeof result;

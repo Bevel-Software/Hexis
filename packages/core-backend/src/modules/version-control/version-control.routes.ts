@@ -79,6 +79,8 @@ export function createVersionControlRoutes(
   events: VersionControlEventBus,
   accessControl: IAccessControl,
   kbDirName: string,
+  /** A change request's pull request on its git host (host, address, state), or null. Absent: none is shown. */
+  mirrorLinkOf?: (changeRequestNumber: number) => Promise<{ host: string; url: string | null; state: string | null } | null>,
 ): express.Router {
   const router = express.Router({ mergeParams: true });
 
@@ -744,7 +746,9 @@ export function createVersionControlRoutes(
         return;
       }
       const [scoped] = await scopeApplyFailures(req, [cr]);
-      res.json(scoped);
+      // Its pull request on the git host, for a repository that mirrors them (D12).
+      const mirror = mirrorLinkOf ? await mirrorLinkOf(num) : null;
+      res.json(mirror ? { ...scoped, mirror } : scoped);
     } catch (err) {
       const { status, body } = toHttpError(err);
       res.status(status).json(body);

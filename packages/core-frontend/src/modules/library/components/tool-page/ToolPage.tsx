@@ -8,6 +8,7 @@ import { Banner, Button, buttonClasses } from '../../../../shared/components';
 import { announceToolCredentialsChanged } from '../../../../core/events';
 import { useToolPage } from '../../hooks/useToolPage';
 import { useToolSource } from '../../hooks/useToolSource';
+import { catalogueFileOf } from '../../../spaces';
 import { McpServerSection } from './McpServerSection';
 import { libraryHomeForItemPath, pathForPlugin, LIBRARY_ROOT } from '../../routes/library-paths';
 import { useLibrary } from '../../state/library-data';
@@ -123,9 +124,11 @@ export function ToolPage({
    * meanwhile shows once the dialog closes without deleting.
    */
   const kbDirName = useContext(WorkspaceContext)?.kbDirName ?? null;
-  const toolFile = kbDirName && toolPath ? `${kbDirName}/${toolPath}` : null;
+  // The tool's file where its space keeps it.
+  const kept = kbDirName && toolPath ? catalogueFileOf(toolPath, kbDirName) : null;
+  const toolFile = kept?.workspacePath ?? null;
   const deletedBy = useDeletedElsewhere({
-    workspaceId: encodeURIComponent(DEFAULT_BRANCH),
+    workspaceId: kept?.workspaceId ?? encodeURIComponent(DEFAULT_BRANCH),
     itemPath: toolFile,
     keyFile: toolFile,
     suppressed: deleteOpen,
@@ -134,7 +137,7 @@ export function ToolPage({
     return (
       <DeletedFileNotice
         fileName={toolPath.slice(toolPath.lastIndexOf('/') + 1)}
-        branch={DEFAULT_BRANCH}
+        branch={kept?.branch ?? DEFAULT_BRANCH}
         deletedBy={deletedBy}
         edits={null}
         onClose={() => {
