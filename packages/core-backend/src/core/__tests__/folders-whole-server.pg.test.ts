@@ -87,6 +87,13 @@ describe.skipIf(!PG_ADMIN_URL)('folders and grouped changes through the app, on 
     const dir = join(await p.core.workspaceService.getWorkspacePath(WS), KB);
     return (await run('git', ['status', '--porcelain'], { cwd: dir })).stdout.trim();
   };
+  /**
+   * The access mirror writes each space's root access.md once, as a change of
+   * its own, whenever its job gets to it: not a change a test makes, and not one to count.
+   */
+  const MIRROR = '--grep=^Update access\\.md from the access settings$';
+  /** The commits in `range` that are not the mirror's. */
+  const ownCommits = (range: string): Promise<string> => git('rev-list', '--count', '--invert-grep', MIRROR, range);
   const filesOfCommit = async (sha: string): Promise<string[]> => (await git('show', '--name-only', '--format=', sha)).split('\n').filter(Boolean).sort();
   const lastCommitTouching = (path: string) => git('log', '-n', '1', '--format=%H', 'main', '--', path);
 
@@ -148,7 +155,7 @@ describe.skipIf(!PG_ADMIN_URL)('folders and grouped changes through the app, on 
       expect(await entries()).toBe(before + 1);
       expect((await listed()).some((path) => path.includes('KnowledgeBase/Box'))).toBe(false);
       await settled();
-      expect(await git('rev-list', '--count', `${head}..main`)).toBe('1');
+      expect(await ownCommits(`${head}..main`)).toBe('1');
       expect(await git('ls-tree', '-r', '--name-only', 'main', 'KnowledgeBase/Box')).toBe('');
       expect(await workingCopyStatus()).toBe('');
     },
@@ -209,9 +216,10 @@ describe.skipIf(!PG_ADMIN_URL)('folders and grouped changes through the app, on 
       expect(renamed).toMatchObject({ name: 'folder-test-renamed', displayName: 'Folder Test Renamed' });
       expect(await entries()).toBe(before + 1);
       await settled();
-      expect(await git('rev-list', '--count', `${head}..main`)).toBe('1');
-      expect(await git('log', '-n', '1', '--format=%s', 'main')).toBe('Rename plugin folder-test-plugin to folder-test-renamed');
-      const changed = await filesOfCommit('main');
+      expect(await ownCommits(`${head}..main`)).toBe('1');
+      const rename = await git('log', '-n', '1', '--format=%H', '--invert-grep', MIRROR, 'main');
+      expect(await git('log', '-n', '1', '--format=%s', rename)).toBe('Rename plugin folder-test-plugin to folder-test-renamed');
+      const changed = await filesOfCommit(rename);
       expect(changed.length).toBeGreaterThan(0);
       for (const file of changed) expect(await git('show', `main:${file}`)).toContain('folder-test-renamed');
       expect(await workingCopyStatus()).toBe('');

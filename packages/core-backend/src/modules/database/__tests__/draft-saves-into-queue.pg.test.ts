@@ -115,7 +115,7 @@ describe.skipIf(!PG_ADMIN_URL)('migration 0041 on a draft_saves with saves', () 
     const moved = (await db.execute(sql`select q.id::int as id, q.workspace_id, q.branch, q.kind, q.status, q.message, q.created_at::text as at,
         i.seq, i.operation, i.path, i.blob_id, i.mode, i.base_blob_id
         from change_queue q join change_queue_items i on i.queue_id = q.id where q.id <> ${kept!.id} order by q.id, i.seq`)).rows as Array<Record<string, unknown>>;
-    expect(moved.map(({ id: _id, ...rest }) => rest)).toEqual([
+    expect(moved.map((row) => { const rest = { ...row }; delete rest.id; return rest; })).toEqual([
       { workspace_id: 'cy%2Fdraft', branch: 'cy/draft', kind: 'save', status: 'waiting', message: null, at: '2026-12-01 10:00:00', seq: 0, operation: 'write', path: 'KnowledgeBase/A.md', blob_id: other, mode: '100644', base_blob_id: null },
       { workspace_id: WS, branch: DRAFT, kind: 'save', status: 'waiting', message: null, at: '2026-12-01 10:01:00', seq: 0, operation: 'write', path: 'KnowledgeBase/A.md', blob_id: first, mode: '100644', base_blob_id: null },
       { workspace_id: WS, branch: DRAFT, kind: 'save', status: 'waiting', message: null, at: '2026-12-01 10:02:00', seq: 0, operation: 'delete', path: 'KnowledgeBase/Old.md', blob_id: null, mode: null, base_blob_id: oldBase },
