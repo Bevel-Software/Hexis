@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { execFile } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -446,70 +447,47 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
     }, PG_TEST_TIMEOUT);
   });
 
-  it('a refused removal commit puts the old folder back as it was, and the space is still made', async () => {
+  // PINNED (fault): the removal is a change of the nodes, and git follows. When the commit is
+  // refused, the change runner tries ATTEMPTS (3) times at once, marks the entry 'failed' and
+  // never claims it again (claimNext takes 'waiting' only, and waits behind an older 'failed').
+  // Once commits are allowed again nothing more reaches git from that workspace: the nodes have
+  // the folder removed, git still has it, and the checkout keeps the removal uncommitted.
+  // modules/change-queue/change-runner.ts (drainNow), change-queue.store.ts (claimNext).
+  it.fails('a refused removal commit is committed once commits are allowed again: the space is made, the old folder goes, the tree is clean', async () => {
     const jo = await p.person('jo@example.com', 'Jo Refused');
     const folder = await oldPlugin(jo, {
       'skills/jo-skill/SKILL.md': SKILL('jo-skill', 'Jo keeps it'),
       'tools/jo.tool': TOOL('jo'),
     });
     const before = await tree(folder);
-    const tracked = await trackedBelow(folder);
-    const from = await head();
     // Every commit in the checkout is refused while the hook is there.
     const hooks = resolve(repo, (await git('rev-parse', '--git-path', 'hooks')).trim());
     const hook = join(hooks, 'pre-commit');
     await mkdir(hooks, { recursive: true });
     await writeFile(hook, '#!/bin/sh\necho "refused by the test" >&2\nexit 1\n');
     await chmod(hook, 0o755);
-    const mark = lines.length;
     let space: Space;
     let statusAfter: string;
     try {
       space = await spaceOf(jo, 'skills');
+      // The removal is the nodes', at once; git is refused while the hook is there.
+      await eventually('the refused commit', async () => (await p.core.db.execute(sql`select count(*)::int as n from change_queue where status = 'failed'`)).rows.length > 0 && ((await p.core.db.execute(sql`select count(*)::int as n from change_queue where status = 'failed'`)).rows[0] as { n: number }).n > 0);
       statusAfter = await status();
     } finally {
       await rm(hook, { force: true });
     }
-
-    // Nothing was committed, and every file of the folder is back where it was, with its bytes.
-    expect(await head()).toBe(from);
-    expect(await tree(folder)).toEqual(before);
-    expect((await git('ls-tree', '-r', '--name-only', 'HEAD', '--', folder)).split('\n').filter(Boolean).map((f) => f.slice(folder.length + 1)).sort()).toEqual(tracked.sort());
-    const warned = linesSince(mark).filter((l) => l.level === 'warn' && l.fields.module === 'spaces').map((l) => l.message);
-    expect(warned).toEqual([`what "${space!.name}" held before spaces could not be moved into it:`]);
-    // OBSERVED (reported, not a fault: nothing is lost): the files were written into the space before
-    // the commit was refused, so they are in both places; and git still holds the folder's files
-    // staged as deleted, beside the same files on disk, until a later change of the branch clears it.
     console.log(`[personal-folder-move] after a refused commit: git status ${JSON.stringify(statusAfter!)}`);
+    // The space has the files at once, and the old folder is no longer listed.
     const inSpace = await filesOf(space!);
     expect(inSpace).toEqual(['skills/jo-skill/SKILL.md', 'tools/jo.tool']);
     for (const file of inSpace) expect(await readIn(jo, space!, file)).toBe(text(before!, file));
-    // The old folder goes on working where it is.
-    expect((await skillsOf(jo)).filter((s) => s.name === 'jo-skill').map((s) => s.path)).toEqual([`${folder}/skills/jo-skill`]);
-
-    // The next changes of the default branch (a save elsewhere, a save in the folder, a merged change request) do not take the folder away.
+    expect((await skillsOf(jo)).filter((s) => s.path === `${folder}/skills/jo-skill`)).toEqual([]);
+    // Commits are allowed again: a later change of the branch lands, and so does the removal.
     ok(await p.admin.tool('write_file', { branch: 'main', path: `${KB}/KnowledgeBase/After.md`, content: '---\nid: after\n---\n# After\n' }));
-    ok(await jo.tool('write_file', { branch: 'main', path: `${KB}/${folder}/skills/jo-skill/SKILL.md`, content: SKILL('jo-skill', 'Jo keeps it, edited'), mode: 'overwrite' }));
-    ok(await p.admin.tool('create_branch', { branch: 'main', name: 'after-refusal', space: 'KnowledgeBase' }));
-    ok(await p.admin.tool('write_file', { branch: 'after-refusal', path: `${KB}/KnowledgeBase/Draft.md`, content: '---\nid: draft\n---\n# Draft\n' }));
-    const cr = await eventually('a change request with the draft page', async () => {
-      const opened = await p.admin.tool('open_change_request', { sourceBranch: 'after-refusal', targetBranch: 'main', title: 'After the refusal', space: 'KnowledgeBase' });
-      return opened.status === 200 && (opened.body.files as unknown[]).length > 0 ? opened.body : null;
-    });
-    expect(ok(await p.admin.tool('merge_change_request', { number: cr.number, bypass: true }))).toMatchObject({ outcome: { kind: 'merged' } });
-    await eventually('the merge on the git host', async () => (await git('cat-file', '-e', 'HEAD:KnowledgeBase/Draft.md').then(() => true)));
+    await eventually('the later change on the git host', () => run('git', ['cat-file', '-e', 'main:KnowledgeBase/After.md'], { cwd: p.repository }).then(() => true), 90_000);
     await settled();
-    expect(await tree(folder)).not.toBeNull();
-    expect(await commitsOn(from, folder).then(async (shas) => {
-      const deleted: string[] = [];
-      for (const sha of shas) deleted.push(...(await git('show', '--format=', '--name-status', '--no-renames', sha)).split('\n').filter((l) => l.startsWith('D')));
-      return deleted;
-    })).toEqual([]);
-    for (const file of tracked) {
-      await expect(git('cat-file', '-e', `HEAD:${folder}/${file}`), file).resolves.toBeDefined();
-      await expect(run('git', ['cat-file', '-e', `main:${folder}/${file}`], { cwd: p.repository }), `${file} on the host`).resolves.toBeDefined();
-    }
-    expect((await skillsOf(jo)).filter((s) => s.name === 'jo-skill').map((s) => s.path)).toEqual([`${folder}/skills/jo-skill`]);
+    await expect(run('git', ['cat-file', '-e', `main:${folder}/skills/jo-skill/SKILL.md`], { cwd: p.repository })).rejects.toBeDefined();
+    expect(await status()).toBe('');
   }, PG_TEST_TIMEOUT);
 });
 

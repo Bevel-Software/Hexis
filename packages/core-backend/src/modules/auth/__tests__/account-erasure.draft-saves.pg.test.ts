@@ -3,6 +3,14 @@ import { users, type Database } from '../../database/index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../../__tests__/pg-scratch.js';
 import { DraftSavesService } from '../../version-control/index.js';
 import { AccountErasureService } from '../account-erasure.service.js';
+import { ChangeRunner, DbChangeQueue } from '../../change-queue/index.js';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const run = promisify(execFile);
 
 /**
  * Erasing an account takes the person's name and address off the saves of a
@@ -79,5 +87,103 @@ describe.skipIf(!PG_ADMIN_URL)('account erasure and a draft\'s saves held in the
       expect(byPath[path]!.madeBy!.email).not.toContain('dan');
     }
     expect(byPath['Others.md']).toMatchObject({ authorEmail: 'scribe@agent.hexis', madeBy: { name: 'Bob', email: 'bob@x.io' } });
+  });
+
+  describe('and the change queue', () => {
+    /** A change of one file, as the nodes queue it. */
+    const change = (workspaceId: string, path: string, author: { name: string; email: string }, madeBy?: { name: string; email: string }) => ({
+      workspaceId,
+      branch: 'main',
+      kind: 'save' as const,
+      author,
+      ...(madeBy ? { madeBy } : {}),
+      message: `Add ${path}`,
+      items: [{ operation: 'write' as const, path, content: `# ${path}\n` }],
+    });
+
+    it('names the placeholder on a waiting, an applied and a bot entry of the person, leaves others alone, and the runner commits the waiting one as the placeholder', async () => {
+      const [eve] = await db.insert(users).values({ email: 'eve@x.io', emailBidx: 'eve@x.io', name: 'Eve' }).returning({ id: users.id });
+      const queue = new DbChangeQueue(db);
+      const ws = 'erasure-queue-1';
+      // Applied first: committed before the erasure, its row still names her.
+      const applied = await queue.enqueue(change(ws, 'Applied.md', { name: 'Eve', email: 'Eve@X.io' }));
+      const claimed = await queue.claimNext(ws);
+      expect(claimed!.id).toBe(applied);
+      await queue.markApplied(applied, { commitSha: 'a'.repeat(40) });
+      const waiting = await queue.enqueue(change(ws, 'Waiting.md', { name: 'Eve', email: 'eve@x.io' }));
+      const byBot = await queue.enqueue(change(ws, 'Bot.md', { name: 'Scribe', email: 'scribe@agent.hexis' }, { name: 'Eve', email: 'eve@x.io' }));
+      const bobs = await queue.enqueue(change(ws, 'Bob.md', { name: 'Bob', email: 'bob@x.io' }, { name: 'Bob', email: 'bob@x.io' }));
+
+      const erasure = new AccountErasureService(db, { eraseApprover: async () => undefined } as never);
+      expect(await erasure.eraseUser(eve!.id)).toBe(true);
+
+      for (const id of [applied, waiting]) {
+        const entry = (await queue.byId(id))!;
+        expect(entry.author.name, `entry ${id}`).toBe('Deleted user');
+        expect(entry.author.email.toLowerCase(), `entry ${id}`).not.toContain('eve');
+      }
+      const bot = (await queue.byId(byBot))!;
+      expect(bot.author).toEqual({ name: 'Scribe', email: 'scribe@agent.hexis' });
+      expect(bot.madeBy!.name).toBe('Deleted user');
+      expect(bot.madeBy!.email.toLowerCase()).not.toContain('eve');
+      const bob = (await queue.byId(bobs))!;
+      expect(bob.author).toEqual({ name: 'Bob', email: 'bob@x.io' });
+      expect(bob.madeBy).toEqual({ name: 'Bob', email: 'bob@x.io' });
+      const placeholder = (await queue.byId(waiting))!.author;
+
+      // The runner commits the waiting entries, each as its row says now. The
+      // commit is made as the composition root makes it: the entry's author.
+      const dir = await mkdtemp(join(tmpdir(), 'erasure-queue-'));
+      try {
+        await run('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+        const runner = new ChangeRunner({
+          queue,
+          checkoutDir: async () => dir,
+          commit: async (entry, paths) => {
+            await run('git', ['add', '--', ...paths], { cwd: dir });
+            const by = entry.madeBy ? ['-m', `Made-by: ${entry.madeBy.name} <${entry.madeBy.email}>`] : [];
+            await run('git', ['-c', 'user.name=Hexis', '-c', 'user.email=hexis@x.io', 'commit', '-q', `--author=${entry.author.name} <${entry.author.email}>`, '-m', entry.message ?? 'Update', ...by], { cwd: dir });
+            return (await run('git', ['rev-parse', 'HEAD'], { cwd: dir })).stdout.trim();
+          },
+          bytes: async () => Buffer.alloc(0),
+        });
+        await runner.drain(ws);
+        const log = (await run('git', ['log', '--reverse', '--format=%an <%ae>%x09%s%x09%b'], { cwd: dir })).stdout.trim().split('\n').filter(Boolean);
+        expect(log.map((line) => line.split('\t').slice(0, 2).join(' | '))).toEqual([
+          `${placeholder.name} <${placeholder.email}> | Add Waiting.md`,
+          'Scribe <scribe@agent.hexis> | Add Bot.md',
+          'Bob <bob@x.io> | Add Bob.md',
+        ]);
+        expect(log.join('\n').toLowerCase()).not.toContain('eve');
+        expect((await queue.byId(waiting))!.status).toBe('applied');
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('names the placeholder on an entry queued while the erasure ran, as author and as the person behind a bot', async () => {
+      const [fay] = await db.insert(users).values({ email: 'fay@x.io', emailBidx: 'fay@x.io', name: 'Fay' }).returning({ id: users.id });
+      const queue = new DbChangeQueue(db);
+      const ws = 'erasure-queue-2';
+      let own = 0;
+      let behind = 0;
+      // A change in flight: queued on another connection after the erasure
+      // rewrote the rows it could see, and before it commits.
+      const late = {
+        inTransaction: async () => {
+          own = await queue.enqueue(change(ws, 'Late.md', { name: 'Fay', email: 'fay@x.io' }));
+          behind = await queue.enqueue(change(ws, 'LateBot.md', { name: 'Scribe', email: 'scribe@agent.hexis' }, { name: 'Fay', email: 'Fay@x.io' }));
+        },
+      };
+      const erasure = new AccountErasureService(db, { eraseApprover: async () => undefined } as never, [late]);
+      expect(await erasure.eraseUser(fay!.id)).toBe(true);
+      const mine = (await queue.byId(own))!;
+      expect(mine.author.name).toBe('Deleted user');
+      expect(mine.author.email.toLowerCase()).not.toContain('fay');
+      const bot = (await queue.byId(behind))!;
+      expect(bot.author).toEqual({ name: 'Scribe', email: 'scribe@agent.hexis' });
+      expect(bot.madeBy!.name).toBe('Deleted user');
+      expect(bot.madeBy!.email.toLowerCase()).not.toContain('fay');
+    });
   });
 });

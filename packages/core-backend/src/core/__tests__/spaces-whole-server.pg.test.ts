@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { sql } from 'drizzle-orm';
 import {
   createCoreServices,
   createCoreServer,
@@ -140,7 +141,16 @@ async function startPlatform(seeded: Record<string, string> = {}) {
   /** A file of a repository's default branch as git holds it, or null. */
   const committed = (repositoryDir: string, path: string) =>
     run('git', ['show', `main:${path}`], { cwd: repositoryDir }).then((r) => r.stdout, () => null);
-  return { call, tool, core, repository, backupsRoot, committed };
+  /**
+   * Every change the platform queued is committed and pushed. Each space's
+   * access.md files are a change of their own, so one being on the host does
+   * not say the others are: a commit made on the host before they land is refused.
+   */
+  const settled = () =>
+    eventually('every queued change applied', async () =>
+      ((await core.db.execute(sql`select count(*)::int as n from change_queue where status <> 'applied'`)).rows[0] as { n: number }).n === 0,
+    );
+  return { call, tool, core, repository, backupsRoot, committed, settled };
 }
 
 type Space = { id: string; name: string; app: string; source: string; repositoryKey: string; defaultBranch: string; folder: string };
@@ -496,10 +506,11 @@ describe.skipIf(!PG_ADMIN_URL)('roles and groups through the whole server', () =
 
       // An access.md committed afterwards changes nothing: the space is not imported again.
       const before = await rulesOfSpace();
+      await p.settled();
       await run('git', ['clone', '-q', p.repository, 'later'], { cwd: join(p.repository, '..') });
       const later = join(p.repository, '..', 'later');
       await writeFile(join(later, 'KnowledgeBase/access.md'), '---\n---\nread:\n  - everyone\n');
-      await writeFile(join(later, 'KnowledgeBase/Later.md'), '# Later\n');
+      await writeFile(join(later, 'KnowledgeBase/Later.md'), '---\nid: later\n---\n# Later\n');
       await run('git', ['add', '.'], { cwd: later });
       await run('git', ['-c', 'user.name=Test', '-c', 'user.email=admin@example.com', 'commit', '-qm', 'Open the space in its file'], { cwd: later });
       await run('git', ['push', '-q', 'origin', 'HEAD:main'], { cwd: later });
@@ -507,7 +518,7 @@ describe.skipIf(!PG_ADMIN_URL)('roles and groups through the whole server', () =
       // Its access.md is the generated one again soon after, so the other file is what is waited for.
       await eventually('the remote commit in the nodes', async () => {
         await p.call('POST', `/spaces/${knowledge.id}/sync`);
-        return (await nodes.byPath(knowledge.id, 'Later.md'))?.content === '# Later\n';
+        return (await nodes.byPath(knowledge.id, 'Later.md'))?.content === '---\nid: later\n---\n# Later\n';
       });
       expect(await rulesOfSpace()).toEqual(before);
       expect(await imports()).toBe(imported);
@@ -776,6 +787,7 @@ describe.skipIf(!PG_ADMIN_URL)('access.md written from the rules through the who
       await eventually('the generated access.md', async () => (await p.committed(p.repository, 'KnowledgeBase/Team/access.md'))?.includes(team.id));
 
       // Someone renames the folder on the git host; its access.md goes with it.
+      await p.settled();
       await run('git', ['clone', '-q', p.repository, 'mover'], { cwd: join(p.repository, '..') });
       const mover = join(p.repository, '..', 'mover');
       await run('git', ['mv', 'KnowledgeBase/Team', 'KnowledgeBase/Crew'], { cwd: mover });
