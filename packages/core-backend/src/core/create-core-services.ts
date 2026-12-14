@@ -1672,7 +1672,6 @@ async function buildCoreServices(
   // index counts, so a link drops that cache too.
   const pluginLinksService = new PluginLinksService(
     workspaceService,
-    versionControlService,
     accessControl,
     accessMutation,
     skillService,
@@ -1686,7 +1685,6 @@ async function buildCoreServices(
   // the new name, then drops every cache that keyed on the old identity.
   const pluginRenameService = new PluginRenameService(
     workspaceService,
-    versionControlService,
     accessControl,
     accessRules,
     liveSpaces,
@@ -2207,7 +2205,6 @@ async function buildCoreServices(
   // McpServerEditService).
   const mcpServerEditService = new McpServerEditService(
     workspaceService,
-    versionControlService,
     accessControl,
     toolManualService,
     kb,
@@ -2221,7 +2218,6 @@ async function buildCoreServices(
   // folder's rules are at HEAD before the endpoint answers.
   const pluginProvisionService = new PluginProvisionService(
     workspaceService,
-    versionControlService,
     accessControl,
     accessRules,
     liveSpaces,
@@ -2290,6 +2286,19 @@ async function buildCoreServices(
         ...(author.madeBy ? { madeBy: author.madeBy } : {}),
       });
     },
+    move: async (from, to, author) => {
+      await spaces.files.move(from.spaceId, from.path, to.path, null, {
+        author: { name: author.name, email: author.email },
+        ...(author.madeBy ? { madeBy: author.madeBy } : {}),
+      });
+    },
+    together: (place, author, message, make) =>
+      spaces.files.change(
+        place.spaceId,
+        { author: { name: author.name, email: author.email }, ...(author.madeBy ? { madeBy: author.madeBy } : {}) },
+        message,
+        make,
+      ),
     writeBytes: async (place, bytes, author) => {
       await spaces.files.writeBytes(place.spaceId, place.path, bytes, null, {
         author: { name: author.name, email: author.email },
@@ -2506,7 +2515,6 @@ async function buildCoreServices(
   // can only exist once the vault does.
   const toolDeleteService = new ToolDeleteService(
     workspaceService,
-    versionControlService,
     accessControl,
     toolManualService,
     skillService,

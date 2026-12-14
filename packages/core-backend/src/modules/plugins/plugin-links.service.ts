@@ -1,4 +1,3 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   PLUGIN_MANIFEST_FILE,
@@ -19,7 +18,6 @@ import type { IKeyedLock } from '../../contracts/state/index.js';
 import { LOCKS } from '../../contracts/locks.js';
 import type { ISkillService } from '../skills/index.js';
 import { logger } from '../../shared/logging.js';
-import type { ProvisionCommitDriver } from './plugin-provision.service.js';
 import type { PluginLinkIndex } from './plugin-links.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import type { ReleasedPlaces } from '../spaces/index.js';
@@ -110,8 +108,8 @@ export class PluginLinkError extends Error {
  *
  * Every operation is serialised on BOTH sides it writes — the plugin's
  * manifest slug (the same key provisioning locks on) and the skill root that
- * carries the grant. The manifest lands as an ordinary default-branch commit
- * through the pending-commit driver. The grants are rules: they apply at
+ * carries the grant. The manifest is written as any file of a space is: its
+ * node at once, and git follows. The grants are rules: they apply at
  * once, and are in the record of access changes.
  */
 export class PluginLinksService {
@@ -119,7 +117,6 @@ export class PluginLinksService {
 
   constructor(
     private readonly workspaceService: WorkspaceService,
-    private readonly commits: ProvisionCommitDriver,
     private readonly accessControl: IAccessControl,
     /** Grants and revokes the links' tokens; the composition root owns the implementation. */
     private readonly mutation: IAccessMutation,
@@ -160,10 +157,10 @@ export class PluginLinksService {
     return this.locks.runAll(this.lockKeys(folder, root), async () => {
       const manifestAt = await this.readManifest(folder);
       const ids = linkedSkillIds(manifestAt.manifest);
-      // Manifest FIRST, grant second — two commits, deliberately in this
-      // order. The two files live in different folders and the commit
-      // pipeline is path-scoped, so there is no single commit to be had; what
-      // can be chosen is which half-state a failure leaves. Listed-but-not-
+      // Manifest FIRST, grant second, deliberately in this order. The
+      // manifest is a file of the plugin's space and the grant is a rule of
+      // the skill's, so there is no single change to be had; what can be
+      // chosen is which half-state a failure leaves. Listed-but-not-
       // shared is the visible one: the link index reports the missing grant,
       // the card wears the amber dot, and Repair finishes the job. The other
       // order would leave shared-but-not-listed — an over-share nothing
@@ -426,8 +423,8 @@ export class PluginLinksService {
 
   /** Write the plugin's manifest on its repository's default branch, as `user`. */
   private async writeManifest(user: AuthUser, at: ManifestAt, manifest: Record<string, unknown>): Promise<void> {
-    await this.workspaceService.writeFile(at.wsId, at.manifestRel, `${JSON.stringify(manifest, null, 2)}\n`);
-    await this.commits.runPendingCommit(at.wsId, at.branch, at.manifestRel, user);
+    // As the person: the manifest's node is written, and git follows.
+    await this.workspaceService.writeFile(at.wsId, at.manifestRel, `${JSON.stringify(manifest, null, 2)}\n`, { author: user });
   }
 
   /** The plugin's manifest, read on the default branch of the repository that holds the plugin. */
@@ -436,11 +433,10 @@ export class PluginLinksService {
     const place = this.places.of(folder);
     const wsId = place.wsId;
     const manifestRel = `${this.kbDirName}/${place.path}/${PLUGIN_MANIFEST_FILE}`;
-    const abs = path.join(await this.workspaceService.getWorkspacePath(wsId), manifestRel);
     let manifest: Record<string, unknown> | null = null;
     let text: string | null = null;
     try {
-      text = await fs.readFile(abs, 'utf-8');
+      text = await this.workspaceService.readFile(wsId, manifestRel);
     } catch (err) {
       // Only a PROVEN absence gets the fresh minimal manifest a pre-manifest
       // folder deserves. Any other failure must surface: the caller writes the

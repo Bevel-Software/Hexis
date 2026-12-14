@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { sql } from 'drizzle-orm';
 import { FOLDER_PLACEHOLDER, isFolderPlaceholder, setFrontmatterField } from '@bevel-software/platform-shared';
 import type { ChangeAuthor, ChangeQueueItem, IChangeQueue } from '../change-queue/index.js';
@@ -121,6 +122,15 @@ export interface SpaceFileWrite {
   readonly changed: boolean;
 }
 
+/** A change that groups several (`SpaceFiles.change`): its transaction, and what it has gathered for the queue. */
+interface OpenChange {
+  readonly spaceId: string;
+  readonly as: ChangeBy | undefined;
+  tx: DbExecutor | null;
+  readonly items: ChangeQueueItem[];
+  readonly paths: string[];
+}
+
 const refuse = (message: string, kind: string, status = 400): never => {
   throw new NodeRefusedError(message, status, kind);
 };
@@ -137,7 +147,8 @@ export class SpaceFiles {
 
   /** What is at `path` of the space: a file's node, a folder's, or null. `''` is the space itself and has no node here. */
   async at(spaceId: string, path: string): Promise<NodeRecord | null> {
-    return path === '' ? null : this.deps.nodes.byPath(spaceId, path);
+    // Inside a grouped change, what that change has done so far is what is there.
+    return path === '' ? null : this.deps.nodes.byPath(spaceId, path, this.open.getStore()?.tx ?? undefined);
   }
 
   /**
@@ -157,7 +168,7 @@ export class SpaceFiles {
   private async pages(spaceId: string, folder: string, recursive: boolean, tx?: DbExecutor): Promise<NodeRecord[]> {
     const out: NodeRecord[] = [];
     for (let after: string | undefined; ; ) {
-      const page = await this.deps.nodes.listUnder(spaceId, folder, { recursive, limit: PAGE, after }, tx);
+      const page = await this.deps.nodes.listUnder(spaceId, folder, { recursive, limit: PAGE, after }, tx ?? this.open.getStore()?.tx ?? undefined);
       out.push(...page.nodes);
       if (page.next === null) return out;
       after = page.next;
@@ -200,8 +211,7 @@ export class SpaceFiles {
       return { path, content, size, expect, moved };
     });
     const kept = this.keptIn(spaceId, as);
-    const written = await this.deps.transact(async (tx) => {
-      await this.inOrder(kept, tx);
+    const written = await this.changing(kept, async (tx) => {
       const results: SpaceFileWrite[] = [];
       const items: ChangeQueueItem[] = [];
       for (const text of texts) {
@@ -298,8 +308,7 @@ export class SpaceFiles {
     if (!this.deps.keepBytes) throw new Error(`a file that is not text is kept in the repository of the space ${spaceId}, and needs its objects`);
     // Before the transaction: the bytes are in the repository before anything names them.
     const blobId = await this.deps.keepBytes(kept!.at, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
-    const written = await this.deps.transact(async (tx) => {
-      await this.inOrder(kept, tx);
+    const written = await this.changing(kept, async (tx) => {
       const before = await this.deps.nodes.byPath(spaceId, path, tx);
       if (before?.kind === FOLDER_NODE_KIND) refuse(`"${path}" is a folder.`, 'space-path-is-folder', 409);
       await this.ensureFolders(spaceId, path, by, tx);
@@ -318,12 +327,58 @@ export class SpaceFiles {
     return written;
   }
 
+  /**
+   * Several changes to ONE space as one change (D57): everything `make`
+   * does through this object (`write`, `writeMany`, `writeBytes`, `remove`,
+   * `move`, `makeFolder`) lands together or not at all, and for a space in a
+   * repository it is one queue entry, so one commit, with `message`. The
+   * changes inside are made as `as`, whoever they name. What `make` throws
+   * undoes all of it.
+   */
+  async change<T>(spaceId: string, as: ChangeBy | undefined, message: string, make: () => Promise<T>): Promise<T> {
+    if (this.open.getStore()) throw new Error('a change to a space is already being made here: one change is not made inside another');
+    const kept = this.keptIn(spaceId, as);
+    const whole: OpenChange = { spaceId, as, tx: null, items: [], paths: [] };
+    const out = await this.deps.transact(async (tx) => {
+      await this.inOrder(kept, tx);
+      whole.tx = tx;
+      const made = await this.open.run(whole, make);
+      whole.tx = null;
+      if (kept && whole.items.length > 0) await this.enqueue(kept, whole.items, kept.as.message ?? message, tx);
+      return made;
+    });
+    if (whole.paths.length > 0) {
+      this.deps.onChanged?.(spaceId, whole.paths);
+      if (kept) this.deps.queued?.(kept.at.workspaceId);
+    }
+    return out;
+  }
+
+  /** The change being made here, when one groups several (`change`). */
+  private readonly open = new AsyncLocalStorage<OpenChange>();
+
+  /** Run one change in its transaction, in the order of changes; inside a grouped change, in that change's. */
+  private async changing<T>(kept: { at: SpaceRepository } | null, fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
+    const whole = this.open.getStore();
+    if (whole) {
+      if (whole.tx === null) throw new Error('the change this was part of is over');
+      return fn(whole.tx);
+    }
+    return this.deps.transact(async (tx) => {
+      await this.inOrder(kept, tx);
+      return fn(tx);
+    });
+  }
+
   /** Where the space is kept in git and who changes it; null for a space kept in the database. */
   private keptIn(spaceId: string, as: ChangeBy | undefined): { at: SpaceRepository; as: ChangeBy } | null {
+    const whole = this.open.getStore();
+    if (whole && whole.spaceId !== spaceId) throw new Error(`one change is to one space: ${whole.spaceId}, not ${spaceId}`);
     const at = this.deps.repositoryOf?.(spaceId) ?? null;
     if (at === null) return null;
-    if (!as || !this.deps.queue) throw new Error(`a change to the space ${spaceId} is committed to its repository, and needs its author and the queue`);
-    return { at, as };
+    const who = as ?? whole?.as;
+    if (!who || !this.deps.queue) throw new Error(`a change to the space ${spaceId} is committed to its repository, and needs its author and the queue`);
+    return { at, as: who };
   }
 
   /**
@@ -343,6 +398,21 @@ export class SpaceFiles {
     tx: DbExecutor,
   ): Promise<void> {
     if (!kept || items.length === 0) return;
+    // Part of a grouped change: its items join the one entry the whole change queues.
+    const whole = this.open.getStore();
+    if (whole) {
+      whole.items.push(...items);
+      return;
+    }
+    await this.enqueue(kept, items, kept.as.message ?? summary, tx);
+  }
+
+  private async enqueue(
+    kept: { at: SpaceRepository; as: ChangeBy },
+    items: readonly ChangeQueueItem[],
+    message: string,
+    tx: DbExecutor,
+  ): Promise<void> {
     const { at, as } = kept;
     const inRepository = (path: string): string => (at.folder === '' ? path : `${at.folder}/${path}`);
     await this.deps.queue!.enqueue(
@@ -353,7 +423,7 @@ export class SpaceFiles {
         kind: 'save',
         author: as.author,
         ...(as.madeBy ? { madeBy: as.madeBy } : {}),
-        message: as.message ?? summary,
+        message,
         items: items.map((item) => ({ ...item, path: inRepository(item.path), ...(item.newPath ? { newPath: inRepository(item.newPath) } : {}) })),
       },
       tx,
@@ -362,6 +432,12 @@ export class SpaceFiles {
 
   /** After the transaction: whoever reads these files is told, and the runner is woken. */
   private told(spaceId: string, kept: { at: SpaceRepository } | null, paths: readonly string[]): void {
+    // Part of a grouped change: told once, when the whole change is saved.
+    const whole = this.open.getStore();
+    if (whole) {
+      whole.paths.push(...paths);
+      return;
+    }
     this.deps.onChanged?.(spaceId, paths);
     if (kept) this.deps.queued?.(kept.at.workspaceId);
   }
@@ -375,8 +451,7 @@ export class SpaceFiles {
   async makeFolder(spaceId: string, path: string, by: string | null, as?: ChangeBy): Promise<void> {
     assertNodePath(path);
     const kept = this.keptIn(spaceId, as);
-    const made = await this.deps.transact(async (tx) => {
-      await this.inOrder(kept, tx);
+    const made = await this.changing(kept, async (tx) => {
       await this.ensureFolders(spaceId, `${path}/x`, by, tx);
       const items = await this.keepIfEmpty(spaceId, path, kept, by, tx);
       await this.queue(kept, items, `Add ${path}`, tx);
@@ -415,8 +490,7 @@ export class SpaceFiles {
   async remove(spaceId: string, path: string, as?: ChangeBy): Promise<number> {
     assertNodePath(path);
     const kept = this.keptIn(spaceId, as);
-    const removed = await this.deps.transact(async (tx) => {
-      await this.inOrder(kept, tx);
+    const removed = await this.changing(kept, async (tx) => {
       const node = await this.deps.nodes.byPath(spaceId, path, tx);
       if (!node) return null;
       let gone = 1;
@@ -452,8 +526,7 @@ export class SpaceFiles {
     assertNodePath(fromPath);
     assertNodePath(toPath);
     const kept = this.keptIn(spaceId, as);
-    await this.deps.transact(async (tx) => {
-      await this.inOrder(kept, tx);
+    await this.changing(kept, async (tx) => {
       const node = await this.deps.nodes.byPath(spaceId, fromPath, tx);
       if (!node) refuse(`Nothing is at "${fromPath}".`, 'space-path-missing', 404);
       if (toPath === fromPath || toPath.startsWith(`${fromPath}/`)) refuse('A folder cannot be moved into itself.', 'space-move-into-itself');

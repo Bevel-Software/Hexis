@@ -452,6 +452,13 @@ export interface DefaultBranchContent {
   writeBytes(place: DefaultBranchPlace, bytes: Uint8Array, author: DraftAuthor): Promise<void>;
   /** Make the folder at the place, and the folders it lies in; nothing when it is there. Git follows. */
   makeFolder(place: DefaultBranchPlace, author: DraftAuthor): Promise<void>;
+  /** Move the file, or the folder with what is in it, to another place of the same space. Git follows. */
+  move(from: DefaultBranchPlace, to: DefaultBranchPlace, author: DraftAuthor): Promise<void>;
+  /**
+   * Several changes to the place's space as one change and one commit
+   * (D57): every change `make` makes there lands together or not at all.
+   */
+  together<T>(place: DefaultBranchPlace, author: DraftAuthor, message: string, make: () => Promise<T>): Promise<T>;
   /** What is at the place: a file, a folder (the space itself is one), or nothing. */
   kind(place: DefaultBranchPlace): Promise<'file' | 'dir' | null>;
   /**
@@ -3545,6 +3552,33 @@ export class WorkspaceService implements IWorkspaceService {
   changesAsNodes(workspaceId: string, wsPath: string): boolean {
     const place = this.defaultContent?.place(workspaceId, wsPath) ?? null;
     return place !== null && place.path !== '';
+  }
+
+  /**
+   * Several changes to ONE space on its default branch, as one change and
+   * one commit with `message` (D57). `wsPath` is any path in that space.
+   * Every write, removal, move and new folder `make` makes in the space
+   * through this service lands together or not at all, as `author`; what
+   * `make` reads there is what it has written so far. For a feature whose
+   * step is more than one file (a plugin with its manifest, a rename).
+   */
+  async changeTogether<T>(workspaceId: string, wsPath: string, author: DraftAuthor, message: string, make: () => Promise<T>): Promise<T> {
+    const place = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    if (!place) throw new Error(`"${wsPath}" is in no space on its default branch, so its changes cannot be made as one`);
+    return this.defaultContent!.together(place, draftAuthorOf(author), message, () => this.writingAs(author, make));
+  }
+
+  /**
+   * Move a file, or a folder with what is in it, inside one space on its
+   * default branch: one change, and git follows.
+   */
+  async moveFile(workspaceId: string, fromWsPath: string, toWsPath: string, author: DraftAuthor): Promise<void> {
+    const from = this.defaultContent?.place(workspaceId, fromWsPath) ?? null;
+    const to = this.defaultContent?.place(workspaceId, toWsPath) ?? null;
+    if (!from || !to || from.spaceId !== to.spaceId || from.path === '' || to.path === '') {
+      throw new Error(`"${fromWsPath}" and "${toWsPath}" are not two places of one space on its default branch`);
+    }
+    await this.defaultContent!.move(from, to, draftAuthorOf(author));
   }
 
   async createDirectory(workspaceId: string, wsPath: string, author?: DraftAuthor): Promise<void> {

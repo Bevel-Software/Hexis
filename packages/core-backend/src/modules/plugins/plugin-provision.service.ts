@@ -10,9 +10,11 @@
  * endpoint.
  *
  * What a provision is: the folder's node and its rules, in one transaction,
- * so the rules exist before the first commit lands; then one exclusive write
- * of the folder's first file (flag `wx`, so two concurrent creators race for
- * the filesystem, not for the overwrite) and one synchronous commit and push.
+ * and one exclusive write of the folder's first file (only where nothing
+ * is, so two concurrent creators race for the one write, not for the
+ * overwrite). The file is a node of its space at once, and git follows, as
+ * for any change to a space. A plugin is removed the same way: its folder
+ * goes as one change.
  *
  * Two shapes:
  *
@@ -26,7 +28,6 @@
  *     knowledge). One door serves both.
  */
 
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { IFsProbe } from '../../shared/fs.contract.js';
@@ -62,18 +63,6 @@ import { discoverInSpaces, type SpacePlugins } from './discovery/space-plugins.j
 import { WorkspaceMutex } from '../kb-fs/index.js';
 import type { IKeyedLock } from '../../contracts/state/index.js';
 import { LOCKS } from '../../contracts/locks.js';
-
-/** Commit machinery the provision rides — the pending-commit pipeline, run inline. */
-export interface ProvisionCommitDriver {
-  runPendingCommit(
-    workspaceId: string,
-    branch: string,
-    targetPath: string,
-    user: AuthUser,
-    /** `summary` overrides the path-derived commit subject — see `GitService.commitFile`. */
-    opts?: { systemAuthorized?: boolean; summary?: string },
-  ): Promise<void>;
-}
 
 /**
  * A directory's entries, or null when there is no such directory. ONLY
@@ -191,7 +180,6 @@ export class PluginProvisionService {
 
   constructor(
     private readonly workspaceService: WorkspaceService,
-    private readonly commits: ProvisionCommitDriver,
     private readonly accessControl: Pick<IAccessControl, 'ownFolderRules' | 'rulesUnder' | 'rulesChanged'>,
     /** Where the rules of a new folder are written. */
     private readonly rules: Pick<IAccessRules, 'write'>,
@@ -473,7 +461,7 @@ export class PluginProvisionService {
     const wsDir = await this.workspaceService.getWorkspacePath(wsId);
     const parentRel = `${root}/${PERSONAL_DIR}`;
     const inRepository = `${base.folder}/${PERSONAL_DIR}`;
-    const entries = await listDirOrIncomplete(this.disk, path.join(wsDir, this.kbDirName, ...inRepository.split('/')), parentRel);
+    const entries = await listDirOrIncomplete(this.filesOf(wsId, wsDir), path.join(wsDir, this.kbDirName, ...inRepository.split('/')), parentRel);
     const email = canonicalEmail(user.email);
     const owned: { leaf: string; rules: Awaited<ReturnType<IAccessControl['ownFolderRules']>> }[] = [];
     for (const e of entries ?? []) {
@@ -512,7 +500,7 @@ export class PluginProvisionService {
     const parentRel = `${root.folder}/${PERSONAL_DIR}`;
     // Absent: nobody has a folder here yet. Unreadable: refused as incomplete,
     // never read as "absent" — that would make a second folder for someone.
-    const entries = await listDirOrIncomplete(this.disk, path.join(wsDir, this.kbDirName, ...parentRel.split('/')), parentRel);
+    const entries = await listDirOrIncomplete(this.filesOf(root.wsId, wsDir), path.join(wsDir, this.kbDirName, ...parentRel.split('/')), parentRel);
     const email = canonicalEmail(user.email);
     const leaves = (entries ?? []).filter((e) => e.isDirectory() && personalLeafHoldsId(e.name, user.id)).map((e) => e.name);
     let leaf = leaves[0];
@@ -568,9 +556,6 @@ export class PluginProvisionService {
       // through the plugin door.
       throw new PluginProvisionError('Unknown plugin', 404);
     }
-    const { wsId } = place;
-    const wsDir = await this.workspaceService.getWorkspacePath(wsId);
-    const folderDir = path.join(wsDir, this.kbDirName, ...segments);
     // Locked on the plugin's IDENTITY — the same key a creation of that name
     // takes — not on a slug of the folder path, which for a nested plugin is a
     // different string and would let a creation of the same identity run
@@ -591,45 +576,18 @@ export class PluginProvisionService {
         throw new PluginProvisionError('Unknown plugin', 404);
       }
 
-      // Dot-prefixed ⇒ invisible to the plugin scanner and the collision
-      // check for the whole window the commit is in flight. UNIQUE, so the
-      // park never lands on — and never removes — a path that was already
-      // there: a sibling somebody named that way, or the residue of a run
-      // that crashed mid-delete (which stays, invisible, for a person to
-      // clear; a delete must never destroy anything but the plugin it names).
-      // FIXED LENGTH: the plugin's own name is not part of it, so a name near
-      // the filesystem's component limit parks as well as a short one.
-      await this.removeFolder(user, place, folderDir);
+      await this.removeFolder(user, place);
     });
   }
 
   /**
-   * Remove the folder of `place` in ONE commit, with its rules. The folder
-   * is parked (renamed to a dot-prefixed sibling the scanners ignore), the
-   * deletion is committed, and only a landed commit lets the parked bytes
-   * go: a refused commit puts the folder back as it was.
+   * Remove the folder of `place` with everything in it, as ONE change and
+   * one commit (D57), with its rules. The caller has authorized the
+   * removal. The folder's nodes go at once, and git follows.
    */
-  private async removeFolder(user: AuthUser, place: Place, folderDir: string): Promise<void> {
+  private async removeFolder(user: AuthUser, place: Place): Promise<void> {
     const { wsId } = place;
-    const parkedDir = path.join(path.dirname(folderDir), `.deleting-${randomUUID()}`);
-    await fs.rename(folderDir, parkedDir);
-    try {
-      // Inline and `systemAuthorized`: the caller has already authorized
-      // the removal, so the per-user push gate is skipped for exactly this
-      // commit. `commitFile` is path-scoped (`git add -- <path>`), and a
-      // folder path stages every deletion under it: one commit.
-      await this.commits.runPendingCommit(wsId, place.branch, `${this.kbDirName}/${place.folder}`, user, { systemAuthorized: true });
-    } catch (err) {
-      // The commit did not land: put the folder back, so a failed removal
-      // is a no-op rather than a folder that exists at origin but not here.
-      try {
-        await fs.rename(parkedDir, folderDir);
-      } catch {
-        /* the park survives for the next attempt — better than masking the real error */
-      }
-      throw err;
-    }
-    await fs.rm(parkedDir, { recursive: true, force: true }).catch(() => {});
+    await this.workspaceService.deleteFile(wsId, `${this.kbDirName}/${place.folder}`, user);
     // The folder is gone, and so are its rules. A folder with rules keeps
     // its node, so without this one made there later would start with the
     // old one's members.
@@ -682,7 +640,7 @@ export class PluginProvisionService {
     }
     if (inTheWay.length > 0) return { from: place.listed, moved: 0, inTheWay };
     for (const file of files) await into(file.path, file.content);
-    await this.removeFolder(user, place, folderDir);
+    await this.removeFolder(user, place);
     return { from: place.listed, moved: files.length, inTheWay: [] };
   }
 
@@ -713,15 +671,26 @@ export class PluginProvisionService {
   }
 
   /**
+   * A default branch's files as they are now: the nodes of its spaces over
+   * the working copy, so a folder made a moment ago is there before git has
+   * it, and one removed is gone.
+   */
+  private filesOf(wsId: string, wsDir: string): IFsProbe {
+    return this.workspaceService.defaultBranchFiles(wsId, path.join(wsDir, this.kbDirName)) ?? this.disk;
+  }
+
+  /**
    * Whether the repository folder `folder` of `place`'s workspace exists with
-   * every component spelled exactly as on disk — by listing each level, which
-   * is the one question a case-insensitive filesystem answers honestly.
+   * every component spelled exactly as it is kept, by listing each level,
+   * which is the one question a case-insensitive filesystem answers honestly.
    */
   private async exactFolderExists(place: Place, folder: string): Promise<boolean> {
-    let dir = path.join(await this.workspaceService.getWorkspacePath(place.wsId), this.kbDirName);
+    const wsDir = await this.workspaceService.getWorkspacePath(place.wsId);
+    const files = this.filesOf(place.wsId, wsDir);
+    let dir = path.join(wsDir, this.kbDirName);
     let rel = '';
     for (const segment of folder === '' ? [] : folder.split('/')) {
-      const entries = await listDirOrIncomplete(this.disk, dir, rel);
+      const entries = await listDirOrIncomplete(files, dir, rel);
       if (!entries?.some((e) => e.isDirectory() && e.name === segment)) return false;
       dir = path.join(dir, segment);
       rel = rel === '' ? segment : `${rel}/${segment}`;
@@ -732,7 +701,7 @@ export class PluginProvisionService {
   /** The taken name (in its on-disk casing) colliding with `name` in the folder `parent`, or null. */
   private async existingFolder(name: string, parent: Place): Promise<string | null> {
     const wsDir = await this.workspaceService.getWorkspacePath(parent.wsId);
-    const children = await listDirOrIncomplete(this.disk, path.join(wsDir, this.kbDirName, ...parent.folder.split('/')), parent.folder);
+    const children = await listDirOrIncomplete(this.filesOf(parent.wsId, wsDir), path.join(wsDir, this.kbDirName, ...parent.folder.split('/')), parent.folder);
     if (!children) return null;
     const lower = name.toLowerCase();
     return children.find((c) => c.name.toLowerCase() === lower)?.name ?? null;
@@ -753,7 +722,7 @@ export class PluginProvisionService {
    */
   private async persistedNames(place: Place, fallback: string): Promise<{ name: string; displayName: string }> {
     const wsDir = await this.workspaceService.getWorkspacePath(place.wsId);
-    const manifest = await this.disk.readJsonObject(path.join(wsDir, this.kbDirName, ...place.folder.split('/'), PLUGIN_MANIFEST_FILE));
+    const manifest = await this.filesOf(place.wsId, wsDir).readJsonObject(path.join(wsDir, this.kbDirName, ...place.folder.split('/'), PLUGIN_MANIFEST_FILE));
     return { name: pluginIdentityOf(manifest, fallback), displayName: pluginDisplayNameOf(manifest) || fallback };
   }
 
@@ -841,8 +810,10 @@ export class PluginProvisionService {
     try {
       // Exclusive create: the filesystem decides a race for one name, not
       // the existence check above, which may be stale.
+      // As the person: the file's node is written, and git follows.
       await this.workspaceService.writeFile(wsId, `${folderPath}/${firstFile}`, leaf !== null ? renderPluginManifest(leaf) : '', {
         failIfExists: true,
+        author: user,
       });
     } catch (err) {
       if ((err as { status?: number }).status === 409) {
@@ -851,25 +822,18 @@ export class PluginProvisionService {
       throw err;
     }
     try {
-      // The rules before the commit: the creator's next write, and the push
-      // gate of this very commit's successors, find them there.
+      // The rules at once: the creator's next write finds them there.
       const { value: seeded, nodeIds } = await this.rules.write({ userId: user.id }, (writer) => seedFolderRules(writer, at, user, shape));
       if (!seeded) throw new PluginProvisionError(`A plugin named "${shape.plugin}" already exists.`, 409);
       this.accessControl.rulesChanged(nodeIds);
-      // `systemAuthorized`: the endpoint has already authorized the write
-      // (any signed-in user, unused name, exclusive create), so the per-user
-      // push gate is skipped for exactly this commit.
-      await this.commits.runPendingCommit(wsId, place.branch, folderPath, user, { systemAuthorized: true });
     } catch (err) {
-      // The commit did not land: take the file back off the disk and the
-      // rules off the folder, best-effort, so a retry does not find a
-      // half-made plugin. Only our file and, when that leaves it empty, the
-      // folder; never recursive.
+      // The rules did not land: take the file back and the rules off the
+      // folder, best-effort, so a retry does not find a half-made plugin.
+      // Only our file and, when that leaves it empty, the folder.
       try {
-        const wsDir = await this.workspaceService.getWorkspacePath(wsId);
-        const folderDir = path.join(wsDir, this.kbDirName, ...folder.split('/'));
-        await fs.rm(path.join(folderDir, firstFile), { force: true });
-        await fs.rmdir(folderDir).catch(() => {});
+        await this.workspaceService.deleteFile(wsId, `${folderPath}/${firstFile}`, user);
+        const left = await this.workspaceService.listFilesUnder(wsId, folderPath);
+        if (left !== null && (left.children ?? []).length === 0) await this.workspaceService.deleteFile(wsId, folderPath, user);
         const { nodeIds } = await this.rules.write({ userId: user.id }, (writer) => writer.clear(at));
         this.accessControl.rulesChanged(nodeIds);
       } catch {

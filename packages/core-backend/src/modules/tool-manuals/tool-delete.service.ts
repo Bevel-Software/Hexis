@@ -1,6 +1,4 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import {
   HEXIS_EXTENSION_NS,
   PLUGIN_MANIFEST_FILE,
@@ -71,18 +69,6 @@ export class ToolDeleteError extends Error {
   }
 }
 
-interface CommitDriver {
-  runPendingCommit(
-    workspaceId: string,
-    branch: string,
-    targetPath: string,
-    user: AuthUser,
-    opts?: { systemAuthorized?: boolean },
-  ): Promise<void>;
-  /** Whether a commit is sitting on the local branch unpushed — see {@link ToolDeleteService.deleteManual}. */
-  hasUnpushedCommits(workspaceId: string): Promise<boolean>;
-}
-
 interface Located {
   tool: ToolManualSummary;
   source: 'manual' | 'server';
@@ -115,7 +101,6 @@ function hasOwn(obj: object, name: string): boolean {
 export class ToolDeleteService {
   constructor(
     private readonly workspaceService: WorkspaceService,
-    private readonly commits: CommitDriver,
     private readonly accessControl: IAccessControl,
     private readonly toolManuals: IToolManualService,
     private readonly skills: ISkillService,
@@ -175,7 +160,7 @@ export class ToolDeleteService {
     const at = this.places.of(tool.path);
     const kbRoot = path.join(await this.workspaceService.getWorkspacePath(at.wsId), this.kbDirName);
 
-    if (source === 'manual') await this.deleteManual(user, at, kbRoot);
+    if (source === 'manual') await this.deleteManual(user, at);
     else await this.deleteServer(user, at, kbRoot, tool, this.places.of(folder).path);
 
     // The definition is gone at HEAD; the catalogs learn now rather than at
@@ -322,37 +307,14 @@ export class ToolDeleteService {
   }
 
   /**
-   * Park-then-commit, as the plugin delete does: the file is renamed to a
-   * dot-prefixed sibling the scanner ignores, the deletion committed, and only
-   * a landed commit lets the parked bytes go. A refused commit renames it
-   * back, so a failed delete is a no-op.
+   * Remove the tool's file, as the person: one change, and git follows. The
+   * route authorized the delete with the owner verb; see class note. A
+   * removal that is refused removes nothing.
    */
-  private async deleteManual(user: AuthUser, at: ReleasedPlace, kbRoot: string): Promise<void> {
-    const { wsId } = at;
-    const abs = path.join(kbRoot, ...at.path.split('/'));
-    if ((await this.disk.lstatOrNull(abs))?.isFile() !== true) throw new ToolDeleteError('No such tool.', 404);
-    const parked = path.join(path.dirname(abs), `.deleting-${randomUUID()}`);
-    await fs.rename(abs, parked);
-    try {
-      await this.commits.runPendingCommit(wsId, at.branch, `${this.kbDirName}/${at.path}`, user, {
-        // The route authorized the delete with the owner verb; see class note.
-        systemAuthorized: true,
-      });
-    } catch (err) {
-      // Restore ONLY when nothing landed. The pipeline commits locally and
-      // THEN pushes, so a refused push leaves a commit that already removed
-      // the file: renaming it back there would leave the working tree dirty
-      // against HEAD — re-adding, on the next commit, the very tool this one
-      // deleted, which is the state the version-control layer's own recovery
-      // misreads (McpServerEditService refuses to touch the tree for the same
-      // reason). A probe that itself fails counts as "a commit may exist": the
-      // park survives, dot-prefixed and invisible to the scanner, for a person
-      // to clear — a delete must never destroy more than it names.
-      const committed = await this.commits.hasUnpushedCommits(wsId).catch(() => true);
-      if (!committed) await fs.rename(parked, abs).catch(() => {});
-      throw err;
-    }
-    await fs.rm(parked, { force: true }).catch(() => {});
+  private async deleteManual(user: AuthUser, at: ReleasedPlace): Promise<void> {
+    const rel = `${this.kbDirName}/${at.path}`;
+    if ((await this.workspaceService.kindAt(at.wsId, rel)) !== 'file') throw new ToolDeleteError('No such tool.', 404);
+    await this.workspaceService.deleteFile(at.wsId, rel, user);
   }
 
   /**
@@ -372,14 +334,16 @@ export class ToolDeleteService {
     const pluginDir = path.join(kbRoot, ...path.posix.dirname(at.path).split('/'));
     const mcpAbs = path.join(pluginDir, PLUGIN_MCP_FILE);
     const manifestAbs = path.join(pluginDir, PLUGIN_MANIFEST_FILE);
-    const mcp = await this.disk.readJsonObject(mcpAbs);
+    // The files as they are now: the nodes of the space over the working copy.
+    const files = this.workspaceService.defaultBranchFiles(wsId, kbRoot) ?? this.disk;
+    const mcp = await files.readJsonObject(mcpAbs);
     const servers = mcp?.mcpServers;
     if (!servers || typeof servers !== 'object' || Array.isArray(servers) || !hasOwn(servers, tool.name)) {
       throw new ToolDeleteError('No such server.', 404);
     }
     delete (servers as Record<string, unknown>)[tool.name];
 
-    const manifest = await this.disk.readJsonObject(manifestAbs);
+    const manifest = await files.readJsonObject(manifestAbs);
     const extServers = (
       (manifest?.extensions as Record<string, unknown> | undefined)?.[HEXIS_EXTENSION_NS] as
         | Record<string, unknown>
@@ -393,23 +357,16 @@ export class ToolDeleteService {
       hasOwn(extServers, tool.name);
     if (touchManifest) delete (extServers as Record<string, unknown>)[tool.name];
 
-    const [mcpBefore, manifestBefore] = await Promise.all([
-      fs.readFile(mcpAbs, 'utf8'),
-      touchManifest ? fs.readFile(manifestAbs, 'utf8') : Promise.resolve(null),
-    ]);
-    try {
-      await fs.writeFile(mcpAbs, `${JSON.stringify(mcp, null, 2)}\n`, 'utf8');
-      if (touchManifest) await fs.writeFile(manifestAbs, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-    } catch (err) {
-      await fs.writeFile(mcpAbs, mcpBefore, 'utf8').catch(() => {});
-      if (manifestBefore !== null) await fs.writeFile(manifestAbs, manifestBefore, 'utf8').catch(() => {});
-      throw err;
-    }
-    // Commit-stage failures propagate as-is: the pipeline may already hold a
-    // local commit, and rewriting the tree under it is the state its own
-    // recovery misreads (same contract as McpServerEditService).
-    await this.commits.runPendingCommit(wsId, at.branch, `${this.kbDirName}/${folder}`, user, {
-      systemAuthorized: true,
+    // Both files or neither, as ONE change and one commit (D57), as the
+    // person: the route authorized the delete with the owner verb.
+    const mcpRel = `${this.kbDirName}/${folder}/${PLUGIN_MCP_FILE}`;
+    await this.workspaceService.changeTogether(wsId, mcpRel, user, `Remove ${tool.name} from ${folder}/${PLUGIN_MCP_FILE}`, async () => {
+      await this.workspaceService.writeFile(wsId, mcpRel, `${JSON.stringify(mcp, null, 2)}\n`, { author: user });
+      if (touchManifest) {
+        await this.workspaceService.writeFile(wsId, `${this.kbDirName}/${folder}/${PLUGIN_MANIFEST_FILE}`, `${JSON.stringify(manifest, null, 2)}\n`, {
+          author: user,
+        });
+      }
     });
   }
 }

@@ -8,7 +8,6 @@ import {
   pluginManifestName,
 } from '@bevel-software/platform-shared';
 import type { AuthUser } from '@bevel-software/platform-shared';
-import { PushNeedsAgentResolutionError } from '../../shared/domain-errors.js';
 import { repositoryKeyOfWorkspaceId } from '../../shared/workspace-id.js';
 import { mayChangeRules, type IAccessControl } from '../access/index.js';
 import type { IAccessRules } from '../access-index/index.js';
@@ -27,11 +26,6 @@ export class PluginRenameError extends Error {
     super(message);
     this.name = 'PluginRenameError';
   }
-}
-
-/** The one commit the rename lands as — a scoped batch, pushed. */
-export interface RenameCommitDriver {
-  commitChanges(workspaceId: string, user: AuthUser, summary: string, onlyPaths: string[]): Promise<unknown>;
 }
 
 export interface RenameResult {
@@ -57,7 +51,6 @@ export interface RenameResult {
 export class PluginRenameService {
   constructor(
     private readonly workspaceService: WorkspaceService,
-    private readonly commits: RenameCommitDriver,
     private readonly accessControl: Pick<IAccessControl, 'canWrite' | 'canRead' | 'isAdmin' | 'rulesChanged'>,
     private readonly rules: Pick<IAccessRules, 'write'>,
     private readonly spaces: () => readonly SpaceView[],
@@ -174,9 +167,7 @@ export class PluginRenameService {
     const manifest: Record<string, unknown> = { ...(plugin.manifest ?? {}), name: nextName };
     manifest.displayName = nextDisplay || nextName;
     const manifestRel = `${this.kbDirName}/${plugin.folder}/${PLUGIN_MANIFEST_FILE}`;
-    const writes: { rel: string; text: string; before: string | null }[] = [
-      { rel: manifestRel, text: `${JSON.stringify(manifest, null, 2)}\n`, before: plugin.manifestText },
-    ];
+    const writes: { rel: string; text: string }[] = [{ rel: manifestRel, text: `${JSON.stringify(manifest, null, 2)}\n` }];
 
     if (identifierChanges) {
       // The plugin's three permission groups take the new name. Every rule
@@ -186,36 +177,19 @@ export class PluginRenameService {
       }
     }
 
-    // Writes and commit share ONE failure envelope: whichever of them fails,
-    // the working tree goes back to what origin has — a half-written batch
-    // is as much a split principal as a refused commit.
+    // One change, as the person, with the rename as its message: the
+    // manifest's node is written, and git follows. A write that is refused
+    // writes nothing.
     try {
-      for (const w of writes) await this.workspaceService.writeFile(wsId, w.rel, w.text);
       const summary = identifierChanges
         ? `Rename plugin ${plugin.name} to ${nextName}`
         : `Rename plugin ${plugin.name}: display name`;
-      await this.commits.commitChanges(
-        wsId,
-        user,
-        summary,
-        writes.map((w) => w.rel),
-      );
+      await this.workspaceService.changeTogether(wsId, manifestRel, user, summary, async () => {
+        for (const w of writes) await this.workspaceService.writeFile(wsId, w.rel, w.text, { author: user });
+      });
     } catch (err) {
-      // One failure is NOT a failed commit: the commit landed locally and only
-      // the push did not (the typed hand-off the version-control service throws). Restoring
-      // the old bytes then would stack an uncommitted inverse of a real
-      // commit; the recovery flow owns that state, so it is left alone — and
-      // since the tree DID change, every cache keyed on the old identity is
-      // dropped before the error goes up, exactly as on success.
-      if (err instanceof PushNeedsAgentResolutionError) {
-        this.noteChanged(wsId, branch);
-      } else {
-        for (const w of writes) {
-          if (w.before !== null) await this.workspaceService.writeFile(wsId, w.rel, w.before).catch(() => undefined);
-        }
-        // The manifest keeps the old name, so the permission groups do too.
-        if (identifierChanges) await this.renamePrincipals(user, wsId, plugin.folder, plugin.name).catch(() => undefined);
-      }
+      // The manifest keeps the old name, so the permission groups do too.
+      if (identifierChanges) await this.renamePrincipals(user, wsId, plugin.folder, plugin.name).catch(() => undefined);
       throw err;
     }
     this.noteChanged(wsId, branch);

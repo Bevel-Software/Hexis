@@ -1,4 +1,3 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   HEXIS_EXTENSION_NS,
@@ -110,20 +109,9 @@ function isRecord(v: unknown): v is Record<string, unknown> {
  */
 const findReservedRef = findReservedVariableRef;
 
-interface CommitDriver {
-  runPendingCommit(
-    workspaceId: string,
-    branch: string,
-    targetPath: string,
-    user: AuthUser,
-    opts?: { systemAuthorized?: boolean },
-  ): Promise<void>;
-}
-
 export class McpServerEditService {
   constructor(
     private readonly workspaceService: WorkspaceService,
-    private readonly commits: CommitDriver,
     private readonly accessControl: IAccessControl,
     private readonly toolManuals: IToolManualService,
     private readonly kb: KbContext,
@@ -190,7 +178,7 @@ export class McpServerEditService {
     if (!(await this.accessControl.canWrite(wsId, user.email, mcpJsonPath))) {
       throw new McpServerEditError("You don't have permission to edit this plugin's servers.", 403);
     }
-    const { mcp, manifest, mcpAbs, manifestAbs } = await this.readFiles(wsId, folder);
+    const { mcp, manifest } = await this.readFiles(wsId, folder);
     if (!mcp?.mcpServers || typeof mcp.mcpServers !== 'object') {
       throw new McpServerEditError(`${PLUGIN_MCP_FILE} is missing or unparsable — fix the file first.`, 422);
     }
@@ -376,34 +364,19 @@ export class McpServerEditService {
       if (Object.keys(extEntry).length > 0) extServers[target] = extEntry;
     }
 
-    // All-or-nothing for real: snapshot both files first, and on ANY failure
-    // past the first write put the originals back — the API reporting failure
-    // while the workspace keeps half the edit is the state this exists to
-    // prevent.
-    // Rollback scope is the WRITES only. A failed write restores both files
-    // (a half-written pair is the state this exists to prevent); a failed
-    // COMMIT must not — the pending-commit pipeline may already have created
-    // a local commit before the push refused, and rewriting the working tree
-    // to pre-edit bytes would leave it dirty AGAINST that commit, a state the
-    // version-control layer's own pull-rebase recovery then misreads. Commit-stage
-    // failures propagate as-is and the pipeline's recovery owns the cleanup.
-    const [mcpBefore, manifestBefore] = await Promise.all([
-      fs.readFile(mcpAbs, 'utf8').catch(() => null),
-      fs.readFile(manifestAbs, 'utf8').catch(() => null),
-    ]);
-    try {
-      await fs.writeFile(mcpAbs, `${JSON.stringify(mcp, null, 2)}\n`, 'utf8');
+    // All-or-nothing for real: both files as ONE change and one commit
+    // (D57), as the person, or neither. The API reporting failure while the
+    // space keeps half the edit is the state this exists to prevent. The
+    // files' nodes are written at once, and git follows.
+    const mcpRel = `${this.kbDirName}/${folder}/${PLUGIN_MCP_FILE}`;
+    await this.workspaceService.changeTogether(wsId, mcpRel, user, `Update ${folder}/${PLUGIN_MCP_FILE}`, async () => {
+      await this.workspaceService.writeFile(wsId, mcpRel, `${JSON.stringify(mcp, null, 2)}\n`, { author: user });
       if (manifest !== null) {
-        await fs.writeFile(manifestAbs, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+        await this.workspaceService.writeFile(wsId, `${this.kbDirName}/${folder}/${PLUGIN_MANIFEST_FILE}`, `${JSON.stringify(manifest, null, 2)}\n`, {
+          author: user,
+        });
       }
-    } catch (err) {
-      if (mcpBefore !== null) await fs.writeFile(mcpAbs, mcpBefore, 'utf8').catch(() => {});
-      if (manifestBefore !== null) await fs.writeFile(manifestAbs, manifestBefore, 'utf8').catch(() => {});
-      throw err;
-    }
-    // One folder-scoped commit, ungated beyond the caller's own write access —
-    // both files or neither. The catalog cache is stale the moment it lands.
-    await this.commits.runPendingCommit(wsId, located.branch, `${this.kbDirName}/${folder}`, user);
+    });
     this.toolManuals.invalidate();
     return { name: target };
   }
@@ -433,19 +406,14 @@ export class McpServerEditService {
   private async readFiles(wsId: string, folder: string): Promise<{
     mcp: Record<string, unknown> | null;
     manifest: Record<string, unknown> | null;
-    mcpAbs: string;
-    manifestAbs: string;
   }> {
     const wsDir = await this.workspaceService.getWorkspacePath(wsId);
     const pluginDir = path.join(wsDir, this.kbDirName, ...folder.split('/'));
     const mcpAbs = path.join(pluginDir, PLUGIN_MCP_FILE);
     const manifestAbs = path.join(pluginDir, PLUGIN_MANIFEST_FILE);
-    return {
-      mcp: await this.disk.readJsonObject(mcpAbs),
-      manifest: await this.disk.readJsonObject(manifestAbs),
-      mcpAbs,
-      manifestAbs,
-    };
+    // The files as they are now: the nodes of the space over the working copy, so an edit made a moment ago is read.
+    const files = this.workspaceService.defaultBranchFiles(wsId, path.join(wsDir, this.kbDirName)) ?? this.disk;
+    return { mcp: await files.readJsonObject(mcpAbs), manifest: await files.readJsonObject(manifestAbs) };
   }
 
   private extensionEntry(manifest: Record<string, unknown> | null, name: string): Record<string, unknown> {
