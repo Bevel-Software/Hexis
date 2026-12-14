@@ -397,7 +397,13 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
    */
   private async stillNew(clone: boolean, userEmail: string): Promise<boolean> {
     if (!this.deps.kb.isBranchModelConfigured()) return false;
-    const team = (await this.deps.spaces.list()).filter((space) => space.source !== 'database');
+    // A space with the name a pack gives its own does not count either: it
+    // is what a try that was interrupted left, and the pack uses it again.
+    // Nothing is recorded yet when this is asked, so no pack has landed.
+    const ofPacks = new Set(
+      (await loadStarterPacks(this.deps.disk, this.deps.packsDir)).flatMap((pack) => Object.values(packSpaceNames(pack))),
+    );
+    const team = (await this.deps.spaces.list()).filter((space) => space.source !== 'database' && !ofPacks.has(space.name));
     if (team.length === 0) return true;
     if (team.some((space) => space.source !== 'first')) return false;
     return this.knowledgeIsNew(clone, userEmail);
