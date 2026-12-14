@@ -192,15 +192,27 @@ export class SpaceFiles {
           // The id is another node's (a copy carries its source's): this file
           // takes the id with the next free number, written into its text (D79).
           const taken = input.publicId;
-          let free: string | null = null;
-          for (let n = 2; n <= MAX_ID_NUMBER && free === null; n++) {
-            if ((await this.deps.nodes.byPublicId(`${taken}${n}`, tx)) === null) free = `${taken}${n}`;
+          // The file's own numbered id first: saved again without it, it keeps it.
+          const mine = before?.publicId ?? null;
+          const own = mine !== null && mine.startsWith(taken) && /^\d+$/.test(mine.slice(taken.length)) ? mine : null;
+          for (let n = own ? 1 : 2; n <= MAX_ID_NUMBER && result === undefined; n++) {
+            const candidate = n === 1 ? own! : `${taken}${n}`;
+            if (n > 1 && (await this.deps.nodes.byPublicId(candidate, tx)) !== null) continue;
+            const text = setFrontmatterField(content, 'id', candidate);
+            const bytes = Buffer.byteLength(text, 'utf-8');
+            // The number made the text longer: the limit holds for what is kept.
+            if (bytes > SPACE_FILE_MAX_BYTES) refuse(`"${path}" is larger than ${SPACE_FILE_MAX_BYTES / (1024 * 1024)} MiB.`, 'space-file-too-large', 413);
+            const tried = { ...fileNodeInput(spaceId, path, text), sizeBytes: bytes, updatedBy: by };
+            try {
+              // A savepoint: a writer under another lock may take the same number first; then the next one.
+              result = await tx.transaction((inner) => this.deps.nodes.upsertFile(tried, inner));
+            } catch (again) {
+              if (again instanceof NodeRefusedError) continue;
+              throw again;
+            }
+            [content, size, input] = [text, bytes, tried];
           }
-          if (free === null) throw err;
-          content = setFrontmatterField(content, 'id', free);
-          size = Buffer.byteLength(content, 'utf-8');
-          input = { ...fileNodeInput(spaceId, path, content), sizeBytes: size, updatedBy: by };
-          result = await this.deps.nodes.upsertFile(input, tx);
+          if (result === undefined) throw err;
         }
         if (before && result.contentChanged) await this.keepVersion(before, false, tx);
         if (result.contentChanged) items.push({ operation: 'write', path, content, nodeId: result.node.id });

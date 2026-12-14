@@ -1563,10 +1563,12 @@ export class GitService implements IGitService {
    * Commit what a change-queue entry put into the working tree, as one
    * commit, with no write gate: the change was already made to the nodes,
    * by a caller that had asked the write rule, and git follows (build note
-   * 22). The one caller is the change runner.
+   * 22). The one caller is the change runner. A path may name a folder
+   * (an entry removes or moves one as one item): it stands for every file
+   * below it.
    */
   async commitQueuedChange(workspaceId: string, author: AuthUser, summary: string, paths: string[]): Promise<CommitAttribution | null> {
-    return this.commitBatch(workspaceId, author, summary, paths, false);
+    return this.commitBatch(workspaceId, author, summary, paths, false, true);
   }
 
   /** `commitChanges`'s body. `gated` false leaves out the protected-branch write gate (see {@link commitAccessFiles}). */
@@ -1576,6 +1578,8 @@ export class GitService implements IGitService {
     summary: string,
     onlyPaths: string[] | undefined,
     gated: boolean,
+    /** A path of `onlyPaths` may be a folder, holding every file below it. */
+    foldersInScope = false,
   ): Promise<CommitAttribution | null> {
     assertValidAuthor(user);
     const subject = summary?.trim();
@@ -1604,10 +1608,12 @@ export class GitService implements IGitService {
       // new path records an add and strands the deletion of the old one.
       if (onlyPaths) {
         const scope = new Set(onlyPaths.map((p) => this.stripRepoPrefix(p)));
-        // A path that names a folder stands for every file below it: a
-        // removed or moved folder shows in the status as its files.
-        const folders = [...scope].map((p) => `${p}/`);
-        touched = touched.filter((p) => scope.has(p) || folders.some((folder) => p.startsWith(folder)));
+        const inScope = (p: string): boolean => {
+          if (!foldersInScope) return scope.has(p);
+          for (let at = p.length; at > 0; at = p.lastIndexOf('/', at - 1)) if (scope.has(p.slice(0, at))) return true;
+          return false;
+        };
+        touched = touched.filter(inScope);
         for (const p of touched.slice()) {
           const oldPath = detailed.renameOldByNew.get(p);
           if (oldPath && !touched.includes(oldPath)) touched.push(oldPath);
