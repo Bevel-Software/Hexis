@@ -7,13 +7,22 @@ import type { SignalTopic } from '../contracts/state/index.js';
 // package: `mirrorSharedBindings` below keeps them in step with `kb` for an
 // overlay that still reads them. Core's own modules read only `KbContext`.
 // eslint-disable-next-line no-restricted-imports
-import { configureBranchModel, configureKbLayout } from '@bevel-software/platform-shared';
+import { configureBranchModel, configureKbLayout, ownDraftPrefixFor } from '@bevel-software/platform-shared';
 import { workerSizingFromEnv, type TenantConfig } from '../core-config.js';
 import { sql } from 'drizzle-orm';
 import { DEFAULT_DB_SCHEMA, assertSearchPath } from '../modules/database/connection.js';
 import { DEFAULT_SECRETS_SCOPE } from '../modules/secrets-vault/secrets-variable-loader.js';
 import { KbContext } from '../shared/kb-context.js';
-import { PRIMARY_REPOSITORY_KEY, branchForWorkspaceId, gitBranchOf, isBranchRef, repositoryKeyOfBranch, repositoryKeyOfWorkspaceId, workspaceIdForBranch } from '../shared/workspace-id.js';
+import {
+  PRIMARY_REPOSITORY_KEY,
+  branchForWorkspaceId,
+  gitBranchOf,
+  isBranchRef,
+  repositoryKeyOfBranch,
+  repositoryKeyOfWorkspaceId,
+  siblingBranchRef,
+  workspaceIdForBranch,
+} from '../shared/workspace-id.js';
 import { fileBodyReader } from '../modules/code-mode/index.js';
 import { getDb, type Database } from '../modules/database/connection.js';
 import { runCoreMigrations } from '../modules/database/migrate.js';
@@ -40,7 +49,7 @@ import {
 } from '../modules/spaces/index.js';
 import { AddressableKinds, DbNodeStore, DbNodeVersionStore, NodeRefusedError, type INodeStore, type INodeVersionStore } from '../modules/nodes/index.js';
 import { SpaceFiles } from '../modules/space-files/index.js';
-import { ChangeRunner, DbChangeQueue } from '../modules/change-queue/index.js';
+import { ChangeRunner, DbChangeQueue, mergeTexts } from '../modules/change-queue/index.js';
 import { DbAccessRequestStore, DbAccessRules, DbPrincipalStore, FOLDER_KIND, SPACE_KIND, type IAccessRules } from '../modules/access-index/index.js';
 import { importAccessRules } from '../modules/access/access-import.js';
 import { principalNodeKinds } from '../modules/access/principal-node-kinds.js';
@@ -2022,6 +2031,47 @@ async function buildCoreServices(
     // The last commit of a burst: git holds what the nodes hold, so the
     // nodes' commit pointer moves to it (a read that finds nothing to change).
     committed: async (entry) => nodesFollow.repositoryMoved(repositoryKeyOfWorkspaceId(entry.workspaceId)),
+    // A save whose file changed in git while it waited (a merge, a pull) is
+    // merged with that change, or goes to its author as a draft (D21).
+    meeting: {
+      headBlob: async (entry, repoPath) => {
+        const workspace = await workspaceService.getOrCreateForBranch(entry.branch);
+        const dir = path.join(await workspaceService.getWorkspacePath(workspace.id), kbDirName);
+        try {
+          return (await gitRunner.run(dir, ['rev-parse', '--verify', '--quiet', `HEAD:${repoPath}`])).stdout.trim() || null;
+        } catch (err) {
+          // Exit 1 is git's "no such path in that commit"; anything else is a failure to ask.
+          if ((err as { exitCode?: number }).exitCode === 1) return null;
+          throw err;
+        }
+      },
+      merge: (base, ours, theirs) => mergeTexts(gitRunner, base, ours, theirs),
+      remember: async (entry, text) => {
+        await draftStoreOf(entry.branch).putContent(Buffer.from(text, 'utf-8'));
+      },
+      differs: async (entry) => nodesFollow.repositoryMoved(repositoryKeyOfWorkspaceId(entry.workspaceId)),
+      conflict: async (entry, item) => {
+        // The person's own draft, in the same repository, holding their version of the file.
+        const person = entry.madeBy ?? entry.author;
+        const user = await authService.getUserByEmail(person.email);
+        if (!user) {
+          // The platform's own writes are made again from what they describe: nothing of a person's is left out.
+          logger('change-runner').warn(`change ${entry.id}: "${item.path}" could not be merged and its author (${entry.author.name}) is no account; git's version stays.`);
+          return;
+        }
+        const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
+        const file = (path.posix.basename(item.path).replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'file').slice(0, 40);
+        const draft = siblingBranchRef(entry.branch, `${ownDraftPrefixFor(user)}conflict-${file}-${stamp}`);
+        await versionControlService.createBranch(entry.workspaceId, gitBranchOf(draft));
+        await workspaceService.writeFile(workspaceIdForBranch(draft), `${kbDirName}/${item.path}`, item.content, {
+          author: { name: entry.author.name, email: entry.author.email, ...(entry.madeBy ? { madeBy: entry.madeBy } : {}) },
+        });
+        logger('change-runner').warn(
+          `change ${entry.id}: "${item.path}" changed in git and in Hexis in ways that cannot be merged. ` +
+            `${person.email}'s version is on the draft "${gitBranchOf(draft)}"; the branch keeps git's.`,
+        );
+      },
+    },
   });
   const releasedPlaces = new ReleasedPlaces(kb, spaceDirectory);
   // Roles are the deployment's, whatever repositories it has.

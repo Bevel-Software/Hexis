@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { sql } from 'drizzle-orm';
 import { FOLDER_PLACEHOLDER, isFolderPlaceholder, setFrontmatterField } from '@bevel-software/platform-shared';
 import type { ChangeAuthor, ChangeQueueItem, IChangeQueue } from '../change-queue/index.js';
+import { gitBlobIdOf } from '../../shared/git-blob-id.js';
 import type { DbExecutor } from '../database/index.js';
 import { FOLDER_NODE_KIND, fileNodeInput, withItsId } from '../node-projection/index.js';
 import {
@@ -40,6 +41,12 @@ import {
 
 /** Text above this is refused: the same limit a node keeps of a repository file. */
 export const SPACE_FILE_MAX_BYTES = 4 * 1024 * 1024;
+
+/** The git blob id of what a node holds; null when there is no file. */
+function blobIdOfNode(node: { content: string | null; blobId: string | null } | null): string | null {
+  if (!node) return null;
+  return node.content !== null ? gitBlobIdOf(node.content) : node.blobId;
+}
 
 /** A file that is not text is refused above this (D51): the upload ceiling. */
 export const SPACE_BINARY_MAX_BYTES = 50 * 1024 * 1024;
@@ -269,7 +276,10 @@ export class SpaceFiles {
         // a blob id this write does not carry, and that is no change to commit.
         const changed = before === null || before.content !== content;
         if (before && changed) await this.keepVersion(before, false, tx);
-        if (changed) items.push({ operation: 'write', path, content, nodeId: result.node.id });
+        // What the write replaced, as git names it: the runner compares it with
+        // what the branch holds when the entry's turn comes, so a change that
+        // reached git meanwhile (a merge, a pull) is merged with, not written over.
+        if (changed) items.push({ operation: 'write', path, content, nodeId: result.node.id, ...(kept ? { baseBlobId: blobIdOfNode(before) } : {}) });
         results.push({ created: result.created, changed });
       }
       const only = items.length === 1 ? results.find((result) => result.changed)! : null;

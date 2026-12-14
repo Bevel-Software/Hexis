@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { JobDeclaration } from '../../contracts/state/index.js';
 import { logger } from '../../shared/logging.js';
+import { gitBlobIdOf } from '../../shared/git-blob-id.js';
 import type { ChangeQueueEntry, ChangeQueueItem, IChangeQueue } from './change-queue.contract.js';
 
 const log = logger('change-runner');
@@ -46,6 +47,32 @@ export interface ChangeRunnerDeps {
   handles?: (workspaceId: string) => boolean;
   /** Told after an entry's commit: what follows the branch (the nodes' commit pointer) moves with it. */
   committed?: (entry: ChangeQueueEntry, commit: string) => Promise<void>;
+  /**
+   * What lets a text be merged with a change that reached git while its
+   * entry waited (a merge, a pull): see {@link ChangeRunner}. Absent: every
+   * item is written as it is.
+   */
+  meeting?: {
+    /** The content id of the file at `repoPath` in the branch's last commit; null when it holds none. */
+    headBlob: (entry: ChangeQueueEntry, repoPath: string) => Promise<string | null>;
+    /** The three-way merge of two texts over what both started from; null when they conflict. */
+    merge: (base: string, ours: string, theirs: string) => Promise<string | null>;
+    /**
+     * The entry's text and git's cannot be merged. Git's stays on the branch;
+     * the entry's text is the author's to bring in (D21: it becomes a draft
+     * that carries the conflict). Must not throw for a cause that will not
+     * pass: the entry is settled either way, and the queue goes on (C11).
+     */
+    conflict: (entry: ChangeQueueEntry, item: ChangeQueueItem & { content: string }, theirs: string) => Promise<void>;
+    /** Told when what the branch holds is not what the entry said: the nodes read it again. */
+    differs: (entry: ChangeQueueEntry) => Promise<void>;
+    /**
+     * Keep a text in the repository's objects under its content id. A text
+     * that was merged, or left out, is never committed as it was, and a
+     * later save made over it names it as its base.
+     */
+    remember: (entry: ChangeQueueEntry, text: string) => Promise<void>;
+  };
 }
 
 /**
@@ -56,6 +83,18 @@ export interface ChangeRunnerDeps {
  * puts each one's files into the branch's working tree, commits them as the
  * entry's author and pushes. One entry of a workspace at a time, on whichever
  * server-worker claims it (`IChangeQueue.claimNext`).
+ *
+ * MEETING A CHANGE THAT CAME FROM GIT (D21). A merge or a pull changes the
+ * branch in git, and an entry that waited meanwhile was made over what the
+ * file held before. So a text is not written blindly: what it replaced
+ * (`baseBlobId`) is compared with what the branch's last commit holds. The
+ * same: the text is written. Different: git moved underneath, and the two
+ * are merged over the base, so both changes are kept. When they cannot be
+ * merged, git's version stays and the entry's text goes to its author as a
+ * draft; the entry is settled and the queue goes on (C11). Either way the
+ * nodes read the branch again, since it no longer holds what the entry said.
+ * An item with no base recorded, a file that is not text, a delete and a
+ * move are applied as they are.
  *
  * An attempt that breaks is tried again; after {@link ATTEMPTS} in a row the
  * entry stays `failed` and holds its place, so nothing later is committed
@@ -127,15 +166,52 @@ export class ChangeRunner {
     const dir = await this.deps.checkoutDir(entry);
     const at = (repoPath: string): string => path.join(dir, ...repoPath.split('/'));
     const touched: string[] = [];
+    let differs = false;
     for (const item of await this.deps.queue.itemsOf(entry.id)) {
-      await this.put(entry, item, at);
+      const met = await this.meet(entry, item);
+      if (met !== 'as-it-is') differs = true;
+      // Git's version stays: nothing of this item is written.
+      if (met === 'conflict') continue;
+      await this.put(entry, met === 'as-it-is' ? item : { ...item, content: met.merged }, at);
       touched.push(item.path, ...(item.newPath ? [item.newPath] : []));
     }
-    if (touched.length === 0) return null;
     // Still this runner's, asked just before the commit: an entry taken back
     // from a runner that was thought gone is the other runner's to commit.
-    if (!(await this.deps.queue.holds(entry))) throw new ClaimLost();
-    return this.deps.commit(entry, touched);
+    if (touched.length > 0 && !(await this.deps.queue.holds(entry))) throw new ClaimLost();
+    const commit = touched.length > 0 ? await this.deps.commit(entry, touched) : null;
+    if (differs) await this.deps.meeting!.differs(entry);
+    return commit;
+  }
+
+  /**
+   * What to do with a text whose file changed in git while its entry
+   * waited: write it as it is, write the two merged, or leave git's.
+   */
+  private async meet(entry: ChangeQueueEntry, item: ChangeQueueItem): Promise<'as-it-is' | 'conflict' | { merged: string }> {
+    const meeting = this.deps.meeting;
+    if (!meeting || item.operation !== 'write' || item.content == null || !item.baseBlobId) return 'as-it-is';
+    const head = await meeting.headBlob(entry, item.path);
+    // What it was made over is still there, the file is gone from git (the
+    // save puts it back), or an earlier attempt already wrote this very text.
+    if (head === null || head === item.baseBlobId || head === gitBlobIdOf(item.content)) return 'as-it-is';
+    const theirs = await this.deps.bytes(entry, head);
+    const base = await this.deps.bytes(entry, item.baseBlobId).catch((err: unknown) => {
+      // Never a reason to hold the queue: without what it was made over, the save is written as it is.
+      log.warn(`change ${entry.id}: what "${item.path}" held before the save could not be read; the save is written as it is:`, { err });
+      return null;
+    });
+    // A file that is not text on either side is not merged: the save is written as it is.
+    if (base === null || base.includes(0) || theirs.includes(0)) return 'as-it-is';
+    // The node still holds the entry's text, and a later save names it as its base.
+    await meeting.remember(entry, item.content);
+    const merged = await meeting.merge(base.toString('utf-8'), item.content, theirs.toString('utf-8'));
+    if (merged !== null) {
+      log.info(`change ${entry.id}: "${item.path}" changed in git while it waited; the two were merged.`);
+      return { merged };
+    }
+    log.warn(`change ${entry.id}: "${item.path}" changed in git while it waited, and the two cannot be merged; git's stays, and the save goes to its author as a draft.`);
+    await meeting.conflict(entry, { ...item, content: item.content }, theirs.toString('utf-8'));
+    return 'conflict';
   }
 
   private async put(entry: ChangeQueueEntry, item: ChangeQueueItem, at: (repoPath: string) => string): Promise<void> {

@@ -33,7 +33,12 @@ export interface ChangeQueueItem {
   /** The new content's object id, when it is already in the repository. */
   readonly blobId?: string | null;
   readonly mode?: string | null;
-  /** For a change to a draft: the content id of what the file held when it was changed; null when no file was there. */
+  /**
+   * The content id of what the file held when it was changed; null when no
+   * file was there. Absent: not recorded, and the item is applied as it is.
+   * On a draft the bundler reads it; on a default branch the runner does,
+   * for a text it writes.
+   */
   readonly baseBlobId?: string | null;
 }
 
