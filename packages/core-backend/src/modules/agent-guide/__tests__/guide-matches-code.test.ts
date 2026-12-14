@@ -214,8 +214,10 @@ describe('the guide names the folders and files kb-layout.ts defines', () => {
     expect(named.filter((part) => !parts.has(part)), 'a plugin part kb-layout.ts does not define').toEqual([]);
     expect([...parts].filter((part) => !named.includes(part)), 'a plugin part the guide never lays out').toEqual([]);
     expect(raw).toContain(`<Plugin>/${HEXIS_TOOLS_DIR}/`);
-    expect(raw).toContain(`{{pluginsDir}}/${PERSONAL_DIR}/<email part>-<id>/`);
-    expect(raw).toContain(`{{knowledgeBaseDir}}/${PERSONAL_DIR}/<email part>-<id>/`);
+    // A person's own skills and tools live in a personal space, not under the plugins root.
+    expect(raw).not.toContain(`{{pluginsDir}}/${PERSONAL_DIR}/<email part>-<id>/`);
+    // Private knowledge lives in a personal space, not under the knowledge root.
+    expect(raw).not.toContain(`{{knowledgeBaseDir}}/${PERSONAL_DIR}/<email part>-<id>/`);
   });
 
   it('names the platform files and reserved folders by their defined names', async () => {

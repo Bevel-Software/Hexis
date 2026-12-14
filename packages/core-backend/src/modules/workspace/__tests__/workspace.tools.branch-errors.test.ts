@@ -235,8 +235,7 @@ describe('workspace tools — a branch that cannot be opened', () => {
   const deleteOnHost = (branch: string): Promise<void> =>
     runGit(join(root, 'upstream.git'), ['branch', '-D', branch]);
 
-  // Production fault: domain error answers bypass the tool edge conversion to plain names.
-  it.fails('404s a branch nothing has ever cloned or listed, and says only that', async () => {
+  it('404s a branch nothing has ever cloned or listed, and says only that', async () => {
     const base = await start();
 
     const { status, body } = await listFiles(base, 'nobody/never-made-this');
@@ -429,8 +428,7 @@ describe('workspace tools — a branch that cannot be opened', () => {
    * platform remembers having known one. The first attempt's leftovers turned
    * the second attempt's honest "no such branch" into "it was deleted".
    */
-  // Production fault: domain error answers bypass the tool edge conversion to plain names.
-  it.fails('answers 404 again on a second attempt at a name that never existed', async () => {
+  it('answers 404 again on a second attempt at a name that never existed', async () => {
     const base = await start();
 
     const first = await listFiles(base, 'nobody/never-made-this');
@@ -450,8 +448,7 @@ describe('workspace tools — a branch that cannot be opened', () => {
     expect(await workspaceDirs()).toEqual([]);
   });
 
-  // Production fault: domain error answers bypass the tool edge conversion to plain names.
-  it.fails('404s a branch that does not exist on every mounted tool that takes one, before the tool runs', async () => {
+  it('404s a branch that does not exist on every mounted tool that takes one, before the tool runs', async () => {
     const base = await start({ source: 'internal', scope: 'write' });
     const takesBranch = internalTools
       .map((t) => ({ name: t.name, body: (t.inputs as { properties?: { body?: { required?: string[] } } }).properties?.body }))
@@ -468,10 +465,10 @@ describe('workspace tools — a branch that cannot be opened', () => {
     expect(await workspaceDirs()).toEqual([]);
   });
 
-  // Production fault: domain error answers bypass the tool edge conversion to plain names.
-  it.fails('410s a branch a listing showed us and origin no longer has', async () => {
+  it('410s a branch a listing showed us and origin no longer has', async () => {
     const base = await start();
-    workspaces!.noteBranchesListed(['target-company-state', 'alice/draft']);
+    // A listing hands over references, as the git layer does.
+    workspaces!.noteBranchesListed([primaryBranch('target-company-state'), primaryBranch('alice/draft')]);
     await deleteOnHost('alice/draft');
 
     const { status, body } = await listFiles(base, 'alice/draft');

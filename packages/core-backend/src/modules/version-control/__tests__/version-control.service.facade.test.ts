@@ -516,8 +516,7 @@ describe('VersionControlService.updateBranch', () => {
     expect((git as unknown as { mergeIntoBranch: ReturnType<typeof vi.fn> }).mergeIntoBranch).not.toHaveBeenCalled();
   });
 
-  // Production fault: the refusal shows branch references instead of git names.
-  it.fails('refuses a source the shared repository does not have', async () => {
+  it('refuses a source the shared repository does not have', async () => {
     const git = gitThatMerges({ kind: 'merged', sha: 'm', from: 'x', resolvedPaths: [] });
     (git as unknown as { remoteBranchExists: unknown }).remoteBranchExists = vi.fn().mockResolvedValue(false);
     await expect(build(git).updateBranch(primaryWorkspaceId('ada/draft'), user, { from: primaryBranch('nobody/such') })).rejects.toThrow(/No branch named "nobody\/such"/);
@@ -1038,8 +1037,7 @@ describe('VersionControlService — revertChangeRequestFile / closeEmptyChangeRe
         .map((c) => (c[0] as { kind: string }).kind)
         .filter((k) => k.startsWith('git-sync-'));
 
-    // Production fault: the refusal shows branch references instead of git names.
-  it.fails('keeps the revert committed locally, answers 409 with the saved-locally sentence, and raises the banner', async () => {
+  it('keeps the revert committed locally, answers 409 with the saved-locally sentence, and raises the banner', async () => {
       const emit = vi.fn();
       const git = makeRevertGit({
         push: vi.fn().mockRejectedValue(REFUSED),
@@ -1163,8 +1161,7 @@ describe('VersionControlService — revertChangeRequestFile / closeEmptyChangeRe
         eligibleUsers: [{ name: 'Bea', email: 'bea@example.com' }],
       }, true);
 
-    // Production fault: the refusal shows branch references instead of git names.
-  it.fails('answers that the platform refused, names the file and its writers, and never says the host refused', async () => {
+  it('answers that the platform refused, names the file and its writers, and never says the host refused', async () => {
       const emit = vi.fn();
       const pull = vi.fn().mockResolvedValue({ treeChanged: false });
       const git = makeRevertGit({ push: vi.fn().mockRejectedValue(gateRefusal()), pull });
@@ -1216,8 +1213,7 @@ describe('VersionControlService — revertChangeRequestFile / closeEmptyChangeRe
       expect(push).toHaveBeenCalledTimes(2);
     });
 
-    // Production fault: the refusal shows branch references instead of git names.
-  it.fails('a refusal on a file the pusher may not read names neither the file nor its writers to the pusher', async () => {
+  it('a refusal on a file the pusher may not read names neither the file nor its writers to the pusher', async () => {
       const emit = vi.fn();
       const blocked = { path: 'Secret/plan.md', eligibleRoles: ['Admin'], eligibleUsers: [{ name: 'Bea', email: 'bea@example.com' }] };
       const git = makeRevertGit({
@@ -1781,8 +1777,7 @@ describe('VersionControlService.openChangeRequest — when the repository host r
     expect(stored).not.toHaveProperty('accessRequestNote');
   });
 
-  // Production fault: the refusal shows branch references instead of git names.
-  it.fails('creates the request, then answers 409 with the saved-locally sentence and raises the banner', async () => {
+  it('creates the request, then answers 409 with the saved-locally sentence and raises the banner', async () => {
     const refused = new Error(
       'git push failed: remote: Internal Server Error\n ! [remote rejected] ali/x -> ali/x (Internal Server Error)',
     );
@@ -1871,8 +1866,7 @@ describe('VersionControlService.openChangeRequest — refused while the reverse 
     return { svc, mergeFromOrigin, conflictsOfMergeInStore, push, values, bundle };
   }
 
-  // Production fault: the refusal shows branch references instead of git names.
-  it.fails.each(MODES)('$mode: y → x is refused while x → y is open, naming it; nothing is merged into y and no request is stored', async ({ inStore }) => {
+  it.each(MODES)('$mode: y → x is refused while x → y is open, naming it; nothing is merged into y and no request is stored', async ({ inStore }) => {
     const h = makeReverseHarness([{ number: 5, branch: primaryBranch('bob/x'), base: primaryBranch('ali/y') }], inStore);
     const err = await h.svc.openChangeRequest(primaryWorkspaceId('ali/y'), makeUser(), INPUT).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(OpenChangeRequestBlocksMergeError);
@@ -2046,8 +2040,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
     return { svc, run, prs, access, accounts, values };
   }
 
-  // Production fault: the changed-path read passes qualified references directly to git.
-  it.fails('fires once, after the row exists, with the request, who opened it and the approvers as accounts — once each', async () => {
+  it('fires once, after the row exists, with the request, who opened it and the approvers as accounts — once each', async () => {
     const h = makeNotifyHarness({
       eligible: eligibility({
         [PATHS[0]]: { roles: ['Sales'], emails: ['dana@acme.test', 'lena@acme.test'] },
@@ -2094,8 +2087,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
     expect(answer).toMatchObject({ number: 12, notified: ['email'] });
   });
 
-  // Production fault: the changed-path read passes qualified references directly to git.
-  it.fails('counts a person without an account and the built-in `everyone` as unresolved, and hands neither over', async () => {
+  it('counts a person without an account and the built-in `everyone` as unresolved, and hands neither over', async () => {
     const h = makeNotifyHarness({
       eligible: eligibility({
         [PATHS[0]]: { roles: ['everyone'], emails: ['dana@acme.test', 'nobody@acme.test'] },
@@ -2115,8 +2107,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
     expect(h.run.mock.calls[0]![0]).toMatchObject({ url: 'https://kb.acme.test/change-requests/12', approvers: [], unresolvedApprovers: 0 });
   });
 
-  // Production fault: the changed-path read passes qualified references directly to git.
-  it.fails('with no accounts to ask, or a read of them that fails, every approver is unresolved and the open goes on', async () => {
+  it('with no accounts to ask, or a read of them that fails, every approver is unresolved and the open goes on', async () => {
     const eligible = eligibility({ [PATHS[0]]: { emails: ['dana@acme.test', 'lena@acme.test'] } });
     const without = makeNotifyHarness({ eligible, accounts: undefined });
     await without.svc.openChangeRequest(primaryWorkspaceId('ali/x'), makeUser(), INPUT);
@@ -2201,8 +2192,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
     const user = makeUser({ id: 'u-ali', email: 'ali@acme.test', name: 'Ali' });
     const writers = eligibility({ [LEGAL]: { roles: ['Admin'], emails: ['lena@acme.test'] }, [SALES]: { roles: ['Admin'], emails: ['lena@acme.test'] } });
 
-    // Production fault: the changed-path read passes qualified references directly to git.
-  it.fails('an owned folder: its owner is on the event, and the answer names no unowned path', async () => {
+  it('an owned folder: its owner is on the event, and the answer names no unowned path', async () => {
       const h = makeNotifyHarness({
         eligible: writers,
         owners: eligibility({ [LEGAL]: { emails: ['dana@acme.test'] }, [SALES]: { emails: ['DANA@acme.test'] } }),
@@ -2223,8 +2213,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
       expect(h.accounts!.findActiveAccountsByEmail).toHaveBeenCalledTimes(1);
     });
 
-    // Production fault: the changed-path read passes qualified references directly to git.
-  it.fails('a folder with no owner: nobody on the event, and the answer lists its files with the sentence', async () => {
+  it('a folder with no owner: nobody on the event, and the answer lists its files with the sentence', async () => {
       const h = makeNotifyHarness({
         eligible: writers,
         owners: eligibility({ [LEGAL]: { emails: [] }, [SALES]: { roles: ['Empty Group'], emails: [] } }),
@@ -2239,8 +2228,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
       expect(answer.ownersNote).toContain("Name an owner in their folder's access.md, or share the request's link with a reviewer.");
     });
 
-    // Production fault: the changed-path read passes qualified references directly to git.
-  it.fails('a mixed request: the owned folder\'s owner is told, and only the unowned folder\'s files are listed', async () => {
+  it('a mixed request: the owned folder\'s owner is told, and only the unowned folder\'s files are listed', async () => {
       const h = makeNotifyHarness({
         eligible: writers,
         owners: eligibility({ [LEGAL]: { emails: [] }, [SALES]: { roles: ['Sales Leads'], emails: ['dana@acme.test', 'lena@acme.test'] } }),
@@ -2252,8 +2240,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
       expect(answer.ownersNote).toContain('No owner was notified about 1 changed file because it has no owner');
     });
 
-    // Production fault: the changed-path read passes qualified references directly to git.
-  it.fails('the author as the only owner: on the event (the listener leaves them out), and the file counts as owned', async () => {
+  it('the author as the only owner: on the event (the listener leaves them out), and the file counts as owned', async () => {
       const dana = makeUser({ id: 'u-dana', email: 'dana@acme.test', name: 'Dana' });
       const h = makeNotifyHarness({
         eligible: writers,
@@ -2267,8 +2254,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
       expect(answer).not.toHaveProperty('ownersNote');
     });
 
-    // Production fault: the changed-path read passes qualified references directly to git.
-  it.fails('`owner: everyone` lists nobody for its path and is counted once; the file counts as owned', async () => {
+  it('`owner: everyone` lists nobody for its path and is counted once; the file counts as owned', async () => {
       const h = makeNotifyHarness({
         eligible: writers,
         owners: eligibility({
@@ -2286,8 +2272,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
       expect(answer).not.toHaveProperty('unownedPaths');
     });
 
-    // Production fault: the changed-path read passes qualified references directly to git.
-  it.fails('`owner: everyone` on one path leaves the owners named on another', async () => {
+  it('`owner: everyone` on one path leaves the owners named on another', async () => {
       const h = makeNotifyHarness({
         eligible: writers,
         owners: eligibility({
@@ -2301,8 +2286,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
       expect(event.unresolvedOwners).toBe(1);
     });
 
-    // Production fault: the changed-path read passes qualified references directly to git.
-  it.fails('an owner without an account is counted, not handed over, and their file still has an owner', async () => {
+  it('an owner without an account is counted, not handed over, and their file still has an owner', async () => {
       const h = makeNotifyHarness({
         eligible: writers,
         owners: eligibility({ [LEGAL]: { emails: ['nobody@acme.test'] }, [SALES]: { emails: ['dana@acme.test'] } }),
@@ -2348,8 +2332,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
       }
     });
 
-    // Production fault: the changed-path read passes qualified references directly to git.
-  it.fails('a non-ASCII, spaced file name reaches the owners verbatim, not quoted by git', async () => {
+  it('a non-ASCII, spaced file name reaches the owners verbatim, not quoted by git', async () => {
       const h = makeNotifyHarness({
         eligible: null,
         owners: eligibility({ [ODD]: { emails: ['dana@acme.test'] } }),
@@ -2362,8 +2345,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
       expect(answer).not.toHaveProperty('unownedPaths');
     });
 
-    // Production fault: the changed-path read passes qualified references directly to git.
-  it.fails('names the first 25 unowned paths in diff order, with the total', async () => {
+  it('names the first 25 unowned paths in diff order, with the total', async () => {
       const owners = eligibility(Object.fromEntries(MANY.map((p) => [p, { emails: [] as string[] }])));
       const h = makeNotifyHarness({ eligible: null, owners, workspace: manyWorkspace });
       const answer = await h.svc.openChangeRequest(primaryWorkspaceId('ali/x'), user, INPUT);

@@ -194,7 +194,7 @@ describe('a deployment that moves to a repository it keeps', () => {
     await git(theirs, ['add', '-A']);
     await git(theirs, ['commit', '-m', 'the handbook']);
     await git(theirs, ['push', hosted, 'main']);
-    const first = await save({ kbRepoUrl: 'https://git.example.com/acme/kb.git', gitToken: 'a-token', defaultBranch: 'main', protectedBranches: 'main' });
+    const first = await save({ kbRepoUrl: 'https://git.example.com/acme/kb.git', gitToken: 'a-token', defaultBranch: 'main' });
     expect(first.status, JSON.stringify(first.body)).toBe(200);
     const copy = workingCopy('main');
     expect(await git(copy, ['config', '--get', 'remote.origin.url'])).toBe(hosted);

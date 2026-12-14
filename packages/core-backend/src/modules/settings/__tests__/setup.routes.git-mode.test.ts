@@ -127,18 +127,32 @@ function listen(
 }
 
 const HOSTED = { kbRepoUrl: 'https://git.example.com/acme/kb.git', gitToken: 'the-token' };
-const BRANCHES = { defaultBranch: 'main', protectedBranches: 'main' };
+const BRANCHES = { defaultBranch: 'main' };
 
 describe('setup status: the choice of repository', () => {
-  it('offers the ways there are, and says none is chosen on a new deployment', async () => {
-    const { status } = listen();
-    expect(await status()).toMatchObject({ complete: false, repository: { mode: null, modes: ['managed', 'token'] } });
+  /** A deployment that names nothing keeps its repository itself, on main, from its first boot (D127). */
+  it('offers the ways there are, and is complete on a managed repository on a new deployment', async () => {
+    // Booted as the composition root boots it: on the default branch the source names, main.
+    const { status } = listen({ kb: testKbContext({ branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } }) });
+    expect(await status()).toMatchObject({ complete: true, repository: { mode: 'managed', chosen: 'managed', modes: ['managed', 'token'] } });
   });
 
   it('says a deployment configured before there was a choice is on the way it has', async () => {
-    const { status, save } = listen({ kb: testKbContext() });
-    await save({ ...HOSTED, ...BRANCHES });
-    expect(await status()).toMatchObject({ repository: { mode: 'token' } });
+    Object.assign(process.env, { KB_REPO_URL: HOSTED.kbRepoUrl, GIT_TOKEN: HOSTED.gitToken, DEFAULT_BRANCH: 'main' });
+    const { status } = listen({ kb: testKbContext() });
+    expect(await status()).toMatchObject({ complete: true, repository: { mode: 'token', chosen: 'token' } });
+  });
+
+  it('is on token with only an address, and not complete until it has a token and a default branch', async () => {
+    Object.assign(process.env, { KB_REPO_URL: HOSTED.kbRepoUrl });
+    const { status } = listen();
+    expect(await status()).toMatchObject({ complete: false, repository: { mode: 'token', chosen: 'token' } });
+  });
+
+  it('keeps a pinned way: GIT_MODE=token with nothing else is on token, and not complete', async () => {
+    Object.assign(process.env, { GIT_MODE: 'token' });
+    const { status } = listen();
+    expect(await status()).toMatchObject({ complete: false, repository: { mode: 'token', chosen: 'token' } });
   });
 });
 
@@ -160,20 +174,20 @@ describe('choosing a repository the deployment keeps', () => {
     expect([...kb.protectedBranches]).toEqual(['~primary~main']);
   });
 
-  it('keeps the branches an admin named over its own', async () => {
-    const { save, ensured, settings } = listen();
-    const res = await save({ gitMode: 'managed', defaultBranch: 'live', protectedBranches: 'live, draft' });
+  it('keeps the default branch an admin named over its own, and protects it alone', async () => {
+    const { save, ensured, settings, kb } = listen();
+    const res = await save({ gitMode: 'managed', defaultBranch: 'live' });
     expect(res.status).toBe(200);
     expect(ensured).toEqual(['live']);
     expect(settings.resolve('defaultBranch')).toBe('live');
-    expect(settings.resolve('protectedBranches')).toBe('live, draft');
+    expect(kb.defaultBranch).toBe('~primary~live');
+    expect([...kb.protectedBranches]).toEqual(['~primary~live']);
   });
 
   it('names no branches for any other way: a repository that exists is asked for its own', async () => {
     const { save, settings } = listen();
     await save({ ...HOSTED, gitMode: 'token' });
     expect(settings.resolve('defaultBranch')).toBe('');
-    expect(settings.resolve('protectedBranches')).toBe('');
   });
 
   it('refuses the choice when the repository cannot be created, and stores nothing', async () => {
@@ -197,9 +211,11 @@ describe('choosing a repository the deployment keeps', () => {
 });
 
 describe('a deployment that is serving moves to another repository', () => {
+  /** Serving a repository on a host: a new deployment, on its managed repository (D127), moved there. */
   async function serving() {
     const mounted = listen({ kb: testKbContext() });
-    await mounted.save({ ...HOSTED, ...BRANCHES });
+    const moved = await mounted.save({ ...HOSTED, ...BRANCHES }, 'keep');
+    expect(moved.status, await moved.clone().text()).toBe(200);
     return mounted;
   }
 
@@ -317,8 +333,9 @@ describe('a deployment that answered everything and serves nobody', () => {
 
   it('is got going by choosing another way, when its first initialisation failed', async () => {
     const { save, status, phase, managed, source } = listen({ kb: testKbContext(), unreachable: isHosted });
-    // First run: an address and a token, accepted, and a first clone that fails.
-    const first = await save({ ...HOSTED, ...BRANCHES });
+    // First run: an address and a token, accepted (a move from the managed repository a new
+    // deployment starts on, D127), and a first clone that fails.
+    const first = await save({ ...HOSTED, ...BRANCHES }, 'keep');
     expect(first.status).toBe(500);
     expect(await status()).toMatchObject({ complete: false, kbInit: expect.any(Object), repository: { mode: 'token' } });
 
@@ -335,7 +352,7 @@ describe('a deployment that answered everything and serves nobody', () => {
   });
 
   it('is got going the same way when it booted onto a repository it could not reach', async () => {
-    Object.assign(process.env, { KB_REPO_URL: HOSTED.kbRepoUrl, GIT_TOKEN: HOSTED.gitToken, DEFAULT_BRANCH: 'main', PROTECTED_BRANCHES: 'main' });
+    Object.assign(process.env, { KB_REPO_URL: HOSTED.kbRepoUrl, GIT_TOKEN: HOSTED.gitToken, DEFAULT_BRANCH: 'main' });
     const { save, status, phase, managed } = listen({ kb: testKbContext(), bootFailed: true, unreachable: isHosted });
     expect(await status()).toMatchObject({ complete: false, repository: { mode: 'token' } });
 

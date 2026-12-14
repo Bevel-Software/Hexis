@@ -158,11 +158,11 @@ describe('choosing a repository on GitHub', () => {
     expect(kb.defaultBranch).toBe('~primary~main');
   });
 
-  it('keeps the branches an admin named over the repository trunk', async () => {
-    const { save, settings } = listen();
-    await save({ ...CHOICE, defaultBranch: 'live', protectedBranches: 'live, draft' });
+  it('keeps the default branch an admin named over the repository trunk, and protects it alone', async () => {
+    const { save, settings, kb } = listen();
+    await save({ ...CHOICE, defaultBranch: 'live' });
     expect(settings.resolve('defaultBranch')).toBe('live');
-    expect(settings.resolve('protectedBranches')).toBe('live, draft');
+    expect([...kb.protectedBranches]).toEqual(['~primary~live']);
   });
 
   /**
@@ -264,7 +264,7 @@ describe('choosing a repository on GitHub', () => {
 describe('a deployment on GitHub that is serving', () => {
   async function serving() {
     const mounted = listen({ kb: testKbContext() });
-    await mounted.save({ ...CHOICE, defaultBranch: 'main', protectedBranches: 'main' });
+    await mounted.save({ ...CHOICE, defaultBranch: 'main' });
     return mounted;
   }
 

@@ -585,8 +585,7 @@ describe('SkillService', () => {
       expect(list.some((s) => s.unmerged !== undefined || s.branch !== undefined)).toBe(false);
     });
 
-    // Production fault: the unmerged skill notice prints a reference instead of the git name.
-    test.fails('get_skill loads the draft-only skill, body starting with the unmerged line', async () => {
+    test('get_skill loads the draft-only skill, body starting with the unmerged line', async () => {
       await writeDeck();
       const res = await svc().getSkill(user, 'make-deck', undefined, { branch: DRAFT });
       expect(res.ok && res.kind === 'skill').toBe(true);
@@ -601,8 +600,7 @@ describe('SkillService', () => {
       expect(await svc().getSkill(user, 'make-deck')).toEqual({ ok: false, error: 'not_found' });
     });
 
-    // Production fault: the unmerged skill notice prints a reference instead of the git name.
-    test.fails('a skill changed on the branch loads changed there and released without the branch', async () => {
+    test('a skill changed on the branch loads changed there and released without the branch', async () => {
       await writeFile(
         join(draftKb(), 'Plugins', 'rfi', 'SKILL.md'),
         RFI_SKILL.replace('You answer RFIs.', 'You answer RFIs, in three paragraphs.'),

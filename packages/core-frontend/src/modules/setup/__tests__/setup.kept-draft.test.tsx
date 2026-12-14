@@ -48,7 +48,6 @@ const SETTINGS: SettingStatus[] = [
   setting('gitToken', 'knowledge-base', { secret: true, value: undefined }),
   setting('knowledgeBaseDir', 'knowledge-base', { restartToApply: true }),
   setting('defaultBranch', 'knowledge-base'),
-  setting('protectedBranches', 'knowledge-base'),
   setting('oidcIssuerUrl', 'sign-in'),
   setting('oidcClientId', 'sign-in'),
   setting('oidcClientSecret', 'sign-in', { secret: true, value: undefined }),

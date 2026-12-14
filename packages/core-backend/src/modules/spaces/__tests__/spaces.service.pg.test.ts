@@ -28,6 +28,8 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
   let rootNames: string[];
   /** The first repository's default branch; `''` on a deployment that has not been set up. */
   let firstDefaultBranch: string;
+  /** The first repository's address on its host, as the settings say it. */
+  const FIRST_URL = 'https://git.example.com/acme/kb.git';
   /** The deployment's own connection to its git host and what it reaches; null when it has none. */
   let connection: { token: string; reaches: Array<{ fullName: string; url: string }> } | null;
 
@@ -61,7 +63,7 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
           ? { defaultBranch: 'main', branch: branch ?? 'main', branches: ['main', 'release'], folders: ['guides', 'skills'] }
           : null,
       first: {
-        defaultBranch: () => firstDefaultBranch,
+        facts: () => ({ source: 'external' as const, url: FIRST_URL, defaultBranch: firstDefaultBranch }),
         folders: () => ({ knowledge: 'KnowledgeBase', skills: 'Skills', plugins: 'Plugins', dashboards: 'Dashboards' }),
         rootNames: async () => rootNames,
       },
@@ -132,6 +134,57 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       const [first] = await service.list();
       await expect(service.remove(first!.id)).rejects.toMatchObject({ payload: { kind: 'space-is-first' } });
       expect(await service.list()).toHaveLength(3);
+    });
+  });
+
+  describe('the first repository', () => {
+    it('is written from the settings at every start: one row, on its host, with the branch they name now', async () => {
+      const { service, repositories } = build();
+      await service.seedFirstSpaces();
+      const row = (await repositories.byKey('primary'))!;
+      expect(row).toMatchObject({ source: 'external', url: FIRST_URL, defaultBranch: 'main' });
+      firstDefaultBranch = 'trunk';
+      await service.seedFirstSpaces();
+      expect(await repositories.byKey('primary')).toMatchObject({ id: row.id, defaultBranch: 'trunk' });
+      expect((await repositories.list()).filter((r) => r.key === 'primary')).toHaveLength(1);
+      // The spaces were made once.
+      expect(await service.list()).toHaveLength(3);
+    });
+
+    it('still shows its spaces as first, with no mirror block, though its row is on a host with an address', async () => {
+      const { service } = build();
+      await service.seedFirstSpaces();
+      for (const space of await service.list()) {
+        expect(space).toMatchObject({ source: 'first', repositoryKey: 'primary', mirror: null });
+      }
+    });
+
+    it('refuses a sync setting on a first space, as on any space that is not a mirror', async () => {
+      const { service } = build();
+      const [first] = await service.list('knowledge');
+      const err = await service.update(first!.id, { syncDirection: 'both' }).then(
+        () => null,
+        (e: unknown) => e as { payload?: { kind?: string } },
+      );
+      expect(err?.payload?.kind).toBe('space-not-a-mirror');
+      expect(await service.get(first!.id)).toMatchObject({ source: 'first', mirror: null });
+    });
+
+    it('is not reused by a mirror of its own address: the mirror gets a repository of its own', async () => {
+      const { service, repositories } = build();
+      await service.seedFirstSpaces();
+      const space = await service.create({ app: 'knowledge', name: 'Again', mirror: { url: FIRST_URL, token: 'tok-1' } });
+      expect(space.source).toBe('mirror');
+      expect(space.repositoryKey).not.toBe('primary');
+      expect(await repositories.byKey(space.repositoryKey!)).toMatchObject({ source: 'external', url: FIRST_URL });
+      // The first repository's row is as it was.
+      expect(await repositories.byKey('primary')).toMatchObject({ source: 'external', url: FIRST_URL, syncDirection: 'hexis' });
+    });
+
+    it('keeps its key: a repository named primary is refused', async () => {
+      const { repositories } = build();
+      await expect(repositories.create({ key: 'primary', source: 'managed', defaultBranch: 'main' })).rejects.toMatchObject({ payload: { kind: 'repository-primary-reserved' } });
+      await expect(repositories.create({ key: 'primary', source: 'external', url: FIRST_URL, defaultBranch: 'main' })).rejects.toMatchObject({ payload: { kind: 'repository-primary-reserved' } });
     });
   });
 

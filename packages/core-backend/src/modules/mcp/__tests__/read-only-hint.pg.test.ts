@@ -100,7 +100,7 @@ async function startPlatform(opts: PlatformOptions = {}) {
     secretsEncKey: randomBytes(32).toString('base64'), internalTokenSecret: 'hosted-hints-internal-secret',
     embedSharedSecret: '', trustProxy: '', gitTimeoutMs: 30_000,
     publicBackendUrl: baseUrl, publicFrontendUrl: baseUrl, configuredPublicFrontendUrl: baseUrl,
-    settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main', PROTECTED_BRANCHES: 'main' },
+    settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main' },
   };
   const core = await createCoreServices(config, { mirrorSharedBindings: false, bots: () => readerBots });
   stops.push(() => stopCore(core));

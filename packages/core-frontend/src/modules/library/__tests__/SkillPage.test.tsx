@@ -1438,8 +1438,7 @@ describe('SkillPage: deciding on a change', () => {
     }
   });
 
-  // Production fault: the message displays a branch reference instead of its git name.
-  it.fails('marks the box blocked when the merge comes back conflicted', async () => {
+  it('marks the box blocked when the merge comes back conflicted', async () => {
     const bus = makeFakeBus();
     renderPage(true, [foreignCr], [], bus);
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
@@ -1559,8 +1558,7 @@ describe('SkillPage: deciding on a change', () => {
    * submitting reuses the existing request instead of opening a second one
    * against the same branch.
    */
-  // Production fault: ownCr compares a qualified branch with the bare suggestion name.
-  it.fails("continues the caller's own request before its touched paths are computed", async () => {
+  it("continues the caller's own request before its touched paths are computed", async () => {
     const uncomputed = {
       ...foreignCr,
       appAuthor: { name: 'Razvan' },
@@ -2091,8 +2089,7 @@ describe('SkillPage: deleted elsewhere', () => {
     serverMock.fileOnBranch.mockClear();
   };
 
-  // Production fault: the message displays a branch reference instead of its git name.
-  it.fails('says the skill was deleted, and by whom, when its SKILL.md is gone', async () => {
+  it('says the skill was deleted, and by whom, when its SKILL.md is gone', async () => {
     const bus = makeFakeBus();
     renderPage(true, [], [], bus);
     await settledReads();
@@ -2108,8 +2105,7 @@ describe('SkillPage: deleted elsewhere', () => {
     expect(screen.queryByTestId('md-view')).toBeNull();
   });
 
-  // Production fault: the message displays a branch reference instead of its git name.
-  it.fails('names nobody for a pull from the repository host', async () => {
+  it('names nobody for a pull from the repository host', async () => {
     const bus = makeFakeBus();
     renderPage(true, [], [], bus);
     await settled();

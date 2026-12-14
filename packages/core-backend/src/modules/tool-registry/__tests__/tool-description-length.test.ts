@@ -35,8 +35,7 @@ import { emptySkills, hexisTools, servedMetaTools, unused } from '../../../__tes
  */
 
 describe('no Hexis tool description is long enough to be cut', () => {
-  // Production fault: get_agent_guide is 1210 characters against the 1200 character cap.
-  it.fails(`keeps every description a client is handed within ${TOOL_DESCRIPTION_CAP} characters`, async () => {
+  it(`keeps every description a client is handed within ${TOOL_DESCRIPTION_CAP} characters`, async () => {
     const over = (await hexisTools())
       .map((t) => ({ tool: t.name, chars: clientVisibleLength(t) }))
       .filter((m) => m.chars > TOOL_DESCRIPTION_CAP)

@@ -6,6 +6,7 @@ import { ShellRoutes } from '../CoreAppShell';
 import { registrySettingsPages } from '../../modules/settings';
 import { AppRegistryContext, makeRegistry, type AdminMenuItem, type AppDef } from '../registry';
 import { nodeRoutes } from '../../__tests__/node-ids';
+import { PERSONAL_SPACE_ROUTE } from '../../modules/spaces';
 
 // The server, for the route that says which file an id is.
 const apiMock = vi.hoisted(() => ({ authFetch: vi.fn() }));
@@ -331,6 +332,17 @@ describe('ShellRoutes with a settings page the registry brings', () => {
         adminMenuItems: [{ id: 'page', label: 'Page', path: address, page: <div /> }],
       });
       expect(registrySettingsPages(registry), `a page at ${address} (${pattern})`).toEqual([]);
+    }
+  });
+
+  it('lets no registry page take the address of the personal space', () => {
+    const table = createRoutesFromChildren(ShellRoutes({ apps }).props.children);
+    const patterns = (routes: RouteObject[]): string[] =>
+      routes.flatMap((route) => [...(route.path ? [route.path] : []), ...patterns(route.children ?? [])]);
+    expect(patterns(table)).toContain(PERSONAL_SPACE_ROUTE);
+    for (const address of ['/personal/knowledge', '/personal/skills/notes']) {
+      const registry = makeRegistry({ apps, adminMenuItems: [{ id: 'page', label: 'Page', path: address, page: <div /> }] });
+      expect(registrySettingsPages(registry), address).toEqual([]);
     }
   });
 });

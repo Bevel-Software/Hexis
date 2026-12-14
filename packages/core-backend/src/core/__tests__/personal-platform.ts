@@ -1,0 +1,181 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { randomBytes } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  createCoreServices,
+  createCoreServer,
+  stopCore,
+  defaultKbTemplateDir,
+  defaultStarterPacksDir,
+  type TenantConfig,
+} from '../../index.js';
+import { scratchDatabaseUrl } from '../../__tests__/pg-scratch.js';
+
+/**
+ * One whole server for the tests of personal spaces: HTTP, the agent tools,
+ * real git and a scratch Postgres. Each person signs in with a password and
+ * holds a connection key, so a test calls the app's routes as them and the
+ * agent tools as their agent.
+ */
+
+const run = promisify(execFile);
+
+/** The folder the agent tools address the knowledge base by. */
+export const KB = 'knowledge-base';
+export const ADMIN_EMAIL = 'admin@example.com';
+/** Holds the "Create Spaces" role from the seeded roles file. */
+export const MAKER_EMAIL = 'maker@example.com';
+const PASSWORD = 'Personal-spaces-test-1!';
+
+export interface Answer {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+export interface Person {
+  id: string;
+  email: string;
+  /** An app route under `/api`, with this person's session. */
+  call(method: string, url: string, body?: unknown): Promise<Answer>;
+  /** An agent tool, with this person's connection key. */
+  tool(name: string, body: unknown): Promise<Answer>;
+  /** A tool hosted on a route of its own (`/api<url>`), with this person's connection key. */
+  toolAt(url: string, body: unknown): Promise<Answer>;
+  /** Any route under `/api`, with this person's connection key. */
+  withKey(method: string, url: string, body?: unknown): Promise<Answer>;
+}
+
+const answerOf = async (res: Response): Promise<Answer> => {
+  const text = await res.text();
+  let body: Record<string, unknown> = {};
+  if (text) {
+    try {
+      body = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      body = { text };
+    }
+  }
+  return { status: res.status, body };
+};
+
+export async function startPersonalPlatform(opts: {
+  /** More branches of the repository, made from `main` before the server starts. */
+  branches?: readonly string[];
+  /** More settings from the environment, as a deployment sets them. */
+  env?: Record<string, string>;
+} = {}) {
+  const stops: Array<() => Promise<void>> = [];
+  const root = await mkdtemp(join(tmpdir(), 'personal-spaces-'));
+  stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  const seed = join(root, 'seed');
+  await cp(defaultKbTemplateDir(), seed, { recursive: true });
+  await writeFile(join(seed, 'roles.yaml'), `roles:\n  Admin:\n    - ${ADMIN_EMAIL}\n  Create Spaces:\n    - ${MAKER_EMAIL}\n`);
+  await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '---\nid: guide\n---\n# Guide\n');
+  const identity = ['-c', 'user.name=Test', '-c', `user.email=${ADMIN_EMAIL}`];
+  await run('git', ['init', '-q', '-b', 'main'], { cwd: seed });
+  await run('git', ['add', '.'], { cwd: seed });
+  await run('git', [...identity, 'commit', '-qm', 'Seed test knowledge base'], { cwd: seed });
+  for (const branch of opts.branches ?? []) await run('git', ['branch', branch], { cwd: seed });
+  const repository = join(root, 'repository.git');
+  await run('git', ['clone', '-q', '--bare', seed, repository]);
+
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as AddressInfo).port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const config: TenantConfig = {
+    port, databaseUrl: await scratchDatabaseUrl('hexis_personal_spaces'), dbSchema: 'public', nodeEnv: 'test',
+    tenantId: 'bevel', externalApiKeyPrefix: 'bevel_', internalTokenPrefix: 'bevel-internal_',
+    uploadTokenPrefix: 'bevel-upload_', mcpOAuthTokenPrefix: 'bevel-mcp_',
+    workspacesRoot: join(root, 'workspaces'), backupsRoot: join(root, 'backups'),
+    agentUploadsRoot: join(root, 'uploads'), docExtractCacheRoot: join(root, 'extracts'),
+    jwtSecret: 'personal-spaces-test-secret', adminEmail: ADMIN_EMAIL, adminPassword: 'test-password',
+    oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
+    kbRepoUrl: repository, kbDirName: KB, gitUsername: '', gitToken: '',
+    kbTemplateDir: defaultKbTemplateDir(), starterPacksDir: defaultStarterPacksDir(),
+    updateCheckEnabled: false, loginPasswordEnabled: true, allowedEmailDomains: [],
+    secretsEncKey: randomBytes(32).toString('base64'), internalTokenSecret: 'personal-spaces-internal-secret',
+    embedSharedSecret: '', trustProxy: '', gitTimeoutMs: 30_000,
+    publicBackendUrl: baseUrl, publicFrontendUrl: baseUrl, configuredPublicFrontendUrl: baseUrl,
+    settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main', ...opts.env },
+  };
+  const core = await createCoreServices(config, { mirrorSharedBindings: false });
+  stops.push(() => stopCore(core));
+  const app = await createCoreServer(core, {});
+  server.on('request', app);
+  stops.push(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  });
+
+  const signIn = async (email: string, password: string): Promise<Person> => {
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+    if (login.status !== 200) throw new Error(`${email} could not sign in: ${login.status} ${await login.text()}`);
+    const { token, user } = (await login.json()) as { token: string; user: { id: string } };
+    const { plaintext: key } = await core.externalApiKeyService.mint(user.id, 'personal-spaces-test');
+    return {
+      id: user.id,
+      email,
+      call: async (method, url, body) =>
+        answerOf(
+          await fetch(`${baseUrl}/api${url}`, {
+            method,
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          }),
+        ),
+      withKey: async (method, url, body) =>
+        answerOf(
+          await fetch(`${baseUrl}/api${url}`, {
+            method,
+            headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          }),
+        ),
+      toolAt: async (url, body) =>
+        answerOf(
+          await fetch(`${baseUrl}/api${url}`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          }),
+        ),
+      tool: async (name, body) =>
+        answerOf(
+          await fetch(`${baseUrl}/api/agent/tools/${name}`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          }),
+        ),
+    };
+  };
+
+  /** A new account with this name, signed in. */
+  const person = async (email: string, name: string): Promise<Person> => {
+    await core.authService.createAccount(email, name, PASSWORD);
+    return signIn(email, PASSWORD);
+  };
+
+  const admin = await signIn(ADMIN_EMAIL, 'test-password');
+
+  return {
+    core,
+    admin,
+    person,
+    stop: async () => {
+      for (const stop of stops.reverse()) await stop();
+    },
+  };
+}
+
+export type PersonalPlatform = Awaited<ReturnType<typeof startPersonalPlatform>>;

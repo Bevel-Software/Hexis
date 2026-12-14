@@ -761,8 +761,7 @@ describe('ToolPage: deleted elsewhere', () => {
     });
   }
 
-  // Production fault: the message displays a branch reference instead of its git name.
-  it.fails('says the tool was deleted, by whom, and Close lands on Skills & Tools', async () => {
+  it('says the tool was deleted, by whom, and Close lands on Skills & Tools', async () => {
     fileStatus = 404;
     renderPage({ live: true });
     await changedElsewhere();

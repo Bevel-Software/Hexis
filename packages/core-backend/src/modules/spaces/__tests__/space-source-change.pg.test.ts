@@ -138,7 +138,7 @@ describe.skipIf(!PG_ADMIN_URL)('where a space keeps its content, and removing on
       sourceChange,
       bin,
       first: {
-        defaultBranch: () => 'main',
+        facts: () => ({ source: 'external' as const, url: 'https://git.example.com/acme/kb.git', defaultBranch: 'main' }),
         folders: () => ({ knowledge: 'KnowledgeBase', skills: 'Skills', plugins: 'Plugins', dashboards: 'Dashboards' }),
         rootNames: async () => [],
       },
@@ -415,6 +415,24 @@ describe.skipIf(!PG_ADMIN_URL)('where a space keeps its content, and removing on
     );
   });
 
+  describe('a space the deployment was set up with', () => {
+    it(
+      'keeps its content in the first repository: a source change is refused, and so is its removal',
+      async () => {
+        const p = build();
+        await p.service.seedFirstSpaces();
+        const [first] = await p.service.list('knowledge');
+        expect(first).toMatchObject({ source: 'first', mirror: null });
+        expect(kindOf(await refusal(p.service.update(first!.id, { source: { kind: 'hexis' } })))).toBe('space-is-first');
+        expect(kindOf(await refusal(p.service.remove(first!.id)))).toBe('space-is-first');
+        expect(await p.service.get(first!.id)).toMatchObject({ source: 'first', repositoryKey: 'primary' });
+        // The first repository's row is not a mirror anybody can take over.
+        expect((await p.repositories.byKey('primary'))!.source).toBe('external');
+      },
+      PG_TEST_TIMEOUT,
+    );
+  });
+
   describe('removing a space', () => {
     it(
       'disconnects a mirror at once: the space and the repository leave this deployment, and the host keeps everything',
@@ -498,7 +516,7 @@ describe.skipIf(!PG_ADMIN_URL)('where a space keeps its content, and removing on
         const row = (await p.repositories.byKey('notes'))!;
         expect(kindOf(await refusal(p.bin.discardRepository(row.id)))).toBe('repository-in-use');
         expect(await exists(p.managedDir('notes'))).toBe(true);
-        const first = await p.repositories.ensurePrimary('main');
+        const first = await p.repositories.ensureFirst({ source: 'external', url: 'https://git.example.com/acme/kb.git', defaultBranch: 'main' });
         expect(kindOf(await refusal(p.bin.discardRepository(first.id)))).toBe('repository-primary-reserved');
         expect(await p.service.get(made.id)).toMatchObject({ source: 'hexis' });
       },

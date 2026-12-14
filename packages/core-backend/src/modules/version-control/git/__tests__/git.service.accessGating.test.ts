@@ -469,8 +469,7 @@ describe('GitService — push gate reads raw paths and judges each commit by its
     expect(await originTip(originDir)).toBe(before);
   });
 
-  // Production fault: the operator record prints a branch reference instead of its git name.
-  it.fails('the record form of a refusal names the file and the roles, and counts the people instead of naming them', async () => {
+  it('the record form of a refusal names the file and the roles, and counts the people instead of naming them', async () => {
     const { svc, repo } = await setup({ users: [BOB], writable: () => false });
     await commitAs(repo, BOB, 'Restricted/x.md', 'bob\n');
 
@@ -538,8 +537,7 @@ describe('GitService — push gate reads raw paths and judges each commit by its
     expect(await originTip(originDir)).toBe(before);
   });
 
-  // Production fault: the operator record prints a branch reference instead of its git name.
-  it.fails('the pusher is not told a refused file they may not read, nor its writers; the operator’s record still names the file and its roles', async () => {
+  it('the pusher is not told a refused file they may not read, nor its writers; the operator’s record still names the file and its roles', async () => {
     const { svc, repo, readCalls } = await setup({
       users: [BOB],
       writable: (_email, p) => !p.startsWith('Secret/'),

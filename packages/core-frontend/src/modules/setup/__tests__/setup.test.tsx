@@ -41,7 +41,6 @@ const SETTINGS: SettingStatus[] = [
   { key: 'skillsDir', section: KB, source: 'unset', value: '', configured: false, secret: false, restartToApply: true },
   { key: 'pluginsDir', section: KB, source: 'unset', value: '', configured: false, secret: false, restartToApply: true },
   { key: 'defaultBranch', envVar: 'DEFAULT_BRANCH', section: KB, source: 'unset', value: '', configured: false, secret: false, restartToApply: true },
-  { key: 'protectedBranches', envVar: 'PROTECTED_BRANCHES', section: KB, source: 'unset', value: '', configured: false, secret: false, restartToApply: true },
   { key: 'oidcClientSecret', envVar: 'OIDC_CLIENT_SECRET', section: 'sign-in', source: 'unset', configured: false, secret: true, restartToApply: false },
 ];
 
@@ -271,8 +270,8 @@ describe('SetupScreen', () => {
 
     expect(await screen.findByText(/Connected/)).toBeInTheDocument();
     expect(screen.getByLabelText('Main branch')).toHaveValue('release');
-    // The field nobody answered still gets the suggestion.
-    expect(screen.getByLabelText('Branches that need approval')).toHaveValue('main');
+    // Only the main branch is protected: there is no list of branches to fill in.
+    expect(screen.queryByLabelText('Branches that need approval')).toBeNull();
   });
 
   /**
@@ -371,7 +370,7 @@ describe('SetupScreen', () => {
       ...SETTINGS.map((s) =>
         s.key === 'kbRepoUrl'
           ? { ...s, source: 'stored' as const, value: 'https://example.com/kb.git', configured: true }
-          : s.key === 'defaultBranch' || s.key === 'protectedBranches'
+          : s.key === 'defaultBranch'
             ? { ...s, source: 'stored' as const, value: 'main', configured: true }
             : s,
       ),
@@ -407,7 +406,7 @@ describe('SetupScreen', () => {
     const stored = SETTINGS.map((s) =>
       s.key === 'kbRepoUrl'
         ? { ...s, source: 'stored' as const, value: 'https://example.com/kb.git', configured: true }
-        : s.key === 'defaultBranch' || s.key === 'protectedBranches'
+        : s.key === 'defaultBranch'
           ? { ...s, source: 'stored' as const, value: 'main', configured: true }
           : s,
     );
@@ -532,24 +531,6 @@ describe('SetupScreen', () => {
     expect(screen.getByLabelText('Main branch')).not.toHaveAttribute('list');
   });
 
-  /**
-   * Neither branch field is valid on its own — the default has to appear in the
-   * protected list — so the server checks the pair and the screen marks the
-   * field with room to hold the answer.
-   */
-  it('surfaces the pair problem the server reports', async () => {
-    await renderScreen();
-    api.saveSettings.mockRejectedValue(
-      new SettingsProblems({
-        protectedBranches: 'The default branch ("main") must be one of the protected branches (release).',
-      }),
-    );
-    await userEvent.type(screen.getByLabelText('Main branch'), 'main');
-    await userEvent.type(screen.getByLabelText('Branches that need approval'), 'release');
-    await userEvent.click(saveButton());
-    expect(await screen.findByRole('alert')).toHaveTextContent('must be one of the protected');
-  });
-
   /** SSO is optional, so the screen shows the one thing the provider needs. */
   it('shows the redirect URI to register with the provider', async () => {
     await renderScreen();
@@ -617,7 +598,6 @@ describe('SetupScreen', () => {
     });
     await userEvent.click(screen.getByRole('button', { name: 'Test connection' }));
     await waitFor(() => expect(screen.getByLabelText('Main branch')).toHaveValue('trunk'));
-    expect(screen.getByLabelText('Branches that need approval')).toHaveValue('trunk');
   });
 
   it('leaves version fields somebody already filled in alone', async () => {
@@ -630,9 +610,9 @@ describe('SetupScreen', () => {
   });
 
   /**
-   * The branch pair lives under Advanced now, and the server validates it as a
-   * pair. A message about it landing inside a closed box is a form that refuses
-   * to save and will not say why, so the box opens itself.
+   * The main branch lives under Advanced. A message about it landing inside a
+   * closed box is a form that refuses to save and will not say why, so the box
+   * opens itself.
    */
   it('opens Advanced when the problem is inside it', async () => {
     await renderScreen();
@@ -640,13 +620,13 @@ describe('SetupScreen', () => {
     expect(advanced).not.toHaveAttribute('open');
 
     api.saveSettings.mockRejectedValue(
-      new SettingsProblems({ protectedBranches: 'The default branch must be one of them.' }),
+      new SettingsProblems({ defaultBranch: 'The repository has no branch of that name.' }),
     );
     await userEvent.type(screen.getByLabelText('Repository address'), 'https://x/y.git');
     await userEvent.click(saveButton());
 
     await waitFor(() => expect(document.querySelector('details')).toHaveAttribute('open'));
-    expect(await screen.findByRole('alert')).toHaveTextContent('must be one of them');
+    expect(await screen.findByRole('alert')).toHaveTextContent('no branch of that name');
   });
 
   /**
@@ -750,8 +730,10 @@ describe('SetupScreen', () => {
 
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalled());
     expect(api.saveSettings).toHaveBeenCalledWith(
-      expect.objectContaining({ defaultBranch: 'main', protectedBranches: 'main' }),
+      expect.objectContaining({ defaultBranch: 'main' }),
     );
+    // Only the main branch is protected: the save names no list of protected branches.
+    expect(api.saveSettings.mock.calls.at(-1)![0]).not.toHaveProperty('protectedBranches');
   });
 
   it('settings mode: a COMPLETE save refreshes in place, never reloads the document', async () => {
@@ -811,7 +793,7 @@ describe('SetupScreen', () => {
     // branch" notice about a value the app could have supplied itself.
     await waitFor(() =>
       expect(api.saveSettings).toHaveBeenCalledWith(
-        expect.objectContaining({ defaultBranch: 'main', protectedBranches: 'main' }),
+        expect.objectContaining({ defaultBranch: 'main' }),
       ),
     );
   });

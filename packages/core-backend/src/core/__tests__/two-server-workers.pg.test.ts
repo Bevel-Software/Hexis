@@ -84,7 +84,7 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
       secretsEncKey, internalTokenSecret: 'two-workers-internal-secret',
       embedSharedSecret: '', trustProxy: '', gitTimeoutMs: 30_000,
       publicBackendUrl: 'http://127.0.0.1:1', publicFrontendUrl: 'http://127.0.0.1:1', configuredPublicFrontendUrl: 'http://127.0.0.1:1',
-      settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main', PROTECTED_BRANCHES: 'main' },
+      settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main' },
       // What makes these two workers of one deployment and not two deployments.
       stateBackend: 'postgres',
       workerSlot: slot,

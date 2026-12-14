@@ -121,14 +121,12 @@ afterEach(async () => {
 });
 
 describe('start_session names the default branch', () => {
-  // Production fault: start_session returns a reference where the agent needs the git name.
-  it.fails('answers { sessionId, defaultBranch, connectedAs }, the branch being the deployment\'s', async () => {
+  it('answers { sessionId, defaultBranch, connectedAs }, the branch being the deployment\'s', async () => {
     const { base } = await startSession(testKbContext({ kbDirName: KB_DIR }));
     expect(await call(base)).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
   });
 
-  // Production fault: start_session returns a reference where the agent needs the git name.
-  it.fails('answers firstRun beside them while the knowledge base is empty', async () => {
+  it('answers firstRun beside them while the knowledge base is empty', async () => {
     wsDir = await mkdtemp(join(tmpdir(), 'bevel-start-session-'));
     await mkdir(join(wsDir, KB_DIR, 'KnowledgeBase'), { recursive: true });
     await writeFile(join(wsDir, KB_DIR, 'KnowledgeBase', STARTER_GUIDE_FILE), '# How to get started\n');
@@ -141,8 +139,7 @@ describe('start_session names the default branch', () => {
     });
   });
 
-  // Production fault: start_session returns a reference where the agent needs the git name.
-  it.fails('names the branch in effect when called, not the one in effect when the tool was registered', async () => {
+  it('names the branch in effect when called, not the one in effect when the tool was registered', async () => {
     const kb = testKbContext({ kbDirName: KB_DIR });
     const { base } = await startSession(kb);
     kb.applyBranchModel({ defaultBranch: 'company-state', protectedBranches: ['company-state'] });

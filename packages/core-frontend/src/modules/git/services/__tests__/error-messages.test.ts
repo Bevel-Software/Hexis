@@ -96,8 +96,7 @@ describe('friendlyGitError: translates raw backend git messages', () => {
     expect(message).toMatch(/share history/i);
   });
 
-  // Production fault: the protected branch display name still contains its repository prefix.
-  it.fails('returns the no-shared-history message when the body carries the kind', () => {
+  it('returns the no-shared-history message when the body carries the kind', () => {
     const err = new GitApiError(
       400,
       'The draft "alice/orphan" doesn\'t share history with "target-company-state". …',
@@ -186,8 +185,7 @@ describe('parseGitError: structured form for actionable UIs', () => {
     expect(info).toEqual({ kind: 'plain', message: 'oops' });
   });
 
-  // Production fault: the protected branch display name still contains its repository prefix.
-  it.fails('returns kind=no-shared-history with head + base when the body shape matches', () => {
+  it('returns kind=no-shared-history with head + base when the body shape matches', () => {
     const err = new GitApiError(
       400,
       'The draft "alice/orphan" doesn\'t share history …',

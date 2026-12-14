@@ -52,7 +52,6 @@ const settingsOf = (repository = ''): SettingStatus[] => [
   setting('kbRepoUrl'),
   setting('gitToken', { secret: true, value: undefined }),
   setting('defaultBranch'),
-  setting('protectedBranches'),
 ];
 
 const MODES: GitMode[] = ['managed', 'github-app', 'token'];

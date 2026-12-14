@@ -22,12 +22,23 @@ describe.skipIf(!PG_ADMIN_URL)('DbRepositoryStore', () => {
   }, PG_TEST_TIMEOUT);
 
   it('makes the first repository once, however many ask at the same moment', async () => {
-    const made = await Promise.all(Array.from({ length: 8 }, () => store.ensurePrimary('main')));
+    const facts = { source: 'external' as const, url: 'https://git.example/acme/kb.git', defaultBranch: 'main' };
+    const made = await Promise.all(Array.from({ length: 8 }, () => store.ensureFirst(facts)));
     expect(new Set(made.map((r) => r.id)).size).toBe(1);
-    expect(made[0]).toMatchObject({ key: 'primary', source: 'primary', defaultBranch: 'main', url: null, syncDirection: 'hexis' });
-    // A later call answers the row as it is: the branch is for the first call.
-    expect((await store.ensurePrimary('other')).defaultBranch).toBe('main');
+    expect(made[0]).toMatchObject({ key: 'primary', source: 'external', defaultBranch: 'main', url: 'https://git.example/acme/kb.git', syncDirection: 'hexis' });
     expect((await store.list()).map((r) => r.key)).toEqual(['primary']);
+  });
+
+  /** The settings are where its address and default branch change: every call writes them over the row. */
+  it('writes the facts over the first repository on every call, and keeps one row', async () => {
+    const first = await store.ensureFirst({ source: 'external', url: 'https://git.example/acme/kb.git', defaultBranch: 'main' });
+    const again = await store.ensureFirst({ source: 'external', url: 'https://git.example/acme/kb.git', defaultBranch: 'trunk' });
+    expect(again.id).toBe(first.id);
+    expect(again.defaultBranch).toBe('trunk');
+    expect((await store.byKey('primary'))!.defaultBranch).toBe('trunk');
+    const managed = await store.ensureFirst({ source: 'managed', url: null, defaultBranch: 'trunk' });
+    expect(managed).toMatchObject({ id: first.id, source: 'managed', url: null, defaultBranch: 'trunk' });
+    expect((await store.list()).filter((r) => r.key === 'primary')).toHaveLength(1);
   });
 
   it('adds, reads, changes and removes a repository', async () => {
@@ -52,7 +63,7 @@ describe.skipIf(!PG_ADMIN_URL)('DbRepositoryStore', () => {
     expect(await store.update('00000000-0000-4000-8000-000000000000', { url: 'x' })).toBeNull();
 
     // The first repository first, the others by key.
-    await store.ensurePrimary('main');
+    await store.ensureFirst({ source: 'managed', url: null, defaultBranch: 'main' });
     await store.create({ key: 'archive', source: 'managed', defaultBranch: 'main' });
     expect((await store.list()).map((r) => r.key)).toEqual(['primary', 'archive', 'team-docs']);
 
@@ -78,14 +89,13 @@ describe.skipIf(!PG_ADMIN_URL)('DbRepositoryStore', () => {
     const base = { source: 'managed' as const, defaultBranch: 'main' };
     await expect(store.create({ ...base, key: 'Not A Key' })).rejects.toMatchObject({ status: 400, payload: { kind: 'repository-key-invalid' } });
     await expect(store.create({ ...base, key: 'primary' })).rejects.toMatchObject({ payload: { kind: 'repository-primary-reserved' } });
-    await expect(store.create({ ...base, key: 'second', source: 'primary' })).rejects.toMatchObject({ payload: { kind: 'repository-primary-reserved' } });
     await expect(store.create({ key: 'far', source: 'external', defaultBranch: 'main' })).rejects.toMatchObject({ payload: { kind: 'repository-url-missing' } });
     await store.create({ ...base, key: 'twice' });
     await expect(store.create({ ...base, key: 'twice' })).rejects.toMatchObject({ status: 409, payload: { kind: 'repository-key-taken' } });
   });
 
   it('does not remove the first repository, nor one a space still names', async () => {
-    const primary = await store.ensurePrimary('main');
+    const primary = await store.ensureFirst({ source: 'external', url: 'https://git.example/acme/kb.git', defaultBranch: 'main' });
     await expect(store.remove(primary.id)).rejects.toMatchObject({ payload: { kind: 'repository-primary-reserved' } });
 
     const used = await store.create({ key: 'used', source: 'managed', defaultBranch: 'main' });

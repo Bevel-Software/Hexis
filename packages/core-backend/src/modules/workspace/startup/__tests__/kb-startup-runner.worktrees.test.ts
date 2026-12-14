@@ -281,8 +281,7 @@ describe('a boot that opens every remote branch', () => {
 });
 
 describe('a deployment upgraded over full clones', () => {
-  // Production fault: conversion compares the plain git branch with a qualified reference.
-  it.fails('converts every clone to a worktree, keeps the commits the remote lacks, and removes the clones', async () => {
+  it('converts every clone to a worktree, keeps the commits the remote lacks, and removes the clones', async () => {
     for (const branch of [...PROTECTED, ...DRAFTS]) await legacyClone(branch);
     // Two commits a failed push left on one branch.
     const alice = checkoutOf('alice/a');
@@ -311,8 +310,8 @@ describe('a deployment upgraded over full clones', () => {
     expect(await objectStoresUnder(workspacesRoot)).toEqual([]);
   });
 
-  // Production fault: conversion compares the plain git branch with a qualified reference.
-  it.fails('keeps the stash and the other local refs of a clone it converts in the repository', async () => {
+  // An operator log line names the branch by its reference: it must say which repository.
+  it('keeps the stash and the other local refs of a clone it converts in the repository', async () => {
     const alice = await legacyClone('alice/a');
     // Two stash entries: recovery work set aside, in no branch.
     await fs.writeFile(path.join(alice, 'draft.md'), 'stashed first', 'utf8');
@@ -333,7 +332,8 @@ describe('a deployment upgraded over full clones', () => {
     await makeRunner([touchDefault]).runAll();
 
     expect(await workingCopyShape(alice)).toBe('worktree');
-    const ns = 'refs/kb-converted/~primary~alice%2Fa';
+    // The namespace is the encoded git name, with no repository part.
+    const ns = 'refs/kb-converted/alice%2Fa';
     const held = (ref: string) => git(repositoryDir(), ['rev-parse', ref]).then((o) => o.trim());
     expect(stashes).toHaveLength(2);
     expect(await held(`${ns}/stash/0`)).toBe(stashes[0]);
@@ -345,14 +345,14 @@ describe('a deployment upgraded over full clones', () => {
     await expect(held(`${ns}/heads/bob/b`)).rejects.toThrow();
     // Read from the worktree as from any other ref of the repository.
     expect(await git(alice, ['show', `${ns}/heads/alice/side:side.md`])).toBe('on a side branch');
-    expect(info.mock.calls.flat().join('\n')).toMatch(/"alice\/a" clone's stash and other local refs are kept/);
+    expect(info.mock.calls.flat().join('\n')).toMatch(/"~primary~alice\/a" clone's stash and other local refs are kept/);
     // The collection the startup phase runs keeps them.
     await git(repositoryDir(), ['gc', '--prune=now', '--quiet']);
     expect((await git(repositoryDir(), ['cat-file', '-t', stashes[1]!])).trim()).toBe('commit');
   });
 
-  // Production fault: the startup warning prints a reference instead of the git name.
-  it.fails('keeps a clone it cannot convert working as a clone, says which branch, converts the rest, and tries again at the next boot', async () => {
+  // An operator log line names the branch by its reference: it must say which repository.
+  it('keeps a clone it cannot convert working as a clone, says which branch, converts the rest, and tries again at the next boot', async () => {
     for (const branch of [DEFAULT_BRANCH, 'alice/a', 'bob/b']) await legacyClone(branch);
     const alice = checkoutOf('alice/a');
     // Work in the working tree, not yet in a commit: not the conversion's to discard.
@@ -363,7 +363,7 @@ describe('a deployment upgraded over full clones', () => {
 
     expect(await workingCopyShape(alice)).toBe('clone');
     expect(await fs.readFile(path.join(alice, 'draft.md'), 'utf8')).toBe('being edited');
-    expect(warn.mock.calls.flat().join('\n')).toMatch(/"alice\/a" working copy is still a full clone/);
+    expect(warn.mock.calls.flat().join('\n')).toMatch(/"~primary~alice\/a" working copy is still a full clone/);
     expect(await workingCopyShape(checkoutOf('bob/b'))).toBe('worktree');
     expect(await workingCopyShape(checkoutOf(DEFAULT_BRANCH))).toBe('worktree');
 
@@ -374,8 +374,8 @@ describe('a deployment upgraded over full clones', () => {
     expect((await git(alice, ['rev-parse', 'HEAD'])).trim()).toBe(tip);
   });
 
-  // Production fault: the startup warning prints a reference instead of the git name.
-  it.fails('leaves a clone whose objects cannot be read in place, and the boot goes on', async () => {
+  // An operator log line names the branch by its reference: it must say which repository.
+  it('leaves a clone whose objects cannot be read in place, and the boot goes on', async () => {
     for (const branch of [DEFAULT_BRANCH, 'alice/a']) await legacyClone(branch);
     const alice = checkoutOf('alice/a');
     const tip = await commitIn(alice, 'lost.md', 'unreadable');
@@ -387,12 +387,11 @@ describe('a deployment upgraded over full clones', () => {
 
     expect(await workingCopyShape(alice)).toBe('clone');
     expect((await git(alice, ['rev-parse', 'refs/heads/alice/a'])).trim()).toBe(tip);
-    expect(warn.mock.calls.flat().join('\n')).toMatch(/"alice\/a" working copy is still a full clone/);
+    expect(warn.mock.calls.flat().join('\n')).toMatch(/"~primary~alice\/a" working copy is still a full clone/);
     expect(await workingCopyShape(checkoutOf(DEFAULT_BRANCH))).toBe('worktree');
   });
 
-  // Production fault: conversion compares the plain git branch with a qualified reference.
-  it.fails('finishes a conversion a crash cut short, with the clone moved aside and no worktree yet', async () => {
+  it('finishes a conversion a crash cut short, with the clone moved aside and no worktree yet', async () => {
     const alice = await legacyClone('alice/a');
     const tip = await commitIn(alice, 'unpushed.md', 'kept');
     await fs.rename(alice, path.join(path.dirname(alice), '.knowledge-base.converting'));
@@ -404,8 +403,7 @@ describe('a deployment upgraded over full clones', () => {
     await expect(fs.access(path.join(path.dirname(alice), '.knowledge-base.converting'))).rejects.toThrow();
   });
 
-  // Production fault: conversion compares the plain git branch with a qualified reference.
-  it.fails('keeps the files git ignores in a clone it converts', async () => {
+  it('keeps the files git ignores in a clone it converts', async () => {
     const alice = await legacyClone('alice/a');
     await commitIn(alice, '.gitignore', '*.local\ncache/\n');
     await fs.writeFile(path.join(alice, 'notes.local'), 'not in any commit', 'utf8');
@@ -439,8 +437,8 @@ describe('a deployment upgraded over full clones', () => {
     await expect(fs.access(aside)).rejects.toThrow();
   });
 
-  // Production fault: conversion compares the plain git branch with a qualified reference.
-  it.fails('never copies from a converted clone it could not remove, so edits made since to ignored files stay', async () => {
+  // An operator log line names the branch by its reference: it must say which repository.
+  it('never copies from a converted clone it could not remove, so edits made since to ignored files stay', async () => {
     const alice = await legacyClone('alice/a');
     await commitIn(alice, '.gitignore', '*.local\n');
     await fs.writeFile(path.join(alice, 'notes.local'), 'from the clone', 'utf8');
@@ -455,7 +453,7 @@ describe('a deployment upgraded over full clones', () => {
       await makeRunner([touchDefault]).runAll();
       expect(await workingCopyShape(alice)).toBe('worktree');
       expect(await fs.readFile(path.join(alice, 'notes.local'), 'utf8')).toBe('from the clone');
-      expect(warn.mock.calls.flat().join('\n')).toMatch(/converted clone of "alice\/a" could not be removed/);
+      expect(warn.mock.calls.flat().join('\n')).toMatch(/converted clone of "~primary~alice\/a" could not be removed/);
 
       // Used since: an ignored file is edited in the worktree.
       await fs.writeFile(path.join(alice, 'notes.local'), 'edited since', 'utf8');

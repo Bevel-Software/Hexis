@@ -112,9 +112,10 @@ describe('assertValidRelativePath', () => {
 });
 
 describe('isProtectedBranch', () => {
-  it('protects current-company-state and target-company-state', () => {
-    expect(isProtectedBranch(currentBranchModel(), 'current-company-state')).toBe(true);
+  it('protects the default branch, target-company-state, and no other long-lived branch', () => {
     expect(isProtectedBranch(currentBranchModel(), 'target-company-state')).toBe(true);
+    // Only the default branch is protected (D124).
+    expect(isProtectedBranch(currentBranchModel(), 'current-company-state')).toBe(false);
   });
   it('does not protect user branches', () => {
     expect(isProtectedBranch(currentBranchModel(), 'ali-raza/add-owner')).toBe(false);
