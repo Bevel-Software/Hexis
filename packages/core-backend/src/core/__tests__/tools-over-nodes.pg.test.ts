@@ -1796,17 +1796,6 @@ describe.skipIf(!PG_ADMIN_URL).each([
       await eventually('the edit in git', async () => (await committed('Own/mine.txt')) === 'still mine\n');
     }, PG_TEST_TIMEOUT);
 
-    it('a path in no space keeps the old behaviour: no queue entry, the old commit', async () => {
-      if (s.prefix === '') return; // A space kept by Hexis is its whole repository.
-      const entries = await queueEntries();
-      const res = await p.admin.tool('write_file', { branch: 'main', path: `${KB}/Outside/note.txt`, content: 'outside\n' });
-      expect(res.status, JSON.stringify(res.body)).toBe(200);
-      expect(await queueEntries()).toBe(entries);
-      expect(await eventually('the file in git', async () => (await inGit('Outside/note.txt', s.remote, ''))?.toString() === 'outside\n')).toBe(true);
-      const subject = (await git(s.remote, 'log', '-1', '--format=%s', 'main', '--', 'Outside/note.txt')).trim();
-      console.log('DBLFS outside subject', subject);
-    }, PG_TEST_TIMEOUT);
-
     it('the review reject (the diff revert) on a default branch: what it answers now', async () => {
       ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/Rev/r.txt`, content: 'revert me?\n' }));
       const review = await p.admin.call('GET', `${route()}/review`);

@@ -26,7 +26,8 @@ describe.skipIf(!PG_ADMIN_URL)('a personal Skills & Tools space in the catalogue
   let ws: string;
 
   beforeAll(async () => {
-    p = await startPersonalPlatform();
+    // A file at the root of the first repository, in no space: what an upgraded deployment may hold. No tool writes there.
+    p = await startPersonalPlatform({ seeded: { 'weather.tool': TOOL('shared_weather') } });
     ada = await p.person('ada@example.com', 'Ada Lovelace');
     bob = await p.person('bob@example.com', 'Bob Other');
     maker = await p.person(MAKER_EMAIL, 'Mia Maker');
@@ -115,8 +116,7 @@ describe.skipIf(!PG_ADMIN_URL)('a personal Skills & Tools space in the catalogue
       // A file at the same path in the first repository, which the Admin reads there.
       // Before personal spaces had a workspace id of their own, the catalogue path
       // was judged at this path of the first repository, and the Admin read it.
-      const shared = await p.admin.tool('write_file', { branch: 'main', path: `${KB}/weather.tool`, content: TOOL('shared_weather'), mode: 'overwrite' });
-      expect(shared.status, JSON.stringify(shared.body)).toBe(200);
+      // (Seeded at the start: it is in no space, so no tool writes it.)
       const firstWs = workspaceIdForBranch(p.core.kb.defaultBranch);
       expect(await p.core.accessControl.canRead(firstWs, p.admin.email, 'weather.tool')).toBe(true);
       expect(await p.core.accessControl.canRead(firstWs, maker.email, 'weather.tool')).toBe(false);

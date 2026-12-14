@@ -92,7 +92,9 @@ async function startPlatform() {
   await writeFile(join(repository, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
   await mkdir(join(repository, 'Plugins', 'Files'), { recursive: true });
   await writeFile(join(repository, 'Plugins', 'Files', 'files.tool'), filesTool(storeUrl));
-  await writeFile(join(repository, 'Kept.docx'), docx(KB_TEXT));
+  // In a space: every file is in one.
+  await mkdir(join(repository, 'KnowledgeBase'), { recursive: true });
+  await writeFile(join(repository, 'KnowledgeBase', 'Kept.docx'), docx(KB_TEXT));
   const git = (args: string[]) => promisify(execFile)('git', args, { cwd: repository });
   await git(['init', '-q', '-b', 'main']);
   await git(['add', '.']);
@@ -186,7 +188,7 @@ describe.skipIf(!PG_ADMIN_URL)('the extraction of a document a tool fetched is n
     'still keeps the extraction of a knowledge-base file that read_file reads',
     async () => {
       const { client, extracts } = platform;
-      const read = textOf(await client.callTool({ name: 'read_file', arguments: { body: { branch: 'main', path: 'Kept.docx' } } }));
+      const read = textOf(await client.callTool({ name: 'read_file', arguments: { body: { branch: 'main', path: 'KnowledgeBase/Kept.docx' } } }));
       expect(read).toContain(KB_TEXT);
       expect((await filesUnder(extracts)).length).toBe(1);
     },
