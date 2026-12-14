@@ -167,6 +167,11 @@ export class DbChangeQueue implements IChangeQueue {
     return queued.length > 0;
   }
 
+  async requeueFailed(): Promise<number> {
+    const queued = await this.db.update(changeQueue).set({ status: 'waiting' }).where(eq(changeQueue.status, 'failed')).returning({ id: changeQueue.id });
+    return queued.length;
+  }
+
   async workspacesWithWaiting(): Promise<string[]> {
     const rows = await this.db
       .selectDistinct({ workspaceId: changeQueue.workspaceId })

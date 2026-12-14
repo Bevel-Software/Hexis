@@ -104,6 +104,12 @@ export interface IChangeQueue {
   markFailed(id: number, error: string, tx?: DbExecutor): Promise<boolean>;
   /** Put a `failed` or `conflict` entry back to `waiting`. Answers whether one was. */
   requeue(id: number, tx?: DbExecutor): Promise<boolean>;
+  /**
+   * Put every `failed` entry back to `waiting`, for another round of
+   * attempts: what broke it (a refused commit, a host that was away) may be
+   * over. Its place and its count of attempts stay. Answers how many.
+   */
+  requeueFailed(): Promise<number>;
   /** The workspaces that have an entry `waiting`. */
   workspacesWithWaiting(): Promise<string[]>;
   /** How many entries are not settled yet (`waiting`, `applying` or `failed`), of one workspace or of all. */

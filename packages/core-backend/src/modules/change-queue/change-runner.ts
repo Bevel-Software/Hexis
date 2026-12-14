@@ -59,7 +59,10 @@ export interface ChangeRunnerDeps {
  *
  * An attempt that breaks is tried again; after {@link ATTEMPTS} in a row the
  * entry stays `failed` and holds its place, so nothing later is committed
- * over a change that is missing. That is said in the log, for a person.
+ * over a change that is missing. That is said in the log, for a person. The
+ * slow look puts it back for another round each time, so a cause that
+ * passes (a commit that was refused, a host that was away) does not stop
+ * the workspace's git for good.
  */
 export class ChangeRunner {
   // eslint-disable-next-line bevel/no-worker-local-state -- the drains this worker has running; another worker's are its own, and the queue's claim keeps them apart
@@ -162,6 +165,12 @@ export class ChangeRunner {
     // server-worker or another, and is left alone.
     const back = await this.deps.queue.reviveApplying(STALE_CLAIM_MS);
     if (back > 0) log.warn(`${back} change(s) were left half-taken by a process that stopped; they are taken again.`);
+    // An entry that failed holds its place (C11), and with it every later
+    // change of its workspace. So it is tried again at every look, for as
+    // long as it takes: a commit that was refused, or a host that was away,
+    // does not stop a workspace's git for good.
+    const again = await this.deps.queue.requeueFailed();
+    if (again > 0) log.warn(`${again} change(s) that could not be committed are tried again; the changes behind them wait.`);
     for (const workspaceId of await this.deps.queue.workspacesWithWaiting()) {
       if (signal?.aborted) return;
       await this.drain(workspaceId);
