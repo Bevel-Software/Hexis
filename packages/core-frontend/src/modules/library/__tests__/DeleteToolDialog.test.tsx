@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -157,7 +158,7 @@ function toolFileDeleted(byUserId: string, byUserName: string) {
   stream.emit({
     kind: 'file-changed',
     workspaceId: 'target-company-state',
-    branch: 'target-company-state',
+    branch: primaryBranch('target-company-state'),
     path: 'knowledge-base/Plugins/GTM/heyreach.tool',
     newSha: 'abc',
     byUserId,

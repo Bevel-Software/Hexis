@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import type { BranchInfo, FileTreeEntry, WorkingTreeStatus } from '@bevel-software/platform-shared';
@@ -21,7 +22,7 @@ import { makeWorkspaceFixture } from '../../workspace/__tests__/testFixtures';
 
 function makeStatus(overrides: Partial<WorkingTreeStatus> = {}): WorkingTreeStatus {
   return {
-    branch: 'current-company-state',
+    branch: primaryBranch('current-company-state'),
     hasUpstream: true,
     unmergedFromUpstream: true,
     ...overrides,
@@ -147,13 +148,13 @@ describe('PullNeededBanner: gating', () => {
 
   it('renders nothing for clean protected branches because auto-update owns them', () => {
     const { container } = renderWith(
-      makeGit({ status: makeStatus({ branch: 'current-company-state' }) }),
+      makeGit({ status: makeStatus({ branch: primaryBranch('current-company-state') }) }),
     );
     expect(container.firstChild).toBeNull();
   });
 
   it('shows failed auto-update state with Update', () => {
-    renderWith(makeGit({ status: makeStatus({ branch: 'current-company-state' }) }), {
+    renderWith(makeGit({ status: makeStatus({ branch: primaryBranch('current-company-state') }) }), {
       autoUpdate: failedAutoUpdate(),
     });
 
@@ -170,7 +171,7 @@ describe('PullNeededBanner: gating', () => {
   // case below remains because in-memory tab edits ARE still a real signal.
 
   it('shows passive guidance for unsaved editor changes without a button', () => {
-    renderWith(makeGit({ status: makeStatus({ branch: 'current-company-state' }) }), {
+    renderWith(makeGit({ status: makeStatus({ branch: primaryBranch('current-company-state') }) }), {
       workspace: makeWorkspace({ hasUnsavedFileChanges: true }),
     });
 
@@ -188,7 +189,7 @@ describe('PullNeededBanner: protected branch (auto-update failed retry)', () => 
   it('calls git.pull() and does NOT invoke the change-request port on retry', async () => {
     const pull = vi.fn(async () => {});
     const { resolvePullIssue } = renderWith(
-      makeGit({ status: makeStatus({ branch: 'current-company-state' }), pull }),
+      makeGit({ status: makeStatus({ branch: primaryBranch('current-company-state') }), pull }),
       { autoUpdate: failedAutoUpdate() },
     );
 
@@ -200,7 +201,7 @@ describe('PullNeededBanner: protected branch (auto-update failed retry)', () => 
 
   it('also retries direct pull on target-company-state after auto-update fails', async () => {
     const pull = vi.fn(async () => {});
-    renderWith(makeGit({ status: makeStatus({ branch: 'target-company-state' }), pull }), {
+    renderWith(makeGit({ status: makeStatus({ branch: primaryBranch('target-company-state') }), pull }), {
       autoUpdate: failedAutoUpdate('target-company-state'),
     });
 
@@ -217,7 +218,7 @@ describe('PullNeededBanner: protected branch (auto-update failed retry)', () => 
           resolvePull = resolve;
         }),
     );
-    renderWith(makeGit({ status: makeStatus({ branch: 'current-company-state' }), pull }), {
+    renderWith(makeGit({ status: makeStatus({ branch: primaryBranch('current-company-state') }), pull }), {
       autoUpdate: failedAutoUpdate(),
     });
 
@@ -237,7 +238,7 @@ describe('PullNeededBanner: protected branch (auto-update failed retry)', () => 
     const pull = vi.fn(async () => {
       throw new Error('Network unreachable');
     });
-    renderWith(makeGit({ status: makeStatus({ branch: 'current-company-state' }), pull }), {
+    renderWith(makeGit({ status: makeStatus({ branch: primaryBranch('current-company-state') }), pull }), {
       autoUpdate: failedAutoUpdate(),
     });
 
@@ -260,7 +261,7 @@ describe('PullNeededBanner: protected branch (auto-update failed retry)', () => 
     });
     const resolvePullIssue = vi.fn();
     renderWith(
-      makeGit({ status: makeStatus({ branch: 'current-company-state' }), pull }),
+      makeGit({ status: makeStatus({ branch: primaryBranch('current-company-state') }), pull }),
       { autoUpdate: failedAutoUpdate(), resolvePullIssue },
     );
 
@@ -274,7 +275,7 @@ describe('PullNeededBanner: protected branch (auto-update failed retry)', () => 
     // the raw git terms aren't in the payload.
     expect(resolvePullIssue).toHaveBeenCalledWith(
       expect.objectContaining({
-        branch: 'current-company-state',
+        branch: primaryBranch('current-company-state'),
         kind: 'pull-failed',
         reason: expect.stringContaining('local changes that need to be sorted out'),
       }),
@@ -291,7 +292,7 @@ describe('PullNeededBanner: protected branch (auto-update failed retry)', () => 
     });
     const resolvePullIssue = vi.fn();
     renderWith(
-      makeGit({ status: makeStatus({ branch: 'current-company-state' }), pull }),
+      makeGit({ status: makeStatus({ branch: primaryBranch('current-company-state') }), pull }),
       { autoUpdate: failedAutoUpdate(), resolvePullIssue },
     );
 
@@ -312,7 +313,7 @@ describe('PullNeededBanner: protected branch (auto-update failed retry)', () => 
     const pull = vi.fn(async () => {
       throw 'oops';
     });
-    renderWith(makeGit({ status: makeStatus({ branch: 'current-company-state' }), pull }), {
+    renderWith(makeGit({ status: makeStatus({ branch: primaryBranch('current-company-state') }), pull }), {
       autoUpdate: failedAutoUpdate(),
     });
 
@@ -328,7 +329,7 @@ describe('PullNeededBanner: protected branch (auto-update failed retry)', () => 
     const pull = vi.fn(async () => {
       if (shouldFail) throw new Error('boom');
     });
-    renderWith(makeGit({ status: makeStatus({ branch: 'current-company-state' }), pull }), {
+    renderWith(makeGit({ status: makeStatus({ branch: primaryBranch('current-company-state') }), pull }), {
       autoUpdate: failedAutoUpdate(),
     });
 
@@ -355,7 +356,7 @@ describe('PullNeededBanner: workspace refresh after successful pull', () => {
     const workspace = makeWorkspace({
       refreshFileTreeResult: makeTree(['Knowledge/Foo.md', 'Knowledge/New.md']),
     });
-    renderWith(makeGit({ status: makeStatus({ branch: 'current-company-state' }), pull }), {
+    renderWith(makeGit({ status: makeStatus({ branch: primaryBranch('current-company-state') }), pull }), {
       autoUpdate: failedAutoUpdate(),
       workspace,
     });
@@ -371,7 +372,7 @@ describe('PullNeededBanner: workspace refresh after successful pull', () => {
     const onPrStale = vi.fn();
     const detachPrStale = attachPrStaleListener(onPrStale);
     try {
-      renderWith(makeGit({ status: makeStatus({ branch: 'current-company-state' }), pull }), {
+      renderWith(makeGit({ status: makeStatus({ branch: primaryBranch('current-company-state') }), pull }), {
         autoUpdate: failedAutoUpdate(),
       });
 
@@ -391,7 +392,7 @@ describe('PullNeededBanner: workspace refresh after successful pull', () => {
     const onPrStale = vi.fn();
     const detachPrStale = attachPrStaleListener(onPrStale);
     try {
-      renderWith(makeGit({ status: makeStatus({ branch: 'current-company-state' }), pull }), {
+      renderWith(makeGit({ status: makeStatus({ branch: primaryBranch('current-company-state') }), pull }), {
         autoUpdate: failedAutoUpdate(),
         workspace,
       });
@@ -421,7 +422,7 @@ describe('PullNeededBanner: feature branch (agent flow, REGRESSION)', () => {
     const detachPrStale = attachPrStaleListener(onPrStale);
     try {
       const { resolvePullIssue } = renderWith(
-        makeGit({ status: makeStatus({ branch: 'alice/draft' }), pull }),
+        makeGit({ status: makeStatus({ branch: primaryBranch('alice/draft') }), pull }),
         { workspace },
       );
 
@@ -433,7 +434,7 @@ describe('PullNeededBanner: feature branch (agent flow, REGRESSION)', () => {
       expect(onPrStale).not.toHaveBeenCalled();
       expect(resolvePullIssue).toHaveBeenCalledTimes(1);
       expect(resolvePullIssue).toHaveBeenCalledWith(
-        expect.objectContaining({ branch: 'alice/draft', kind: 'behind' }),
+        expect.objectContaining({ branch: primaryBranch('alice/draft'), kind: 'behind' }),
       );
     } finally {
       detachPrStale();
@@ -441,7 +442,7 @@ describe('PullNeededBanner: feature branch (agent flow, REGRESSION)', () => {
   });
 
   it('announces the new changes in plain words on a draft', () => {
-    renderWith(makeGit({ status: makeStatus({ branch: 'alice/draft' }) }));
+    renderWith(makeGit({ status: makeStatus({ branch: primaryBranch('alice/draft') }) }));
 
     expect(screen.getByText('New changes available')).toBeInTheDocument();
     expect(screen.getByText('Your draft doesn’t have them yet.')).toBeInTheDocument();
@@ -449,7 +450,7 @@ describe('PullNeededBanner: feature branch (agent flow, REGRESSION)', () => {
   });
 
   it('invokes the port for any non-protected branch name', () => {
-    const { resolvePullIssue } = renderWith(makeGit({ status: makeStatus({ branch: 'main' }) }));
+    const { resolvePullIssue } = renderWith(makeGit({ status: makeStatus({ branch: primaryBranch('main') }) }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Ask assistant' }));
 

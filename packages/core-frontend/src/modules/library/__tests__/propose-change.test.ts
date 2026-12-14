@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { PullRequestSummary } from '@bevel-software/platform-shared';
 
@@ -25,7 +26,7 @@ import { configureSpaces, firstSpaces, spaceFixture } from '../../../__tests__/s
 import { openChangeRequest } from '../../pr/services/pr-open.api';
 import { updateChangeRequest } from '../../pr/services/pr-edit.api';
 
-const existingCr = { number: 42, branch: 'suggestions/alice/deploy' } as PullRequestSummary;
+const existingCr = { number: 42, branch: primaryBranch('suggestions/alice/deploy') } as PullRequestSummary;
 
 const base = {
   skillName: 'deploy',
@@ -55,7 +56,7 @@ describe('proposeChange', () => {
     expect(openChangeRequest).not.toHaveBeenCalled();
     expect(createBranch).not.toHaveBeenCalled();
     // The text is committed to the existing request's own branch.
-    expect(getOrCreateWorkspace).toHaveBeenCalledWith('suggestions/alice/deploy');
+    expect(getOrCreateWorkspace).toHaveBeenCalledWith(primaryBranch('suggestions/alice/deploy'));
     expect(writeFile).toHaveBeenCalledWith('ws-branch', 'kb/Skills/deploy/SKILL.md', 'new text');
     expect(result.branch).toBe('suggestions/alice/deploy');
   });
@@ -89,7 +90,7 @@ describe('proposeChange', () => {
 
   it('a first round with no home branch forks the default branch, as before', async () => {
     await proposeChange({ ...base, existingCr: null });
-    expect(createBranch).toHaveBeenCalledWith(encodeURIComponent(DEFAULT_BRANCH), 'suggestions/alice/deploy', DEFAULT_BRANCH);
+    expect(createBranch).toHaveBeenCalledWith(encodeURIComponent(DEFAULT_BRANCH), primaryBranch('suggestions/alice/deploy'), DEFAULT_BRANCH);
     expect(openChangeRequest).toHaveBeenCalledWith(expect.objectContaining({ targetBranch: DEFAULT_BRANCH }));
   });
 });

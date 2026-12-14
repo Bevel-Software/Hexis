@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
 import { useContext } from 'react';
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
@@ -242,7 +243,7 @@ const auth = {
 // this context; the id-link tests need only that branch, so a minimal stub is
 // all the provider needs to be.
 const git = {
-  status: { branch: 'main', hasUpstream: true, unmergedFromUpstream: false },
+  status: { branch: primaryBranch('main'), hasUpstream: true, unmergedFromUpstream: false },
   branches: [],
   availability: 'ready',
   lastError: null,
@@ -298,8 +299,8 @@ const foreignCr = {
   title: 'Changes from Olga. Newsletter',
   author: { login: 'bevel-bot', name: 'Bevel Bot' },
   appAuthor: { name: 'Olga Martin' },
-  branch: 'suggestions/olga/newsletter',
-  base: 'main',
+  branch: primaryBranch('suggestions/olga/newsletter'),
+  base: primaryBranch('main'),
   state: 'open',
   createdAt: new Date().toISOString(),
   touchedNodePaths: ['Skills/newsletter/SKILL.md'],
@@ -877,7 +878,7 @@ describe('SkillPage', () => {
     expect(screen.queryByRole('button', { name: 'Propose changes' })).toBeNull();
     // Resolved against the file on the DEFAULT branch, kbDirName stripped.
     expect(accessMock.fetchFileAccess).toHaveBeenCalledWith(
-      'target-company-state',
+      primaryBranch('target-company-state'),
       'Skills/newsletter/SKILL.md',
       'file',
     );
@@ -910,7 +911,7 @@ describe('SkillPage', () => {
     );
     await waitFor(() =>
       expect(apiMock.writeFile).toHaveBeenCalledWith(
-        'target-company-state',
+        primaryBranch('target-company-state'),
         'knowledge-base/Skills/newsletter/SKILL.md',
         'rewritten body',
       ),
@@ -1563,7 +1564,7 @@ describe('SkillPage: deciding on a change', () => {
     const uncomputed = {
       ...foreignCr,
       appAuthor: { name: 'Razvan' },
-      branch: 'suggestions/razvan/newsletter',
+      branch: primaryBranch('suggestions/razvan/newsletter'),
       touchedNodePaths: [],
     } as unknown as PullRequestSummary;
 
@@ -1770,7 +1771,7 @@ describe('SkillPage: links and images in the file', () => {
     try {
       renderPage(false, [], [], makeFakeBus(), undefined, undefined, undefined, {
         ...git,
-        status: { ...git.status!, branch: 'alice/draft' },
+        status: { ...git.status!, branch: primaryBranch('alice/draft') },
       });
       await settled();
       fireEvent.click(screen.getByRole('button', { name: 'link-probe' }));
@@ -1861,7 +1862,7 @@ describe('SkillPage: links and images in the file', () => {
     try {
       renderPage(false, [], [], makeFakeBus(), undefined, undefined, undefined, {
         ...git,
-        status: { ...git.status!, branch: 'alice/draft' },
+        status: { ...git.status!, branch: primaryBranch('alice/draft') },
       });
       await settled();
       fireEvent.click(screen.getByRole('button', { name: 'other-id-probe' }));
@@ -1899,7 +1900,7 @@ describe('SkillPage: links and images in the file', () => {
   it("names the file's real home for an HTML page's links: its workspace path, on the default branch", async () => {
     renderPage(false, [], [], makeFakeBus(), undefined, undefined, undefined, {
       ...git,
-      status: { ...git.status!, branch: 'alice/draft' },
+      status: { ...git.status!, branch: primaryBranch('alice/draft') },
     });
     await settled();
     expect(paneProps.last?.linkHome).toEqual({
@@ -2075,7 +2076,7 @@ describe('SkillPage: deleted elsewhere', () => {
     ts: '',
     kind: 'file-changed',
     workspaceId: 'target-company-state',
-    branch: 'target-company-state',
+    branch: primaryBranch('target-company-state'),
     path,
     newSha: 'abc',
     byUserId,

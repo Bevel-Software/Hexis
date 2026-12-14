@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, cleanup, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -175,7 +176,7 @@ function makeAuth(user: AuthUser | null = null): AuthContextValue {
 function makeGit(): GitContextValue {
   return {
     status: {
-      branch: 'alice/draft',
+      branch: primaryBranch('alice/draft'),
       hasUpstream: true,
       unmergedFromUpstream: false,
     },
@@ -333,8 +334,8 @@ function renderExplorer(opts: RenderOptions = {}) {
                             {
                               number: n,
                               title: 'Suggested change',
-                              branch: 'suggestions/me/knowledge',
-                              base: 'main',
+                              branch: primaryBranch('suggestions/me/knowledge'),
+                              base: primaryBranch('main'),
                               state: 'open',
                               createdAt: '2026-08-01T00:00:00.000Z',
                               touchedNodePaths: opts.crFiles?.map(atPath) ?? [p],
@@ -2239,8 +2240,8 @@ describe('FileExplorer: delete and move ask first', () => {
   // applied, so a case that protects `main` does not leak into the next suite.
   afterEach(() => {
     configureBranchModel({
-      defaultBranch: 'target-company-state',
-      protectedBranches: ['current-company-state', 'target-company-state'],
+      defaultBranch: primaryBranch('target-company-state'),
+      protectedBranches: [primaryBranch('current-company-state'), primaryBranch('target-company-state')],
     });
   });
 
@@ -2484,7 +2485,7 @@ describe('FileExplorer: delete and move ask first', () => {
     });
 
     it('warns that a move into a folder the caller cannot write will be refused', async () => {
-      configureBranchModel({ defaultBranch: 'main', protectedBranches: ['main'] });
+      configureBranchModel({ defaultBranch: primaryBranch('main'), protectedBranches: [primaryBranch('main')] });
       answerAccess({}, {}, { canWrite: false });
       renderExplorer({ fileTree: TREE, workspaceId: 'main' });
       await dropOn('Sales', CONTRACT);
@@ -2501,7 +2502,7 @@ describe('FileExplorer: delete and move ask first', () => {
     });
 
     it('adds no refusal warning when the caller can write the destination', async () => {
-      configureBranchModel({ defaultBranch: 'main', protectedBranches: ['main'] });
+      configureBranchModel({ defaultBranch: primaryBranch('main'), protectedBranches: [primaryBranch('main')] });
       renderExplorer({ fileTree: TREE, workspaceId: 'main' });
       await openMoveDialog('Sales', CONTRACT);
       expect(screen.queryAllByRole('note')).toHaveLength(0);
@@ -3326,8 +3327,8 @@ describe('FileExplorer: an empty tree says why', () => {
   });
   afterEach(() => {
     configureBranchModel({
-      defaultBranch: 'target-company-state',
-      protectedBranches: ['current-company-state', 'target-company-state'],
+      defaultBranch: primaryBranch('target-company-state'),
+      protectedBranches: [primaryBranch('current-company-state'), primaryBranch('target-company-state')],
     });
   });
 
@@ -3909,7 +3910,7 @@ describe("FileExplorer folder menu: a deployment's own entries", () => {
     // The fixture's workspace is `ws-1`, which this model leaves unprotected —
     // so the write lookup short-circuits and no test here answers `/access`
     // unless it is about a protected branch and says so.
-    configureBranchModel({ defaultBranch: 'main', protectedBranches: ['main'] });
+    configureBranchModel({ defaultBranch: primaryBranch('main'), protectedBranches: [primaryBranch('main')] });
   });
 
   /** The labels of the open menu's items, top to bottom. */
@@ -4040,7 +4041,7 @@ describe("FileExplorer folder menu: a deployment's own entries", () => {
     await openMenuOn('reports');
     await waitFor(() =>
       expect(appliesTo).toHaveBeenCalledWith(
-        expect.objectContaining({ branch: 'main', branchProtected: true, canWrite: false }),
+        expect.objectContaining({ branch: primaryBranch('main'), branchProtected: true, canWrite: false }),
       ),
     );
     // Asked as a folder, repo-relative — the question the access route answers.
@@ -4603,7 +4604,7 @@ describe('FileExplorer: the Personal entry', () => {
     configureBranchModel({ defaultBranch: 'ws-1', protectedBranches: ['ws-1'] });
   });
   afterEach(() => {
-    configureBranchModel({ defaultBranch: 'main', protectedBranches: ['main'] });
+    configureBranchModel({ defaultBranch: primaryBranch('main'), protectedBranches: [primaryBranch('main')] });
   });
 
   it('shows "Personal", marked private, above Knowledge before the folder exists', () => {

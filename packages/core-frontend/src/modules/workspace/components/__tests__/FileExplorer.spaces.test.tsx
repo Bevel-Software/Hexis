@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../../__tests__/branch-refs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -38,7 +39,7 @@ const FIRST: SpaceSummary = {
   kind: 'space',
   source: 'first',
   repositoryKey: 'primary',
-  defaultBranch: 'main',
+  defaultBranch: primaryBranch('main'),
   folder: 'KnowledgeBase',
   mirror: null,
 };
@@ -61,7 +62,7 @@ const DOCS: SpaceSummary = {
   folder: 'content',
   mirror: {
     url: 'https://github.com/example-org/docs.git',
-    branch: 'main',
+    branch: primaryBranch('main'),
     hasToken: true,
     syncDirection: 'hexis',
     crMirror: null,
@@ -118,7 +119,7 @@ function serveSpaces(answer: () => Response) {
 }
 
 const GIT: GitContextValue = {
-  status: { branch: 'main', hasUpstream: true, unmergedFromUpstream: false },
+  status: { branch: primaryBranch('main'), hasUpstream: true, unmergedFromUpstream: false },
   branches: [],
   availability: 'ready',
   lastError: null,

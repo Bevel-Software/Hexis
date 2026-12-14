@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../../__tests__/branch-refs';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -44,7 +45,7 @@ vi.mock('../../../version-control/services/lock.api', async (importOriginal) => 
   acquireLock: vi.fn(async () => ({
     acquired: true,
     lock: {
-      branch: 'alice/draft',
+      branch: primaryBranch('alice/draft'),
       path: 'Knowledge/Foo.md',
       holderUserId: 'u1',
       holderName: 'Test User',
@@ -72,7 +73,7 @@ vi.mock('../../../version-control/services/lock.api', async (importOriginal) => 
 // that commits to the suggestions branch and opens the change request. The
 // spy is the assertion surface; the branch-name helper stays real.
 const proposeMock = vi.hoisted(() =>
-  vi.fn(async () => ({ branch: 'suggestions/reader-u9/knowledge' })),
+  vi.fn(async () => ({ branch: primaryBranch('suggestions/reader-u9/knowledge') })),
 );
 vi.mock('../../../change-requests/services/propose.api', async (importOriginal) => {
   const actual =
@@ -494,7 +495,7 @@ describe('FileViewer', () => {
     vi.mocked(acquireLockMock).mockImplementation(async () => ({
       acquired: true,
       lock: {
-        branch: 'alice/draft',
+        branch: primaryBranch('alice/draft'),
         path: 'Knowledge/Foo.md',
         holderUserId: 'u1',
         holderName: 'Test User',
@@ -785,7 +786,7 @@ describe('FileViewer', () => {
   // plain words, and Edit says the same on hover.
   it('says who is editing a page someone else has open', async () => {
     vi.mocked(getLockMock).mockResolvedValueOnce({
-      branch: 'alice/draft',
+      branch: primaryBranch('alice/draft'),
       path: 'knowledge-base/Knowledge/Foo.md',
       holderUserId: 'u2',
       holderName: 'Dana Lee',
@@ -811,7 +812,7 @@ describe('FileViewer', () => {
       vi.mocked(acquireLockMock).mockResolvedValueOnce({
         acquired: false,
         lock: {
-          branch: 'alice/draft',
+          branch: primaryBranch('alice/draft'),
           path: 'knowledge-base/Knowledge/Foo.md',
           holderUserId: 'u-juan',
           holderName: 'Juan V.',
@@ -886,7 +887,7 @@ describe('FileViewer', () => {
 
     expect(releaseLockMock).toHaveBeenCalledTimes(1);
     expect(releaseLockMock).toHaveBeenCalledWith(
-      'ws-1', 'alice/draft', 'knowledge-base/Knowledge/Foo.md', undefined, { keepalive: true },
+      'ws-1', primaryBranch('alice/draft'), 'knowledge-base/Knowledge/Foo.md', undefined, { keepalive: true },
     );
     // No write of the unsaved text happened on the way out.
     expect(saved).toEqual([]);
@@ -1377,7 +1378,7 @@ describe('FileViewer: proposing a change without write access', () => {
       owners: EMPTY_ELIGIBLE,
     };
     proposeMock.mockClear();
-    proposeMock.mockResolvedValue({ branch: 'suggestions/reader-u9/knowledge' });
+    proposeMock.mockResolvedValue({ branch: primaryBranch('suggestions/reader-u9/knowledge') });
     myCrsMock.mockClear();
     myCrsMock.mockResolvedValue([]);
     readBranchMock.mockClear();
@@ -1453,7 +1454,7 @@ describe('FileViewer: proposing a change without write access', () => {
   it('seeds a second proposal from the proposed version, and edits stack', async () => {
     denyWrite();
     myCrsMock.mockResolvedValue([
-      { number: 12, state: 'open', branch: 'suggestions/reader-u9/knowledge' },
+      { number: 12, state: 'open', branch: primaryBranch('suggestions/reader-u9/knowledge') },
     ]);
     readBranchMock.mockResolvedValue('first proposed paragraph');
     const user = userEvent.setup();
@@ -1473,7 +1474,7 @@ describe('FileViewer: proposing a change without write access', () => {
     const textarea = await screen.findByRole('textbox');
     expect(textarea).toHaveValue('first proposed paragraph');
     expect(readBranchMock).toHaveBeenCalledWith(
-      'suggestions/reader-u9/knowledge',
+      primaryBranch('suggestions/reader-u9/knowledge'),
       'Knowledge/Foo.md',
     );
 
@@ -1492,7 +1493,7 @@ describe('FileViewer: proposing a change without write access', () => {
   it('closes without sending when nothing was typed over the open proposal', async () => {
     denyWrite();
     myCrsMock.mockResolvedValue([
-      { number: 12, state: 'open', branch: 'suggestions/reader-u9/knowledge' },
+      { number: 12, state: 'open', branch: primaryBranch('suggestions/reader-u9/knowledge') },
     ]);
     readBranchMock.mockResolvedValue('first proposed paragraph');
     const user = userEvent.setup();
@@ -1523,7 +1524,7 @@ describe('FileViewer: proposing a change without write access', () => {
   it('withdraws Version history while a proposal is open, and returns it on Discard', async () => {
     denyWrite();
     myCrsMock.mockResolvedValue([
-      { number: 12, state: 'open', branch: 'suggestions/reader-u9/knowledge' },
+      { number: 12, state: 'open', branch: primaryBranch('suggestions/reader-u9/knowledge') },
     ]);
     readBranchMock.mockResolvedValue('first proposed paragraph');
     const user = userEvent.setup();

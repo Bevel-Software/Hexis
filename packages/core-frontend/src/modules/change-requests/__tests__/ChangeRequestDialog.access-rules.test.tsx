@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import type { PullRequestSummary } from '@bevel-software/platform-shared';
@@ -34,7 +35,7 @@ vi.mock('../../pr/services/pr-cancel.api', () => ({
 import { ChangeRequestDialog } from '../components/ChangeRequestDialog';
 
 /** What `test-setup.ts` pins the default branch to. */
-const MAIN = 'target-company-state';
+const MAIN = primaryBranch('target-company-state');
 const CR_BRANCH = 'ali.raza/join-engineering';
 
 const CR: PullRequestSummary = {
@@ -44,7 +45,7 @@ const CR: PullRequestSummary = {
   author: { login: 'user-abc', name: 'Ali' },
   appAuthor: { name: 'Ali' },
   branch: CR_BRANCH,
-  base: 'main',
+  base: primaryBranch('main'),
   state: 'open',
   createdAt: '2026-09-17T00:00:00.000Z',
   touchedNodePaths: [],

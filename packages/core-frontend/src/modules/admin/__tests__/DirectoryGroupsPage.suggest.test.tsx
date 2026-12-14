@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -93,7 +94,7 @@ describe('DirectoryGroupsPage: add-member people suggestions', () => {
     expect(screen.getByText('alice@example.com')).toBeInTheDocument();
     // The access suggest endpoint on the default-branch workspace — exactly
     // what Roles & Members and the access dialog ask.
-    expect(suggestPrincipals).toHaveBeenCalledWith('target-company-state', 'al');
+    expect(suggestPrincipals).toHaveBeenCalledWith(primaryBranch('target-company-state'), 'al');
   });
 
   it('suggests a bot by name, and choosing it adds its address', async () => {

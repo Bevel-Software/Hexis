@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -625,7 +626,7 @@ describe('ToolPage: source', () => {
     await waitFor(() => expect(sourceMock.readFileOnBranch).toHaveBeenCalledTimes(1));
     // The OFFICIAL version — the file the platform runs, not a draft branch.
     expect(sourceMock.readFileOnBranch).toHaveBeenCalledWith(
-      'target-company-state',
+      primaryBranch('target-company-state'),
       'Plugins/GTM/heyreach.tool',
     );
   });
@@ -706,7 +707,7 @@ describe('ToolPage: source', () => {
     fireEvent.click(toggle());
     await waitFor(() => expect(document.querySelector('pre')).not.toBeNull());
     expect(sourceMock.readFileOnBranch).toHaveBeenCalledWith(
-      'target-company-state',
+      primaryBranch('target-company-state'),
       'Plugins/GTM/mcp.json',
     );
     expect(document.querySelector('pre')!.textContent).toBe(MCP_JSON);
@@ -749,7 +750,7 @@ describe('ToolPage: deleted elsewhere', () => {
         stream.emit({
           kind: 'file-changed',
           workspaceId: 'target-company-state',
-          branch: 'target-company-state',
+          branch: primaryBranch('target-company-state'),
           path: TOOL_FILE,
           newSha: 'abc',
           byUserId: 'u2',

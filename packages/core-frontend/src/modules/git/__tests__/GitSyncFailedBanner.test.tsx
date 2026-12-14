@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import { GitSyncFailedBanner } from '../components/GitSyncFailedBanner';
@@ -320,7 +321,7 @@ describe('GitSyncFailedBanner — for a named workspace (the change-request view
 
   it('follows the named workspace, not the focused one', () => {
     const bus = renderFor('ali%2Fx', { workspaceId: 'main' });
-    bus.emit({ ...FAILED, workspaceId: 'main', branch: 'main' });
+    bus.emit({ ...FAILED, workspaceId: 'main', branch: primaryBranch('main') });
     expect(screen.queryByRole('alert')).toBeNull();
     bus.emit({ ...FAILED, workspaceId: 'ali/x', branch: 'ali/x' });
     expect(screen.getByRole('alert').textContent).toContain('ali/x');

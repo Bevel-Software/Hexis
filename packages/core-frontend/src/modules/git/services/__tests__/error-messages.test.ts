@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../../__tests__/branch-refs';
 import { describe, it, expect } from 'vitest';
 import { GitApiError } from '../git.api';
 import {
@@ -99,7 +100,7 @@ describe('friendlyGitError: translates raw backend git messages', () => {
     const err = new GitApiError(
       400,
       'The draft "alice/orphan" doesn\'t share history with "target-company-state". …',
-      { error: '…', kind: NO_SHARED_HISTORY_KIND, head: 'alice/orphan', base: 'target-company-state' },
+      { error: '…', kind: NO_SHARED_HISTORY_KIND, head: primaryBranch('alice/orphan'), base: primaryBranch('target-company-state') },
     );
     const message = friendlyGitError(err);
     // Renders "Target company state" via protectedBranchDisplayName, not the raw kebab slug.
@@ -188,7 +189,7 @@ describe('parseGitError: structured form for actionable UIs', () => {
     const err = new GitApiError(
       400,
       'The draft "alice/orphan" doesn\'t share history …',
-      { error: '…', kind: NO_SHARED_HISTORY_KIND, head: 'alice/orphan', base: 'target-company-state' },
+      { error: '…', kind: NO_SHARED_HISTORY_KIND, head: primaryBranch('alice/orphan'), base: primaryBranch('target-company-state') },
     );
     const info = parseGitError(err);
     expect(info.kind).toBe(NO_SHARED_HISTORY_KIND);
@@ -205,7 +206,7 @@ describe('parseGitError: structured form for actionable UIs', () => {
     const err = new GitApiError(
       400,
       'plain message',
-      { error: 'plain message', kind: NO_SHARED_HISTORY_KIND, base: 'target-company-state' },
+      { error: 'plain message', kind: NO_SHARED_HISTORY_KIND, base: primaryBranch('target-company-state') },
     );
     expect(parseGitError(err).kind).toBe('plain');
   });

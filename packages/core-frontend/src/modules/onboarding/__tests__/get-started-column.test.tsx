@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useEffect } from 'react';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
@@ -201,7 +202,7 @@ type MountOptions = {
 };
 
 /** The default branch the test setup pins: where a starter pack lands. */
-const DEFAULT_BRANCH = 'target-company-state';
+const DEFAULT_BRANCH = primaryBranch('target-company-state');
 
 /** The column in every context it reads; `rerender` it to move the app's state under it. */
 function columnUi({
@@ -479,7 +480,7 @@ describe('GetStartedColumn: what a member sees', () => {
     await settleRecheck();
     expect(row('Write your first page')).toBeNull();
     // A switch away and back lifts it: the branch is asked about afresh.
-    rerender(columnUi({ createFile, files: later, workspaceBranch: 'alice/draft' }));
+    rerender(columnUi({ createFile, files: later, workspaceBranch: primaryBranch('alice/draft') }));
     await settle();
     rerender(columnUi({ createFile, files: later }));
     await settle();
@@ -673,7 +674,7 @@ describe('GetStartedColumn: where New page writes', () => {
       return real(ws, paths, verb);
     });
     // The other protected branch: a draft asks about reading instead.
-    rerender(columnUi({ createFile, files: FOLDERS_TREE, workspaceBranch: 'current-company-state' }));
+    rerender(columnUi({ createFile, files: FOLDERS_TREE, workspaceBranch: primaryBranch('current-company-state') }));
     await userEvent.click(newPage());
     await settle();
     // The answer on hand still says Sales, but it was for the other branch: nothing is written yet.
@@ -689,7 +690,7 @@ describe('GetStartedColumn: where New page writes', () => {
     // reader's write, as the server's read-before-write gate does.
     access.writable = new Set();
     const createFile = vi.fn(async () => {});
-    await mount({ createFile, files: FOLDERS_TREE, workspaceBranch: 'alice/draft' });
+    await mount({ createFile, files: FOLDERS_TREE, workspaceBranch: primaryBranch('alice/draft') });
     await userEvent.click(newPage());
     expect(createFile).toHaveBeenCalledWith(`${KB}/KnowledgeBase/Untitled.md`, '# Untitled\n\n', { ifAbsent: true });
     expect(access.batch.mock.calls[0]![1]).toContain('KnowledgeBase');
@@ -703,7 +704,7 @@ describe('GetStartedColumn: where New page writes', () => {
     access.writable = new Set();
     access.readable = new Set(['KnowledgeBase/Sales', 'KnowledgeBase/Support']);
     const createFile = vi.fn(async () => {});
-    await mount({ createFile, files: FOLDERS_TREE, workspaceBranch: 'alice/draft' });
+    await mount({ createFile, files: FOLDERS_TREE, workspaceBranch: primaryBranch('alice/draft') });
     await userEvent.click(newPage());
     expect(createFile).toHaveBeenCalledWith(`${SALES}/Untitled.md`, '# Untitled\n\n', { ifAbsent: true });
     expect(createFile).toHaveBeenCalledTimes(1);
@@ -713,7 +714,7 @@ describe('GetStartedColumn: where New page writes', () => {
   it('on a draft branch prefers the folder of the page on screen when they may read it', async () => {
     access.readable = new Set(['KnowledgeBase/Sales', 'KnowledgeBase/Support']);
     const createFile = vi.fn(async () => {});
-    await mount({ createFile, files: FOLDERS_TREE, workspaceBranch: 'alice/draft', openFilePath: `${SUPPORT}/FAQ.md` });
+    await mount({ createFile, files: FOLDERS_TREE, workspaceBranch: primaryBranch('alice/draft'), openFilePath: `${SUPPORT}/FAQ.md` });
     await userEvent.click(newPage());
     expect(createFile).toHaveBeenCalledWith(`${SUPPORT}/Untitled.md`, '# Untitled\n\n', { ifAbsent: true });
   });
@@ -722,14 +723,14 @@ describe('GetStartedColumn: where New page writes', () => {
   // Knowledge; a click was refused and the step vanished.
   it('on a draft branch leaves the step out for someone who may read no Knowledge folder', async () => {
     access.readable = new Set();
-    await mount({ files: FOLDERS_TREE, workspaceBranch: 'alice/draft' });
+    await mount({ files: FOLDERS_TREE, workspaceBranch: primaryBranch('alice/draft') });
     await screen.findByRole('complementary', { name: 'Get set up' });
     expect(row(STEP)).toBeNull();
     expect(screen.getByText('1 of 4')).toBeInTheDocument();
   });
 
   it('on a draft branch offers nothing when the tree shows no Knowledge folder, asking nothing', async () => {
-    await mount({ files: [`${KB}/Skills/.gitkeep`], workspaceBranch: 'alice/draft' });
+    await mount({ files: [`${KB}/Skills/.gitkeep`], workspaceBranch: primaryBranch('alice/draft') });
     await screen.findByRole('complementary', { name: 'Get set up' });
     expect(row(STEP)).toBeNull();
     expect(access.batch).not.toHaveBeenCalled();
@@ -754,7 +755,7 @@ describe('GetStartedColumn: where New page writes', () => {
     const { rerender } = await mount({ createFile, files: FOLDERS_TREE });
     await userEvent.click(newPage());
     await settle();
-    rerender(columnUi({ createFile, files: FOLDERS_TREE, workspaceBranch: 'current-company-state' }));
+    rerender(columnUi({ createFile, files: FOLDERS_TREE, workspaceBranch: primaryBranch('current-company-state') }));
     await act(async () => release());
     await settle();
     // The withdrawal was for the branch left behind: the one on screen keeps New page…
@@ -1073,7 +1074,7 @@ describe('GetStartedColumn: a connected agent', () => {
 
     it('reads the tree alone on a draft branch, where the default branch’s placeholders do not apply', async () => {
       fetchStarterPacksMock.mockResolvedValue(chosen(SALES_PAGES));
-      await mount({ files: [...STARTER_TREE, ...SALES_PAGES], workspaceBranch: 'alice/draft' });
+      await mount({ files: [...STARTER_TREE, ...SALES_PAGES], workspaceBranch: primaryBranch('alice/draft') });
       await waitFor(() => expect(fetchStarterPacksMock).toHaveBeenCalled());
       await waitFor(() => expect(isDone('Write your first page')).toBe(true));
     });

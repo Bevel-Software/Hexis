@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor, screen, within, fireEvent } from '@testing-library/react';
 import { ConfirmProvider } from '../../../../shared/components';
@@ -756,7 +757,7 @@ describe('dispatchUpload: suggestion routing', () => {
     apiMocks.uploadFile.mockReset().mockResolvedValue(undefined);
     accessApiMock.fetchFileAccess.mockReset();
     proposeMocks.ensureKnowledgeSuggestionWorkspace.mockReset().mockResolvedValue({
-      branch: 'suggestions/reader/knowledge',
+      branch: primaryBranch('suggestions/reader/knowledge'),
       workspaceId: 'suggestions%2Freader%2Fknowledge',
       kbDirName: 'knowledge-base',
       existingCr: null,
@@ -764,8 +765,8 @@ describe('dispatchUpload: suggestion routing', () => {
     proposeMocks.ensureKnowledgeChangeRequest.mockReset().mockResolvedValue({
       number: 12,
       title: 'Changes from Rae Reader. Knowledge',
-      branch: 'suggestions/reader/knowledge',
-      base: 'target-company-state',
+      branch: primaryBranch('suggestions/reader/knowledge'),
+      base: primaryBranch('target-company-state'),
       state: 'open',
       createdAt: '2026-08-06T00:00:00.000Z',
       touchedNodePaths: [],
@@ -803,7 +804,7 @@ describe('dispatchUpload: suggestion routing', () => {
 
       // The ACL was asked about the TARGET folder, repo-relative.
       expect(accessApiMock.fetchFileAccess).toHaveBeenCalledWith(
-        'target-company-state',
+        primaryBranch('target-company-state'),
         'KnowledgeBase/Ops',
       );
       // The bytes went to the SUGGESTIONS workspace, same relative path.
@@ -901,7 +902,7 @@ describe('dispatchUpload: suggestion routing', () => {
     });
 
     expect(apiMocks.uploadFile).toHaveBeenCalledWith(
-      'target-company-state',
+      primaryBranch('target-company-state'),
       'knowledge-base/KnowledgeBase/Ops/note.md',
       file,
       { defer: false },
@@ -972,7 +973,7 @@ describe('dispatchUpload: the drop is never silent', () => {
   const SKILLS_FOLDER = 'knowledge-base/Skills/house-writing-standards';
 
   const SUGGESTION_TARGET = {
-    branch: 'suggestions/reader/knowledge',
+    branch: primaryBranch('suggestions/reader/knowledge'),
     workspaceId: 'suggestions%2Freader%2Fknowledge',
     kbDirName: 'knowledge-base',
     existingCr: null,
@@ -981,8 +982,8 @@ describe('dispatchUpload: the drop is never silent', () => {
   const CHANGE_REQUEST = {
     number: 12,
     title: 'Changes from Rae Reader. Knowledge',
-    branch: 'suggestions/reader/knowledge',
-    base: 'target-company-state',
+    branch: primaryBranch('suggestions/reader/knowledge'),
+    base: primaryBranch('target-company-state'),
     state: 'open',
     createdAt: '2026-09-17T00:00:00.000Z',
     touchedNodePaths: [],
@@ -1474,7 +1475,7 @@ describe('useWorkspaceState: bootstrap trace', () => {
     act(() => { result.current.setPersistenceBranch('alice/draft'); });
     await waitFor(() =>
       expect(result.current.bootstrapError)
-        .toMatchObject({ branch: 'alice/draft', status: 500, message: 'HTTP 500' }),
+        .toMatchObject({ branch: primaryBranch('alice/draft'), status: 500, message: 'HTTP 500' }),
     );
     expect(result.current.workspaceId).toBeNull();
 
