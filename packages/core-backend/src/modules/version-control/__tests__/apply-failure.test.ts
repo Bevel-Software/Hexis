@@ -333,7 +333,7 @@ function holds(condition: SQL, row: Row): boolean {
   const param = (i: number) =>
     typings?.[i] === 'timestamp' ? Date.parse(String(params[i])) : value(params[i]);
   const cols: unknown[] = [];
-  let expr = sql
+  const expr = sql
     .replace(/"change_requests"\."(\w+)"/g, (_m, col: string) => `c[${cols.push(value(row[col])) - 1}]`)
     .replace(/\$(\d+)/g, (_m, n: string) => `p[${Number(n) - 1}]`)
     .replace(/(c\[\d+\]) is not null/g, '($1 != null)')
@@ -342,7 +342,7 @@ function holds(condition: SQL, row: Row): boolean {
     .replace(/ = /g, ' === ')
     .replace(/ and /g, ' && ')
     .replace(/ or /g, ' || ');
-  if (!/^[\s()\[\]cp\d=!<&|,.a-z]*$/.test(expr.replace(/includes/g, ''))) {
+  if (!/^[\s()[\]cp\d=!<&|,.a-z]*$/.test(expr.replace(/includes/g, ''))) {
     throw new Error(`holds(): unsupported predicate: ${sql}`);
   }
   const p = params.map((_v, i) => param(i));

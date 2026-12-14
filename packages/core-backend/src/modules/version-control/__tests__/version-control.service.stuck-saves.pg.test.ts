@@ -1,5 +1,4 @@
-import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
-import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';

@@ -1,4 +1,4 @@
-import { primaryBranch, primaryWorkspaceId } from '../../../../__tests__/branch-refs.js';
+import { primaryBranch } from '../../../../__tests__/branch-refs.js';
 import { gitArgsWithBranchNames } from '../../../../shared/git-branch-args.js';
 import type { Server as HttpServer } from 'node:http';
 import { execFile } from 'node:child_process';

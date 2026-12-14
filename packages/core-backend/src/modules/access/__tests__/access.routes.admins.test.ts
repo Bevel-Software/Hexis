@@ -8,9 +8,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 
 import { accessOverMemory } from '../../../__tests__/real-access.js';
 import type { AccessMutationService } from '../access-mutation.service.js';
-import type { WorkspaceService } from '../../workspace/workspace.service.js';
 import type { AuthService } from '../../auth/auth.service.js';
-import type { VersionControlService } from '../../version-control/version-control.service.js';
 import type { VersionControlEventBus } from '../../version-control/event-bus.js';
 import { createAccessRoutes } from '../access.routes.js';
 import { usersDbDouble } from './users-db-double.js';
@@ -45,12 +43,6 @@ async function makeHarness(
   tmpDirs.push(workspaceDir);
   await fs.mkdir(path.join(workspaceDir, KB), { recursive: true });
   const rolesGroups = await rolesGroupsOf({ roles: opts.roles ?? ROLES, groups: opts.groups ?? GROUPS });
-
-  const workspaceService = {
-    getOrCreateForBranch: vi.fn(async () => ({})),
-    getWorkspacePath: vi.fn(async () => workspaceDir),
-    readFile: vi.fn(async (_id: string, wsRel: string) => fs.readFile(path.join(workspaceDir, wsRel), 'utf-8')),
-  } as unknown as WorkspaceService;
   // The real resolver: the admins read is its own membership answer. Nobody
   // signed in here is an Admin, so nobody may read the roster either.
   const deploymentAdmins = opts.deploymentAdmins ?? ['Owner@Acme.com'];

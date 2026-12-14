@@ -1,4 +1,4 @@
-import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, afterEach } from 'vitest';
 
 import { ADMIN_ROOT_WRITE_MESSAGE } from '../access-mutation.service.js';
