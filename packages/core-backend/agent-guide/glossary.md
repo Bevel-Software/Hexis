@@ -9,7 +9,8 @@
 - **Change request**: the request to merge a draft into a protected branch.
 - **Plugin**: a package: a folder under `{{pluginsDir}}/` with a `plugin.json`.
   It holds or links skills and declares tools, and its access rules say who
-  uses it. Each person also has a private one (`my_plugin`).
+  uses it. A person's own skills and tools go in their personal space
+  (`my_plugin`), which is no plugin.
 - **MCP server**: a connection to another service, declared in a plugin's
   `mcp.json`. Its tools appear in the tool list as `<server>_<tool>`.
 - **Tool**: one action an agent can call: one of the platform's own

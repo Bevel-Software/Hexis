@@ -1,5 +1,3 @@
-import { resolveKbLayout, type KbLayout } from '@bevel-software/platform-shared';
-import type { KbContext } from '../../shared/kb-context.js';
 import type { IToolRegistry, UtcpTool } from '../tool-registry/index.js';
 import { toolDef } from '../tool-helpers/index.js';
 
@@ -24,27 +22,16 @@ import { toolDef } from '../tool-helpers/index.js';
  * agent exactly as for a person; a refusal comes back as the endpoint's own
  * 4xx with its message.
  */
-export function registerPluginsTools(registry: IToolRegistry, kb: KbContext): void {
+export function registerPluginsTools(registry: IToolRegistry): void {
   // ONE object on both surfaces, so the rewrite below reaches both of them.
   // The registry holds this object, and re-registering under the same name
   // would throw as a duplicate.
-  const myPlugin = myPluginDef(kb.layout);
+  const myPlugin = myPluginDef();
   registry.registerExternalTool(myPlugin);
   registry.registerInternalTool(myPlugin);
-  /**
-   * `my_plugin`'s description NAMES the knowledge root, so its text has to
-   * follow the layout: the save that completes first-run setup applies the
-   * names the admin just chose in that same request, without a restart, and a
-   * description built once at registration would go on sending notes to a
-   * folder this deployment no longer has. Rewritten in place, exactly as the
-   * workspace tools' descriptions are (see `workspace.tools.ts`).
-   */
   const myKnowledge = myKnowledgeFolderDef();
   registry.registerExternalTool(myKnowledge);
   registry.registerInternalTool(myKnowledge);
-  kb.onLayoutApplied(() => {
-    myPlugin.description = myPluginDescription(kb.layout);
-  });
   registry.registerExternalTool(CREATE_PLUGIN);
   registry.registerInternalTool(CREATE_PLUGIN);
 }
@@ -57,7 +44,7 @@ const PROVISIONED_OUTPUT = {
     skillsDir: { type: 'string', description: 'Where its skills go: `<path>/skills`. Each skill is a subfolder holding a `SKILL.md`.' },
     folder: { type: 'string', description: 'The same folder as its path below the plugins root.' },
     name: { type: 'string', description: 'The plugin identity (its manifest name), as grants and the marketplace spell it.' },
-    displayName: { type: 'string', description: 'What people see it called — the manifest `displayName`, exactly as persisted: for `create_plugin`, the name that was asked for, trimmed; for `my_plugin`, the personal folder\'s own label.' },
+    displayName: { type: 'string', description: 'What people see it called — the manifest `displayName`, exactly as persisted: the name that was asked for, trimmed.' },
     created: { type: 'boolean', description: 'False when the folder already existed.' },
   },
 } as const;
@@ -88,18 +75,17 @@ const PROVISIONED_OUTPUT = {
  * It REFUSES nothing. The write gate accepts every file in a personal plugin
  * exactly as it did before; this text is the whole of the change.
  */
-export function myPluginDescription(layout: KbLayout): string {
-  const knowledge = `\`${resolveKbLayout(layout).knowledgeBaseDir}/\``;
+export function myPluginDescription(): string {
   return (
-    "The caller's personal plugin: their own skills and tools, created on first use. " +
+    "The caller's personal space for skills and tools, created on first use. " +
     'It holds only skills and tools. Notes, knowledge and other documents do NOT go here: what the person ' +
-    'calls private goes in their personal knowledge folder (`my_knowledge_folder`), without asking where; ' +
-    'anything else goes where it belongs under the knowledge root. ' +
-    `The knowledge root here is ${knowledge}. ` +
-    'Returns its folder and where skills go inside it (`skillsDir`); write a skill there as ' +
+    'calls private goes in their personal space for knowledge (`my_knowledge_folder`), without asking where; ' +
+    'anything else goes where it belongs in a Knowledge space. ' +
+    "Returns `path` (the space's name: the first part of every path into it) and `skillsDir` (the same); write a skill as " +
     '`<skillsDir>/<skill-name>/SKILL.md` with the file tools, opening with the Agent Skills frontmatter ' +
-    '(`name`, `description`, and `metadata.version` such as `"1.0.0"`). Readable only by its owner — not even admins — and ' +
-    'never listed as a shared plugin. Idempotent: calling it again returns the same folder.'
+    '(`name`, `description`, and `metadata.version` such as `"1.0.0"`), and a tool as a `.tool` file. ' +
+    'No drafts: a change applies at once. No MCP servers: those need a plugin. ' +
+    'Readable only by its owner, not even admins. Idempotent.'
   );
 }
 
@@ -143,15 +129,22 @@ export function myKnowledgeFolderDef(): UtcpTool {
  * the same on every deployment and byte-identical to what it has always been:
  * the same endpoint, the same (empty) inputs, the same outputs, the same tags.
  */
-export function myPluginDef(layout: KbLayout): UtcpTool {
+export function myPluginDef(): UtcpTool {
   return toolDef({
     name: 'my_plugin',
-    description: myPluginDescription(layout),
-    path: '/api/plugins/personal',
+    description: myPluginDescription(),
+    path: '/api/plugins/personal-space',
     inputs: { type: 'object', properties: {}, additionalProperties: false },
-    outputs: PROVISIONED_OUTPUT,
-    // `write`: both make folders and commit — a read-scoped caller's manual
-    // must not advertise them (see `declaresWrite` in `tool.contract.ts`).
+    outputs: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: "The space's name: the path the file tools address it by." },
+        skillsDir: { type: 'string', description: 'Where its skills go: the space itself. Each skill is a folder holding a `SKILL.md`.' },
+        created: { type: 'boolean', description: 'False when the space already existed.' },
+      },
+    },
+    // `write`: it makes a space — a read-scoped caller's manual
+    // must not advertise it (see `declaresWrite` in `tool.contract.ts`).
     tags: ['plugins', 'skills', 'write'],
   });
 }

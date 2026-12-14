@@ -15,8 +15,8 @@ to. Write access is not evidence that a file belongs somewhere.
   home for that kind of file. Its shape inside is yours to choose.
 - **A shared skill goes under `{{skillsDir}}/`**, or under
   `{{pluginsDir}}/<Plugin>/skills/<skill>/SKILL.md` when it belongs to one
-  plugin alone. A person's private skill goes in their personal plugin
-  (`my_plugin`).
+  plugin alone. A person's private skill goes in their personal space for
+  skills and tools (`my_plugin`).
 - **Tool manuals, MCP servers and manifests go inside a plugin:** `.tool`
   manuals under `{{pluginsDir}}/<Plugin>/software.bevel.hexis/tools/`, servers
   in its `mcp.json`, `plugin.json` at its root.
@@ -28,10 +28,10 @@ to. Write access is not evidence that a file belongs somewhere.
   file tools and tell them it is in their personal space. It has no drafts:
   a change applies at once, and the earlier text is kept as a version. It
   holds text files only.
-- **A personal plugin holds only its owner's skills and tools**
-  (`{{pluginsDir}}/personal/<email part>-<id>/`, from `my_plugin`), with each
-  skill's own files (references, scripts, assets) in that skill's folder, and
-  never a note or any other document.
+- **A personal space for skills and tools holds only its owner's skills and
+  tools** (`<Name>'s Skills and Tools`, from `my_plugin`), with each skill's
+  own files (references, scripts, assets) in that skill's folder, and never a
+  note or any other document.
 - **Anything else: you choose the place.** Read the layout and put the file
   where it belongs. When you cannot tell, ask
   the person about the business, not the folders: who else should see this,
