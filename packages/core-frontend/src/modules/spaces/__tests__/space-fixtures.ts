@@ -10,7 +10,7 @@ export const FIRST_KNOWLEDGE: SpaceSummary = {
   description: '',
   owned: false,
   kind: 'space',
-  source: 'first',
+  source: 'hexis',
   repositoryKey: 'primary',
   defaultBranch: 'target-company-state',
   folder: 'KnowledgeBase',

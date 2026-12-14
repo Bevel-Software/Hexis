@@ -143,10 +143,6 @@ export class KbContext {
     this.defaults = next;
   }
 
-  isBranchModelConfigured(): boolean {
-    return this.defaults.has(PRIMARY_REPOSITORY_KEY);
-  }
-
   /** The workspace id of the default branch's clone — the released catalog's home. */
   defaultWorkspaceId(): string {
     return workspaceIdForBranch(this.defaultBranch);

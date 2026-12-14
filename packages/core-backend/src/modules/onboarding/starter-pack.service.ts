@@ -1,14 +1,11 @@
 /**
- * "What does your team do?" — the one question a new knowledge base's admin
- * is asked after choosing where the knowledge lives, and the pages and skills
- * the answer adds.
+ * "What does your team do?": the one question a new deployment's admin is
+ * asked, and the pages and skills the answer adds.
  *
  * WHEN IT IS ASKED. Only of an admin, only until somebody has answered, and
  * only while the deployment is still new (`stillNew`): nobody has made a
- * space for the team, or the only spaces are those of a deployment older
- * than spaces and its knowledge folder holds no page (`knowledgeFolderIsNew`,
- * the same check the agent's first-run note makes). A knowledge base that
- * has pages has outgrown starter pages, whoever wrote them. The answer —
+ * space for the team. A deployment that has a space has outgrown starter
+ * pages, whoever made it. The answer —
  * a pack's id, or `none` for "I'll start from scratch" — is recorded as the
  * deployment setting `starterPack`, and its presence retires the question for
  * good.
@@ -150,9 +147,8 @@ export interface StarterPackServiceDeps {
   /** The claim and the answer (see the module doc). */
   settings: StarterPackSettings;
   /**
-   * `canReadBatch`: what the caller may know about at all — which of a
-   * pack's pages (see `untouchedPages`), and which pages make the knowledge
-   * folder old for them (see `knowledgeIsNew`).
+   * `canReadBatch`: what the caller may know about at all: which of a
+   * pack's pages (see `untouchedPages`).
    */
   accessControl: Pick<IAccessControl, 'canReadBatch'>;
   /**
@@ -164,9 +160,8 @@ export interface StarterPackServiceDeps {
   seedPluginRules: (workspaceId: string, user: AuthUser, folder: string, plugin: string, shippedAccess: string | null) => Promise<void>;
   /**
    * The one tree walk and the one probe (see `shared/fs.contract.ts`): the
-   * packs folder and a pack's files are listed through them, and so are the
-   * knowledge folder `knowledgeIsNew` looks at and the checkout `apply`
-   * judges its writes against.
+   * packs folder and a pack's files are listed through them, and so is the
+   * checkout `apply` judges its writes against.
    */
   disk: ITreeWalker & IFsProbe;
   /** The plugin creation's identity lock, held over the name check and the commit of the pack's plugins, and what "a plugin by that name is already there" means. */
@@ -192,7 +187,7 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
       this.deps.adminAccess.isAdmin(user.email),
       loadStarterPacks(this.deps.disk, this.deps.packsDir),
     ]);
-    const offered = isAdmin && chosen === null && packs.length > 0 && (await this.stillNew(false, user.email));
+    const offered = isAdmin && chosen === null && packs.length > 0 && (await this.stillNew());
     const pack = chosen && chosen !== NO_STARTER_PACK ? packs.find((p) => p.id === chosen) : undefined;
     return {
       offered,
@@ -228,8 +223,8 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
         // released between this call's start and its claim — a `none`, say
         // — is found here rather than written over with a pack.
         if ((await this.recordedChoice()) !== null) throw alreadyChosen();
-        if (!(await this.stillNew(true, user.email))) {
-          throw new StarterPackError('This knowledge base already has pages, so starter pages are no longer offered.', 409);
+        if (!(await this.stillNew())) {
+          throw new StarterPackError('This deployment already has a space, so starter pages are no longer offered.', 409);
         }
         pack = id === NO_STARTER_PACK ? null : ((await loadStarterPacks(this.deps.disk, this.deps.packsDir)).find((p) => p.id === id) ?? null);
         if (id !== NO_STARTER_PACK && !pack) throw new StarterPackError(`There is no starter pack "${id}".`, 404);
@@ -251,8 +246,8 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
         // on its push) — and only where none is: an answer another replica
         // recorded in the moment since the fence is theirs to keep. Should
         // this fail now, the pack IS added: said in the log, answered as the
-        // success it is, and the pages close the question from here on
-        // (`knowledgeIsNew`).
+        // success it is. The question then stays open, and the same pack
+        // can be chosen again: its spaces are used again (`stillNew`).
         await this.deps.settings
           .recordIfAbsent(STARTER_PACK_SETTING, id, user.id)
           .then((recorded) => {
@@ -402,50 +397,18 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
   /**
    * Whether the deployment is still new, which is what the question is asked
    * of: nobody has made a space for the team yet (D114: a new deployment has
-   * none), or the only ones are the first spaces of a deployment older than
-   * spaces and its knowledge folder holds nothing. A personal space is
-   * nobody's but its owner's and does not count.
+   * none). A personal space is nobody's but its owner's and does not count.
+   * A deployment older than spaces was given spaces for the folders it had,
+   * so it is not new.
    */
-  private async stillNew(clone: boolean, userEmail: string): Promise<boolean> {
-    if (!this.deps.kb.isBranchModelConfigured()) return false;
+  private async stillNew(): Promise<boolean> {
     // A space with the name a pack gives its own does not count either: it
     // is what a try that was interrupted left, and the pack uses it again.
     // Nothing is recorded yet when this is asked, so no pack has landed.
     const ofPacks = new Set(
       (await loadStarterPacks(this.deps.disk, this.deps.packsDir)).flatMap((pack) => Object.values(packSpaceNames(pack))),
     );
-    const team = (await this.deps.spaces.list()).filter((space) => space.source !== 'database' && !ofPacks.has(space.name));
-    if (team.length === 0) return true;
-    if (team.some((space) => space.source !== 'first')) return false;
-    return this.knowledgeIsNew(clone, userEmail);
-  }
-
-  /**
-   * Whether the default branch's knowledge folder is still new. `clone`:
-   * whether a knowledge base not checked out yet may be (the choice writes to
-   * it, so it must); the status question never clones, and answers "no".
-   */
-  private async knowledgeIsNew(clone: boolean, userEmail: string): Promise<boolean> {
-    const { kb, workspaceService, accessControl, disk } = this.deps;
-    if (!kb.isBranchModelConfigured()) return false;
-    const workspaceId = kb.defaultWorkspaceId();
-    if (!clone && !(await workspaceService.hasBootstrappedWorkspace(workspaceId))) return false;
-    const ws = clone ? await workspaceService.getOrCreateForBranch(kb.defaultBranch) : { id: workspaceId };
-    const root = await workspaceService.getWorkspacePath(ws.id);
-    // As the CALLER may see it: being an admin grants no read of every page,
-    // and "offered" or "already has pages" must not tell them of one they
-    // may not read. The same gate `start_session`'s first-run note keeps —
-    // the knowledge folder itself first, then what is in it.
-    const knowledgeDir = kb.layout.knowledgeBaseDir;
-    const folder = await accessControl.canReadBatch(ws.id, userEmail, [knowledgeDir]);
-    if (folder.get(knowledgeDir) !== true) return false;
-    const mayRead: MayRead = async (rels) => {
-      const verdicts = await accessControl.canReadBatch(ws.id, userEmail, rels.map((rel) => `${knowledgeDir}/${rel}`));
-      return new Map(rels.map((rel) => [rel, verdicts.get(`${knowledgeDir}/${rel}`) === true]));
-    };
-    // The branch as it is now: its spaces' nodes, so a page written a moment ago counts before git has it.
-    const repoDir = path.join(root, kb.kbDirName);
-    return knowledgeFolderIsNew(workspaceService.defaultBranchFiles(ws.id, repoDir) ?? disk, repoDir, knowledgeDir, undefined, mayRead);
+    return (await this.deps.spaces.list()).every((space) => space.source === 'database' || ofPacks.has(space.name));
   }
 
   /** The pack's pages: its text files for the Knowledge space, each by its path inside that space. Access rules are not pages. */

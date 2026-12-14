@@ -1,5 +1,5 @@
 import { logger } from '../../shared/logging.js';
-import type { GitHubAppRepository, SettingReader } from '../settings/index.js';
+import type { SettingReader } from '../settings/index.js';
 import {
   GitHubAppClient,
   type GitHubAppCredentials,
@@ -66,7 +66,7 @@ export interface GitHubAppConnectionOptions {
  * connected (see {@link permits}); the installation's reach is what git
  * works through, never what is offered.
  */
-export class GitHubAppConnection implements GitHubAppRepository {
+export class GitHubAppConnection {
   private readonly client: GitHubAppClient;
   private readonly now: () => number;
   private readonly log = () => logger('github-app');
@@ -111,13 +111,14 @@ export class GitHubAppConnection implements GitHubAppRepository {
     return read('githubInstallationId');
   }
 
+  /**
+   * The address of the repository a deployment from before repositories had
+   * rows was pointed at through the app; empty when none. Read once, for
+   * the first repository's row.
+   */
   url(read: SettingReader = this.opts.read): string {
     const repository = read('githubRepository');
     return repository ? `https://github.com/${repository}.git` : '';
-  }
-
-  answered(read: SettingReader = this.opts.read): boolean {
-    return Boolean(this.credentials(read) && this.installationId(read) && read('githubRepository'));
   }
 
   /**

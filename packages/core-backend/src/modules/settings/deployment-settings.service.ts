@@ -226,9 +226,13 @@ export const CORE_SETTINGS: SettingDef[] = [
    * and a host serving many deployments can supply one app for all of them.
    */
   {
+    // The repository a deployment was pointed at through the GitHub App, before
+    // repositories had rows: read once into the first repository's row
+    // (`repository-source.ts`), then cleared.
     key: 'githubRepository',
     envVar: 'GITHUB_APP_REPOSITORY',
     section: 'knowledge-base',
+    internal: true,
     validate: (v) =>
       /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\/[A-Za-z0-9._-]+$/.test(v) && !v.endsWith('.git')
         ? null

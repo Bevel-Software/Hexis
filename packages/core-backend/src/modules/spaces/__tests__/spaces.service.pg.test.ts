@@ -28,6 +28,8 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
   let rootNames: string[];
   /** The first repository's default branch; `''` on a deployment that has not been set up. */
   let firstDefaultBranch: string;
+  /** Whether the first repository is on a host (`external`) or kept by Hexis (`managed`). */
+  let firstSource: 'external' | 'managed';
   /** The first repository's address on its host, as the settings say it. */
   const FIRST_URL = 'https://git.example.com/acme/kb.git';
   /** The deployment's own connection to its git host and what it reaches; null when it has none. */
@@ -63,7 +65,7 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
           ? { defaultBranch: 'main', branch: branch ?? 'main', branches: ['main', 'release'], folders: ['guides', 'skills'] }
           : null,
       first: {
-        facts: () => ({ source: 'external' as const, url: FIRST_URL, defaultBranch: firstDefaultBranch }),
+        facts: () => ({ source: firstSource, url: firstSource === 'external' ? FIRST_URL : null, defaultBranch: firstDefaultBranch }),
         folders: () => ({ knowledge: 'KnowledgeBase', skills: 'Skills', plugins: 'Plugins', dashboards: 'Dashboards' }),
         rootNames: async () => rootNames,
       },
@@ -91,6 +93,7 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
     rootNames = ['KnowledgeBase', 'Skills', 'Plugins', 'Data', 'Agents', 'roles.yaml'];
     firstDefaultBranch = 'main';
     connection = null;
+    firstSource = 'external';
   });
 
   describe('the first spaces', () => {
@@ -99,9 +102,9 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       await service.seedFirstSpaces();
       const made = await service.list();
       expect(made.map((s) => [s.app, s.name, s.source, s.folder, s.repositoryKey])).toEqual([
-        ['knowledge', 'KnowledgeBase', 'first', 'KnowledgeBase', 'primary'],
-        ['skills', 'Plugins', 'first', 'Plugins', 'primary'],
-        ['skills', 'Skills', 'first', 'Skills', 'primary'],
+        ['knowledge', 'KnowledgeBase', 'mirror', 'KnowledgeBase', 'primary'],
+        ['skills', 'Plugins', 'mirror', 'Plugins', 'primary'],
+        ['skills', 'Skills', 'mirror', 'Skills', 'primary'],
       ]);
       // Every path written before spaces existed leads where it led.
       expect(directory.resolve('main', 'KnowledgeBase/a.md')).toMatchObject({ repositoryKey: 'primary', branch: '~primary~main', path: 'KnowledgeBase/a.md' });
@@ -158,19 +161,24 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       expect((await service.list()).map((s) => s.name)).toEqual(['KnowledgeBase']);
     });
 
-    it('are made once, and cannot be removed', async () => {
-      const { service } = build();
+    it('are made once, and can be removed like any space, the first repository staying', async () => {
+      const { service, repositories } = build();
       await service.seedFirstSpaces();
       await service.seedFirstSpaces();
       expect(await service.list()).toHaveLength(3);
       const [first] = await service.list();
-      await expect(service.remove(first!.id)).rejects.toMatchObject({ payload: { kind: 'space-is-first' } });
-      expect(await service.list()).toHaveLength(3);
+      expect(await service.remove(first!.id)).toBe(true);
+      expect((await service.list()).map((s) => s.id)).not.toContain(first!.id);
+      expect(await service.list()).toHaveLength(2);
+      expect(await repositories.byKey('primary')).toMatchObject({ source: 'external', url: FIRST_URL });
+      // A start after the removal does not make it again: a removed space still counts.
+      await service.seedFirstSpaces();
+      expect(await service.list()).toHaveLength(2);
     });
   });
 
   describe('the first repository', () => {
-    it('is read from the settings once: one row, on its host; a later start keeps the row as it is (dbb02f371)', async () => {
+    it('is written from the settings once: one row, on its host; a later start leaves the row as it is', async () => {
       const { service, repositories } = build();
       await service.seedFirstSpaces();
       const row = (await repositories.byKey('primary'))!;
@@ -184,34 +192,48 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       expect(await service.list()).toHaveLength(3);
     });
 
-    it('still shows its spaces as first, with no mirror block, though its row is on a host with an address', async () => {
+    it('shows its spaces as mirrors, with the mirror block, when its row is on a host with an address', async () => {
       const { service } = build();
       await service.seedFirstSpaces();
       for (const space of await service.list()) {
-        expect(space).toMatchObject({ source: 'first', repositoryKey: 'primary', mirror: null });
+        expect(space).toMatchObject({ source: 'mirror', repositoryKey: 'primary' });
+        expect(space.mirror).toMatchObject({ url: FIRST_URL, branch: 'main', syncDirection: 'hexis' });
       }
     });
 
-    it('refuses a sync setting on a first space, as on any space that is not a mirror', async () => {
+    it('shows its spaces as kept by Hexis, with no mirror block, when Hexis keeps it', async () => {
+      firstSource = 'managed';
       const { service } = build();
-      const [first] = await service.list('knowledge');
-      const err = await service.update(first!.id, { syncDirection: 'both' }).then(
-        () => null,
-        (e: unknown) => e as { payload?: { kind?: string } },
-      );
-      expect(err?.payload?.kind).toBe('space-not-a-mirror');
-      expect(await service.get(first!.id)).toMatchObject({ source: 'first', mirror: null });
+      await service.seedFirstSpaces();
+      const listed = await service.list();
+      expect(listed).toHaveLength(3);
+      for (const space of listed) {
+        expect(space).toMatchObject({ source: 'hexis', repositoryKey: 'primary', mirror: null });
+      }
     });
 
-    it('is not reused by a mirror of its own address: the mirror gets a repository of its own', async () => {
+    it('takes a sync setting on a first space when its repository is on a host, like any mirror', async () => {
+      const { service, repositories } = build();
+      const [first] = await service.list('knowledge');
+      expect((await service.update(first!.id, { syncDirection: 'both' }))!.mirror).toMatchObject({ syncDirection: 'both' });
+      expect(await service.get(first!.id)).toMatchObject({ source: 'mirror', mirror: { syncDirection: 'both' } });
+      expect(await repositories.byKey('primary')).toMatchObject({ syncDirection: 'both' });
+    });
+
+    it('refuses a sync setting on a first space kept by Hexis, as on any space that is not a mirror', async () => {
+      firstSource = 'managed';
+      const { service } = build();
+      const [first] = await service.list('knowledge');
+      await expect(service.update(first!.id, { syncDirection: 'both' })).rejects.toMatchObject({ payload: { kind: 'space-not-a-mirror' } });
+      expect(await service.get(first!.id)).toMatchObject({ source: 'hexis', mirror: null });
+    });
+
+    it('is reused by a mirror of its own address: the new space is another folder of the first repository', async () => {
       const { service, repositories } = build();
       await service.seedFirstSpaces();
-      const space = await service.create({ app: 'knowledge', name: 'Again', mirror: { url: FIRST_URL, token: 'tok-1' } });
-      expect(space.source).toBe('mirror');
-      expect(space.repositoryKey).not.toBe('primary');
-      expect(await repositories.byKey(space.repositoryKey!)).toMatchObject({ source: 'external', url: FIRST_URL });
-      // The first repository's row is as it was.
-      expect(await repositories.byKey('primary')).toMatchObject({ source: 'external', url: FIRST_URL, syncDirection: 'hexis' });
+      const space = await service.create({ app: 'knowledge', name: 'Again', mirror: { url: FIRST_URL, folder: 'Guides' } });
+      expect(space).toMatchObject({ source: 'mirror', repositoryKey: 'primary', folder: 'Guides' });
+      expect((await repositories.list()).filter((r) => r.url === FIRST_URL)).toHaveLength(1);
     });
 
     it('keeps its key: a repository named primary is refused', async () => {
@@ -235,7 +257,7 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
         mirror: null,
       });
       // A first space is read on the deployment's own default branch.
-      expect((await service.list('knowledge')).find((s) => s.source === 'first')?.defaultBranch).toBe('~primary~main');
+      expect((await service.list('knowledge')).find((s) => s.repositoryKey === 'primary')?.defaultBranch).toBe('~primary~main');
       // The repository starts empty. Its first owner is a rule on the top of
       // the space, named by address, and said to the access model once saved.
       expect(ensureManagedRepository).toHaveBeenCalledWith('team-handbook', 'main');
@@ -330,7 +352,7 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
         payload: { kind: 'repository-token-missing' },
       });
       // No refused request left a space behind: only the first ones are there.
-      expect((await service.list()).map((s) => s.source)).toEqual(['first', 'first', 'first']);
+      expect((await service.list()).map((s) => s.repositoryKey)).toEqual(['primary', 'primary', 'primary']);
     });
 
     it('needs no token for a repository the deployment\'s own connection reaches, and stores none', async () => {
@@ -479,10 +501,12 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       });
     });
 
-    it('keeps a space the deployment was set up with in its app', async () => {
+    it('lets a space the deployment was set up with change its app and back', async () => {
       const { service } = build();
       const [first] = await service.list('knowledge');
-      await expect(service.update(first!.id, { app: 'skills' })).rejects.toMatchObject({ payload: { kind: 'space-is-first' } });
+      expect(await service.update(first!.id, { app: 'skills' })).toMatchObject({ app: 'skills' });
+      expect((await service.list('skills')).map((s) => s.id)).toContain(first!.id);
+      expect(await service.update(first!.id, { app: 'knowledge' })).toMatchObject({ app: 'knowledge' });
       // Its description is its own to change.
       expect(await service.update(first!.id, { description: 'Everything we know.' })).toMatchObject({ description: 'Everything we know.', app: 'knowledge' });
     });

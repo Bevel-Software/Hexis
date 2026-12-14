@@ -215,24 +215,20 @@ describe('the firstRun note', () => {
     expect(section!.body).toMatch(/once per conversation/i);
   });
 
-  it('says what to offer and that the person\'s own request comes first', () => {
-    const note = firstRunNote('knowledge-base/KnowledgeBase');
-    expect(note).toContain('`knowledge-base/KnowledgeBase/`');
-    // True whether the starter guide is still there or someone deleted it.
-    expect(note).toContain('has no pages yet');
-    expect(note).toMatch(/offer to draft/);
-    expect(note).toMatch(/answer that first/);
-    expect(note).toContain(`\`${FIRST_RUN_SECTION_ID}\``);
-  });
-
-  it("after a starter pack, names the team's pages and says they are placeholders", () => {
-    const note = firstRunNote('knowledge-base/KnowledgeBase', { name: 'Sales', suggestedPages: ['About us', 'Customers'], space: 'Sales' });
-    // The pack's own Knowledge space (D126), not the first repository's folder.
+  it("names the starter pack's space, says its pages are placeholders, what to offer, and that the person's own request comes first", () => {
+    const note = firstRunNote({ name: 'Sales', suggestedPages: ['About us', 'Customers'], space: 'Sales' });
+    // The pack's own Knowledge space (D126): there is no variant about an empty knowledge folder any more.
     expect(note).toContain('the space `Sales/` holds the Sales starter pages');
     expect(note).not.toContain('KnowledgeBase');
+    expect(note).not.toContain('has no pages yet');
     expect(note).toMatch(/placeholders/);
     expect(note).toContain('offer to draft its first pages (About us, Customers)');
     expect(note).toMatch(/answer that first/);
     expect(note).toContain(`\`${FIRST_RUN_SECTION_ID}\``);
+  });
+
+  it('lists no suggestions when the pack suggests none', () => {
+    const note = firstRunNote({ name: 'Sales', suggestedPages: [], space: 'Sales' });
+    expect(note).toContain('offer to draft its first pages from');
   });
 });

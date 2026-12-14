@@ -111,8 +111,8 @@ export function fileBodyReader(source: FileBodySource): { read(owner: FileBodyOw
     // A caller whose account is gone (`owner` null) reads nothing: the same refusal.
     read: async (owner, ref) => {
       if (!owner) throw notReadable(ref);
+      if (isTmpRef(ref)) return orNotReadable(ref, () => source.workspaces.readTmpFile(owner.id, ref));
       const workspaceId = source.workspaceId();
-      if (isTmpRef(ref)) return orNotReadable(ref, () => source.workspaces.readTmpFile(workspaceId, owner.id, ref));
       const wsPath = normalizeWorkspacePath(ref, source.kbDirName);
       const canRead = (w: string, email: string, rel: string) => source.access.canRead(w, email, rel);
       if (!(await canReadWorkspacePath(canRead, workspaceId, owner.email, source.kbDirName, wsPath))) throw notReadable(ref);

@@ -2,7 +2,6 @@ import type { BranchSyncOutcome } from '@bevel-software/platform-shared';
 import type { JobDeclaration } from '../../contracts/state/index.js';
 import { logger } from '../../shared/logging.js';
 import { branchRefFor } from '../../shared/workspace-id.js';
-import { isFirstRepository } from '../repositories/index.js';
 import type { IRepositoryStore, RepositoryRecord, RepositorySyncErrorKind } from '../repositories/index.js';
 import { classifyGitFailure } from '../../shared/git-failure.js';
 import { SpaceRefusedError } from './space-names.js';
@@ -80,14 +79,12 @@ export class SpaceSync {
   /**
    * The check every five minutes: each repository edited on both sides that
    * a space shows. One no space uses any more is left alone. One that fails
-   * does not stop the others. The first repository is left alone too: the
-   * deployment's own sync exchanges it with its host.
+   * does not stop the others.
    */
   async checkAll(signal?: AbortSignal): Promise<void> {
     const shown = new Set((await this.deps.spaces.list()).map((space) => space.repositoryKey));
     for (const repository of await this.deps.repositories.list()) {
       if (signal?.aborted) return;
-      if (isFirstRepository(repository)) continue;
       if (repository.source !== 'external' || repository.syncDirection !== 'both' || !shown.has(repository.key)) continue;
       await this.exchange(repository).catch((err: unknown) => {
         log.warn(`the check of the repository "${repository.key}" failed:`, { err });

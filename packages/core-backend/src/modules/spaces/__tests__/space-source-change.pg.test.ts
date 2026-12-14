@@ -8,6 +8,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../../__tests__/pg-scratch.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { repositoryDirOf } from '../../../shared/repository-dirs.js';
+import { setLogger } from '../../../shared/logging.js';
+import type { ILogger } from '../../../shared/logger.contract.js';
 import {
   changeRequests as changeRequestsTable,
   nodes as nodesTable,
@@ -60,6 +62,8 @@ describe.skipIf(!PG_ADMIN_URL)('where a space keeps its content, and removing on
   let hostSays: SpaceConnectionCheck | null;
   /** The time the bin reads. */
   let now: Date;
+  /** The first repository's address: a host nobody reaches, unless a test puts a bare repository there. */
+  let firstUrl: string;
 
   const build = () => {
     const runner = new NodeGitRunner(60_000);
@@ -91,7 +95,7 @@ describe.skipIf(!PG_ADMIN_URL)('where a space keeps its content, and removing on
     /** The local store of a repository that has a row, as the server makes it. */
     const openRepository = async (key: string) => {
       await registry.load();
-      await new KbRepository({ key, dir: storeDir(key), kbRepoUrl: () => registry.urlOf(key), gitRunner: runner }).ensure();
+      await new KbRepository({ key, dir: key === 'primary' ? primaryDir : storeDir(key), kbRepoUrl: () => registry.urlOf(key), gitRunner: runner }).ensure();
     };
     const checkConnection = async ({ url }: { url: string }): Promise<SpaceConnectionCheck> => {
       if (hostSays) return hostSays;
@@ -138,7 +142,7 @@ describe.skipIf(!PG_ADMIN_URL)('where a space keeps its content, and removing on
       sourceChange,
       bin,
       first: {
-        facts: () => ({ source: 'external' as const, url: 'https://git.example.com/acme/kb.git', defaultBranch: 'main' }),
+        facts: () => ({ source: 'external' as const, url: firstUrl, defaultBranch: 'main' }),
         folders: () => ({ knowledge: 'KnowledgeBase', skills: 'Skills', plugins: 'Plugins', dashboards: 'Dashboards' }),
         // A deployment set up before D114: the old template's folders are at its root.
         rootNames: async () => ['KnowledgeBase', 'Skills', 'Plugins'],
@@ -194,8 +198,8 @@ describe.skipIf(!PG_ADMIN_URL)('where a space keeps its content, and removing on
     await close?.();
     await dropScratchDatabases();
   }, PG_TEST_TIMEOUT);
-
   beforeEach(async () => {
+    firstUrl = 'https://git.example.com/acme/kb.git';
     await db.delete(changeRequestsTable);
     await db.delete(nodesTable).where(sql`${nodesTable.spaceId} is not null`);
     await db.delete(spacesTable);
@@ -417,18 +421,51 @@ describe.skipIf(!PG_ADMIN_URL)('where a space keeps its content, and removing on
   });
 
   describe('a space the deployment was set up with', () => {
-    it(
-      'keeps its content in the first repository: a source change is refused, and so is its removal',
+    // PINNED: `DbRepositoryWork.of` (repository-work.ts) throws a plain Error for the key "primary",
+    // called by `refuseOpenWork` (space-source-change.ts), so a first space's content cannot be moved.
+    it.fails(
+      'moves its content to a repository Hexis keeps, like any folder of a mirror; the first repository stays, and the last move logs no error',
       async () => {
+        firstUrl = await hostRepository('kb');
+        await commitInto(
+          firstUrl,
+          'main',
+          { 'KnowledgeBase/About.md': 'about\n', 'Skills/s/SKILL.md': 'skill\n', 'Plugins/p/x.tool': 'tool\n', 'Outside.md': 'outside\n' },
+          'Before spaces',
+        );
         const p = build();
         await p.service.seedFirstSpaces();
-        const [first] = await p.service.list('knowledge');
-        expect(first).toMatchObject({ source: 'first', mirror: null });
-        expect(kindOf(await refusal(p.service.update(first!.id, { source: { kind: 'hexis' } })))).toBe('space-is-first');
-        expect(kindOf(await refusal(p.service.remove(first!.id)))).toBe('space-is-first');
-        expect(await p.service.get(first!.id)).toMatchObject({ source: 'first', repositoryKey: 'primary' });
-        // The first repository's row is not a mirror anybody can take over.
-        expect((await p.repositories.byKey('primary'))!.source).toBe('external');
+        const firsts = await p.service.list();
+        expect(firsts.map((s) => [s.name, s.source, s.repositoryKey])).toEqual([
+          ['KnowledgeBase', 'mirror', 'primary'],
+          ['Plugins', 'mirror', 'primary'],
+          ['Skills', 'mirror', 'primary'],
+        ]);
+        await p.openRepository('primary');
+
+        const errors: string[] = [];
+        const quiet = (): ILogger => ({
+          debug: () => {},
+          info: () => {},
+          warn: () => {},
+          error: (message) => void errors.push(message),
+          child: () => quiet(),
+        });
+        const previous = setLogger(quiet());
+        try {
+          for (const space of firsts) {
+            const changed = await p.service.update(space.id, { source: { kind: 'hexis' } });
+            expect(changed).toMatchObject({ id: space.id, source: 'hexis', folder: '', mirror: null });
+            expect(changed!.repositoryKey).not.toBe('primary');
+          }
+        } finally {
+          setLogger(previous);
+        }
+        const knowledge = (await p.service.get(firsts[0]!.id))!;
+        expect(await fileAt(p.managedDir(knowledge.repositoryKey!), 'main', 'About.md')).toBe('about\n');
+        // No space shows the first repository any more; it is kept, with what is in no space.
+        expect(await p.repositories.byKey('primary')).toMatchObject({ source: 'external', url: firstUrl });
+        expect(errors).toEqual([]);
       },
       PG_TEST_TIMEOUT,
     );

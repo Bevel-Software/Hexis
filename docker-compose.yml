@@ -72,7 +72,7 @@ services:
     # turns every interpolated reference it finds into a variable you must fill
     # in or leave blank — and then refuses to let you delete it, because the
     # file still names it. A pass-through leaves nothing to find, so the
-    # settings collected on the SETUP SCREEN stop being presented as deployment
+    # settings held on the DEPLOYMENT PAGE stop being presented as deployment
     # configuration you forgot.
     #
     # And it keeps the empty-default form from lying. That form defines the
@@ -96,10 +96,10 @@ services:
       # pass-through used to sit here; Coolify materialized it as an EMPTY
       # LITERAL that overrode the real value, which is exactly the failure
       # baking at build time removes.
-      # Git host credential. The KB can live on any git server (GitHub, GitLab,
-      # Bitbucket, Azure DevOps, self-hosted): GIT_TOKEN is the Basic-auth
-      # password and GIT_USERNAME the Basic username (host-specific — see
-      # .env.example).
+      # The repository of a deployment set up BEFORE spaces: read once, at the
+      # first start on this version, into the database, then ignored (see
+      # .env.example). They stay passed through so that an upgrade keeps its
+      # repository. A new deployment sets none of them.
       - GIT_TOKEN
       - GIT_USERNAME
       - JWT_SECRET=${JWT_SECRET}
@@ -112,7 +112,7 @@ services:
       # while password login is enabled.
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
       # Generic OIDC single sign-on; the method appears once all three are set.
-      # Also settable on the setup screen, which shows the redirect URI.
+      # Also settable on the Deployment page, which shows the redirect URI.
       - OIDC_ISSUER_URL
       - OIDC_CLIENT_ID
       - OIDC_CLIENT_SECRET
@@ -137,18 +137,12 @@ services:
       # SSO allow-list (part of the OIDC config above). SSO auto-provisions, so
       # against a multi-tenant issuer this is the only signup boundary.
       - ALLOWED_EMAIL_DOMAINS
-      # The knowledge base. Left unset, an admin supplies these on the setup
-      # screen at first sign-in — where the credentials can be tested against
-      # the real host before they are saved.
+      # As GIT_TOKEN above: read once at the upgrade, then ignored.
       - KB_REPO_URL
       - KB_DIR_NAME
-      # The default branch, the one protected branch. Runtime only: the
-      # frontend is served it over /api/config, so one image runs anywhere and
-      # renaming the branch needs no rebuild. Left unset, it is collected on
-      # the setup screen.
       - DEFAULT_BRANCH
-      # The rest of what the setup screen collects. Pass-throughs, so a value
-      # pinned in .env reaches the app and wins over the screen, as the
+      # The rest of what the Deployment page holds. Pass-throughs, so a value
+      # pinned in .env reaches the app and wins over the page, as the
       # configuration reference promises — without a line here the container
       # never sees it. The sync secret lets a git host's webhook or a pipeline
       # tell this deployment the repository changed (docs/git-sync.md); the

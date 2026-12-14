@@ -58,7 +58,7 @@ export interface StarterPackApplied {
 export interface StarterPackSpace {
   name: string;
   app: 'knowledge' | 'skills';
-  source: 'first' | 'hexis' | 'mirror' | 'database';
+  source: 'hexis' | 'mirror' | 'database';
   defaultBranch: string | null;
 }
 

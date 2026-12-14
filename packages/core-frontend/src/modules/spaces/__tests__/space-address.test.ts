@@ -20,7 +20,7 @@ const space = (over: Partial<ReachableSpace>): ReachableSpace =>
     app: 'knowledge',
     name: 'KnowledgeBase',
     description: '',
-    source: 'first',
+    source: 'hexis',
     repositoryKey: 'primary',
     defaultBranch: 'main',
     folder: 'KnowledgeBase',

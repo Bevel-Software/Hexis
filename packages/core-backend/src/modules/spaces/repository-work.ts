@@ -1,7 +1,7 @@
 import { and, eq, inArray, like, or, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../database/index.js';
 import { changeQueue, changeRequests, pendingCommits } from '../database/index.js';
-import { PRIMARY_REPOSITORY_KEY, branchRefFor, isRepositoryKey, partsOfBranchRef } from '../../shared/workspace-id.js';
+import { branchRefFor, isRepositoryKey, partsOfBranchRef } from '../../shared/workspace-id.js';
 
 /** The work on a repository's branches that is not in its default branch yet, as the database knows it. */
 export interface RepositoryWork {
@@ -14,14 +14,14 @@ export interface RepositoryWork {
 }
 
 export interface IRepositoryWork {
-  /** What is open on the repository with this key. For a repository beside the first only. */
+  /** What is open on the repository with this key. */
   of(repositoryKey: string): Promise<RepositoryWork>;
 }
 
 /**
  * Change requests, draft saves and waiting saves are keyed by branch
- * reference, and every reference of a repository beside the first starts
- * with `~<key>~`. So what is open on one repository is read by that prefix.
+ * reference, and every reference of a repository starts with `~<key>~`. So
+ * what is open on one repository is read by that prefix.
  */
 export class DbRepositoryWork implements IRepositoryWork {
   constructor(
@@ -31,9 +31,7 @@ export class DbRepositoryWork implements IRepositoryWork {
   ) {}
 
   async of(repositoryKey: string): Promise<RepositoryWork> {
-    if (!isRepositoryKey(repositoryKey) || repositoryKey === PRIMARY_REPOSITORY_KEY) {
-      throw new Error(`"${repositoryKey}" is not the key of a repository beside the first`);
-    }
+    if (!isRepositoryKey(repositoryKey)) throw new Error(`"${repositoryKey}" is not the key of a repository`);
     // A key holds lowercase letters, digits and hyphens only: nothing a LIKE pattern reads as a wildcard.
     const ofIt = `${branchRefFor(repositoryKey, '')}%`;
     const [requests, drafts, [waiting]] = await Promise.all([

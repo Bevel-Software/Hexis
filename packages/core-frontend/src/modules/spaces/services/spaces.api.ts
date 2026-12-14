@@ -87,11 +87,10 @@ export interface SpaceSummary {
   owned: boolean;
   kind: string;
   /**
-   * Where the content is kept. `first`: a folder of the repository the
-   * deployment was set up with. `hexis`: kept by Hexis. `mirror`: a git
-   * repository on a host. `database`: no repository, not reachable yet.
+   * Where the content is kept. `hexis`: kept by Hexis. `mirror`: a git
+   * repository on a host. `database`: no repository (a personal space).
    */
-  source: 'first' | 'hexis' | 'mirror' | 'database';
+  source: 'hexis' | 'mirror' | 'database';
   repositoryKey: string | null;
   /** The branch to read the space on. The file routes take it as their branch. Never shown to a person. */
   defaultBranch: string | null;

@@ -33,6 +33,45 @@ earlier release added for it — the Skills & Tools sidebar shows that root as
 a file tree now); write a `plugin.json` into every plugin folder that predates
 the manifest. Each is idempotent, so a second start writes nothing.
 
+### The repository moves from the settings into its space (next release)
+
+Content lives in spaces now, and a repository belongs to its space. A
+deployment that was set up with one repository keeps it, with no step for
+you to take:
+
+- At the first start, the repository's address, token and default branch
+  are copied from the settings and the environment into the database, once.
+- After that, `GIT_MODE`, `KB_REPO_URL`, `GIT_TOKEN`, `GIT_USERNAME`,
+  `DEFAULT_BRANCH` and `GITHUB_APP_REPOSITORY` are no longer read. The
+  server log names the ones your environment still sets. Remove them once
+  the first start has gone well. **Keep them for that first start**: without
+  them the deployment cannot find its repository and starts with one of its
+  own.
+- To change the token or the address later, open the space's settings.
+  Changing the variable has no effect.
+- A multi-tenant deployment: the same holds per tenant, for `kbRepoUrl`,
+  `gitToken`, `gitUsername` and `defaultBranch` in its record.
+
+The setup screen at first sign-in is gone. A new deployment starts with no
+space, and an admin makes the first one in the app. Single sign-on, the
+folder names of an older deployment, the hook secret and the GitHub
+connection are on the admin's **Deployment** page.
+
+If you copied a compose file from an earlier release, take this release's:
+it still passes the variables above through, which the first start needs.
+
+### Staged files move to the backups volume (next release)
+
+Chat attachments and saved tool results belong to the person who staged
+them, not to a branch. They are kept in `staged-files/` on the **backups**
+volume now, one folder per person, and an hourly job still removes each
+within seven days.
+
+Files staged before the upgrade are not carried over: the `tmp/` folders
+inside the workspace directories are removed at the first start. A
+conversation that refers to a file staged earlier (`__tmp__/…`) has to
+attach it again.
+
 ### A git lock file left by a stopped server is removed (0.46+)
 
 From 0.46 a lock file git left in a branch's working copy when the server
@@ -174,7 +213,7 @@ What to expect at this upgrade:
 
 `KB_KNOWLEDGE_BASE_DIR`, `KB_SKILLS_DIR` and `KB_PLUGINS_DIR` are retired: the
 three root folder names, and the agent guide's file name beside them, are
-entered on the setup screen and the Deployment settings page.
+entered on the Deployment page.
 
 Nothing changes for most deployments: on the first start, each of the three
 still set in your environment is imported once into its saved setting and the

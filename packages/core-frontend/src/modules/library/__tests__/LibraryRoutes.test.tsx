@@ -824,7 +824,7 @@ describe('LibraryRoutes: spaces', () => {
     description: '',
     owned: false,
     kind: 'space',
-    source: 'first',
+    source: 'hexis',
     repositoryKey: 'primary',
     defaultBranch: DEFAULT_BRANCH,
     folder: 'Skills',
@@ -1024,9 +1024,9 @@ describe('LibraryRoutes: spaces', () => {
     await waitFor(() => expect(pathname()).toBe('/skills-and-tools/Skills?space-settings=sp-skills'));
     // The settings take the page's place.
     expect(await within(main()).findByLabelText('Name')).toHaveValue('Skills');
-    // A space the deployment was set up with cannot be removed, and stays in its app.
-    expect(within(main()).queryByRole('button', { name: 'Delete' })).toBeNull();
-    expect(within(main()).getByLabelText('App')).toBeDisabled();
+    // A space the deployment was set up with is a space like any other: it can be removed and change app.
+    expect(within(main()).getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+    expect(within(main()).getByLabelText('App')).toBeEnabled();
   });
 
   /**

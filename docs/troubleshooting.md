@@ -28,11 +28,11 @@ the password in the database itself.
 
 ## Git and the knowledge base
 
-**Setup screen rejects the git token**
-The token needs read *and* write (push) access to the knowledge-base
-repository. The setup screen's test tells you which half failed. On GitHub,
-fine-grained tokens also need the repository explicitly selected, not just the
-right scopes.
+**A space's repository rejects the git token**
+The token needs read *and* write (push) access to the repository. The check
+made when you connect it tells you which half failed. On GitHub, fine-grained
+tokens also need the repository explicitly selected, not just the right
+scopes.
 
 **The log says `removed an index.lock left by a git process that is no longer running`**
 Git was stopped while it wrote a branch's index (a restart, a deploy, a crash)

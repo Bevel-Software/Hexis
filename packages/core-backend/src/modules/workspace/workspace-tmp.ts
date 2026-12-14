@@ -11,50 +11,44 @@ import { lstatOrNull } from '../../shared/rename-no-replace.js';
 const log = logger('workspace-tmp');
 
 /**
- * A workspace's `tmp/` folder, reached through a reserved ref.
+ * The files a person staged, reached through a reserved ref.
  *
- * Every workspace directory holds its checkout and, beside it, a `tmp/`
- * folder: the chat stages attachments there, the SharePoint reader stages
- * documents there, and nothing in it is ever committed. The file tools place
- * every path under the checkout (see `kb-fs/repo-path.ts`), so the folder is
- * named by a REF instead — `__tmp__/<path>` — which `read_file`, `file_stat`,
- * `grep` and `copy_file` (as its source) accept beside a repository path, and
- * every other tool refuses (`kb-fs/tmp-ref.ts`, the one admission gate every
- * tool's path inputs pass). A plain `tmp/…` path is not that ref and never
- * will be: `tmp` is a legal folder name inside a repository, and the
- * normaliser's rule is what keeps every other path in it.
+ * The chat stages attachments, a reader of an external document stages what
+ * it read, and a tool result too large to answer is saved the same way.
+ * None of it is ever committed, and none of it belongs to a branch or a
+ * space: it is kept in one folder of the deployment (the base folder the
+ * functions here are given), with a folder per person inside it. The file
+ * tools place every path in a space, so a staged file is named by a REF
+ * instead, `__tmp__/<path>`, which `read_file`, `file_stat`, `grep` and
+ * `copy_file` (as its source) accept beside a path, and every other tool
+ * refuses (`kb-fs/tmp-ref.ts`, the one admission gate every tool's path
+ * inputs pass). A plain `tmp/…` path is not that ref and never will be:
+ * `tmp` is a legal folder name inside a space.
  *
- * The ref is scoped twice. To the WORKSPACE: it is resolved against the
- * workspace of the branch the call names, exactly like a repository path,
- * and then against the default branch's, where what is staged without a
- * branch lands (`WorkspaceService.readTmpFile`, `parked-results.ts`). And
- * to the CALLER: what a person stages lands under their own folder,
- * `tmp/<owner id>/` ({@link stageTmpRef}, the one way in), and a ref resolves
- * inside the caller's own folder and nowhere else ({@link resolveTmpRef}). A
- * file somebody else staged is therefore not there — the plain not-found,
- * the same answer as for a file that never existed — rather than something an
- * access rule has to refuse: the folder is outside the repository, where no
- * `access.md` governs anything, and the only person a staged attachment is
- * for is the one who attached it. The ref names ONE file — no folder, no
- * listing — and nothing outside the caller's folder is reachable through it,
- * links included. Every resolution goes through {@link resolveTmpRef}; there
- * is no second reader of the folder.
+ * The ref is scoped to the CALLER: what a person stages lands under their
+ * own folder, `tmp/<owner id>/` ({@link stageTmpRef}, the one way in), and a
+ * ref resolves inside the caller's own folder and nowhere else
+ * ({@link resolveTmpRef}). A file somebody else staged is therefore not
+ * there, the same answer as for a file that never existed, and no access
+ * rule has to refuse it: the only person a staged attachment is for is the
+ * one who attached it. The ref names ONE file, with no folder and no
+ * listing, and nothing outside the caller's folder is reachable through it,
+ * links included. Every resolution goes through {@link resolveTmpRef};
+ * there is no second reader of the folder.
  *
- * Entries live for {@link TMP_MAX_AGE_MS} after their last modification, then
- * the platform's periodic sweep removes them ({@link sweepTmpFolder}, run
- * hourly as the `workspace-tmp-sweep` job the workspace service declares) —
- * or sooner, when a distribution clears a
- * workspace's whole `tmp/` after a run of its own (`clearTmp`): "up to seven
- * days" is the promise, not "seven days".
+ * Entries live for {@link TMP_MAX_AGE_MS} after their last modification,
+ * then the platform's periodic sweep removes them ({@link sweepTmpFolder},
+ * run hourly as the `workspace-tmp-sweep` job the workspace service
+ * declares).
  */
 
-/** The folder the ref reaches, beside the checkout in every workspace directory. */
+/** The folder, inside the base folder, that holds each owner's folder. */
 export const WORKSPACE_TMP_DIR = 'tmp';
 
-/** How long an entry of a `tmp/` folder lives after its last modification: seven days. */
+/** How long a staged file lives after its last modification: seven days. */
 export const TMP_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** How often the platform sweeps every workspace's `tmp/` folder: hourly. */
+/** How often the platform sweeps the staged files: hourly. */
 export const TMP_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 
 /** A ref that breaks one of the rules, with the rule named. */

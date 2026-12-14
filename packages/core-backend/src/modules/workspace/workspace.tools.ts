@@ -362,7 +362,7 @@ const TMP_REF_INPUTS: Readonly<Record<string, readonly string[]>> = {
  */
 const orTmpRef = (schema: JsonSchema): JsonSchema => ({
   ...schema,
-  description: `${schema.description ?? ''} Or a \`__tmp__/…\` ref to one file you staged in the workspace's tmp folder.`,
+  description: `${schema.description ?? ''} Or a \`__tmp__/…\` ref to one file you staged.`,
 });
 
 function asText(content: string | Buffer): string {
@@ -1688,9 +1688,9 @@ export function registerWorkspaceTools(
    * carries no rules — so the preview never answers before the write
    * verdict. Whether the file is there at all is `statTmpFile`'s to say.
    */
-  const tmpSourceText = (branch: string, ctx: ToolContext, ref: string): Promise<string> =>
+  const tmpSourceText = (ctx: ToolContext, ref: string): Promise<string> =>
     ctx.workspaceService
-      .readTmpFile(workspaceIdForBranch(branch), ctx.user.id, ref)
+      .readTmpFile(ctx.user.id, ref)
       .then((bytes) => bytes.toString('utf-8'))
       .catch(() => '');
 
@@ -1729,7 +1729,7 @@ export function registerWorkspaceTools(
     // no rules from the source ('' — what an unreadable source carries), so
     // its `access.after` is the destination's own rules for the caller.
     const blocked = await writeBlocked(branch, ctx, [dest]);
-    const sourceContent = fromTmp ? (blocked.length > 0 ? '' : await tmpSourceText(branch, ctx, src)) : undefined;
+    const sourceContent = fromTmp ? (blocked.length > 0 ? '' : await tmpSourceText(ctx, src)) : undefined;
     const [before, after] = await Promise.all([
       fromTmp ? TMP_ACCESS : accessAt(branch, ctx, src),
       accessAfter(branch, ctx, src, dest, { sourceRemains: true, sourceContent }),
@@ -1753,7 +1753,7 @@ export function registerWorkspaceTools(
     // A tmp ref names one file by rule: resolving it is the whole look, and
     // a folder or nothing there is refused by the resolver itself.
     const kind = fromTmp
-      ? (await orNotFound(src, () => ctx.workspaceService.statTmpFile(workspaceIdForBranch(branch), ctx.user.id, src), 'Nothing to copy'), 'file' as const)
+      ? (await orNotFound(src, () => ctx.workspaceService.statTmpFile(ctx.user.id, src), 'Nothing to copy'), 'file' as const)
       : await kindOf(fs, src);
     if (kind === null) throw notFound(src, 'Nothing to copy');
     const srcFiles = kind === 'folder' ? (await filesUnder(fs, src)).files : [src];
@@ -1810,7 +1810,7 @@ export function registerWorkspaceTools(
   const copyFromTmp = async (fs: LocalFilesystem, branch: string, ctx: ToolContext, src: string, dest: string): Promise<void> => {
     const bytes = await orNotFound(
       src,
-      () => ctx.workspaceService.readTmpFile(workspaceIdForBranch(branch), ctx.user.id, src),
+      () => ctx.workspaceService.readTmpFile(ctx.user.id, src),
       'Nothing to copy',
     );
     try {
@@ -2433,51 +2433,25 @@ export function registerWorkspaceTools(
   );
 
   /**
-   * The `firstRun` note (see `first-run.ts`) while the default branch's
-   * knowledge folder holds nothing but the starter guide, else null. Asked of
-   * a clone that is ALREADY there — never one this call would have to make, so
-   * the first call of a conversation does no clone — and never allowed to fail
-   * the call: minting the id is what `start_session` is for, and the note is a
-   * courtesy on top of it.
+   * The `firstRun` note (see `first-run.ts`) while a starter pack's
+   * Knowledge space holds nothing but the pages the pack wrote, else null.
+   * Asked of a clone that is ALREADY there, never one this call would have
+   * to make, so the first call of a conversation does no clone. Never
+   * allowed to fail the call: minting the id is what `start_session` is
+   * for, and the note is a courtesy on top of it.
    */
   const firstRunFor = async (ctx: ToolContext): Promise<string | null> => {
     try {
-      if (!disk || !kb.isBranchModelConfigured()) return null;
-      const workspaceId = kb.defaultWorkspaceId();
-      if (!(await ctx.workspaceService.hasBootstrappedWorkspace(workspaceId))) return null;
-      const knowledgeDir = kb.layout.knowledgeBaseDir;
-      // GATED LIKE A READ. The note says what the knowledge folder holds —
-      // nothing, or a pack's pages still as the pack wrote them — so it goes
-      // only to a caller who may read that folder, and judges the folder as
-      // THEY may see it: a page they may not read does not make it old for
-      // them (`mayRead` below), since reading the folder is no leave to learn
-      // what restricted pages sit in it.
-      const root = await ctx.workspaceService.getWorkspacePath(workspaceId);
-      // A deployment older than spaces has a knowledge folder in its first
-      // repository, and it must still be new. A new deployment has none
-      // (D114): then only a starter pack's space can be what is new.
-      const knowledgeThere = await ctx.workspaceService.kindAt(workspaceId, `${kbDirName}/${knowledgeDir}`).then(
-        (kind) => kind === 'dir',
-        () => false,
-      );
-      if (knowledgeThere) {
-        if (!(await accessControl.canRead(workspaceId, ctx.user.email, knowledgeDir))) return null;
-        const mayRead = async (rels: string[]) => {
-          const verdicts = await accessControl.canReadBatch(workspaceId, ctx.user.email, rels.map((rel) => `${knowledgeDir}/${rel}`));
-          return new Map(rels.map((rel) => [rel, verdicts.get(`${knowledgeDir}/${rel}`) === true]));
-        };
-        const repoDir = join(root, kbDirName);
-        if (!(await knowledgeFolderIsNew(ctx.workspaceService.defaultBranchFiles(workspaceId, repoDir) ?? disk, repoDir, knowledgeDir, undefined, mayRead))) return null;
-      }
+      if (!disk) return null;
       // A starter pack's pages are in the Knowledge space the pack made
       // (D126). Still as the pack wrote them, they are tasks to fill in
-      // rather than pages anyone wrote: they leave the note standing, and
-      // the note names the space and what the pack suggests drafting first.
-      // A pack page the caller may not read keeps the note away altogether:
+      // rather than pages anyone wrote, and the note names the space and
+      // what the pack suggests drafting first. GATED LIKE A READ: a pack
+      // page the caller may not read keeps the note away altogether, since
       // it names the pack and what it suggests drafting, which is about
       // pages this caller is not to know of.
       const starter = (await starterPacks?.firstRunStarter()) ?? null;
-      if (!starter) return knowledgeThere ? firstRunNote(knowledgeDir) : null;
+      if (!starter) return null;
       const starterWs = workspaceIdForBranch(starter.branch);
       if (!(await ctx.workspaceService.hasBootstrappedWorkspace(starterWs))) return null;
       const pages = await readableStarterPages(ctx, starterWs, starter.pages);
@@ -2486,7 +2460,7 @@ export function registerWorkspaceTools(
       const mayReadStarter = (rels: string[]) => accessControl.canReadBatch(starterWs, ctx.user.email, rels);
       const starterDir = join(starterRoot, kbDirName);
       if (!(await knowledgeFolderIsNew(ctx.workspaceService.defaultBranchFiles(starterWs, starterDir) ?? disk, starterDir, '', pages, mayReadStarter))) return null;
-      return firstRunNote(knowledgeDir, starter);
+      return firstRunNote(starter);
     } catch (err) {
       log.debug('start_session: could not tell whether the knowledge base is new', {
         error: err instanceof Error ? err.message : String(err),
@@ -2545,7 +2519,7 @@ export function registerWorkspaceTools(
    */
   const readTmp = async (branch: string, ref: string, ctx: ToolContext): Promise<ReadResult> => {
     const workspaceId = workspaceIdForBranch(branch);
-    const bytes = await orNotFound(ref, () => ctx.workspaceService.readTmpFile(workspaceId, ctx.user.id, ref));
+    const bytes = await orNotFound(ref, () => ctx.workspaceService.readTmpFile(ctx.user.id, ref));
     return readers.readerFor(ref).read(bytes, ref, { workspaceId });
   };
 
@@ -2557,15 +2531,14 @@ export function registerWorkspaceTools(
    * platform's own files are a repository notion), and so not text-editable
    * either, whatever its content.
    */
-  const statTmp = async (branch: string, ref: string, ctx: ToolContext): Promise<Record<string, unknown>> => {
-    const workspaceId = workspaceIdForBranch(branch);
-    const stat = await orNotFound(ref, () => ctx.workspaceService.statTmpFile(workspaceId, ctx.user.id, ref));
+  const statTmp = async (ref: string, ctx: ToolContext): Promise<Record<string, unknown>> => {
+    const stat = await orNotFound(ref, () => ctx.workspaceService.statTmpFile(ctx.user.id, ref));
     const reader = readers.readerFor(ref);
     // One read of the file at most: the type decision and the remembered
     // extraction below both want the bytes, and a staged document can be large.
     let bytes: Buffer | undefined;
     const bytesOf = async () =>
-      (bytes ??= await orNotFound(ref, () => ctx.workspaceService.readTmpFile(workspaceId, ctx.user.id, ref)));
+      (bytes ??= await orNotFound(ref, () => ctx.workspaceService.readTmpFile(ctx.user.id, ref)));
     const type = fileTypeOf(reader, ref, needsContent(reader) ? await bytesOf() : undefined);
     const out = {
       ...stat,
@@ -2924,7 +2897,7 @@ export function registerWorkspaceTools(
     handler: async (a, ctx: ToolContext) => {
       const p = a.path as string;
       const branch = a.branch as string;
-      if (isTmpRef(p)) return statTmp(branch, p, ctx);
+      if (isTmpRef(p)) return statTmp(p, ctx);
       await notifyAgentRead(agentAccessGate, ctx, branch, p);
       await assertCanRead(readGateFor(branch, ctx), p);
       // Nothing there is a 404, and the placeholder — never content — gets
@@ -3168,7 +3141,7 @@ export function registerWorkspaceTools(
           // searches, so it is always read through its reader, its bytes from
           // the tmp resolver.
           const bytesOf = tmp
-            ? (ref: string) => ctx.workspaceService.readTmpFile(docs.origin.workspaceId, ctx.user.id, ref)
+            ? (ref: string) => ctx.workspaceService.readTmpFile(ctx.user.id, ref)
             : fileBytes(fs);
           const found =
             (!tmp && readers.readerFor(searchRoot) instanceof TextReader
