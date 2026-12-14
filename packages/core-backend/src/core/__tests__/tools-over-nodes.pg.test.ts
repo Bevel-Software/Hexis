@@ -209,6 +209,24 @@ describe.skipIf(!PG_ADMIN_URL).each([
     return res;
   };
 
+  /** Commit `files` (paths inside the space) on the git host, as someone outside Hexis would, and push them to main. */
+  const pushThroughGit = async (files: Record<string, Buffer | string>) => {
+    const work = await mkdtemp(join(tmpdir(), 'tools-over-nodes-push-'));
+    try {
+      await git(work, 'clone', '-q', s.remote, 'repo');
+      const repo = join(work, 'repo');
+      for (const [path, content] of Object.entries(files)) {
+        await run('mkdir', ['-p', join(repo, s.prefix, path, '..')]);
+        await writeFile(join(repo, s.prefix, path), content);
+      }
+      await git(repo, 'add', '.');
+      await git(repo, '-c', 'user.name=Host', '-c', 'user.email=host@example.com', 'commit', '-qm', 'From the git host');
+      await git(repo, 'push', '-q', 'origin', 'HEAD:main');
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  };
+
   beforeAll(async () => {
     p = await startPersonalPlatform({ seeded: SEEDED });
     s = await setup(p);
@@ -783,7 +801,242 @@ describe.skipIf(!PG_ADMIN_URL).each([
     }, PG_TEST_TIMEOUT);
   });
 
+  describe('write_files over nodes (d9817426e)', () => {
+    it('answers count and files with no note, the nodes take it at once, and one commit by the caller follows', async () => {
+      await grant('Batch', 'write', WES).catch(async () => {
+        ok(await p.admin.tool('mkdir', { branch: 'main', path: `${top}/Batch` }));
+        await grant('Batch', 'write', WES);
+      });
+      const entries = await queueEntries();
+      const res = ok(
+        await wes.tool('write_files', {
+          branch: 'main',
+          files: [
+            { path: `${top}/Batch/one.txt`, content: 'one\n' },
+            { path: `${top}/Batch/two.md`, content: '# Two\n' },
+          ],
+        }),
+      );
+      expect(res).toEqual({
+        count: 2,
+        files: [
+          { path: `${top}/Batch/one.txt`, outcome: 'created' },
+          { path: `${top}/Batch/two.md`, outcome: 'created' },
+        ],
+      });
+      // The nodes have it as the call returns, the Markdown file with its id.
+      expect((await nodeAt('Batch/one.txt'))!.content).toBe('one\n');
+      expect((await nodeAt('Batch/two.md'))!.content).toBe('---\nid: two\n---\n# Two\n');
+      expect(ok(await wes.tool('read_file', { branch: 'main', path: `${top}/Batch/two.md` })).content).toBe('---\nid: two\n---\n# Two\n');
+      expect(await queueEntries()).toBe(entries + 1);
+      await eventually('the batch in git', async () => (await committed('Batch/two.md')) === '---\nid: two\n---\n# Two\n' && (await committed('Batch/one.txt')) === 'one\n');
+      const out = (await git(s.remote, 'log', '-1', '--format=%an <%ae>%x00%s', 'main')).trim().split('\0');
+      expect(out).toEqual([`${WES.name} <${WES.email}>`, 'Update 2 files']);
+      expect(await nodesAgainstGit()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+
+    // PINNED (test/tools-over-nodes): the lead's description of d9817426e says a batch in which one file changed is
+    // committed as `Update <path>`. A batch that gives two.md its current text and one.txt a new one is committed as
+    // `Update 2 files`, while git shows one file changed: two.md counts as changed in the nodes (see the version count).
+    it.fails('a batch in which one file changed is committed under that file\'s path', async () => {
+      const two = (await nodeAt('Batch/two.md'))!;
+      ok(await wes.tool('write_files', { branch: 'main', mode: 'overwrite', files: [{ path: `${top}/Batch/one.txt`, content: 'one again\n' }, { path: `${top}/Batch/two.md`, content: two.content! }] }));
+      await eventually('the change in git', async () => (await committed('Batch/one.txt')) === 'one again\n');
+      await settled();
+      const after = (await nodeAt('Batch/two.md'))!;
+      console.log('PIN batch', JSON.stringify({ versionBefore: two.version, versionAfter: after.version, same: after.content === two.content, subject: (await git(s.remote, 'log', '-1', '--format=%s', 'main')).trim() }));
+      expect((await git(s.remote, 'log', '-1', '--format=%s', 'main')).trim()).toBe('Update Batch/one.txt');
+    }, PG_TEST_TIMEOUT);
+
+    it('a refused path is its own outcome and the others land', async () => {
+      const res = ok(
+        await wes.tool('write_files', {
+          branch: 'main',
+          mode: 'create',
+          files: [
+            { path: `${top}/Batch/one.txt`, content: 'taken\n' },
+            { path: `${top}/Batch/three.txt`, content: 'three\n' },
+            { path: `${top}/Elsewhere/no.txt`, content: 'not his\n' },
+          ],
+        }),
+      );
+      expect(res.count).toBe(1);
+      const files = res.files as Array<Record<string, unknown>>;
+      expect(files[0]).toMatchObject({ path: `${top}/Batch/one.txt`, outcome: 'refused', error: 'exists' });
+      expect(files[1]).toEqual({ path: `${top}/Batch/three.txt`, outcome: 'created' });
+      expect(files[2]).toMatchObject({ path: `${top}/Elsewhere/no.txt`, outcome: 'refused', message: `You don't have permission to write "${top}/Elsewhere/no.txt".` });
+      expect((await nodeAt('Batch/one.txt'))!.content).toBe('one again\n');
+      expect(await nodeAt('Elsewhere/no.txt')).toBeNull();
+      await eventually('three.txt in git', async () => (await committed('Batch/three.txt')) === 'three\n');
+      expect(await nodesAgainstGit()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+
+    it('refuses an access.md and text over a document or an image, as write_file does', async () => {
+      const res = ok(
+        await p.admin.tool('write_files', {
+          branch: 'main',
+          files: [
+            { path: `${top}/Batch/access.md`, content: '---\n---\nread:\n  - everyone\n' },
+            { path: `${top}/Batch/report.docx`, content: 'not a document\n' },
+            { path: `${top}/Batch/picture.png`, content: 'not a picture\n' },
+          ],
+        }),
+      );
+      const files = res.files as Array<Record<string, unknown>>;
+      expect(files.map((f) => [f.path, f.outcome, f.error])).toEqual([
+        [`${top}/Batch/access.md`, 'refused', 'access-file-not-edited'],
+        [`${top}/Batch/report.docx`, 'refused', 'binary_not_writable'],
+        [`${top}/Batch/picture.png`, 'refused', 'binary_not_writable'],
+      ]);
+      expect(await nodeAt('Batch/report.docx')).toBeNull();
+    }, PG_TEST_TIMEOUT);
+
+    it('a batch with one path on a draft goes whole to the handler, and the default branch does not change', async () => {
+      const made = ok(await p.admin.tool('create_branch', { branch: 'main', name: `admin/batch-${s.prefix ? 'first' : 'kept'}`, ...s.spaceArg }));
+      const draft = (made.branch as { name: string }).name;
+      const entries = await queueEntries();
+      ok(await p.admin.tool('write_files', { branch: draft, files: [{ path: `${top}/Batch/on-draft.txt`, content: 'draft\n' }] }));
+      expect(await nodeAt('Batch/on-draft.txt')).toBeNull();
+      expect(await queueEntries()).toBe(entries);
+      expect(ok(await p.admin.tool('read_file', { branch: draft, path: `${top}/Batch/on-draft.txt` })).content).toBe('draft\n');
+    }, PG_TEST_TIMEOUT);
+
+    it('two writers of one file, write_file then write_files: the last wins in the node and in git', async () => {
+      const path = `${top}/Batch/race.txt`;
+      ok(await p.admin.tool('write_file', { branch: 'main', path, content: 'by write_file\n' }));
+      ok(await p.admin.tool('write_files', { branch: 'main', mode: 'overwrite', files: [{ path, content: 'by write_files\n' }] }));
+      await eventually('the last write in git', async () => (await committed('Batch/race.txt')) === 'by write_files\n');
+      expect((await nodeAt('Batch/race.txt'))!.content).toBe('by write_files\n');
+      expect(await nodesAgainstGit()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+  });
+
+  describe('copy_file over nodes (d9817426e)', () => {
+    it('copies a file: the node at once, one commit by the caller, and a Markdown id taken by its source gets the next number', async () => {
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/Copy/one.md`, content: '# One\n' }));
+      expect((await nodeAt('Copy/one.md'))!.content).toBe('---\nid: one\n---\n# One\n');
+      const res = ok(await p.admin.tool('copy_file', { branch: 'main', src: `${top}/Copy/one.md`, dest: `${top}/Copy/copy/one.md` }));
+      expect(res).toEqual({ src: `${top}/Copy/one.md`, dest: `${top}/Copy/copy/one.md`, copied: true });
+      const copy = (await nodeAt('Copy/copy/one.md'))!;
+      expect(copy.content).toBe('---\nid: one2\n---\n# One\n');
+      expect(copy.publicId).toBe('one2');
+      expect((await nodeAt('Copy/one.md'))!.publicId).toBe('one');
+      await eventually('the copy in git', async () => (await committed('Copy/copy/one.md')) === copy.content);
+      // No later commit repairs it.
+      await settled();
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await settled();
+      expect(await committed('Copy/copy/one.md')).toBe('---\nid: one2\n---\n# One\n');
+      expect(await nodesAgainstGit()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+
+    it('write_file of a page whose id another page has: written with the next number, in its text, its node and git', async () => {
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/Ids/first.md`, content: '---\nid: shared-id\n---\n# First\n' }));
+      const res = ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/Ids/second.md`, content: '---\nid: shared-id\n---\n# Second\n' }));
+      expect(res.outcome).toBe('created');
+      const second = (await nodeAt('Ids/second.md'))!;
+      expect(second.publicId).toBe('shared-id2');
+      expect(second.content).toBe('---\nid: shared-id2\n---\n# Second\n');
+      expect(ok(await p.admin.tool('read_file', { branch: 'main', path: `${top}/Ids/second.md` })).content).toBe(second.content);
+      await eventually('the page in git', async () => (await committed('Ids/second.md')) === second.content);
+      const commits = (await git(s.remote, 'rev-list', '--count', 'main')).trim();
+      await settled();
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await settled();
+      // No later commit repairs it.
+      expect((await git(s.remote, 'rev-list', '--count', 'main')).trim()).toBe(commits);
+      expect((await nodeAt('Ids/first.md'))!.publicId).toBe('shared-id');
+    }, PG_TEST_TIMEOUT);
+
+    it('copies a folder of text files, and refuses a destination that is there with code exists', async () => {
+      ok(await p.admin.tool('write_files', { branch: 'main', files: [{ path: `${top}/CopyF/src/a.txt`, content: 'a\n' }, { path: `${top}/CopyF/src/in/b.txt`, content: 'b\n' }] }));
+      ok(await p.admin.tool('copy_file', { branch: 'main', src: `${top}/CopyF/src`, dest: `${top}/CopyF/dst` }));
+      expect((await nodeAt('CopyF/dst/in/b.txt'))!.content).toBe('b\n');
+      const again = await p.admin.tool('copy_file', { branch: 'main', src: `${top}/CopyF/src`, dest: `${top}/CopyF/dst` });
+      expect(again.status).toBe(409);
+      expect(again.body).toMatchObject({ code: 'exists' });
+      const overFile = await p.admin.tool('copy_file', { branch: 'main', src: `${top}/CopyF/src/a.txt`, dest: `${top}/CopyF/dst/in/b.txt` });
+      expect(overFile.status).toBe(409);
+      expect((await nodeAt('CopyF/dst/in/b.txt'))!.content).toBe('b\n');
+      await eventually('the folder copy in git', async () => (await committed('CopyF/dst/in/b.txt')) === 'b\n');
+      expect(await nodesAgainstGit()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+
+    it('needs read on every source file and write on the destination', async () => {
+      // Wes writes Acc/Folder, and is denied reading unread.txt in it (the access block made both).
+      const refused = await wes.tool('copy_file', { branch: 'main', src: `${top}/Acc/Folder`, dest: `${top}/Acc/Folder/Copied` });
+      expect(refused.status).toBe(403);
+      expect(JSON.stringify(refused.body)).not.toContain('unread\\n');
+      expect(await nodeAt('Acc/Folder/Copied')).toBeNull();
+      // Rita reads Solo.txt but writes nowhere.
+      expect((await rita.tool('copy_file', { branch: 'main', src: `${top}/Acc/Solo.txt`, dest: `${top}/Acc/Folder/Solo.txt` })).status).toBe(403);
+      // Nora reads nothing: nothing tells her whether it is there.
+      const ofNora = await nora.tool('copy_file', { branch: 'main', src: `${top}/Acc/Folder/hidden.txt`, dest: `${top}/Acc/x.txt` });
+      expect(ofNora.status).toBe(403);
+      expect(await nodeAt('Acc/x.txt')).toBeNull();
+    }, PG_TEST_TIMEOUT);
+
+    it('copies a folder holding an access.md without making a second access.md by hand', async () => {
+      // Shared holds the access.md the rules made (the block above granted on it).
+      expect(await nodeAt('Shared/access.md')).not.toBeNull();
+      const res = await p.admin.tool('copy_file', { branch: 'main', src: `${top}/Shared`, dest: `${top}/SharedCopy` });
+      const made = await nodeAt('SharedCopy/access.md');
+      // A copied access.md would name the source folder's id: the old handler refuses or skips it.
+      expect({ status: res.status, accessMdCopied: made !== null }).toEqual({ status: res.status, accessMdCopied: false });
+    }, PG_TEST_TIMEOUT);
+
+    it('copies into another space, as two changes of the nodes', async () => {
+      const other = s.name === 'KnowledgeBase' ? 'Skills' : 'KnowledgeBase';
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/Copy/across.txt`, content: 'across\n' }));
+      const res = await p.admin.tool('copy_file', { branch: 'main', src: `${top}/Copy/across.txt`, dest: `${KB}/${other}/across-${s.prefix ? 'first' : 'kept'}.txt` });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      const otherSpace = ((await p.admin.call('GET', '/spaces')).body.spaces as Array<{ id: string; name: string }>).find((x) => x.name === other)!;
+      expect((await p.core.spaces.files.at(otherSpace.id, `across-${s.prefix ? 'first' : 'kept'}.txt`))!.content).toBe('across\n');
+      await eventually('the copy in the other repository', async () =>
+        (await git(p.repository, 'show', `main:${other}/across-${s.prefix ? 'first' : 'kept'}.txt`).catch(() => null)) === 'across\n',
+      );
+    }, PG_TEST_TIMEOUT);
+
+    it('a source with a document goes to the handler; the copy reaches git and the node follows', async () => {
+      const res = await p.admin.tool('copy_file', { branch: 'main', src: `${top}/Docs/memo.docx`, dest: `${top}/Docs/memo-copy.docx` });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      console.log('ITEM6 copy_file docx', JSON.stringify(res.body));
+      await eventually('the node of the copied document', () => nodeAt('Docs/memo-copy.docx'));
+      expect(await nodesAgainstGit()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+
+    it('a dry run goes to the handler and copies nothing', async () => {
+      const res = await p.admin.tool('copy_file', { branch: 'main', src: `${top}/Copy/one.md`, dest: `${top}/Copy/dry.md`, dryRun: true });
+      console.log('ITEM6 copy_file dryRun', res.status, JSON.stringify(res.body));
+      expect(await nodeAt('Copy/dry.md')).toBeNull();
+      expect(await committed('Copy/dry.md')).toBeNull();
+    }, PG_TEST_TIMEOUT);
+  });
+
   describe('the tools still on their handler on the default branch', () => {
+    it('unzip of a zip git holds extracts through the handler; the files reach git and the nodes follow', async () => {
+      const zip = new AdmZip();
+      zip.addFile('inner/a.txt', Buffer.from('unzipped a\n'));
+      zip.addFile('c.md', Buffer.from('# C\n'));
+      await pushThroughGit({ 'Unzip/bundle.zip': zip.toBuffer() });
+      await eventually('the zip as a node', async () => {
+        await p.admin.call('POST', `/spaces/${s.id}/sync`);
+        return nodeAt('Unzip/bundle.zip');
+      });
+      const entries = await queueEntries();
+      const res = await p.admin.tool('unzip', { branch: 'main', path: `${top}/Unzip/bundle.zip`, destination: `${top}/Unzip/out` });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      // Named by the paths the caller passes, as every other answer is.
+      expect(res.body.extracted).toEqual([`${top}/Unzip/out/c.md`, `${top}/Unzip/out/inner/a.txt`]);
+      const atOnce = { a: (await nodeAt('Unzip/out/inner/a.txt'))?.content ?? null, git: await committed('Unzip/out/inner/a.txt') };
+      console.log('ITEM6 unzip', JSON.stringify(res.body).slice(0, 300), 'queued', (await queueEntries()) - entries, 'at once', JSON.stringify(atOnce));
+      expect(await eventually('the unzipped file in git', async () => (await committed('Unzip/out/inner/a.txt')) === 'unzipped a\n')).toBe(true);
+      await eventually('the nodes of the unzipped files', async () => (await nodeAt('Unzip/out/inner/a.txt'))?.content === 'unzipped a\n' && (await nodeAt('Unzip/out/c.md')) !== null);
+      await settled();
+      console.log('ITEM6 unzip c.md', JSON.stringify({ node: (await nodeAt('Unzip/out/c.md'))?.content, git: await committed('Unzip/out/c.md') }));
+      expect(await nodesAgainstGit()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+
     it('an upload of a zip lands as its entries through the handler; they reach git and the nodes follow', async () => {
       const zip = new AdmZip();
       zip.addFile('inner/a.txt', Buffer.from('zipped a\n'));
