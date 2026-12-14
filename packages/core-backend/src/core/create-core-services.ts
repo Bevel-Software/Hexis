@@ -1949,15 +1949,34 @@ async function buildCoreServices(
       const branch = kb.defaultBranchOfRepository(repositoryKey);
       if (!branch) throw new Error(`the repository "${repositoryKey}" has no default branch on this server yet`);
       const workspace = await workspaceService.getOrCreateForBranch(branch);
-      const paths: string[] = [];
+      // As the platform: the commit carries its name.
+      const platform = { name: BOT_NAME, email: BOT_EMAIL };
+      // The files of one space are one change to its nodes, and git follows (D57).
+      const bySpace = new Map<string, Array<[string, string | null]>>();
+      const inNoSpace: string[] = [];
       for (const [file, text] of files) {
         const wsPath = `${kbDirName}/${file}`;
+        const place = placeOnDefaultBranch(workspace.id, wsPath);
+        if (place && place.path !== '') {
+          bySpace.set(place.spaceId, [...(bySpace.get(place.spaceId) ?? []), [wsPath, text]]);
+          continue;
+        }
+        // A folder no space shows: its file is the working copy's, committed as before.
         if (text === null) await workspaceService.deleteFile(workspace.id, wsPath);
         else await workspaceService.writeFile(workspace.id, wsPath, text);
-        paths.push(wsPath);
+        inNoSpace.push(wsPath);
       }
-      // As the platform: the commit carries its name, and the account its events are told under is the platform's own.
-      await versionControlService.commitAccessFiles(workspace.id, { id: recoveryBot.id, name: BOT_NAME, email: BOT_EMAIL }, paths);
+      for (const group of bySpace.values()) {
+        await workspaceService.changeTogether(workspace.id, group[0]![0], platform, 'Update access.md from the access settings', async () => {
+          for (const [wsPath, text] of group) {
+            if (text === null) await workspaceService.deleteFile(workspace.id, wsPath, platform);
+            else await workspaceService.writeFile(workspace.id, wsPath, text, { author: platform });
+          }
+        });
+      }
+      if (inNoSpace.length > 0) {
+        await versionControlService.commitAccessFiles(workspace.id, { id: recoveryBot.id, name: BOT_NAME, email: BOT_EMAIL }, inNoSpace);
+      }
     },
     signal: state.signal,
   });
@@ -1987,15 +2006,14 @@ async function buildCoreServices(
       const at = await inRepository(spaceId, path);
       return at ? workspaceService.readFile(at.wsId, at.wsPath).catch(() => null) : null;
     },
-    write: async (spaceId, path, text, push) => {
+    write: async (spaceId, path, text) => {
       const at = await inRepository(spaceId, path);
       if (!at) return;
-      await workspaceService.writeFile(at.wsId, at.wsPath, text);
-      await versionControlService.runPendingCommit(at.wsId, at.branch, at.wsPath, recoveryBot, {
-        systemAuthorized: true,
-        summary: `Give ${path} an id of its own`,
-        push,
-      });
+      // As the platform, one change to the file's node; git follows.
+      const platform = { name: BOT_NAME, email: BOT_EMAIL };
+      await workspaceService.changeTogether(at.wsId, at.wsPath, platform, `Give ${path} an id of its own`, () =>
+        workspaceService.writeFile(at.wsId, at.wsPath, text, { author: platform }),
+      );
     },
   });
   const afterProjection =
