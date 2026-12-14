@@ -7,8 +7,9 @@ approval.
 - **Start a draft** with `create_branch`: `name` is the new draft and `branch`
   the branch it forks from, usually `{{defaultBranch}}`:
   `create_branch({ body: { name: "paul-brandt/pricing-page", branch: "{{defaultBranch}}" } })`.
-  A draft holds changes to the spaces of one repository: pass `space` with the
-  name of a space you will change, so the draft forks there. Name it `<you>/<topic>`, where `<you>` is the person's email before the
+  A draft holds changes to the spaces of one repository. A tool that takes
+  branches and no path takes `space` too: name a space the draft changes, so
+  its branches are read there. Name it `<you>/<topic>`, where `<you>` is the person's email before the
   `@`, in lower case, with each run of other characters than letters and
   digits as one `-`: `paul.brandt@` gives `paul-brandt/`. Only that prefix
   makes the draft theirs, so they can delete it later. Ask for the email if

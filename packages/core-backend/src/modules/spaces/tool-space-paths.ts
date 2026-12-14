@@ -18,6 +18,61 @@ import { SpaceRefusedError } from './space-names.js';
 /** The tool inputs that carry a workspace path (`kb-fs/repo-path.ts` normalises the same ones). */
 const PATH_INPUTS = ['path', 'src', 'dest', 'destination'] as const;
 
+/**
+ * The keys under which a tool's answer names workspace paths. For a call
+ * that ran in a space's own repository, the text under these keys is turned
+ * back into the path the caller would pass (`withOutwardPaths`). Only a
+ * value that starts with the repository folder's name and lies in a space
+ * is changed, and a file's content is under none of these.
+ */
+export const ANSWERED_PATH_KEYS: ReadonlySet<string> = new Set([
+  'path',
+  'paths',
+  'src',
+  'dest',
+  'destination',
+  'file',
+  'files',
+  'folder',
+  'from',
+  'to',
+  'written',
+  'created',
+  'deleted',
+  'moved',
+  'skipped',
+]);
+
+/** The inputs of the version-control tools that name a branch. */
+const BRANCH_INPUTS = ['branch', 'sourceBranch', 'targetBranch', 'base', 'from', 'source', 'target'] as const;
+
+const COMMIT_SHA = /^[0-9a-f]{40}$/i;
+
+/**
+ * `args` with every branch it names taken in the repository of the space
+ * `args.space` (D112): a tool that takes no path takes the space. A branch
+ * of another repository is refused; a commit is left as it is. Without a
+ * space, `args` as they came.
+ */
+export function withBranchesInSpace(
+  directory: Pick<ISpaceDirectory, 'resolve'>,
+  args: Record<string, unknown>,
+): Record<string, unknown> {
+  const space = args.space;
+  if (typeof space !== 'string' || space === '') return args;
+  const out: Record<string, unknown> = { ...args };
+  for (const key of BRANCH_INPUTS) {
+    const given = out[key];
+    if (typeof given !== 'string' || given === '' || COMMIT_SHA.test(given)) continue;
+    const address = directory.resolve(given, space);
+    if (address.space === null || address.repositoryKey === null) {
+      throw new SpaceRefusedError(`"${space}" is not a space whose files are kept in a repository.`, 400, 'space-not-reachable');
+    }
+    out[key] = address.branch;
+  }
+  return out;
+}
+
 export interface WorkspaceArgs {
   /** The arguments as a handler takes them: the branch of the repository, and paths from its root. */
   readonly args: Record<string, unknown>;

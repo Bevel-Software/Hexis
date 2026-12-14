@@ -15,7 +15,7 @@ import type { IRoutineWritePolicy } from './routine-write-policy.js';
 import type { ToolHandlerFactory } from '../tool-helpers/index.js';
 import { requireInternalSource, requireExternalSource } from '../tool-auth/index.js';
 import { PRIMARY_REPOSITORY_KEY, workspaceIdForBranch } from '../../shared/workspace-id.js';
-import { toWorkspaceArgs, withOutwardPaths, type ISpaceDirectory } from '../spaces/index.js';
+import { ANSWERED_PATH_KEYS, toWorkspaceArgs, withOutwardPaths, type ISpaceDirectory } from '../spaces/index.js';
 import { parseNodeAddress, type AddressableKinds } from '../nodes/index.js';
 import { createNodeAddressTools } from './node-address-tools.js';
 import { GitInternalsError, PushNeedsAgentResolutionError, VersionControlValidationError } from '../../shared/domain-errors.js';
@@ -352,30 +352,6 @@ const RESERVED_ROOT_NAME_TARGETS: Readonly<Record<string, readonly string[]>> = 
  * the folder is read-only through the ref, and `copy_file` to a repository
  * path is how a file is kept.
  */
-/**
- * The keys under which a tool's answer names workspace paths. For a call
- * that ran in a space's own repository, the text under these keys is turned
- * back into the path the caller would pass (`withOutwardPaths`). Only a
- * value that starts with the repository folder's name and lies in a space
- * is changed, and a file's content is under none of these.
- */
-const ANSWERED_PATH_KEYS: ReadonlySet<string> = new Set([
-  'path',
-  'paths',
-  'src',
-  'dest',
-  'destination',
-  'file',
-  'files',
-  'folder',
-  'from',
-  'to',
-  'written',
-  'created',
-  'deleted',
-  'moved',
-  'skipped',
-]);
 
 const TMP_REF_INPUTS: Readonly<Record<string, readonly string[]>> = {
   read_file: ['path'],
