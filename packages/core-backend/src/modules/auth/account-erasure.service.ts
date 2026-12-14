@@ -12,6 +12,7 @@ export const BOT_ERASURE_REFUSAL =
   'This is a bot, not a person: it is retired when its definition is removed, and its row is kept for the history that names it.';
 import type { IChangeRequestReviewService } from '../version-control/index.js';
 import {
+  changeQueue,
   changeRequests,
   draftSaves,
   externalApiKeys,
@@ -263,7 +264,14 @@ export class AccountErasureService implements IAccountErasureService {
       // bot on its queued saves, its saves of a draft held in the database,
       // the requests it opened and the merges it made, and erased there as
       // everywhere else.
-      for (const table of [pendingCommits, draftSaves, changeRequests, prMergeLog] as const) {
+      // The change queue (a change to a space, applied or still waiting): its
+      // author is rewritten the same way, so a commit the runner has yet to
+      // make carries the placeholder, and no applied entry keeps the name.
+      await tx
+        .update(changeQueue)
+        .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })
+        .where(eq(changeQueue.authorEmailBidx, emailBidx));
+      for (const table of [pendingCommits, draftSaves, changeQueue, changeRequests, prMergeLog] as const) {
         await tx
           .update(table)
           .set({ madeByEmail: target.erasedEmail, madeByEmailBidx: erasedBidx, madeByName: target.erasedName })
@@ -345,7 +353,7 @@ export class AccountErasureService implements IAccountErasureService {
     // never refused (`PendingCommitsService.enqueue`), and this pass is what
     // takes a row recorded while the erasure ran. Same statement, same
     // guard, same reason.
-    for (const table of [changeRequests, prFileApprovals, pendingCommits, draftSaves, prMergeLog] as const) {
+    for (const table of [changeRequests, prFileApprovals, pendingCommits, draftSaves, changeQueue, prMergeLog] as const) {
       await this.db
         .update(table)
         .set({ madeByEmail: target.erasedEmail, madeByEmailBidx: erasedBidx, madeByName: target.erasedName })
@@ -381,6 +389,19 @@ export class AccountErasureService implements IAccountErasureService {
       .where(
         and(
           eq(draftSaves.authorEmailBidx, emailBidx),
+          notExists(this.db.select({ id: users.id }).from(users).where(eq(users.emailBidx, emailBidx))),
+        ),
+      );
+
+    // And the change queue: a change to a space made while the erasure ran
+    // is queued in the real name after the rewrite above. Same statement,
+    // same guard, same reason.
+    await this.db
+      .update(changeQueue)
+      .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })
+      .where(
+        and(
+          eq(changeQueue.authorEmailBidx, emailBidx),
           notExists(this.db.select({ id: users.id }).from(users).where(eq(users.emailBidx, emailBidx))),
         ),
       );

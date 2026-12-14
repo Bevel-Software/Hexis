@@ -1,3 +1,4 @@
+import { withRecordedChanges } from '../../../__tests__/recorded-changes.js';
 import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -70,29 +71,23 @@ async function harness(seedOfTest: Record<string, string> = {}) {
     await fs.mkdir(path.dirname(abs), { recursive: true });
     await fs.writeFile(abs, content);
   }
-  const writeFile = vi.fn(async (_id: string, rel: string, content: string, opts?: { failIfExists?: boolean }) => {
-    const abs = path.join(dir, rel);
-    await fs.mkdir(path.dirname(abs), { recursive: true });
-    try {
-      await fs.writeFile(abs, content, { encoding: 'utf-8', flag: opts?.failIfExists ? 'wx' : 'w' });
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw Object.assign(new Error(`"${rel}" already exists.`), { status: 409 });
-      throw err;
-    }
-  });
-  const workspaceService = {
-    getOrCreateForBranch: vi.fn(async () => ({ id: WS })),
-    getWorkspacePath: vi.fn(async () => dir),
-    openForReading: vi.fn(async () => ({ id: WS })),
-    readPlaceOf: vi.fn(async () => ({ repoDir: path.join(dir, KB), store: null })),
-    writeFile,
-  } as unknown as WorkspaceService;
-  const commits = { runPendingCommit: vi.fn(async () => undefined) };
+  // The branch as it is now is the folder; each change a feature makes is recorded as the nodes take it.
+  const made = withRecordedChanges(
+    {
+      getOrCreateForBranch: vi.fn(async () => ({ id: WS })),
+      getWorkspacePath: vi.fn(async () => dir),
+      openForReading: vi.fn(async () => ({ id: WS })),
+      readPlaceOf: vi.fn(async () => ({ repoDir: path.join(dir, KB), store: null })),
+    },
+    dir,
+  );
+  const recorded = made.recorded;
+  const writeFile = vi.spyOn(made.workspace as { writeFile: (...args: never[]) => Promise<void> }, 'writeFile');
+  const workspaceService = made.workspace as unknown as WorkspaceService;
   const kb = testKbContext({ kbDirName: KB });
   const access = new FixtureAccessControlService(workspaceService, KB);
   const svc = new PluginProvisionService(
     workspaceService,
-    commits,
     access,
     access.fixture.live,
     () => access.fixture.theSpaces(),
@@ -132,7 +127,7 @@ async function harness(seedOfTest: Record<string, string> = {}) {
   };
   /** Every rule there is, as text: to say that a call changed none. */
   const allRules = async () => JSON.stringify((await access.fixture.live.snapshot()).rules);
-  return { svc, commits, writeFile, exists, read, children, may, expectPrivateTo, allRules, access, wsDir: async () => dir };
+  return { svc, recorded, writeFile, exists, read, children, may, expectPrivateTo, allRules, access, wsDir: async () => dir };
 }
 
 describe('the name rule', () => {
@@ -209,13 +204,14 @@ describe('the personal knowledge folder', () => {
     // Its owner's alone, though the knowledge base above it is read by everyone.
     expect(await h.may(STRANGER, 'KnowledgeBase')).toMatchObject({ read: true });
     await h.expectPrivateTo(ALI.email, 'KnowledgeBase/personal/ali-u1-abcd');
-    expect(h.commits.runPendingCommit).toHaveBeenCalledWith(WS, expect.any(String), `${KB}/KnowledgeBase/personal/ali-u1-abcd`, ALI, {
-      systemAuthorized: true,
-    });
+    // One change, as the person: the placeholder, which the queue commits.
+    expect(h.recorded.changes).toEqual([
+      { author: ALI.email, message: null, items: [{ op: 'write', path: `${KB}/KnowledgeBase/personal/ali-u1-abcd/.gitkeep` }] },
+    ]);
 
     expect(await h.svc.ensurePersonalKnowledgeFolder(ALI)).toEqual({ path: 'KnowledgeBase/personal/ali-u1-abcd', created: false });
     expect(h.writeFile).toHaveBeenCalledTimes(1);
-    expect(h.commits.runPendingCommit).toHaveBeenCalledTimes(1);
+    expect(h.recorded.changes).toHaveLength(1);
   });
 
   it('after an email change, makes a new folder: the old one names an owner the person no longer is, and is left as it is', async () => {
@@ -256,7 +252,7 @@ describe('the personal knowledge folder', () => {
     const [a, b] = await Promise.all([h.svc.ensurePersonalKnowledgeFolder(ALI), h.svc.ensurePersonalKnowledgeFolder(ALI)]);
     expect([a.created, b.created].sort()).toEqual([false, true]);
     expect([a.path, b.path]).toEqual(['KnowledgeBase/personal/ali-2-u1-abcd', 'KnowledgeBase/personal/ali-2-u1-abcd']);
-    expect(h.commits.runPendingCommit).toHaveBeenCalledTimes(1);
+    expect(h.recorded.changes).toHaveLength(1);
     await h.expectPrivateTo(MAL.email, 'KnowledgeBase/personal/ali-u1-abcd');
     await h.expectPrivateTo(ALI.email, 'KnowledgeBase/personal/ali-2-u1-abcd');
   });
@@ -268,7 +264,7 @@ describe('the personal knowledge folder', () => {
     const refusal = h.svc.ensurePersonalKnowledgeFolder(ALI);
     await expect(refusal).rejects.toMatchObject({ status: 409, message: expect.stringContaining('No free name was found') });
     await expect(refusal).rejects.not.toMatchObject({ message: expect.stringContaining('private') });
-    expect(h.commits.runPendingCommit).not.toHaveBeenCalled();
+    expect(h.recorded.changes).toEqual([]);
     expect(h.writeFile).not.toHaveBeenCalled();
     for (const leaf of await h.children('KnowledgeBase/personal')) {
       expect(await h.children(`KnowledgeBase/personal/${leaf}`)).toEqual(['access.md']);
@@ -410,14 +406,14 @@ describe('the personal knowledge folder', () => {
     const [a, b] = await Promise.all([h.svc.ensurePersonalKnowledgeFolder(ALI), h.svc.ensurePersonalKnowledgeFolder(ALI)]);
     expect([a.created, b.created].sort()).toEqual([false, true]);
     expect(a.path).toBe(b.path);
-    expect(h.commits.runPendingCommit).toHaveBeenCalledTimes(1);
+    expect(h.recorded.changes).toHaveLength(1);
   });
 
-  it('leaves nothing behind when the commit is refused', async () => {
+  it('leaves nothing behind when the change is refused', async () => {
     const h = await harness();
-    h.commits.runPendingCommit.mockRejectedValueOnce(new Error('push refused'));
+    h.recorded.failUnder = 'personal/ali-u1-abcd';
     const before = await h.allRules();
-    await expect(h.svc.ensurePersonalKnowledgeFolder(ALI)).rejects.toThrow('push refused');
+    await expect(h.svc.ensurePersonalKnowledgeFolder(ALI)).rejects.toThrow('the change was refused');
     expect(await h.exists('KnowledgeBase/personal/ali-u1-abcd')).toBe(false);
     expect(await h.allRules()).toBe(before);
   });

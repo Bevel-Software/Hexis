@@ -1,3 +1,4 @@
+import { withRecordedChanges } from '../../../__tests__/recorded-changes.js';
 import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
@@ -192,10 +193,9 @@ describe('a Skills & Tools space in a second repository', () => {
     async function provision() {
       const { access, rules } = accessOverMemory(await rolesGroupsOf({ roles: { Admin: ['admin@x.io'] } }), { spaces });
       for (const space of spaces) rules.addSpace(space.id, space.name);
-      const commits = { runPendingCommit: vi.fn(async () => undefined) };
+      const { workspace: changed, recorded } = withRecordedChanges(workspace(), root);
       const svc = new PluginProvisionService(
-        workspace(),
-        commits,
+        changed,
         access,
         rules,
         () => spaces,
@@ -205,20 +205,21 @@ describe('a Skills & Tools space in a second repository', () => {
         realPluginSource(realDisk(), kb),
         realDisk(),
       );
-      return { svc, commits };
+      return { svc, recorded };
     }
 
     it('makes a plugin in the space, in its own repository, and deletes it there', async () => {
-      const { svc, commits } = await provision();
+      const { svc, recorded } = await provision();
       const made = await svc.createPlugin(USER, 'Ledger', 'Vendor Tools');
       expect(made).toMatchObject({ folder: 'Vendor Tools/Ledger', name: 'ledger', created: true });
       expect(JSON.parse(await fs.readFile(path.join(root, second, KB, 'Kit/Ledger/plugin.json'), 'utf-8'))).toMatchObject({ name: 'ledger' });
       expect(await exists(FIRST, 'Kit/Ledger/plugin.json')).toBe(false);
-      expect(commits.runPendingCommit).toHaveBeenCalledWith(second, kb.defaultBranchOfRepository('second'), `${KB}/Kit/Ledger`, USER, expect.anything());
+      // One change in the second repository's workspace, as the person.
+      expect(recorded.changes).toEqual([{ author: USER.email, message: null, items: [{ op: 'write', path: `${KB}/Kit/Ledger/plugin.json` }] }]);
 
       await svc.deletePlugin(USER, 'Vendor Tools/Billing');
       expect(await exists(second, 'Kit/Billing/plugin.json')).toBe(false);
-      expect(commits.runPendingCommit).toHaveBeenLastCalledWith(second, kb.defaultBranchOfRepository('second'), expect.any(String), USER, expect.anything());
+      expect(recorded.changes.at(-1)).toEqual({ author: USER.email, message: null, items: [{ op: 'delete', path: `${KB}/Kit/Billing` }] });
     });
 
     it('refuses a plugin id taken in another space, in either direction', async () => {

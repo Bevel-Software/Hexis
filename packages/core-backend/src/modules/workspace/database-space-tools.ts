@@ -18,7 +18,8 @@
  * image, anything not text, a text above 4 MiB) is read by the tool's own
  * handler from git: {@link IN_GIT}.
  */
-import { ACCESS_FILE_REFUSAL, isAccessFile } from '../kb-fs/index.js';
+import { branchForWorkspaceId } from '../../shared/workspace-id.js';
+import { ACCESS_FILE_REFUSAL, PathHeldError, isAccessFile } from '../kb-fs/index.js';
 import { FOLDER_NODE_KIND } from '../node-projection/index.js';
 import type { NodeRecord } from '../nodes/index.js';
 import type { SpaceFiles } from '../space-files/index.js';
@@ -155,6 +156,27 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
 
   const pathOf = (space: SpaceView, path: string): string => `${kbDirName}/${space.name}${path === '' ? '' : `/${path}`}`;
 
+  /**
+   * Before a change at `at`: the deployment's write hook and the run's write
+   * policy, then the editor's lock. A file another person is editing is
+   * theirs until they let it go, as for every tool write (`PathHeldError`,
+   * a 409): the file itself, and for a folder every file below it. A space
+   * kept in the database has no editor locks.
+   */
+  const guardWrite = async (ctx: ToolContext, branch: string, at: Placed): Promise<void> => {
+    await deps.beforeWrite(ctx, branch, at.value);
+    if (at.inRepository === null) return;
+    const { workspaceId } = at.inRepository;
+    const node = at.path === '' ? null : await files.at(at.space.id, at.path);
+    const repoPaths =
+      node?.kind === FOLDER_NODE_KIND ? (await files.filesBelow(at.space.id, at.path)).map((file) => repoPathOf(at, file)) : [at.inRepository.path];
+    for (const repoPath of repoPaths) {
+      const wsPath = `${kbDirName}/${repoPath}`;
+      const held = await ctx.versionControlService.getLock(workspaceId, branchForWorkspaceId(workspaceId), wsPath);
+      if (held && held.holderUserId !== ctx.user.id) throw new PathHeldError(wsPath, held.holderName);
+    }
+  };
+
   const entryOf = (node: NodeRecord) =>
     node.kind === FOLDER_NODE_KIND
       ? { name: node.name, type: 'directory' as const, canWrite: true }
@@ -257,7 +279,7 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     assertTextWritable(at);
     const there = await files.at(at.space.id, at.path);
     const outcome = deps.decideWrite(deps.modeOf(args), at.value, there !== null);
-    await deps.beforeWrite(ctx, args.branch as string, at.value);
+    await guardWrite(ctx, args.branch as string, at);
     await files.write(at.space.id, at.path, args.content, ctx.user.id, changeBy(ctx));
     return { path: at.value, bytes: Buffer.byteLength(args.content, 'utf-8'), outcome, ...noteOf(at) };
   };
@@ -280,7 +302,7 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     if (count > 1 && args.replace_all !== true) {
       throw new ToolError(`old_string appears ${count} times — add more context to make it unique, or set replace_all.`, 400);
     }
-    await deps.beforeWrite(ctx, args.branch as string, at.value);
+    await guardWrite(ctx, args.branch as string, at);
     await files.write(at.space.id, at.path, pieces.join(newStr), ctx.user.id, changeBy(ctx));
     return { path: at.value, replaced: count, ...noteOf(at) };
   };
@@ -289,7 +311,7 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     assertNotAccessFile(at);
     await assertMayWrite(at, ctx);
     await fileAt(at, MISSING_LEAD.delete_file);
-    await deps.beforeWrite(ctx, args.branch as string, at.value);
+    await guardWrite(ctx, args.branch as string, at);
     await files.remove(at.space.id, at.path, changeBy(ctx));
     return { path: at.value, deleted: true, ...noteOf(at) };
   };
@@ -321,7 +343,7 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     if (inside.length > 0 && args.confirm !== true) {
       return { ...impact, confirmationRequired: true, message: 'Nothing was deleted: the folder is not empty. Call again with `confirm: true`.' };
     }
-    await deps.beforeWrite(ctx, args.branch as string, at.value);
+    await guardWrite(ctx, args.branch as string, at);
     await files.remove(at.space.id, at.path, changeBy(ctx));
     const said = at.inRepository === null ? ` ${APPLIED_AT_ONCE}` : '';
     return { ...impact, deleted: true, message: `Deleted the folder and ${inside.length} file(s).${said}` };
@@ -345,8 +367,8 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     await assertMayWrite(to, ctx);
     const impact = { src: from.value, dest: to.value, kind: folder ? 'folder' : 'file', descendants: folder ? inside.length : 1, accessChanges: false, allowed: true };
     if (args.dryRun === true) return { ...impact, dryRun: true, message: 'Nothing was moved: this was a dry run.' };
-    await deps.beforeWrite(ctx, args.branch as string, from.value);
-    await deps.beforeWrite(ctx, args.branch as string, to.value);
+    await guardWrite(ctx, args.branch as string, from);
+    await guardWrite(ctx, args.branch as string, to);
     await files.move(from.space.id, from.path, to.path, ctx.user.id, changeBy(ctx));
     const said = from.inRepository === null ? ` ${APPLIED_AT_ONCE}` : '';
     // A link by id still leads to it; a link by path does not, and is not rewritten.
@@ -373,7 +395,7 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
         assertNotAccessFile(at);
         await assertMayWrite(at, ctx);
         assertTextWritable(at);
-        await deps.beforeWrite(ctx, args.branch as string, at.value);
+        await guardWrite(ctx, args.branch as string, at);
         const writes = bySpace.get(at.space.id) ?? [];
         // An earlier entry of this batch counts as existing: two `create` entries for one path are a mistake.
         const exists = writes.some((write) => write.path === at.path) || (await files.at(at.space.id, at.path)) !== null;
@@ -420,7 +442,7 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     }
     if (args.dryRun === true) return { src: from.value, dest: to.value, kind: folder ? 'folder' : 'file', descendants: sources.length, accessChanges: false, allowed: true, dryRun: true, copied: false };
     await deps.beforeRead(ctx, args.branch as string, from.value);
-    await deps.beforeWrite(ctx, args.branch as string, to.value);
+    await guardWrite(ctx, args.branch as string, to);
     const writes = sources
       .map((node) => ({
         path: folder ? `${to.path}${node.path!.slice(from.path.length)}` : to.path,
@@ -435,7 +457,7 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
   const mkdir = async (args: Record<string, unknown>, at: Placed, ctx: ToolContext): Promise<unknown> => {
     if (at.path !== '') {
       await assertMayWrite(at, ctx);
-      await deps.beforeWrite(ctx, args.branch as string, at.value);
+      await guardWrite(ctx, args.branch as string, at);
       await files.makeFolder(at.space.id, at.path, ctx.user.id, changeBy(ctx));
     }
     return { path: at.value, created: true };
