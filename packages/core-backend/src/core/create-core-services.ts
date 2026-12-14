@@ -13,7 +13,7 @@ import { sql } from 'drizzle-orm';
 import { DEFAULT_DB_SCHEMA, assertSearchPath } from '../modules/database/connection.js';
 import { DEFAULT_SECRETS_SCOPE } from '../modules/secrets-vault/secrets-variable-loader.js';
 import { KbContext } from '../shared/kb-context.js';
-import { branchForWorkspaceId, gitBranchOf, isBranchRef, repositoryKeyOfBranch, repositoryKeyOfWorkspaceId, workspaceIdForBranch } from '../shared/workspace-id.js';
+import { PRIMARY_REPOSITORY_KEY, branchForWorkspaceId, gitBranchOf, isBranchRef, repositoryKeyOfBranch, repositoryKeyOfWorkspaceId, workspaceIdForBranch } from '../shared/workspace-id.js';
 import { fileBodyReader } from '../modules/code-mode/index.js';
 import { getDb, type Database } from '../modules/database/connection.js';
 import { runCoreMigrations } from '../modules/database/migrate.js';
@@ -87,7 +87,7 @@ import type { IFsProbe, ITreeWalker } from '../shared/fs.contract.js';
 import type { IGitRunner } from '../shared/git.contract.js';
 import { VersionControlDomainError } from '../shared/domain-errors.js';
 import { ManagedRepository, MANAGED_DEFAULT_BRANCH } from '../modules/settings/managed-repository.js';
-import { RepositorySource, defaultBranchIn, type GitMode } from '../modules/settings/repository-source.js';
+import { FORMER_REPOSITORY_SETTINGS, firstRepositoryFactsFrom } from '../modules/settings/repository-source.js';
 import { AppliedEverywhere } from './applied-everywhere.js';
 import { GitHubAppConnection, githubRepositoryNameOf } from '../modules/github-app/index.js';
 import { ChangeRequestMirror, DbChangeRequestMirrorStore, DbChangeRequestReader } from '../modules/change-request-mirror/index.js';
@@ -334,13 +334,6 @@ export interface CoreServices {
    * first-time setup completion — and never again while the process serves.
    */
   kbStartupRunner: KbStartupRunner;
-  /**
-   * Where the knowledge base's repository is and what git presents to it,
-   * whichever way the deployment was given one (see `RepositorySource`).
-   */
-  repositorySource: RepositorySource;
-  /** The repository the deployment keeps for itself, when that is the way it chose. */
-  managedRepository: ManagedRepository;
   /** The connection to GitHub through a GitHub App, when that is the way it chose. */
   githubApp: GitHubAppConnection;
   /**
@@ -752,13 +745,9 @@ async function buildCoreServices(
   // it starts following, further down (`follow`). What each one takes is
   // set there too, once the objects it is applied to exist.
   const takeApplied: {
-    mode?: (mode: GitMode | null) => void;
     branchModel?: (model: { defaultBranch: string; protectedBranches: string[] }) => void;
     layout?: (layout: Required<KbLayout>) => void;
   } = {};
-  const repositoryModeEverywhere = new AppliedEverywhere<GitMode | null>(state, 'repository-mode-in-effect', (mode) =>
-    takeApplied.mode?.(mode),
-  );
   const branchModelEverywhere = new AppliedEverywhere<{ defaultBranch: string; protectedBranches: string[] }>(
     state,
     'kb-branch-model-applied',
@@ -767,7 +756,7 @@ async function buildCoreServices(
   const layoutEverywhere = new AppliedEverywhere<Required<KbLayout>>(state, 'kb-layout-applied', (layout) =>
     takeApplied.layout?.(layout),
   );
-  await Promise.all([repositoryModeEverywhere.begin(), branchModelEverywhere.begin(), layoutEverywhere.begin()]);
+  await Promise.all([branchModelEverywhere.begin(), layoutEverywhere.begin()]);
 
   // Deployment settings come next, before ANY service is built: the KB remote
   // is resolved through them, and a fresh install has none of it in the
@@ -817,10 +806,56 @@ async function buildCoreServices(
    * always resolves (every name has a default), so an invalid value is a real
    * misconfiguration and stops the boot.
    */
+  // A token is kept sealed in a repository's row, and opened with the deployment's key.
+  const repositoryTokens = new TokenCrypto(config.secretsEncKey);
+  const githubApp = new GitHubAppConnection({
+    read: (key) => settings.resolve(key),
+    sourceOf: (key) => settings.sourceOf(key),
+  });
+  // A token in hand may be for an installation another server-worker has
+  // just replaced in the settings: let go of it when they are read again.
+  settings.onReloaded(() => githubApp.forget());
+  /**
+   * The repository the deployment was set up with has a row like any other
+   * (D127). A new deployment keeps one itself, on `main`, and nobody is asked
+   * where it lives (D114). A deployment from before repositories had rows
+   * was given one through its settings and environment: those are read here
+   * ONCE, into the row, and the row is the truth from then on (decided
+   * 2026-12-14). What they still say afterwards is ignored: stored values
+   * are cleared, and a variable the environment still sets is named in the
+   * log, so its operator can take it away.
+   */
+  const formerRepository = firstRepositoryFactsFrom({
+    read: (key) => settings.resolve(key),
+    fallback: { username: config.gitUsername, token: config.gitToken },
+    githubAppUrl: (read) => githubApp.url(read),
+    seal: (token) => repositoryTokens.encrypt(token),
+  });
+  const firstRepository = await new DbRepositoryStore(db).ensureFirst(formerRepository.facts);
+  if (formerRepository.ignored) {
+    logger('setup').warn(`${formerRepository.ignored}; the deployment keeps its own repository. A repository on a host is added as a space that mirrors it.`);
+  }
+  {
+    // Only once the row can be relied on: one Hexis keeps, one the GitHub connection reaches, or one with its token in the row.
+    const settled = firstRepository.source === 'managed' || firstRepository.credentialSealed !== null || !formerRepository.facts.credentialSealed;
+    const stillSet: string[] = [];
+    for (const key of FORMER_REPOSITORY_SETTINGS) {
+      const from = settings.sourceOf(key);
+      if (from === 'stored' && settled) await settings.clear(key);
+      else if (from === 'env') stillSet.push(key);
+    }
+    if (config.gitToken && !stillSet.includes('gitToken')) stillSet.push('gitToken');
+    if (stillSet.length > 0) {
+      logger('setup').warn(
+        `The environment still sets what used to name the deployment's repository (${stillSet.join(', ')}). ` +
+          'It is no longer read: the repository is kept in the database, and changed in its space\'s settings. Remove these variables.',
+      );
+    }
+  }
   const kb = new KbContext(
     kbDirName,
-    // A deployment that names no repository keeps one itself, on `main` (D127): it is configured from its first boot.
-    KbContext.branchModelOrUnconfigured(KbContext.modelOf(defaultBranchIn((key) => settings.resolve(key), config.gitToken))),
+    // The first repository's default branch is its row's: it is configured from the first boot.
+    KbContext.branchModelOrUnconfigured(KbContext.modelOf(firstRepository.defaultBranch)),
     settings.resolveKbLayout(),
   );
   // The shared package's process-wide live bindings, kept in step with `kb`
@@ -881,51 +916,10 @@ async function buildCoreServices(
   await Promise.all([branchModelEverywhere.follow(), layoutEverywhere.follow()]);
   // The disk: one walk, one probe, for every reader below.
   const disk = new NodeFs();
-  // What git authenticates with, read on every call: the username and token
-  // the setup screen stored, or the environment's. Environment first for the
-  // token, as for every setting (`resolve` is env-first); the legacy
-  // `GITHUB_TOKEN` / `GH_TOKEN` spellings only through `config`, since the
-  // settings catalogue knows `GIT_TOKEN` alone. Handed to the runner, which
-  // puts the token into each child's environment — never into this
-  // process's, which several knowledge bases may share.
-  //
-  // Both come from the repository source, which is the one place that knows
-  // a deployment can be given its repository in more than one way; what
-  // comes back is the address and the credential, as it always was.
+  // Where the first repository lives when Hexis keeps it: the folder it has
+  // always had, under the backups root. (The others it keeps are under
+  // `managed-repositories/<key>/`.)
   const managedRepository = new ManagedRepository(path.join(config.backupsRoot, 'managed-repository'));
-  const githubApp = new GitHubAppConnection({
-    read: (key) => settings.resolve(key),
-    sourceOf: (key) => settings.sourceOf(key),
-  });
-  // A token in hand may be for an installation another server-worker has
-  // just replaced in the settings: let go of it when they are read again.
-  settings.onReloaded(() => githubApp.forget());
-  const repositorySource = new RepositorySource({
-    read: (key) => settings.resolve(key),
-    fallback: { username: config.gitUsername, token: config.gitToken },
-    managed: managedRepository,
-    githubApp,
-  });
-  // The mode this source puts in effect is recorded for the other
-  // server-workers before the save that did it goes on to run the startup
-  // phase: the phase's record is stamped with the mode record's number.
-  // A record that cannot be written does not fail the save, which has put
-  // the mode in effect here and has its phase to run: it is said, and stays
-  // owed until it is written (the others then wait for the run by the
-  // clock, as they do for a run that never says it started).
-  // (What this worker does with a mode ANOTHER put in effect is set once the
-  // startup runner exists, further down.)
-  repositorySource.onTookEffect(async (mode) => {
-    try {
-      await repositoryModeEverywhere.applied(mode);
-    } catch (err) {
-      logger('setup').error(
-        'could not record the repository mode for the other server-workers; it is recorded again shortly:',
-        { err },
-      );
-    }
-  });
-  const gitCredentialsInEffect = repositorySource.credentials;
   // How git is run, for every module that runs it: one environment, one buffer
   // ceiling, one error shape, and — the reason it exists — one deadline, so a
   // git that never returns cannot hold a workspace (and with it the commit
@@ -934,9 +928,7 @@ async function buildCoreServices(
   // The repositories the deployment has BESIDE its first (see
   // `modules/repositories`): read once here, before anything asks, and again
   // whenever a server-worker says the table changed. Each one's address and
-  // credential come from its row; the first repository's stay the settings'.
-  // A token is kept sealed in the row, and opened with the deployment's key.
-  const repositoryTokens = config.secretsEncKey ? new TokenCrypto(config.secretsEncKey) : null;
+  // credential come from its row.
   /** Where the repository Hexis keeps for a space lives: under the backups root, like the first one it keeps. */
   const managedSpaceRepositoriesRoot = path.join(config.backupsRoot, 'managed-repositories');
   const managedSpaceRepositoryDir = (key: string) => path.join(managedSpaceRepositoriesRoot, key, 'knowledge-base.git');
@@ -952,8 +944,9 @@ async function buildCoreServices(
   const repositoryRegistry = new RepositoryRegistry({
     store: new DbRepositoryStore(db),
     kb,
-    managedUrl: managedSpaceRepositoryDir,
-    unseal: (sealed) => (repositoryTokens ? repositoryTokens.decrypt(sealed) : null),
+    // The first one Hexis keeps is where it has always been; the others each have a folder of their own.
+    managedUrl: (key) => (key === PRIMARY_REPOSITORY_KEY ? managedRepository.path : managedSpaceRepositoryDir(key)),
+    unseal: (sealed) => repositoryTokens.decrypt(sealed),
     // A mirror picked from the connected organisation has no token of its
     // own: git is given the connection's, renewed before each call.
     connectedCredentials: (url) =>
@@ -965,31 +958,31 @@ async function buildCoreServices(
   await repositoryRegistry.load();
   // The runner reads from the folder a command runs in which repository it
   // is for, and gives it that repository's credential (`repository-dirs.ts`).
-  const gitRunner = new NodeGitRunner(config.gitTimeoutMs, gitCredentialsInEffect, {
+  const gitRunner = new NodeGitRunner(config.gitTimeoutMs, repositoryRegistry.credentialsOf(PRIMARY_REPOSITORY_KEY), {
     keyOfDir: repositoryKeyOfDir,
     credentialsOf: (key) => repositoryRegistry.credentialsOf(key),
     // So a message is scrubbed of every repository's token, whichever one git echoed.
     keys: () => repositoryRegistry.otherKeys(),
   });
-  // A deployment that keeps its own repository has it before anything asks
-  // for it: one that chose the mode through the environment never passes
-  // through the save that would have created it, and the startup phase's
-  // first question would be asked of a folder that is not there. Left to
-  // that phase to report if it cannot be made: its failures are classified
-  // and shown on the setup screen, where a throw here would take the screen
-  // down with the boot.
-  if (repositorySource.mode() === 'managed') {
+  // A deployment that keeps its own first repository has it before anything
+  // asks for it: the startup phase's first question would otherwise be asked
+  // of a folder that is not there. Left to that phase to report if it cannot
+  // be made: its failures are classified and shown, where a throw here would
+  // take the boot down.
+  if (firstRepository.source === 'managed') {
     await managedRepository
-      .ensure(gitRunner, settings.resolve('defaultBranch') || MANAGED_DEFAULT_BRANCH)
-      .catch((err: unknown) => logger('setup').error('the managed repository could not be created:', { err }));
+      .ensure(gitRunner, firstRepository.defaultBranch || MANAGED_DEFAULT_BRANCH)
+      .catch((err: unknown) => logger('setup').error('the repository the deployment keeps could not be created:', { err }));
   }
-  // One reached through a GitHub App has a token in hand before anything
-  // reads it: a working copy's credential helper is stamped according to
-  // whether there is a token, by code that cannot wait for one. A failure is
-  // the startup phase's to report, for the same reason as above.
-  if (repositorySource.mode() === 'github-app') {
+  // One reached through the GitHub connection has a token in hand before
+  // anything reads it: a working copy's credential helper is stamped
+  // according to whether there is a token, by code that cannot wait for one.
+  // A failure is the startup phase's to report, for the same reason as above.
+  if (firstRepository.source === 'external' && firstRepository.credentialSealed === null && githubReaches(firstRepository.url ?? '')) {
     await githubApp.prepare().catch(() => undefined);
   }
+  /** The address git reaches the first repository at: its row's, or the folder Hexis keeps it in. */
+  const firstRepositoryUrl = (): string => repositoryRegistry.urlOf(PRIMARY_REPOSITORY_KEY);
   /**
    * Where a working copy of a replaced repository is kept, for BOTH the places
    * that find one: the KB startup phase sweeping the workspaces root, and the
@@ -1038,7 +1031,7 @@ async function buildCoreServices(
    */
   const kbRepository: IKbRepository = new KbRepository({
     dir: repositoryDirFor(config.workspacesRoot, kbDirName, config.backupsRoot),
-    kbRepoUrl: () => repositorySource.url(),
+    kbRepoUrl: firstRepositoryUrl,
     gitRunner,
     locks: state.locks,
     shared: state.shared,
@@ -1120,7 +1113,7 @@ async function buildCoreServices(
   };
   const workspaceService = new WorkspaceService(
     config.workspacesRoot,
-    () => repositorySource.url(),
+    firstRepositoryUrl,
     kb,
     disk,
     gitRunner,
@@ -1244,7 +1237,7 @@ async function buildCoreServices(
     // Getters, not values: the remote and the branch model can arrive from the
     // setup screen after this object exists, and the setup-completion run is
     // the first thing that needs them.
-    kbRepoUrl: () => repositorySource.url(),
+    kbRepoUrl: firstRepositoryUrl,
     // The phase's own index writes take the lock the git layer takes for its
     // (see `workspaceMutex` above): one writer of a checkout's index at a time.
     checkouts: workspaceMutex,
@@ -1322,13 +1315,6 @@ async function buildCoreServices(
   repositoryRegistry.onLoaded(() => {
     void kbStartupRunner.prepareOtherRepositories({ onlyNew: true });
   });
-  // A mode ANOTHER server-worker put in effect is switched to here. The save
-  // that did it runs the startup phase next, and this worker is shut from
-  // when that run says it has started (a moment later; see
-  // `SharedStartupPhase.runningElsewhere`). Followed from here, where the
-  // graph is built: what was put in effect meanwhile is taken now.
-  takeApplied.mode = (mode) => repositorySource.putInEffect(mode);
-  await repositoryModeEverywhere.follow();
   // A tool result too large to answer is saved as a staged file: in the
   // caller's own folder of the default branch workspace's `tmp/`, read back
   // via `read_file`.
@@ -1763,7 +1749,7 @@ async function buildCoreServices(
     }
   };
   const checkSpaceConnection = repositoryConnectionCheck(gitRunner);
-  const sealRepositoryToken = repositoryTokens ? (token: string) => repositoryTokens.encrypt(token) : null;
+  const sealRepositoryToken = (token: string) => repositoryTokens.encrypt(token);
   const openNewSpaceRepositories = () => kbStartupRunner.prepareOtherRepositories({ onlyNew: true });
   const spaceConnectedToken = async (url: string): Promise<string | null> => {
     if (!githubReaches(url)) return null;
@@ -1865,12 +1851,8 @@ async function buildCoreServices(
     },
     connectedRepositoryInside: (fullName, branch) => githubApp.insideOf(fullName, branch),
     first: {
-      // What the settings say, written to its row at every start. The
-      // default branch is git's own name, as a row stores it.
-      facts: () =>
-        repositorySource.mode() === 'managed'
-          ? { source: 'managed', url: null, defaultBranch: kb.branchModel.defaultBranch }
-          : { source: 'external', url: repositorySource.url() || null, defaultBranch: kb.branchModel.defaultBranch },
+      // Its row, made at the start: asked for again here, it is found as it is.
+      facts: () => ({ source: firstRepository.source, url: firstRepository.url, defaultBranch: firstRepository.defaultBranch }),
       folders: () => ({
         knowledge: kb.layout.knowledgeBaseDir,
         skills: kb.layout.skillsDir,
@@ -3365,8 +3347,6 @@ async function buildCoreServices(
     toolDeleteService,
     workspaceService,
     kbStartupRunner,
-    repositorySource,
-    managedRepository,
     githubApp,
     settings,
     kb,

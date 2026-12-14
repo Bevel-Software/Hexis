@@ -1,0 +1,1 @@
+ALTER TABLE "repositories" ADD COLUMN "username" text;

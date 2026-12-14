@@ -967,6 +967,11 @@ export const repositories = pgTable('repositories', {
   source: text('source').notNull(),
   url: text('url'),
   credentialSealed: text('credential_sealed'),
+  /**
+   * The name git presents with the token, when the host needs a particular
+   * one. Null: the name the host's address implies (`gitUsernameForUrl`).
+   */
+  username: text('username'),
   defaultBranch: text('default_branch').notNull(),
   /** `hexis`: changes are made in Hexis and pushed. `both`: commits made on the host are taken in too. */
   syncDirection: text('sync_direction').notNull().default('hexis'),

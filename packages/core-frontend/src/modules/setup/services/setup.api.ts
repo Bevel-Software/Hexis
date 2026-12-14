@@ -78,105 +78,25 @@ export interface KbInitFailure {
   cause: string;
 }
 
-/**
- * A way a deployment can have the repository its knowledge base lives in:
- * one it keeps itself, one on GitHub reached through a GitHub App, or one on
- * any git host reached by its address and a token.
- */
-export type GitMode = 'managed' | 'github-app' | 'token';
-
-/** The ways this deployment offers, in the order they are shown, and the one it is on. */
-export interface RepositoryStatus {
-  /** The way IN EFFECT: the one the running deployment is on. Null on a deployment that has no repository yet. */
-  mode: GitMode | null;
-  /**
-   * The way the settings say, which a restart puts in effect. Differs from
-   * `mode` between a move and the restart it owes. Absent from a server
-   * that does not tell the two apart.
-   */
-  chosen?: GitMode | null;
-  /** The environment variable that chose for the deployment, when one did: the choice is then not the screen's to make. */
-  pinned?: string;
-  modes: GitMode[];
-}
-
 export interface SetupStatus {
-  /** Reachable knowledge base AND a process that can serve it. */
+  /** The deployment has started: its repositories are up, on every server-worker. */
   complete: boolean;
-  /**
-   * Admins only: the setup-completing save stored the settings, but the
-   * knowledge base could not be initialized. Present while that failure stands.
-   */
+  /** Admins only: why the start failed. Present while that failure stands. */
   kbInit?: KbInitFailure;
-  /**
-   * Answered, but the running process still holds the old branch model. Should
-   * be rare — saving applies it — and means a restart, not another answer.
-   */
-  awaitingRestart?: boolean;
   isAdmin: boolean;
-  /** Admins only — nobody else is told what is missing. */
+  /** Admins only. */
   settings?: SettingStatus[];
   /** Admins only. Absent on a build without the sync module. */
   sync?: SyncStatus;
   /** Admins only. Absent from an older server. */
   oidcVerification?: OidcVerification;
-  /** Admins only. Absent from a server that knows one way of having a repository. */
-  repository?: RepositoryStatus;
-}
-
-/**
- * What the admin must decide before a save moves the deployment to another
- * repository: `keep` — it only moved, so the open change requests still mean
- * something — or `close` — it was replaced, so they are closed as "repository
- * replaced". Nothing is deleted either way.
- */
-export type RepositoryChangeChoice = 'keep' | 'close';
-
-/**
- * The server refused the save until the move to another repository is
- * confirmed (409). The one question every move is asked: another address,
- * another repository on GitHub, another way of having one.
- *
- * Not an error to show as one: nothing was saved, nothing was destroyed, and
- * the answer is a decision only the admin can make. `openChangeRequests` is
- * the count the choice is about, read at the moment of the refusal. `from`
- * and `to` are the way left and the way moved to: equal for a move within
- * one way, absent from a server that knows one way only.
- */
-export class RepositoryChangeNeedsConfirmation extends Error {
-  readonly openChangeRequests: number;
-  readonly from?: GitMode;
-  readonly to?: GitMode;
-
-  constructor(openChangeRequests: number, from?: GitMode, to?: GitMode) {
-    super('This moves the deployment to another repository.');
-    this.name = 'RepositoryChangeNeedsConfirmation';
-    this.openChangeRequests = openChangeRequests;
-    this.from = from;
-    this.to = to;
-  }
-}
-
-/** What a save that changed the repository did about the open change requests. */
-export interface RepositoryChangeResult {
-  choice: RepositoryChangeChoice | null;
-  /**
-   * How many were closed as "repository replaced". `keep` answers 0. A close
-   * that could not be done refuses the whole save, so this never reports on
-   * requests that are still open.
-   */
-  closedChangeRequests: number;
 }
 
 export interface SaveResult {
   restartRequired: boolean;
   complete: boolean;
-  awaitingRestart?: boolean;
   settings: SettingStatus[];
   oidcVerification?: OidcVerification;
-  repository?: RepositoryStatus;
-  /** Only on the save that changed the knowledge-base repository. */
-  repositoryChange?: RepositoryChangeResult;
 }
 
 /** Field-keyed messages, so the form can mark the input that was wrong. */
@@ -192,21 +112,6 @@ export class SettingsProblems extends Error {
   }
 }
 
-/**
- * The save went through, but the knowledge-base initialization it triggered
- * did not. Distinct from a failed save: the values are stored, and retrying
- * needs none of them re-entered.
- */
-export class KbInitFailed extends Error {
-  readonly kbInit: KbInitFailure;
-
-  constructor(kbInit: KbInitFailure) {
-    super('Saved, but the knowledge base could not be initialized.');
-    this.name = 'KbInitFailed';
-    this.kbInit = kbInit;
-  }
-}
-
 async function readError(res: Response): Promise<never> {
   let body: unknown;
   try {
@@ -214,21 +119,8 @@ async function readError(res: Response): Promise<never> {
   } catch {
     throw new Error(`Request failed (${res.status})`);
   }
-  const data = body as {
-    error?: string;
-    problems?: Record<string, string>;
-    kbInit?: KbInitFailure;
-    repositoryChange?: { openChangeRequests?: number; from?: GitMode; to?: GitMode };
-  };
+  const data = body as { error?: string; problems?: Record<string, string> };
   if (data.problems) throw new SettingsProblems(data.problems);
-  if (data.kbInit) throw new KbInitFailed(data.kbInit);
-  // A save REFUSED until the repository change is confirmed. Checked before
-  // the generic throw so the form gets the decision to put to the admin, not
-  // a sentence in a red box that nothing can be done about.
-  if (res.status === 409 && data.repositoryChange) {
-    const { openChangeRequests, from, to } = data.repositoryChange;
-    throw new RepositoryChangeNeedsConfirmation(openChangeRequests ?? 0, from, to);
-  }
   throw new Error(data.error || `Request failed (${res.status})`);
 }
 
@@ -289,97 +181,18 @@ export async function fetchSetupStatus(): Promise<SetupStatus> {
 }
 
 /**
- * Store the settings. `confirmRepositoryChange` carries the admin's decision
- * about a change of the knowledge-base repository — without it the server
- * refuses such a save (409), which arrives as
- * {@link RepositoryChangeNeedsConfirmation} rather than as an error.
- * A `null` value removes a setting the server allows to be removed (the
- * single sign-on provider's address, application ID and secret).
+ * Store the settings. A `null` value removes a setting the server allows to
+ * be removed (the single sign-on provider's address, application ID and
+ * secret).
  */
-export async function saveSettings(
-  settings: Record<string, string | null>,
-  confirmRepositoryChange?: RepositoryChangeChoice,
-  /**
-   * How many open change requests the question showed when it was answered.
-   * The server asks again when the count has changed since, so a request
-   * opened while the question stood is not decided unasked.
-   */
-  seenOpenChangeRequests?: number,
-): Promise<SaveResult> {
+export async function saveSettings(settings: Record<string, string | null>): Promise<SaveResult> {
   const res = await authFetch('/api/setup/settings', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(
-      confirmRepositoryChange ? { settings, confirmRepositoryChange, seenOpenChangeRequests } : { settings },
-    ),
+    body: JSON.stringify({ settings }),
   });
   if (!res.ok) await readError(res);
   return (await res.json()) as SaveResult;
-}
-
-export interface ConnectionTest {
-  /** True only for a connection the host accepts for reading AND writing. */
-  ok: boolean;
-  /**
-   * Which of the three answers this is: read and write; reads but may not
-   * push (`error` names the permission to grant); or turned down before it
-   * could read — bad credentials, no repository, unreachable host.
-   */
-  outcome?: 'connected' | 'read-only' | 'rejected';
-  /** The field a failure is about, when the server says. */
-  field?: string;
-  /** The remote answered but has no branches yet — a supported starting point. */
-  empty?: boolean;
-  branches?: string[];
-  /**
-   * What the remote calls its own trunk, when it says. The screen pre-fills
-   * the version fields from it — the names have to match the repository
-   * exactly, and being one character off is a failure nobody can see.
-   */
-  defaultBranch?: string | null;
-  /**
-   * The repository's top-level folder names on that branch — empty for an
-   * empty repository, null (or absent, from an older server) when they could
-   * not be listed. The screen checks the three root folder fields against it.
-   */
-  rootFolders?: string[] | null;
-  error?: string;
-}
-
-/**
- * Try the credentials against the real remote before saving anything. Values
- * are sent as typed so an admin tests what is on screen, not what is stored;
- * omitted fields fall back to what is already in effect.
- *
- * A 400 is an ANSWER, not a failure to ask: the server looked at these values
- * and refused them ("enter the access token for that repository", "the URL
- * must start with https://"). It comes back as the rejection it is, so no
- * caller can mistake it for "could not check" and carry on past it. Any other
- * failure throws — a 401/403 is about the session, not the repository, and
- * must not be shown as the host refusing these values.
- */
-export async function testConnection(fields: Record<string, string>): Promise<ConnectionTest> {
-  const res = await authFetch('/api/setup/test-connection', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(fields),
-  });
-  if (res.status === 400) {
-    let data: { error?: string; field?: string } = {};
-    try {
-      data = (await res.json()) as typeof data;
-    } catch {
-      // No body worth reading — the status alone still says "refused".
-    }
-    return {
-      ok: false,
-      outcome: 'rejected',
-      field: data.field,
-      error: data.error || `The connection check was refused (${res.status}).`,
-    };
-  }
-  if (!res.ok) await readError(res);
-  return (await res.json()) as ConnectionTest;
 }
 
 export interface OidcTest {
@@ -400,9 +213,10 @@ export interface OidcTest {
 }
 
 /**
- * Try the single sign-on values against the provider before saving them. As
- * with {@link testConnection}, a 400 is the server refusing these values and
- * comes back as a rejection; any other failure throws.
+ * Try the single sign-on values against the provider before saving them. A
+ * 400 is an ANSWER, not a failure to ask: the server looked at these values
+ * and refused them, and it comes back as the rejection it is. Any other
+ * failure throws.
  */
 export async function testOidc(fields: Record<string, string>): Promise<OidcTest> {
   const res = await authFetch('/api/setup/test-oidc', {
@@ -435,16 +249,6 @@ export interface GitHubAppStatus {
   app: { slug: string; url: string } | null;
   /** The installation, and the account it is on, once the app is installed. */
   installation: { id: string; account: string } | null;
-  /** `owner/name`, once one is chosen. */
-  repository: string | null;
-}
-
-/** A repository the installation reaches. */
-export interface GitHubRepository {
-  fullName: string;
-  private: boolean;
-  defaultBranch: string;
-  writable: boolean;
 }
 
 export async function fetchGitHubApp(): Promise<GitHubAppStatus> {
@@ -464,12 +268,6 @@ export async function startGitHubAppRegistration(
   });
   if (!res.ok) await readError(res);
   return (await res.json()) as { action: string; manifest: Record<string, unknown> };
-}
-
-export async function fetchGitHubRepositories(): Promise<{ repositories: GitHubRepository[]; more: boolean }> {
-  const res = await authFetch('/api/setup/github-app/repositories');
-  if (!res.ok) await readError(res);
-  return (await res.json()) as { repositories: GitHubRepository[]; more: boolean };
 }
 
 /**
