@@ -55,6 +55,7 @@ import {
 import { repositoryKeyOfDir } from '../../shared/repository-dirs.js';
 import { StoreTree, type StoreObjects } from './startup/store-tree.js';
 import { StoreWorkspaceView } from './store-workspace-view.js';
+import { DefaultBranchTree, type WalkedSpace } from './default-branch-tree.js';
 import type { FloatingReads } from './floating-reads.js';
 import type { DraftStore } from './draft-store.js';
 import type { DraftSearchFolders, DraftSearchPlace } from './draft-search.js';
@@ -454,6 +455,11 @@ export interface DefaultBranchContent {
   ): Promise<'written' | 'exists' | 'stale'>;
   /** Remove the file, or the folder with what is in it. Answers once git holds it too. */
   remove(place: DefaultBranchPlace, author: DraftAuthor): Promise<void>;
+  /**
+   * The spaces of the repository whose default branch the workspace is, each
+   * with the folder it shows and its nodes; none for a draft.
+   */
+  spacesOf(workspaceId: string): readonly WalkedSpace[];
 }
 
 /** A place in a space: the space, and the path inside it. */
@@ -2341,7 +2347,19 @@ export class WorkspaceService implements IWorkspaceService {
 
   async listFiles(workspaceId: string, readFilter?: ReadTreeFilter): Promise<FileTreeEntry> {
     const { workspaceDir, view } = await this.readPlace(workspaceId);
-    return this.buildFileTree(workspaceDir, workspaceDir, readFilter, undefined, view ?? this.disk);
+    return this.buildFileTree(workspaceDir, workspaceDir, readFilter, undefined, this.treeOf(workspaceId, workspaceDir, view ?? null));
+  }
+
+  /**
+   * What a workspace's tree is walked through: for a default branch, the
+   * nodes of its spaces over the working copy (`DefaultBranchTree`); for
+   * anything else, `over` as it is.
+   */
+  private treeOf(workspaceId: string, workspaceDir: string, view: StoreWorkspaceView | null): ITreeWalker {
+    const spaces = this.defaultContent?.spacesOf(workspaceId) ?? [];
+    // The working copy, as something that can list one folder: what lies outside the spaces is listed from it.
+    const beside = view ?? this.besideDisk;
+    return spaces.length === 0 || !beside ? (view ?? this.disk) : new DefaultBranchTree(beside, this.repoRoot(workspaceDir), spaces);
   }
 
   /**
@@ -2361,13 +2379,14 @@ export class WorkspaceService implements IWorkspaceService {
     wsPath: string,
     options: { readFilter?: ReadTreeFilter } = {},
   ): Promise<FileTreeEntry | null> {
-    return this.entryUnder(await this.readLocated(workspaceId, wsPath), options);
+    return this.entryUnder(await this.readLocated(workspaceId, wsPath), options, workspaceId);
   }
 
   /** {@link listFilesUnder}, for the place its path resolved to. */
   private async entryUnder(
     at: { workspaceDir: string; relativePath: string; absolutePath: string; view?: StoreWorkspaceView | null },
     options: { readFilter?: ReadTreeFilter },
+    workspaceId: string,
   ): Promise<FileTreeEntry | null> {
     const { workspaceDir, relativePath, absolutePath } = at;
     const view = at.view ?? null;
@@ -2396,7 +2415,7 @@ export class WorkspaceService implements IWorkspaceService {
       if (options.readFilter && (await options.readFilter([relativePath])).get(relativePath) !== true) return null;
       return { name, relativePath, type: 'file' };
     }
-    return this.buildFileTree(absolutePath, workspaceDir, options.readFilter, above, view ?? this.disk);
+    return this.buildFileTree(absolutePath, workspaceDir, options.readFilter, above, this.treeOf(workspaceId, workspaceDir, view));
   }
 
   /** The repository inside a workspace directory: `<workspaceDir>/<kbDirName>`. */

@@ -44,7 +44,7 @@ import { ChangeRunner, DbChangeQueue } from '../modules/change-queue/index.js';
 import { DbAccessRequestStore, DbAccessRules, DbPrincipalStore, FOLDER_KIND, SPACE_KIND, type IAccessRules } from '../modules/access-index/index.js';
 import { importAccessRules } from '../modules/access/access-import.js';
 import { principalNodeKinds } from '../modules/access/principal-node-kinds.js';
-import { IdRepair, NodeProjection, NodesFollow, headOf, projectedSpaces, type TakenId } from '../modules/node-projection/index.js';
+import { FOLDER_NODE_KIND, IdRepair, NodeProjection, NodesFollow, headOf, projectedSpaces, type TakenId } from '../modules/node-projection/index.js';
 import { AccessMirror } from '../modules/access-mirror/index.js';
 import { repositoryConnectionCheck } from '../modules/settings/connection-check.js';
 import { isBlockedHost } from '../shared/ssrf.js';
@@ -2236,6 +2236,22 @@ async function buildCoreServices(
   };
   workspaceService.useDefaultBranchContent({
     place: placeOnDefaultBranch,
+    spacesOf: (workspaceId) => {
+      const branch = branchForWorkspaceId(workspaceId);
+      if (!kb.isDefaultBranch(branch)) return [];
+      const key = repositoryKeyOfBranch(branch);
+      return spaceDirectory
+        .spaces()
+        .filter((space) => space.repositoryKey === key)
+        .map((space) => ({
+          folder: space.folder,
+          list: async (inside) => {
+            if (inside !== '' && (await spaces.files.at(space.id, inside))?.kind !== FOLDER_NODE_KIND) return null;
+            return (await spaces.files.list(space.id, inside)).map((node) => ({ name: node.name, folder: node.kind === FOLDER_NODE_KIND }));
+          },
+          text: async (inside) => (await spaces.files.at(space.id, inside))?.content ?? null,
+        }));
+    },
     read: async (place) => {
       const node = place.path === '' ? null : await spaces.files.at(place.spaceId, place.path);
       if (!node) return 'absent';
