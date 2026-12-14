@@ -4,9 +4,9 @@ import userEvent from '@testing-library/user-event';
 
 const api = vi.hoisted(() => ({
   saveSettings: vi.fn(),
-  testConnection: vi.fn(),
   syncNow: vi.fn(),
   testOidc: vi.fn(),
+  fetchGitHubApp: vi.fn(),
 }));
 vi.mock('../services/setup.api', async () => {
   // The error classes are real: the screen tells refusals apart by `instanceof`.
@@ -23,10 +23,8 @@ vi.mock('../../../lib/api', async (importOriginal) => {
 
 import { SetupScreen } from '../components/SetupScreen';
 import {
-  RepositoryChangeNeedsConfirmation,
   SettingsProblems,
   type OidcVerification,
-  type RepositoryStatus,
   type SettingStatus,
 } from '../services/setup.api';
 import { marketplaceServer } from '../../../__tests__/marketplace-server';
@@ -43,17 +41,17 @@ const stored = (key: string, section: SettingStatus['section'], value: string, e
   ...extra,
 });
 
-/** A deployment that is set up: a repository, a provider, a retention. `repoUrl: ''` is one with no repository yet. */
+/** A deployment with a knowledge folder of its own, a provider and a retention. `knowledge: ''` keeps every folder default. */
 function settingsWith({
   retention = '365',
   provider = 'Okta',
   issuer = 'https://login.example.com',
-  repoUrl = 'https://github.com/acme/knowledge-base.git',
+  knowledge = 'Docs',
 } = {}): SettingStatus[] {
   return [
-    stored('kbRepoUrl', KB, repoUrl),
-    stored('gitToken', KB, '', { secret: true, configured: repoUrl !== '', value: undefined, source: repoUrl ? 'stored' : 'unset' }),
-    stored('defaultBranch', KB, 'main'),
+    stored('knowledgeBaseDir', KB, knowledge, { restartToApply: true }),
+    stored('skillsDir', KB, '', { restartToApply: true }),
+    stored('pluginsDir', KB, '', { restartToApply: true }),
     stored('oidcIssuerUrl', 'sign-in', issuer),
     stored('oidcClientId', 'sign-in', issuer ? 'hexis' : ''),
     stored('oidcClientSecret', 'sign-in', '', { secret: true, configured: issuer !== '', value: undefined }),
@@ -66,16 +64,12 @@ function settingsWith({
 function show({
   settings = settingsWith(),
   verification = 'verified' as OidcVerification,
-  variant = 'settings' as 'settings' | 'setup',
-  repository = undefined as RepositoryStatus | undefined,
 } = {}) {
   return render(
     <SetupScreen
       settings={settings}
       oidcVerification={verification}
       onSaved={vi.fn()}
-      variant={variant}
-      repository={repository}
     />,
   );
 }
@@ -88,6 +82,7 @@ const retention = () => screen.getByLabelText('Keep events for');
 
 beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
+  api.fetchGitHubApp.mockResolvedValue({ registeredBy: null, app: null, installation: null });
   marketplaceServer.reset();
   Object.defineProperty(window, 'location', {
     configurable: true,
@@ -101,9 +96,10 @@ describe('the Deployment page as closed rows', () => {
     const rows = screen.getAllByRole('group').filter((el) => el.getAttribute('name') === 'deployment');
     // Each row is named by its title alone.
     expect(rows.map((el) => document.getElementById(el.getAttribute('aria-labelledby')!)?.textContent)).toEqual([
-      'Knowledge, skills & tools',
+      'Folders and updates',
       'Single sign-on',
       'Audit log',
+      'GitHub connection',
       'Marketplace',
     ]);
     // Opening one closes the others: the browser's exclusive group, one name for all.
@@ -111,10 +107,11 @@ describe('the Deployment page as closed rows', () => {
       expect(el.tagName).toBe('DETAILS');
       expect(el).not.toHaveAttribute('open');
     }
-    expect(statusOf('Knowledge, skills & tools')).toHaveTextContent('Connected to github.com/acme/knowledge-base');
+    expect(statusOf('Folders and updates')).toHaveTextContent('Changed from the defaults');
     expect(statusOf('Single sign-on')).toHaveTextContent('Okta, verified');
     expect(statusOf('Audit log')).toHaveTextContent('Records kept 365 days');
     await waitFor(() => expect(statusOf('Marketplace')).toHaveTextContent('Optional, off'));
+    await waitFor(() => expect(statusOf('GitHub connection')).toHaveTextContent('Optional, not connected'));
     // Nothing waits on the admin, so nothing has a dot, and nothing is coloured.
     expect(screen.queryAllByTestId('row-status-dot')).toHaveLength(0);
     for (const status of screen.getAllByTestId('row-status')) expect(status).toHaveClass('text-ink-muted');
@@ -131,7 +128,8 @@ describe('the Deployment page as closed rows', () => {
 
   it('says what can wait on a new deployment', async () => {
     marketplaceServer.registered = true;
-    show({ settings: settingsWith({ retention: '', provider: '', issuer: '' }), verification: 'not-configured' });
+    show({ settings: settingsWith({ retention: '', provider: '', issuer: '', knowledge: '' }), verification: 'not-configured' });
+    expect(statusOf('Folders and updates')).toHaveTextContent(/^Defaults$/);
     expect(statusOf('Single sign-on')).toHaveTextContent('Optional, not set up');
     expect(statusOf('Audit log')).toHaveTextContent('Default, records kept forever');
     await waitFor(() => expect(statusOf('Marketplace')).toHaveTextContent(/^On$/));
@@ -159,7 +157,7 @@ describe('the Deployment page as closed rows', () => {
     const marketplace = await screen.findByTestId('marketplace-deployment-section');
     expect(marketplace).toHaveAttribute('open');
     expect(marketplace).toHaveAttribute('id', 'marketplace');
-    for (const title of ['Knowledge, skills & tools', 'Single sign-on', 'Audit log']) {
+    for (const title of ['Folders and updates', 'Single sign-on', 'Audit log', 'GitHub connection']) {
       expect(row(title)).not.toHaveAttribute('open');
     }
   });
@@ -318,8 +316,8 @@ describe('a row’s Save bar', () => {
 
   it('names the edited field in a row with several, and how many more', async () => {
     show();
-    await userEvent.type(screen.getByLabelText('Access token'), 'new-token');
-    expect(barOf('Knowledge, skills & tools')).toHaveTextContent('Not saved: "Access token"');
+    await userEvent.type(screen.getByLabelText('Skills folder'), 'skills');
+    expect(barOf('Folders and updates')).toHaveTextContent('Not saved: "Skills folder"');
     await userEvent.clear(screen.getByLabelText('Application ID'));
     await userEvent.type(screen.getByLabelText('Application ID'), 'other');
     await userEvent.type(screen.getByLabelText('Application secret'), 'shh');
@@ -339,8 +337,6 @@ describe('Save sends its own row', () => {
     await userEvent.click(saveOf('Single sign-on'));
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalledTimes(1));
     expect(api.saveSettings).toHaveBeenCalledWith({ oidcClientId: 'other-app' });
-    // No repository was proven for a save that does not carry it.
-    expect(api.testConnection).not.toHaveBeenCalled();
 
     await waitFor(() => expect(barOf('Single sign-on')).toHaveAttribute('data-state', 'saved'));
     expect(retention()).toHaveValue('90');
@@ -368,39 +364,10 @@ describe('Save sends its own row', () => {
     expect(barOf('Audit log')).toHaveTextContent('Saved. Restart this deployment to apply it.');
   });
 
-  it('keeps what was typed on a repository tab the save did not send', async () => {
-    api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: settingsWith() });
-    show({ repository: { mode: 'token', chosen: 'token', modes: ['managed', 'token'] } });
-    await userEvent.type(screen.getByLabelText('Access token'), 'typed-token');
-    await userEvent.click(screen.getByRole('tab', { name: 'Hexis takes care of it' }));
-    await userEvent.click(saveOf('Knowledge, skills & tools'));
-    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ gitMode: 'managed' }));
-    await waitFor(() => expect(barOf('Knowledge, skills & tools')).not.toHaveAttribute('data-state', 'saving'));
-
-    await userEvent.click(screen.getByRole('tab', { name: 'Address and token' }));
-    expect(screen.getByLabelText('Access token')).toHaveValue('typed-token');
-  });
-
-  // The edit is the way of having a repository, which is no field: the Save
-  // bar names the choice, not the one field beside the tabs that nobody edited.
-  it('counts a first way of having a repository, picked on a deployment that has none, as an edit Save sends', async () => {
-    // A deployment with no repository: no address, no token, no way chosen.
-    const none = settingsWith({ repoUrl: '' });
-    api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: none });
-    show({ settings: none, repository: { mode: null, chosen: null, modes: ['token', 'managed'] } });
-    expect(barOf('Knowledge, skills & tools')).toHaveAttribute('data-state', 'idle');
-    await userEvent.click(screen.getByRole('tab', { name: 'Hexis takes care of it' }));
-    expect(barOf('Knowledge, skills & tools')).toHaveAttribute('data-state', 'edit');
-    expect(barOf('Knowledge, skills & tools')).toHaveTextContent('Not saved: "Hexis takes care of it"');
-    expect(saveOf('Knowledge, skills & tools')).toBeEnabled();
-    await userEvent.click(saveOf('Knowledge, skills & tools'));
-    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ gitMode: 'managed' }));
-  });
-
   it('saves a row on Enter in one of its fields, and only that row', async () => {
     api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: settingsWith() });
     show();
-    await userEvent.type(screen.getByLabelText('Access token'), 'tok');
+    await userEvent.type(screen.getByLabelText('Skills folder'), 'skills');
     await userEvent.clear(retention());
     await userEvent.type(retention(), '30{Enter}');
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ auditRetentionDays: '30' }));
@@ -408,8 +375,8 @@ describe('Save sends its own row', () => {
 });
 
 describe('an emptied field the server would leave alone', () => {
-  const KNOWLEDGE = 'Knowledge, skills & tools';
-  const address = () => screen.getByLabelText('Repository address');
+  const KNOWLEDGE = 'Folders and updates';
+  const address = () => screen.getByLabelText('Knowledge folder');
 
   it('is no edit: Save stays off, the closed row says what is saved, and nothing is sent', async () => {
     show();
@@ -421,7 +388,7 @@ describe('an emptied field the server would leave alone', () => {
     expect(saveOf(KNOWLEDGE)).toBeDisabled();
     expect(saveOf(KNOWLEDGE)).toHaveClass('bg-transparent');
     // The closed row: what is saved, with no "Unsaved changes" and no dot.
-    expect(statusOf(KNOWLEDGE)).toHaveTextContent('Connected to github.com/acme/knowledge-base');
+    expect(statusOf(KNOWLEDGE)).toHaveTextContent('Changed from the defaults');
     expect(statusOf(KNOWLEDGE)).not.toHaveTextContent('Unsaved changes');
     // Enter in the field saves nothing, and nothing says Saved.
     await userEvent.type(address(), '{Enter}');
@@ -435,7 +402,7 @@ describe('an emptied field the server would leave alone', () => {
     expect(address()).toHaveValue('');
     await userEvent.tab();
     expect(address()).not.toHaveFocus();
-    expect(address()).toHaveValue('https://github.com/acme/knowledge-base.git');
+    expect(address()).toHaveValue('Docs');
     expect(barOf(KNOWLEDGE)).toHaveAttribute('data-state', 'idle');
   });
 
@@ -590,49 +557,19 @@ describe('each row keeps its own refusal reason', () => {
   });
 });
 
-describe('what the Knowledge row’s save answers, inside the row', () => {
-  it('puts the refusal of a connection the repository turned down above the row’s Save bar', async () => {
-    api.testConnection.mockResolvedValue({ ok: false, error: 'The host rejected those.' });
+describe('the rows that left with the first-run form (D114)', () => {
+  it('has no repository fields, no Test connection, no "Save and continue" and no question about moving repository', () => {
     show();
-    await userEvent.type(screen.getByLabelText('Access token'), 'bad-token');
-    await userEvent.click(screen.getByRole('button', { name: 'Test connection' }));
-    await screen.findByText(/host rejected those/);
-
-    const knowledge = row('Knowledge, skills & tools');
-    const refusal = within(knowledge).getByText('The repository turned that connection down. Fix it above and test again.');
-    expect(refusal.compareDocumentPosition(barOf('Knowledge, skills & tools')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(saveOf('Knowledge, skills & tools')).toBeDisabled();
-    expect(saveOf('Knowledge, skills & tools')).toHaveAttribute('aria-describedby', 'connection-refusal');
-  });
-
-  it('asks "Move this deployment to another repository?" inside the row, with Save off until it is answered', async () => {
-    api.testConnection.mockResolvedValue({ ok: true, branches: ['main'], defaultBranch: 'main', empty: false });
-    api.saveSettings.mockRejectedValue(new RepositoryChangeNeedsConfirmation(0));
-    show();
-    await userEvent.clear(screen.getByLabelText('Repository address'));
-    await userEvent.type(screen.getByLabelText('Repository address'), 'https://github.com/acme/other.git');
-    await userEvent.click(saveOf('Knowledge, skills & tools'));
-
-    const question = await screen.findByTestId('repository-change-confirm');
-    expect(question).toHaveTextContent('Move this deployment to another repository?');
-    expect(row('Knowledge, skills & tools')).toContainElement(question);
-    expect(question.compareDocumentPosition(barOf('Knowledge, skills & tools')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(saveOf('Knowledge, skills & tools')).toBeDisabled();
-    // Not a failure: nothing was saved, and the edit is still the edit.
-    expect(barOf('Knowledge, skills & tools')).toHaveAttribute('data-state', 'edit');
-  });
-});
-
-describe('the first-run setup screen', () => {
-  it('is as it was: open sections, one "Save and continue", no rows and no Save bars', () => {
-    show({ variant: 'setup', settings: settingsWith({ retention: '', provider: '', issuer: '' }) });
-    expect(screen.getByRole('button', { name: 'Save and continue' })).toHaveAttribute('form', 'setup-settings-form');
-    expect(screen.queryAllByTestId('save-bar')).toHaveLength(0);
-    expect(document.querySelectorAll('details[name="deployment"]')).toHaveLength(0);
-    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
-      'Knowledge, skills & tools',
-      'Single sign-on',
-    ]);
-    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    for (const gone of ['Repository address', 'Access token', 'Token username', 'Main branch']) {
+      expect(screen.queryByLabelText(gone)).toBeNull();
+    }
+    expect(screen.queryByRole('tab', { name: 'Hexis takes care of it' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Test connection' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save and continue' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Retry initialization/ })).toBeNull();
+    expect(screen.queryByTestId('repository-change-confirm')).toBeNull();
+    // Every Save is a row's.
+    expect(screen.getAllByTestId('save-bar')).toHaveLength(3);
+    expect(document.querySelectorAll('details[name="deployment"]').length).toBeGreaterThanOrEqual(5);
   });
 });
