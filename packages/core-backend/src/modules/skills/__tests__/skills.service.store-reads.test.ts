@@ -9,6 +9,7 @@ import { NodeGitRunner } from '../../version-control/index.js';
 import { GitStoreObjects } from '../../workspace/index.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { withSpaces } from '../../../__tests__/released-places.js';
 import { realGitService, realVersionControlHooks } from '../../../__tests__/real-version-control.js';
 import { AccessControlService } from '../../../__tests__/tool-wiring.js';
 import { SkillService } from '../skills.service.js';
@@ -95,7 +96,9 @@ function services(objectsRunner: NodeGitRunner = new NodeGitRunner()) {
   ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(objectsRunner, path.join(root, 'workspaces.repository', 'knowledge-base.git')));
   // The rules are the same on every branch: the draft is judged by them with no checkout.
   const access = new AccessControlService(ws, KB_DIR, realDisk(), [], new NodeGitRunner());
-  const skills = new SkillService(ws, access, testKbContext({ kbDirName: KB_DIR }), realDisk());
+  // The repository's default branch is main here, and the catalogue reads its spaces there.
+  const kb = testKbContext({ kbDirName: KB_DIR, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } });
+  const skills = withSpaces(new SkillService(ws, access, kb, realDisk()), kb);
   skills.readCheckoutlessFromStore();
   const gitService = realGitService(ws, realVersionControlHooks(), testKbContext({ kbDirName: KB_DIR }));
   gitService.readCheckoutlessFromStore();
@@ -171,23 +174,32 @@ describe('the skills of a draft with no checkout', () => {
     expect(fromStore).toEqual(await earlier());
   }, 120_000);
 
-  it('say a failed read of the repository, never taking it for a missing file', async () => {
-    // Object reads that start failing once the skills are listed, as in an outage.
+  /** A git runner whose object reads fail while `broken.now` is set, as in an outage. */
+  const flakyRunner = (broken: { now: boolean }): NodeGitRunner => {
     const real = new NodeGitRunner();
-    let broken = false;
-    const flaky = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
+    return Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
       run: (async (cwd: string, args: string[], opts?: unknown) => {
-        if (broken && args[0] === 'cat-file') throw new Error('git cat-file failed: the object store is unreadable');
+        if (broken.now && args[0] === 'cat-file') throw new Error('git cat-file failed: the object store is unreadable');
         return (real.run as (...a: unknown[]) => unknown)(cwd, args, opts);
       }) as NodeGitRunner['run'],
     });
-    const { ws, skills } = services(flaky);
+  };
+
+  // Fixed in 11a159d75: the scan's SKILL.md read skips only absence, and raises anything else.
+  it('say a failed read of the repository, never taking it for a missing file', async () => {
+    const broken = { now: false };
+    const { ws, skills } = services(flakyRunner(broken));
+    await ws.getOrCreateForBranch('main');
+    // Asked of a server that has read and kept no object of the draft yet.
+    broken.now = true;
+    await expect(skills.getSkill(ME, 'deploy', 'notes.txt', { branch: DRAFT })).rejects.toThrow(/unreadable/);
+  }, 120_000);
+
+  it('a file the skill does not have is not found, and no checkout is made', async () => {
+    const broken = { now: false };
+    const { ws, skills } = services(flakyRunner(broken));
     await ws.getOrCreateForBranch('main');
     expect(JSON.stringify(await skills.listSkills(ME, { branch: DRAFT }))).toContain('deploy');
-    broken = true;
-    await expect(skills.getSkill(ME, 'deploy', 'notes.txt', { branch: DRAFT })).rejects.toThrow(/unreadable/);
-    broken = false;
-    // A file the skill does not have is still not found.
     expect(await skills.getSkill(ME, 'deploy', 'nope.txt', { branch: DRAFT })).toMatchObject({ ok: false, error: 'not_found' });
     expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);

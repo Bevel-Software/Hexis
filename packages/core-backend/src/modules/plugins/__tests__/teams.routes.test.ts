@@ -10,6 +10,7 @@ import type { IToolManualService, ToolManualSummary } from '../../tool-manuals/t
 import type { IPluginIndexService, PluginCatalogEntry } from '../plugins.contract.js';
 import { createTeamsRoutes } from '../teams.routes.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { releasedPlacesOf } from '../../../__tests__/released-places.js';
 
 /**
  * `GET /api/teams` — what each group can use, by id, sliced to what the
@@ -83,7 +84,8 @@ async function harness(opts: HarnessOpts = {}) {
   const tableVerdict = (allowed: string[] | undefined, paths: string[]) =>
     new Map(paths.map((p) => [p, (allowed ?? []).includes(p)]));
   const accessControl = {
-    kbPrincipals: vi.fn(async () => ({ roles: [], groups: opts.groups ?? ['Sales Team'], plugins: [], people: [] })),
+    // The deployment's principals: the same in every repository, asked of no workspace.
+    principals: vi.fn(async () => ({ roles: [], groups: opts.groups ?? ['Sales Team'], people: [] })),
     canReadBatch: vi.fn(async (_w: string, _email: string, paths: string[]) => tableVerdict(opts.caller, paths)),
     canReadAsGroupBatch: vi.fn(async (_w: string, group: string, paths: string[]) =>
       opts.team && group in opts.team ? tableVerdict(opts.team[group], paths) : null,
@@ -107,7 +109,7 @@ async function harness(opts: HarnessOpts = {}) {
     if (email) req.userEmail = email;
     next();
   });
-  app.use('/api', createTeamsRoutes(accessControl, index, skills, tools, testKbContext()));
+  app.use('/api', createTeamsRoutes(accessControl, index, skills, tools, testKbContext(), releasedPlacesOf(testKbContext())));
   const server = await new Promise<Server>((resolve) => {
     const s = app.listen(0, () => resolve(s));
   });
@@ -251,7 +253,8 @@ describe('GET /api/teams', () => {
     expect(h.accessControl.canReadAsEveryoneBatch).toHaveBeenCalledTimes(1);
     expect(h.accessControl.canReadAsGroupBatch).toHaveBeenCalledTimes(2);
     const [, , probes] = vi.mocked(h.accessControl.canReadBatch).mock.calls[0]!;
-    expect(vi.mocked(h.accessControl.canReadAsEveryoneBatch).mock.calls[0]![1]).toBe(probes);
+    // The same probe set, judged in the one repository that holds it.
+    expect(vi.mocked(h.accessControl.canReadAsEveryoneBatch).mock.calls[0]![1]).toEqual(probes);
     // Personal folders are not probed at all — not as plugins, not for what
     // they hold; everything else is, once: every plugin folder, every
     // skill's SKILL.md, every tool's file.

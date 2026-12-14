@@ -387,7 +387,7 @@ describe('what the guide tells an agent', () => {
       expect(prose).toContain('A skill moves from a personal plugin to a shared one by moving its folder.');
       expect(prose).toContain("A person's private skill goes in their personal plugin");
       expect(prose).toContain(
-        `A person's personal folders (\`${knowledge}/personal/<email part>-<id>/\` and \`${plugins}/personal/<email part>-<id>/\`) grant their owner access and deny \`everyone\` outright`,
+        "A person's personal folders grant their owner access and deny `everyone` outright, Admin included, so opening a parent folder never opens them.",
       );
       expect(prose).toContain(`${knowledge}/personal/<email part>-<id>/`);
     }
@@ -397,7 +397,9 @@ describe('what the guide tells an agent', () => {
     const prose = section(await composeAgentGuide(DEFAULT_KB_LAYOUT), '### Roles and groups').replace(/\s+/g, ' ');
     expect(prose).toContain('Roles and groups are not files of a branch');
     expect(prose).toContain('`Nodes/role/<id>` is one role, `Nodes/group/<id>` is one group');
-    expect(prose).toContain('a write on a draft is refused');
+    // D117: a write named on any branch applies at once.
+    expect(prose).toContain('The branch you name does not matter: the change applies at once, for everyone, also from a draft.');
+    expect(prose).not.toContain('a write on a draft is refused');
     expect(prose).toContain('**A role** is an app role');
     expect(prose).toContain('**Agents never create or rename roles.**');
     expect(prose).toContain('**A "new role" is usually a group.**');

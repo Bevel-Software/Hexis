@@ -55,29 +55,29 @@ describe('GitService.commitFile — what kind of change it was', () => {
 
   it('an edit of the body of an existing page is a content edit that left its frontmatter alone', async () => {
     await fs.writeFile(path.join(repo, 'page.md'), `${PAGE}\n# Log\n- a line\n`);
-    expect((await commit('page.md'))?.contentEdit).toEqual({ frontmatterChanged: false });
+    expect((await commit('page.md'))?.contentEdit).toBe(true);
   });
 
   it('an edit of an existing page without frontmatter is one too', async () => {
     await fs.writeFile(path.join(repo, 'plain.md'), '# Name\nNo frontmatter\n\nMore.\n');
-    expect((await commit('plain.md'))?.contentEdit).toEqual({ frontmatterChanged: false });
+    expect((await commit('plain.md'))?.contentEdit).toBe(true);
   });
 
   it('an edit of the body of a file of another kind is a content edit that left its frontmatter alone', async () => {
     await fs.writeFile(path.join(repo, 'data.csv'), 'a,b\n1,2\n3,4\n');
-    expect((await commit('data.csv'))?.contentEdit).toEqual({ frontmatterChanged: false });
+    expect((await commit('data.csv'))?.contentEdit).toBe(true);
     await fs.writeFile(path.join(repo, 'notes.txt'), '---\nread: [Sales]\n---\nA note, longer\n');
-    expect((await commit('notes.txt'))?.contentEdit).toEqual({ frontmatterChanged: false });
+    expect((await commit('notes.txt'))?.contentEdit).toBe(true);
   });
 
   // Access is not in a file's content: a `---` block that changes, appears or goes is an edit like any other.
   it('an edit that changes, adds or removes the `---` block is a content edit like any other', async () => {
     await fs.writeFile(path.join(repo, 'notes.txt'), '---\nread: [Finance]\n---\nA note\n');
-    expect((await commit('notes.txt'))?.contentEdit).toEqual({ frontmatterChanged: false });
+    expect((await commit('notes.txt'))?.contentEdit).toBe(true);
     await fs.writeFile(path.join(repo, 'data.csv'), '---\nread: [Everyone]\n---\na,b\n');
-    expect((await commit('data.csv'))?.contentEdit).toEqual({ frontmatterChanged: false });
+    expect((await commit('data.csv'))?.contentEdit).toBe(true);
     await fs.writeFile(path.join(repo, 'page.md'), '# Name\nA page\n');
-    expect((await commit('page.md'))?.contentEdit).toEqual({ frontmatterChanged: false });
+    expect((await commit('page.md'))?.contentEdit).toBe(true);
   });
 
   it('a new file is not a content edit', async () => {
@@ -98,7 +98,7 @@ describe('GitService.commitFile — what kind of change it was', () => {
     await fs.writeFile(path.join(repo, 'data.csv'), 'a,b\n1,2\n5,6\n');
     await runGit(repo, ['add', '--', 'data.csv']);
     await fs.writeFile(path.join(repo, 'page.md'), `${PAGE}\n# Log\n- a line\n`);
-    expect((await commit('page.md'))?.contentEdit).toEqual({ frontmatterChanged: false });
+    expect((await commit('page.md'))?.contentEdit).toBe(true);
     expect(await gitOut(repo, ['show', '--name-only', '--pretty=format:', 'HEAD'])).toBe('page.md');
     expect(await gitOut(repo, ['diff', '--cached', '--name-only'])).toBe('data.csv');
   });

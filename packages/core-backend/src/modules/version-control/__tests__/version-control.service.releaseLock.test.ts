@@ -58,10 +58,7 @@ const CHANGE: Change = {
   committedAt: '2026-04-20T00:00:00.000Z',
 };
 
-function makeFileLocks(
-  holderUserId: string,
-  mode: 'edit' | 'coordination' = 'edit',
-): FileLockService {
+function makeFileLocks(holderUserId: string): FileLockService {
   return {
     acquire: vi.fn(),
     heartbeat: vi.fn(),
@@ -71,7 +68,6 @@ function makeFileLocks(
       path: 'foo.md',
       holderUserId,
       holderName: 'Alice',
-      mode,
       acquiredAt: '',
       lastHeartbeatAt: '',
       expiresAt: '',
@@ -228,18 +224,6 @@ describe('VersionControlService.releaseLock — new (enqueue, no synchronous com
     expect(emitSpy.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual(['lock-released']);
   });
 
-  it('answers hasQueuedCommit under the canonical identity, whatever spelling the caller has', async () => {
-    // `releaseLock` stores the row under the canonical path; a caller that
-    // asks with another spelling of the same file must find it, or it would
-    // re-arm a retry vehicle that already exists.
-    const pending = makePending();
-    (pending.hasLiveRowFor as Mock).mockResolvedValue(true);
-    const svc = makeFacade(makeGit(), makeFileLocks(USER.id), pending, events);
-
-    await expect(svc.hasQueuedCommit('ws-1', 'feat/x', './knowledge-base//x.md')).resolves.toBe(true);
-    expect(pending.hasLiveRowFor).toHaveBeenCalledWith('ws-1', 'feat/x', 'knowledge-base/x.md');
-  });
-
   it('throws lock-not-held when the caller does not hold the lock', async () => {
     const git = makeGit();
     const locks = makeFileLocks('someone-else');
@@ -307,28 +291,6 @@ describe('VersionControlService.releaseLock — new (enqueue, no synchronous com
     expect(git.push).not.toHaveBeenCalled();
     // No `lock-released` event when the release itself failed; the lock
     // is still held, and we'd lie to any SSE subscriber by emitting.
-    expect(emitSpy).not.toHaveBeenCalled();
-  });
-
-  it('REFUSES to release a coordination hold — never enqueues, never drops the row', async () => {
-    // A coordination hold was acquired PAST the write-authorization gate on
-    // the promise that nothing gets written under it. If releaseLock treated
-    // it like an edit lock, the enqueued release commit would publish
-    // whatever bytes sit on disk — on machine-owned paths included — under
-    // this caller's name. The sanctioned release is releaseLockNoCommit.
-    const git = makeGit();
-    const locks = makeFileLocks(USER.id, 'coordination');
-    const pending = makePending();
-    const svc = makeFacade(git, locks, pending, events);
-
-    const err = await svc
-      .releaseLock('ws-1', 'feat/x', 'foo.md', USER)
-      .then(() => null)
-      .catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(VersionControlValidationError);
-    expect((err as VersionControlValidationError).payload?.kind).toBe('coordination-hold');
-    expect(pending.enqueue).not.toHaveBeenCalled();
-    expect(locks.release).not.toHaveBeenCalled();
     expect(emitSpy).not.toHaveBeenCalled();
   });
 
@@ -410,72 +372,24 @@ describe('VersionControlService.releaseLockUntouched — drop the row, leave dis
   });
 });
 
-describe('VersionControlService.releaseLockNoCommit — coordination-hold discard guard', () => {
+describe('VersionControlService.releaseLockNoCommit', () => {
   let events: VersionControlEventBus;
 
   beforeEach(() => {
     events = new VersionControlEventBus();
   });
 
-  it('discards as usual on an EDIT hold, without consulting the queue', async () => {
+  it('discards the path and releases the lock', async () => {
     const git = makeGit();
     const pending = makePending();
+    const emitSpy = vi.spyOn(events, 'emit');
     const svc = makeFacade(git, makeFileLocks(USER.id), pending, events);
 
     await svc.releaseLockNoCommit('ws-1', 'feat/x', 'foo.md', USER);
 
     expect(git.discardPath).toHaveBeenCalledWith('ws-1', 'foo.md');
-    expect(pending.hasLiveRowFor).not.toHaveBeenCalled();
-  });
-
-  it('discards a coordination hold when the queue has NO live row (wipes smuggled bytes)', async () => {
-    const git = makeGit();
-    const pending = makePending();
-    const emitSpy = vi.spyOn(events, 'emit');
-    const svc = makeFacade(git, makeFileLocks(USER.id, 'coordination'), pending, events);
-
-    await svc.releaseLockNoCommit('ws-1', 'feat/x', 'foo.md', USER);
-
-    expect(pending.hasLiveRowFor).toHaveBeenCalledWith('ws-1', 'feat/x', 'foo.md');
-    expect(git.discardPath).toHaveBeenCalledWith('ws-1', 'foo.md');
-    // The disk really changed here, so watchers are told.
-    expect(emitSpy.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual([
-      'lock-released',
-      'file-changed',
-    ]);
-  });
-
-  it('SKIPS the discard on a coordination hold when a live queued row exists (a prior save owns the bytes)', async () => {
-    // The coordination holder never legitimately wrote the path, so dirty
-    // bytes covered by a live pending-commit row belong to an EARLIER save
-    // whose commit hasn't drained yet — discarding to HEAD would silently
-    // destroy that landed edit.
-    const git = makeGit();
-    const pending = makePending();
-    (pending.hasLiveRowFor as ReturnType<typeof vi.fn>).mockResolvedValue(true);
-    const emitSpy = vi.spyOn(events, 'emit');
-    const svc = makeFacade(git, makeFileLocks(USER.id, 'coordination'), pending, events);
-
-    await svc.releaseLockNoCommit('ws-1', 'feat/x', 'foo.md', USER);
-
-    expect(git.discardPath).not.toHaveBeenCalled();
-    // The lock still releases — only the discard is skipped. And since the
-    // disk did NOT change, no file-changed goes out: announcing one would
-    // false-refresh every watcher of a file that is exactly as it was.
-    expect(emitSpy.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual([
-      'lock-released',
-    ]);
-  });
-});
-
-describe('VersionControlService.hasQueuedCommit', () => {
-  it('delegates to the pending-commits queue per (workspace, branch, path)', async () => {
-    const pending = makePending();
-    (pending.hasLiveRowFor as ReturnType<typeof vi.fn>).mockResolvedValue(true);
-    const svc = makeFacade(makeGit(), makeFileLocks(USER.id), pending, new VersionControlEventBus());
-
-    await expect(svc.hasQueuedCommit('ws-1', 'feat/x', 'foo.md')).resolves.toBe(true);
-    expect(pending.hasLiveRowFor).toHaveBeenCalledWith('ws-1', 'feat/x', 'foo.md');
+    expect(pending.enqueue).not.toHaveBeenCalled();
+    expect(emitSpy.mock.calls.map((c) => (c[0] as { kind: string }).kind)[0]).toBe('lock-released');
   });
 });
 
@@ -509,7 +423,7 @@ describe('VersionControlService.runPendingCommit — worker entry point', () => 
   // whole tree after an event unless the event rules a change of it out.
   const announced = async (
     file: string,
-    commit: Partial<typeof CHANGE> & { contentEdit?: { frontmatterChanged: boolean } },
+    commit: Partial<typeof CHANGE> & { contentEdit?: true },
     git: Partial<GitBehavior> = {},
   ) => {
     const svc = makeFacade(makeGit({ commitFile: { ...CHANGE, ...commit }, ...git }), makeFileLocks(USER.id), makePending(), events);
@@ -520,12 +434,12 @@ describe('VersionControlService.runPendingCommit — worker entry point', () => 
   };
 
   it('does not mark an edit whose push had to pull first: other people\'s commits came in with it', async () => {
-    const event = await announced('knowledge-base/Data/Customer.md', { contentEdit: { frontmatterChanged: false } }, { pushBehavior: 'nff' });
+    const event = await announced('knowledge-base/Data/Customer.md', { contentEdit: true }, { pushBehavior: 'nff' });
     expect(event.listingUnchanged).toBeUndefined();
   });
 
   it('marks the event of an edit of an existing page as leaving the listing alone', async () => {
-    const event = await announced('knowledge-base/Data/Customer.md', { contentEdit: { frontmatterChanged: false } });
+    const event = await announced('knowledge-base/Data/Customer.md', { contentEdit: true });
     expect(event).toMatchObject({ kind: 'file-changed', listingUnchanged: true });
   });
 
@@ -534,7 +448,7 @@ describe('VersionControlService.runPendingCommit — worker entry point', () => 
   });
 
   it('does not mark an edit of a .bevelignore, which takes paths out of every listing', async () => {
-    const event = await announced('knowledge-base/Data/.bevelignore', { contentEdit: { frontmatterChanged: false } });
+    const event = await announced('knowledge-base/Data/.bevelignore', { contentEdit: true });
     expect(event.listingUnchanged).toBeUndefined();
   });
 

@@ -17,7 +17,7 @@ import {
   TOOL_PREFIX_CAP,
   sharedFileRules,
 } from '../../agent-instructions/index.js';
-import { isPlatformFile, platformFilesByDepth } from '@bevel-software/platform-shared';
+import { isPlatformFile, PLATFORM_FILE_NAMES } from '@bevel-software/platform-shared';
 import { GET_AGENT_GUIDE_TOOL, GUIDE_FIRST_SENTENCE } from '../guide-first.js';
 import { emptySkills, hexisTools, servedMetaTools, unused } from '../../../__tests__/hexis-catalog.js';
 
@@ -271,20 +271,18 @@ describe('the shared rules describe the tools they name', () => {
     expect(rule.body).not.toContain('move_file, delete_file and delete_folder take');
   });
 
-  it('gives each platform file the depth it actually counts at', () => {
+  it('names every platform file as one that counts in any folder, and access.md apart', () => {
     const rule = sharedFileRules(testKbContext().layout, testKbContext().defaultBranch).find((r) => r.id === 'managed-items')!;
-    const { anyDepth, rootOnly } = platformFilesByDepth(testKbContext().layout);
-    // The split is the half of the rule a list of names leaves out, and
     // `isPlatformFile` is the predicate the prose has to match.
+    expect(PLATFORM_FILE_NAMES).toEqual(['.bevelignore']);
+    expect(rule.body).toContain(`${PLATFORM_FILE_NAMES.map((n) => `\`${n}\``).join(' or ')} in any folder`);
+    for (const name of PLATFORM_FILE_NAMES) {
+      expect(isPlatformFile(name, testKbContext().layout), name).toBe(true);
+      expect(isPlatformFile(`Deep/Folder/${name}`, testKbContext().layout), name).toBe(true);
+    }
     // `access.md` is said apart, with its own sentence: no tool writes, moves or deletes one.
-    const listed = anyDepth.filter((n) => n !== 'access.md');
-    expect(listed).toEqual(['.bevelignore']);
-    expect(rule.body).toContain(`${listed.map((n) => `\`${n}\``).join(' or ')} in any folder`);
     expect(rule.body).toContain('An `access.md` is written by Hexis: no tool writes, moves or deletes one');
-    // No platform file counts at the repository root only, now that roles are not a file.
-    expect(rootOnly).toEqual([]);
-    for (const name of anyDepth) expect(isPlatformFile(`Deep/Folder/${name}`, testKbContext().layout), name).toBe(true);
-    for (const name of rootOnly) expect(isPlatformFile(`Deep/Folder/${name}`, testKbContext().layout), name).toBe(false);
+    expect(rule.body).toContain('Change access with set_access.');
   });
 
   it('says what unzip extracts, rather than that it takes any bytes', () => {

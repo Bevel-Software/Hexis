@@ -12,6 +12,8 @@ import type { WorkspaceService } from '../../workspace/index.js';
 import type { IAccessControl } from '../../access/index.js';
 import type { IToolManualService } from '../tool-manuals.contract.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { firstRepositorySpaces, releasedPlacesOf, secondRepositorySpace } from '../../../__tests__/released-places.js';
+import type { ReleasedPlaces } from '../../spaces/index.js';
 import { ConnectionScope } from '../../agent-scope/index.js';
 
 /**
@@ -23,6 +25,14 @@ import { ConnectionScope } from '../../agent-scope/index.js';
  */
 
 const KB = 'knowledge-base';
+
+/** The plugin index the suite's plugins are found by: each id, and the catalogue folder it lives in. */
+const PLUGINS = {
+  catalog: async () => [
+    { name: 'gtm', folders: ['Plugins/GTM'] },
+    { name: 'private', folders: ['Plugins/Private'] },
+  ],
+};
 
 let httpServer: HttpServer | undefined;
 let root: string;
@@ -37,15 +47,18 @@ async function baseUrl(
     readable?: boolean;
   },
   toolManualService: IToolManualService = {} as unknown as IToolManualService,
+  /** Where each plugin folder is kept; the first repository's spaces by default. */
+  places?: ReleasedPlaces,
 ): Promise<string> {
   const app = express();
   const manualAuth: express.RequestHandler = (req, _res, next) => {
     req.toolAuth = { userId: 'u-1', ...(connection ? { connection: connection.scope } : {}) } as never;
     next();
   };
+  // One folder per workspace: the default branch's is `wsDir`.
   const workspaceService = {
-    getOrCreateForBranch: vi.fn(async () => ({ id: workspaceIdForBranch(DEFAULT_BRANCH) })),
-    getWorkspacePath: vi.fn(async () => wsDir),
+    getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: workspaceIdForBranch(branch) })),
+    getWorkspacePath: vi.fn(async (id: string) => path.join(root, id)),
   } as unknown as WorkspaceService;
   const accessControl = {
     canReadBatch: vi.fn(async (_ws: string, _email: string, rels: string[]) => {
@@ -58,7 +71,14 @@ async function baseUrl(
       toolManualService,
       manualAuth,
       async () => 'ali@example.com',
-      { workspaceService, accessControl, kb: testKbContext({ kbDirName: KB }), disk: realDisk(), pluginIndex: pluginIndex as never },
+      {
+        workspaceService,
+        accessControl,
+        kb: testKbContext({ kbDirName: KB }),
+        disk: realDisk(),
+        pluginIndex: (pluginIndex ?? PLUGINS) as never,
+        places: places ?? releasedPlacesOf(testKbContext({ kbDirName: KB })),
+      },
       connection?.agentScope,
     ),
   );
@@ -94,7 +114,7 @@ describe('GET /agent/plugins/:folder/archive', () => {
     await fs.writeFile(path.join(pluginDir, 'mcp.json'), '{"mcpServers":{}}', 'utf-8');
     const archive = async (scope: ConnectionScope) => {
       const base = await baseUrl(undefined, { scope });
-      const res = await fetch(`${base}/api/agent/plugins/GTM/archive`);
+      const res = await fetch(`${base}/api/agent/plugins/gtm/archive`);
       await new Promise<void>((r) => httpServer!.close(() => r()));
       httpServer = undefined;
       return res;
@@ -112,7 +132,7 @@ describe('GET /agent/plugins/:folder/archive', () => {
     const answers: Array<{ status: number; body: string }> = [];
     for (const readable of [true, false]) {
       const base = await baseUrl(undefined, { scope: UNAVAILABLE, readable });
-      for (const name of ['Private', 'Nowhere']) {
+      for (const name of ['private', 'nowhere']) {
         const res = await fetch(`${base}/api/agent/plugins/${name}/archive`);
         // The refusal names the folder the caller asked for, and nothing else differs.
         answers.push({ status: res.status, body: (await res.text()).replace(name, '<name>') });
@@ -129,7 +149,7 @@ describe('GET /agent/plugins/:folder/archive', () => {
     await fs.mkdir(pluginDir, { recursive: true });
     await fs.writeFile(path.join(pluginDir, 'mcp.json'), '{"mcpServers":{}}', 'utf-8');
     const base = await baseUrl(undefined, { scope: ConnectionScope.asBot(OPS, null, 'fp'), readable: false });
-    const existing = await fetch(`${base}/api/agent/plugins/Private/archive`);
+    const existing = await fetch(`${base}/api/agent/plugins/private/archive`);
     const absent = await fetch(`${base}/api/agent/plugins/Nowhere/archive`);
     expect(existing.status).toBe(404);
     expect(await existing.json()).toEqual(await absent.json());
@@ -141,7 +161,7 @@ describe('GET /agent/plugins/:folder/archive', () => {
     await fs.mkdir(pluginDir, { recursive: true });
     await fs.writeFile(path.join(pluginDir, 'web-search.tool'), '{"name":"web_search"}', 'utf-8');
     const base = await baseUrl();
-    const res = await fetch(`${base}/api/agent/plugins/GTM/archive`);
+    const res = await fetch(`${base}/api/agent/plugins/gtm/archive`);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('application/zip');
   });
@@ -164,6 +184,21 @@ describe('GET /agent/plugins/:folder/archive', () => {
     expect((await fetch(`${base}/api/agent/plugins/ado/archive`)).status).toBe(200);
   });
 
+  it('zips a plugin kept in a space of a second repository, by its id, from that repository', async () => {
+    const kb = testKbContext({ kbDirName: KB });
+    const vendor = secondRepositorySpace(kb, { name: 'Vendor Tools' });
+    const places = releasedPlacesOf(kb, [...firstRepositorySpaces(), vendor]);
+    // Only the second repository holds the folder: a read of the first would be an absence.
+    const pluginDir = path.join(root, workspaceIdForBranch(kb.defaultBranchOfRepository('second')), KB, 'Kits', 'Billing');
+    await fs.mkdir(pluginDir, { recursive: true });
+    await fs.writeFile(path.join(pluginDir, 'billing.tool'), '{"name":"billing"}', 'utf-8');
+    const base = await baseUrl({ catalog: async () => [{ name: 'billing', folders: ['Vendor Tools/Kits/Billing'] }] }, undefined, undefined, places);
+    const res = await fetch(`${base}/api/agent/plugins/billing/archive`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('application/zip');
+    expect(Buffer.from(await res.arrayBuffer()).includes(Buffer.from('billing.tool'))).toBe(true);
+  });
+
   it('404s an absent plugin folder — ENOENT is an absence', async () => {
     const base = await baseUrl();
     const res = await fetch(`${base}/api/agent/plugins/Nope/archive`);
@@ -178,7 +213,7 @@ describe('GET /agent/plugins/:folder/archive', () => {
     });
     vi.spyOn(fs, 'lstat').mockRejectedValueOnce(denied);
     const base = await baseUrl();
-    const res = await fetch(`${base}/api/agent/plugins/GTM/archive`);
+    const res = await fetch(`${base}/api/agent/plugins/gtm/archive`);
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: 'Failed to archive plugin' });
   });

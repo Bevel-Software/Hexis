@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { sql } from 'drizzle-orm';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../../__tests__/pg-scratch.js';
 import { nodes as nodesTable, spaces, type Database } from '../../database/index.js';
 import { DbNodeStore, type INodeStore, type UpsertFileInput } from '../index.js';
@@ -220,5 +221,75 @@ describe.skipIf(!PG_ADMIN_URL)('DbNodeStore', () => {
       }),
     ).rejects.toThrow('roll back');
     expect((await store.listUnder(space, '', { recursive: true })).nodes.map((n) => n.path)).toEqual(['stays.md']);
+  });
+
+  describe('an earlier id keeps resolving (D85)', () => {
+    it('keeps every former id of a file whose id changes, and finds the file by each', async () => {
+      const space = await newSpace();
+      const { node } = await store.upsertFile({ ...file(space, 'Plan.md'), meta: { title: 'Plan' }, publicId: 'plan-a' });
+      await store.upsertFile({ ...file(space, 'Plan.md'), meta: { title: 'Plan' }, publicId: 'plan-b' });
+      const now = await store.upsertFile({ ...file(space, 'Plan.md'), meta: { title: 'Plan' }, publicId: 'plan-c' });
+      expect(now.node.meta).toMatchObject({ title: 'Plan', formerIds: ['plan-a', 'plan-b'] });
+      for (const id of ['plan-a', 'plan-b', 'plan-c']) expect((await store.byPublicId(id))?.id, id).toBe(node.id);
+      // A save that keeps the id keeps the former ids, whatever meta it passes.
+      const same = await store.upsertFile({ ...file(space, 'Plan.md', 'changed'), meta: { title: 'New title' }, publicId: 'plan-c' });
+      expect(same.node.meta).toEqual({ title: 'New title', formerIds: ['plan-a', 'plan-b'] });
+    });
+
+    it('drops an id from the former ones when the file takes it back, and keeps it once', async () => {
+      const space = await newSpace();
+      await store.upsertFile({ ...file(space, 'Back.md'), publicId: 'back-a' });
+      await store.upsertFile({ ...file(space, 'Back.md'), publicId: 'back-b' });
+      const back = await store.upsertFile({ ...file(space, 'Back.md'), publicId: 'back-a' });
+      expect(back.node.meta).toMatchObject({ formerIds: ['back-b'] });
+      const again = await store.upsertFile({ ...file(space, 'Back.md'), publicId: 'back-b' });
+      expect(again.node.meta).toMatchObject({ formerIds: ['back-a'] });
+    });
+
+    it('keeps the former id of a file whose id is taken away', async () => {
+      const space = await newSpace();
+      const { node } = await store.upsertFile({ ...file(space, 'Lost.md'), publicId: 'lost-id' });
+      const lost = await store.upsertFile({ ...file(space, 'Lost.md') });
+      expect(lost.node.publicId).toBeNull();
+      expect((await store.byPublicId('lost-id'))?.id).toBe(node.id);
+    });
+
+    it('answers the node that has an id now before one that had it, and nothing for a removed node', async () => {
+      const space = await newSpace();
+      const old = await store.upsertFile({ ...file(space, 'Old.md'), publicId: 'shared-later' });
+      await store.upsertFile({ ...file(space, 'Old.md'), publicId: 'old-renamed' });
+      // Another file takes the id the first one gave up.
+      const taker = await store.upsertFile({ ...file(space, 'Taker.md'), publicId: 'shared-later' });
+      expect((await store.byPublicId('shared-later'))?.id).toBe(taker.node.id);
+      // Removed: neither its id nor its former id finds it.
+      await store.softDelete(old.node.id);
+      expect(await store.byPublicId('old-renamed')).toBeNull();
+      const gone = await newSpace();
+      const g = await store.upsertFile({ ...file(gone, 'G.md'), publicId: 'g-1' });
+      await store.upsertFile({ ...file(gone, 'G.md'), publicId: 'g-2' });
+      await store.softDelete(g.node.id);
+      expect(await store.byPublicId('g-1')).toBeNull();
+    });
+
+    it('answers the node changed last among several that had an id before', async () => {
+      const space = await newSpace();
+      const a = await store.upsertFile({ ...file(space, 'A1.md'), publicId: 'dup-former' });
+      await store.upsertFile({ ...file(space, 'A1.md'), publicId: 'a1-now' });
+      const b = await store.upsertFile({ ...file(space, 'B1.md'), publicId: 'dup-former' });
+      await store.upsertFile({ ...file(space, 'B1.md'), publicId: 'b1-now' });
+      expect((await store.byPublicId('dup-former'))?.id).toBe(b.node.id);
+      await store.upsertFile({ ...file(space, 'A1.md', 'touched'), publicId: 'a1-now' });
+      expect((await store.byPublicId('dup-former'))?.id).toBe(a.node.id);
+    });
+
+    it('is indexed: the migrations make the GIN index on the former ids', async () => {
+      const rows = await db.execute<{ indexdef: string }>(
+        sql`SELECT indexdef FROM pg_indexes WHERE tablename = 'nodes' AND indexname = 'nodes_by_former_id'`,
+      );
+      const defs = (Array.isArray(rows) ? rows : (rows as { rows: Array<{ indexdef: string }> }).rows).map((r) => r.indexdef);
+      expect(defs).toHaveLength(1);
+      expect(defs[0]).toMatch(/USING gin/);
+      expect(defs[0]).toMatch(/formerIds/);
+    });
   });
 });

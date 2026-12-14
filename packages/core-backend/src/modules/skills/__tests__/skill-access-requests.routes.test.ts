@@ -3,7 +3,10 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 
+import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { accessOverMemory } from '../../../__tests__/real-access.js';
+import { testKbContext } from '../../../__tests__/kb-context.js';
+import { releasedPlacesOf } from '../../../__tests__/released-places.js';
 import { MemoryAccessRequests } from '../../../__tests__/memory-access-requests.js';
 import { rolesGroupsOf } from '../../../__tests__/roles-groups.js';
 import { repositoryKeyOfWorkspaceId, workspaceIdForBranch } from '../../../shared/workspace-id.js';
@@ -20,7 +23,7 @@ import { createSkillAccessRequestRoutes } from '../skill-access-requests.routes.
  * once. The rules and the requests are the real ones, kept in memory.
  */
 
-const WS = workspaceIdForBranch('main');
+const WS = workspaceIdForBranch(DEFAULT_BRANCH);
 const FOLDER = 'Skills/Eng/deploy';
 const SKILL = `${FOLDER}/SKILL.md`;
 const ADMIN = 'admin@x.io';
@@ -66,7 +69,7 @@ describe('the routes of a request to edit a skill', () => {
         skillService,
         requests,
         resolveUser: async (req) => PEOPLE.find((person) => person.email === req.header('x-caller')) ?? null,
-        defaultWorkspaceId: () => WS,
+        places: releasedPlacesOf(testKbContext()),
       }),
     );
     server = await new Promise<Server>((resolve) => {

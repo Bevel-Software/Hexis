@@ -22,10 +22,10 @@ describe('which files decide what a listing shows', () => {
 
 describe('a commit that left every listing as it was', () => {
   it('is an edit of an ordinary file', () => {
-    expect(listingUnchangedBy({}, 'Data/Sales/Customer.md')).toBe(true);
+    expect(listingUnchangedBy(true, 'Data/Sales/Customer.md')).toBe(true);
   });
   it('is not an edit of a file that decides a listing', () => {
-    expect(listingUnchangedBy({}, 'Data/Sales/.bevelignore')).toBe(false);
+    expect(listingUnchangedBy(true, 'Data/Sales/.bevelignore')).toBe(false);
   });
   it('is not a commit of another kind, or one whose kind is not known', () => {
     expect(listingUnchangedBy(undefined, 'Data/Sales/Customer.md')).toBe(false);

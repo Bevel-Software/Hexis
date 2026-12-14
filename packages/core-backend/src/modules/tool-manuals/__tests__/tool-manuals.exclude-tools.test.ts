@@ -17,6 +17,7 @@ import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import type { WorkspaceService } from '../../workspace/index.js';
 import type { IAccessControl } from '../../access/index.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 import { realDisk, realPluginSource } from '../../../__tests__/real-disk.js';
 
 /**
@@ -66,7 +67,7 @@ const readsEverything = {
 function service(): ToolManualService {
   const kb = testKbContext({ kbDirName: KB_DIR });
   const disk = realDisk();
-  return new ToolManualService(workspaceService, readsEverything, kb, disk, realPluginSource(disk, kb));
+  return withSpaces(new ToolManualService(withWorkingCopyReads(workspaceService, KB_DIR), readsEverything, kb, disk, realPluginSource(disk, kb)), kb);
 }
 
 /** A plugin folder holding `mcp.json` and a `plugin.json` that leaves `exclude` out of `server`. */

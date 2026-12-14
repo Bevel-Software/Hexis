@@ -311,7 +311,7 @@ describe('VersionControlService.updateChangeRequest — what an edit writes', ()
     expect(set).not.toHaveProperty('body');
   });
 
-  it("never touches an access request's level or note — they are columns, not prose", async () => {
+  it('writes the description as the body and nothing of an access request', async () => {
     const h = harness({ authorEmail: AUTHOR, body: 'Alice asked for **Owner** on Docs.' });
     await h.svc.updateChangeRequest(9, user(AUTHOR), { description: 'Please, for the Q3 review.' });
     const [set] = h.written;

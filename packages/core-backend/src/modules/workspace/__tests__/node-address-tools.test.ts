@@ -42,9 +42,8 @@ describe('roles and groups through the file tools', () => {
     tools = createNodeAddressTools({
       kinds,
       kbDirName: KB,
-      defaultBranch: () => MAIN,
       beforeRead: async (_ctx, _branch, path) => void hooks.push(`read ${path}`),
-      beforeWrite: async (_ctx, _branch, path) => void hooks.push(`write ${path}`),
+      beforeWrite: async (_ctx, branch, path) => void hooks.push(`write ${path}${branch === MAIN ? '' : ` on ${branch}`}`),
       modeOf: (args) => (args.mode as 'create' | 'overwrite' | 'update' | undefined) ?? 'create',
       decideWrite: (mode, path, exists) => {
         if (mode === 'create' && exists) throw new ToolError(`"${path}" already exists`, 409, { code: 'exists' });
@@ -139,20 +138,27 @@ describe('roles and groups through the file tools', () => {
     const listing = { path: KB, entries: [{ name: 'KnowledgeBase', type: 'directory', canWrite: false }] };
     expect(await tools.withNodesRoot(listing, { branch: MAIN, path: KB }, { user: PAT } as ToolContext)).toBe(listing);
     expect((await tools.withNodesRoot(listing, { branch: MAIN, path: KB }, { user: ADA } as ToolContext)).entries.map((e) => e.name)).toEqual(['KnowledgeBase', 'Nodes']);
-    expect(await tools.withNodesRoot(listing, { branch: 'ada/draft', path: KB }, { user: ADA } as ToolContext)).toBe(listing);
+    // Nodes outside a space are on no branch: the root of a draft lists them too (D117).
+    expect((await tools.withNodesRoot(listing, { branch: 'ada/draft', path: KB }, { user: ADA } as ToolContext)).entries.map((e) => e.name)).toEqual(['KnowledgeBase', 'Nodes']);
+    expect(await tools.withNodesRoot(listing, { branch: 'ada/draft', path: KB }, { user: PAT } as ToolContext)).toBe(listing);
+    // Below the root, nothing is added.
+    const below = { path: `${KB}/KnowledgeBase`, entries: [] };
+    expect(await tools.withNodesRoot(below, { branch: MAIN, path: `${KB}/KnowledgeBase` }, { user: ADA } as ToolContext)).toBe(below);
   });
 
   describe('writing', () => {
     const DESIGN = `${KB}/Nodes/group/design`;
+    const GROUPS_NOTE = 'Groups are not part of any draft: the change applies at once, for everyone, whatever branch you named.';
 
     it('changes a group\'s members with write_file and edit_file, at once, and keeps who saved it', async () => {
       expect(await call('write_file', { path: DESIGN, content: 'name: Design\nmembers:\n  - Dee@X.io\n', mode: 'overwrite' })).toEqual({
         path: DESIGN,
         bytes: 35,
         outcome: 'replaced',
+        note: GROUPS_NOTE,
       });
       expect((await rolesGroups.current()).groups[1].members).toEqual(['dee@x.io']);
-      expect(await call('edit_file', { path: DESIGN, old_string: 'dee@x.io', new_string: 'dee@x.io\n  - dan@x.io' })).toEqual({ path: DESIGN, replaced: 1 });
+      expect(await call('edit_file', { path: DESIGN, old_string: 'dee@x.io', new_string: 'dee@x.io\n  - dan@x.io' })).toEqual({ path: DESIGN, replaced: 1, note: GROUPS_NOTE });
       expect((await rolesGroups.current()).groups[1].members).toEqual(['dee@x.io', 'dan@x.io']);
       expect(store.versionsOf('group', 'design').map((v) => v.savedBy)).toEqual([null, ADA.id, ADA.id]);
       expect(hooks.filter((h) => h.startsWith('write'))).toEqual([`write ${DESIGN}`, `write ${DESIGN}`]);
@@ -209,17 +215,34 @@ describe('roles and groups through the file tools', () => {
       expect((await rolesGroups.current()).roles[0].members).toEqual(['ada@x.io']);
     });
 
-    it('refuses a write on a draft: roles and groups are not part of a draft', async () => {
-      const err = await refusal(call('write_file', { path: DESIGN, content: 'name: Design\nmembers: []\n', mode: 'overwrite', branch: 'ada/draft' }));
-      expect(err).toMatchObject({ status: 400 });
-      expect(err.message).toBe(`Groups are not part of a draft. They are the same on every branch, and a change applies at once. Write "${DESIGN}" with branch "main".`);
-      expect(await refusal(call('delete_file', { path: DESIGN, branch: 'ada/draft' }))).toMatchObject({ status: 400 });
-      // Reading is the same on any branch.
-      expect(await call('read_file', { path: DESIGN, branch: 'ada/draft' })).toMatchObject({ content: 'name: Design\nmembers: []\n' });
+    it('applies a write named on a draft at once, for everyone, and says so (D117)', async () => {
+      const NOTE = 'Groups are not part of any draft: the change applies at once, for everyone, whatever branch you named.';
+      const written = await call('write_file', { path: DESIGN, content: 'name: Design\nmembers:\n  - dee@x.io\n', mode: 'overwrite', branch: 'ada/draft' });
+      expect(written).toMatchObject({ path: DESIGN, outcome: 'replaced', note: NOTE });
+      // Applied: the roster everyone reads has it, and so does a read on the default branch.
+      expect((await rolesGroups.current()).groups.find((g) => g.name === 'Design')?.members).toEqual(['dee@x.io']);
+      expect(await call('read_file', { path: DESIGN })).toMatchObject({ content: 'name: Design\nmembers:\n  - dee@x.io\n' });
+      // The hooks are asked with the branch the call named.
+      expect(hooks).toContain(`write ${DESIGN} on ada/draft`);
+
+      expect(await call('edit_file', { path: DESIGN, old_string: 'dee@x.io', new_string: 'dan@x.io', branch: 'ada/draft' })).toMatchObject({ replaced: 1, note: NOTE });
+      expect(await call('read_file', { path: DESIGN, branch: 'other/draft' })).toMatchObject({ content: 'name: Design\nmembers:\n  - dan@x.io\n' });
+      expect(await call('delete_file', { path: DESIGN, branch: 'ada/draft' })).toEqual({ path: DESIGN, deleted: true, note: NOTE });
+      expect((await rolesGroups.current()).groups.map((g) => g.name)).not.toContain('Design');
+    });
+
+    it('says the same of a role written on the default branch', async () => {
+      const ROLE = `${KB}/Nodes/role/usage-manager`;
+      const answer = await call('edit_file', { path: ROLE, old_string: 'uma@x.io', new_string: 'una@x.io' });
+      expect(answer).toMatchObject({ replaced: 1, note: 'Roles are not part of any draft: the change applies at once, for everyone, whatever branch you named.' });
+    });
+
+    it('still refuses someone who is not an Admin on a draft', async () => {
+      expect(await refusal(call('write_file', { path: DESIGN, content: 'name: Design\nmembers: []\n', mode: 'overwrite', branch: 'pat/draft' }, PAT))).toMatchObject({ status: 404 });
     });
 
     it('deletes a group, taking it off every role, and never a role', async () => {
-      expect(await call('delete_file', { path: `${KB}/Nodes/group/platform-team` })).toEqual({ path: `${KB}/Nodes/group/platform-team`, deleted: true });
+      expect(await call('delete_file', { path: `${KB}/Nodes/group/platform-team` })).toEqual({ path: `${KB}/Nodes/group/platform-team`, deleted: true, note: GROUPS_NOTE });
       const snapshot = await rolesGroups.current();
       expect(snapshot.groups.map((g) => g.name)).toEqual(['Design']);
       expect(snapshot.roles[1].groups).toEqual([]);

@@ -8,7 +8,7 @@ import {
   configureKbLayout,
   currentKbLayout,
   isPlatformFile,
-  platformFileNames,
+  PLATFORM_FILE_NAMES,
   pluginOfPath,
   renderKbLayoutPlaceholders,
   reservedRootDirNames,
@@ -213,7 +213,11 @@ describe('KB layout — the agent guide\'s file name', () => {
   test('the guide is no platform file under any name: a root AGENTS.md is the organisation\'s own page', () => {
     // The platform's guide is served from code and never written to the
     // repository, so nothing under its name is the platform's to protect.
-    expect(platformFileNames(DEFAULT_KB_LAYOUT)).toEqual(['access.md', '.bevelignore']);
+    // access.md is no platform file either: the platform writes it, and refuses a change of it on its own.
+    expect(PLATFORM_FILE_NAMES).toEqual(['.bevelignore']);
+    expect(platformFile('.bevelignore')).toBe(true);
+    expect(platformFile('Team/.bevelignore')).toBe(true);
+    expect(platformFile('access.md')).toBe(false);
     expect(platformFile('AGENTS.md')).toBe(false);
     // Roles and groups are not files: a file of one of their old names is nobody's but its author's.
     expect(platformFile('roles.yaml')).toBe(false);
@@ -222,7 +226,6 @@ describe('KB layout — the agent guide\'s file name', () => {
     // A name a deployment saved for the written guide is a read alias now,
     // not a file, and makes no platform file either.
     configureKbLayout({ ...DEFAULT_KB_LAYOUT, agentsFile: 'HEXIS.md' });
-    expect(platformFileNames(currentKbLayout())).toEqual(['access.md', '.bevelignore']);
     expect(platformFile('HEXIS.md')).toBe(false);
     expect(platformFile('AGENTS.md')).toBe(false);
   });

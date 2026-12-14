@@ -15,6 +15,9 @@ import {
 } from '../embed.errors.js';
 import { EmbedRefParseError } from '../embed-link.js';
 import { resolveBeside } from '../embed.service.js';
+import { embedPlaces } from './embed-places.js';
+import { secondRepositorySpace } from '../../../__tests__/released-places.js';
+import type { SpaceView } from '../../spaces/index.js';
 
 const KB = 'knowledge-base';
 const BRANCH = TEST_BRANCH_MODEL.defaultBranch;
@@ -54,6 +57,8 @@ interface Opts {
   resolveNodeId?: ((id: string) => Promise<string | null>) | null;
   /** The seal cipher the composition root would hand in; the real one by default. */
   sealCipher?: EmbedSealCipher;
+  /** Further spaces, told to the context as the repository registry tells it. */
+  spaces?: (kb: ReturnType<typeof testKbContext>) => SpaceView[];
 }
 
 function build(opts: Opts = {}) {
@@ -119,9 +124,11 @@ function build(opts: Opts = {}) {
     unlink: vi.fn(async () => true),
   };
   const embedConfig = config(opts.config);
+  const kb = testKbContext({ kbDirName: KB });
+  const more = opts.spaces?.(kb) ?? [];
   const service = new EmbedService(
     embedConfig,
-    testKbContext({ kbDirName: KB }),
+    embedPlaces(kb, more),
     workspaceService as never,
     accessControl as never,
     authService as never,
@@ -299,9 +306,8 @@ describe('EmbedService: loading', () => {
       canRead: true,
       canWrite: true,
     });
-    expect(view.appUrl).toBe(
-      `https://hexis.example/workspace/${encodeURIComponent(BRANCH)}/${KB}/Data/Thing.md`,
-    );
+    // The app of its space, then the space path (D102).
+    expect(view.appUrl).toBe('https://hexis.example/knowledge/Data/Thing.md');
   });
 
   it('carries the heading the agent named, so the view opens there', async () => {
@@ -435,7 +441,8 @@ function gatedView(linked: boolean) {
     linkUrl: 'https://hexis.example/embed/link',
     appUrl: 'https://hexis.example/',
     kbDirName: KB,
-    branch: BRANCH,
+    // No branch either: which repository keeps a page is about the page.
+    branch: '',
     content: '',
   };
 }
@@ -647,7 +654,7 @@ describe('EmbedService: a viewer who may not read hears nothing about the page',
   it('refuses a mint by a path that leads to no file as before, naming the path the caller wrote', async () => {
     const { service } = build({ files });
     await expect(service.mintToken({ accountId: 'acc-1', reference: 'Secret-Plans/Gone.md' })).rejects.toThrow(
-      new EmbedNodeNotFoundError(`Secret-Plans/Gone.md doesn't exist on ${BRANCH}`),
+      new EmbedNodeNotFoundError(`Secret-Plans/Gone.md doesn't exist`),
     );
   });
 });
@@ -818,6 +825,73 @@ describe('EmbedService: saving as a writer', () => {
     const { service } = build({ linkedUserId: null });
     const { token } = await service.mintToken({ accountId: 'acc-1', reference: REPO });
     await expect(service.acquireLock(token)).rejects.toThrow(EmbedAccessError);
+  });
+});
+
+describe('EmbedService: a page of a space kept in a second repository', () => {
+  const SECOND = '~second~main';
+  const SECOND_WS = encodeURIComponent(SECOND);
+  const PAGE_PATH = 'Handbook/Policies/Leave.md';
+  // In the second repository the space is its whole tree: the path from its root has no space name.
+  const AT = `${KB}/Policies/Leave.md`;
+  const handbook = (kb: ReturnType<typeof testKbContext>) => {
+    const spaces = [
+      secondRepositorySpace(kb, { name: 'Handbook', app: 'knowledge' }),
+      secondRepositorySpace(kb, { name: 'Kit', key: 'kit', folder: 'tools' }),
+    ];
+    // The registry tells the context every repository at once.
+    kb.applyRepositories(new Map([['second', 'main'], ['kit', 'main']]));
+    return spaces;
+  };
+
+  it('reads the page and judges it where its space keeps it, and links its space address', async () => {
+    const { service, accessControl, workspaceService } = build({ files: { [AT]: '# Leave\n' }, spaces: handbook });
+    const { token } = await service.mintForUser({ userId: USER.id, reference: PAGE_PATH });
+    const view = await service.loadFile(token);
+    expect(view).toMatchObject({ content: '# Leave\n', branch: SECOND, workspacePath: AT, canRead: true });
+    expect(view.appUrl).toBe('https://hexis.example/knowledge/Handbook/Policies/Leave.md');
+    expect(accessControl.canRead).toHaveBeenCalledWith(SECOND_WS, USER.email, 'Policies/Leave.md');
+    expect(workspaceService.getOrCreateForBranch).toHaveBeenCalledWith(SECOND);
+    expect(workspaceService.getOrCreateForBranch).not.toHaveBeenCalledWith(BRANCH);
+  });
+
+  it('locks and saves the page on the default branch of its repository', async () => {
+    const { service, workspaceService, versionControlService } = build({ files: { [AT]: '# Leave\n' }, spaces: handbook });
+    const { token } = await service.mintForUser({ userId: USER.id, reference: PAGE_PATH });
+    await service.acquireLock(token);
+    expect(versionControlService.acquireLock).toHaveBeenCalledWith(SECOND_WS, SECOND, AT, expect.objectContaining({ id: USER.id }));
+    await service.save(token, '# Leave, longer\n');
+    expect(workspaceService.writeFile).toHaveBeenCalledWith(SECOND_WS, AT, '# Leave, longer\n');
+    expect(versionControlService.releaseLock).toHaveBeenCalledWith(SECOND_WS, SECOND, AT, expect.objectContaining({ id: USER.id }));
+  });
+
+  it('proposes on a suggestions branch of that repository, into its default branch', async () => {
+    const { service, versionControlService, gitService } = build({ canWrite: false, files: { [AT]: '# Leave\n' }, spaces: handbook });
+    const { token } = await service.mintForUser({ userId: USER.id, reference: PAGE_PATH });
+    const result = await service.propose(token, 'proposed');
+    const branch = '~second~suggestions/alice-u-1/knowledge';
+    expect(gitService.remoteBranchExists).toHaveBeenCalledWith(SECOND_WS, branch);
+    expect(versionControlService.createBranch).toHaveBeenCalledWith(SECOND_WS, branch, SECOND);
+    expect(versionControlService.openChangeRequest).toHaveBeenCalledWith(
+      encodeURIComponent(branch),
+      expect.objectContaining({ id: USER.id }),
+      expect.objectContaining({ sourceBranch: branch, targetBranch: SECOND }),
+    );
+    expect(result.branch).toBe(branch);
+  });
+
+  it('links a page of a Skills & Tools space by that app, a space on a folder by its path inside, and a path in no space to the home', async () => {
+    const { service } = build({ spaces: handbook });
+    expect(service.appUrlFor('Kit/crm/crm.tool')).toBe('https://hexis.example/skills-and-tools/Kit/crm/crm.tool');
+    expect(service.appUrlFor('Kit/a b.md', 'tone')).toMatch(/^https:\/\/hexis\.example\/skills-and-tools\/Kit\/a%20b\.md#/);
+    expect(service.appUrlFor('Nowhere/x.md')).toBe('https://hexis.example/');
+  });
+
+  it('says a page that is not there in a sentence that names no branch', async () => {
+    const { service } = build({ files: {}, spaces: handbook });
+    await expect(service.mintForUser({ userId: USER.id, reference: PAGE_PATH })).rejects.toThrow(
+      new EmbedNodeNotFoundError(`${PAGE_PATH} doesn't exist`),
+    );
   });
 });
 

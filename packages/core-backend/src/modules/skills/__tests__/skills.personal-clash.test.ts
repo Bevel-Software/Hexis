@@ -7,6 +7,7 @@ import { realDisk } from '../../../__tests__/real-disk.js';
 import { SkillService } from '../skills.service.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 import type { WorkspaceService } from '../../workspace/index.js';
 import type { IAccessControl } from '../../access/index.js';
 
@@ -49,7 +50,11 @@ describe('two people, one skill name, each in their own personal plugin', () => 
     readFile: async (id: string, rel: string) => readFile(join(root, id, rel), 'utf-8'),
   } as unknown as WorkspaceService;
 
-  const svc = () => new SkillService(workspaceService, ownFolderOnly, testKbContext({ kbDirName: KB_DIR }), realDisk());
+  const svc = () =>
+    withSpaces(
+      new SkillService(withWorkingCopyReads(workspaceService, KB_DIR), ownFolderOnly, testKbContext({ kbDirName: KB_DIR }), realDisk()),
+      testKbContext({ kbDirName: KB_DIR }),
+    );
   const writeSkill = async (folder: string, body: string) => {
     const dir = join(root, wsId, KB_DIR, folder);
     await mkdir(dir, { recursive: true });

@@ -9,7 +9,7 @@ import { DbNodeStore } from '../../nodes/index.js';
 import { DbRepositoryStore } from '../../repositories/index.js';
 import { DbSpaceStore } from '../../spaces/index.js';
 import { NodeGitRunner } from '../../version-control/index.js';
-import { NodeProjection, projectedSpaces } from '../index.js';
+import { IdRepair, NodeProjection, projectedSpaces } from '../index.js';
 
 /**
  * The nodes of a space against a real git repository and the real stores:
@@ -204,6 +204,113 @@ describe.skipIf(!PG_ADMIN_URL)('NodeProjection', () => {
     await projection.projectAll();
     expect(await nodes.byPath(space.id, 'a.md')).toMatchObject({ publicId: 'same' });
     expect(await nodes.byPath(space.id, 'b.md')).toMatchObject({ publicId: null, content: '---\nid: same\n---\nB\n', meta: { idTakenByAnotherNode: 'same' } });
+  });
+
+  it('hands on one id two files in two spaces declare; once repaired, the next projection reads the first keeping it and the second with a number', async () => {
+    await write('Ops/fix.md', '---\nid: fix-login\n---\nOps\n');
+    await write('Eng/fix.md', '---\nid: fix-login\n---\nEng\n');
+    await commit('first');
+    const ops = await spaceOn('Ops');
+    const eng = await spaceOn('Eng');
+    const folderOf = new Map([
+      [ops.id, 'Ops'],
+      [eng.id, 'Eng'],
+    ]);
+    const { projection, nodes } = build();
+    const outcomes = await projection.projectAll();
+    const taken = outcomes.flatMap((outcome) => outcome.idsTaken ?? []);
+    expect(taken).toHaveLength(1);
+    const later = taken[0]!;
+    expect(later).toMatchObject({ path: 'fix.md', id: 'fix-login' });
+    const first = later.spaceId === ops.id ? eng : ops;
+    expect(await nodes.byPath(first.id, 'fix.md')).toMatchObject({ publicId: 'fix-login' });
+    expect(await nodes.byPath(later.spaceId, 'fix.md')).toMatchObject({ publicId: null });
+
+    // The repair, as the composition root wires it: ids asked of the nodes, the file written and committed in the repository.
+    await new IdRepair({
+      taken: async (id) => (await nodes.byPublicId(id)) !== null,
+      read: async (spaceId, file) => fs.readFile(path.join(repo, folderOf.get(spaceId)!, file), 'utf-8').catch(() => null),
+      write: async (spaceId, file, text) => {
+        await write(`${folderOf.get(spaceId)}/${file}`, text);
+        await commit(`Give ${file} an id of its own`);
+      },
+    }).repair(taken);
+
+    const again = await projection.projectAll();
+    expect(again.flatMap((outcome) => outcome.idsTaken ?? [])).toEqual([]);
+    expect(await nodes.byPath(first.id, 'fix.md')).toMatchObject({ publicId: 'fix-login' });
+    expect(await nodes.byPath(later.spaceId, 'fix.md')).toMatchObject({ publicId: 'fix-login2' });
+    expect((await nodes.byPath(later.spaceId, 'fix.md'))!.content).toContain('id: fix-login2');
+  });
+
+  it('notes every Markdown file with no id, and the repair writes one: the name, a number on a clash, a skill its known id; one push per space', async () => {
+    await write('Ops/Meeting Notes.md', '# Notes\n');
+    await write('Ops/sub/meeting-notes.md', '# Other notes\n');
+    await write('Ops/pdf-reader/SKILL.md', '---\nname: pdf\n---\nRead PDFs.\n');
+    await write('Ops/access.md', 'read:\n  - everyone\n');
+    await write('Ops/logo.png', Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    await write('Ops/has-id.md', '---\nid: kept\n---\nKept\n');
+    await write('Eng/Release Plan.md', '# Plan\n');
+    await commit('first');
+    const ops = await spaceOn('Ops');
+    const eng = await spaceOn('Eng');
+    const folderOf = new Map([
+      [ops.id, 'Ops'],
+      [eng.id, 'Eng'],
+    ]);
+    const { projection, nodes } = build();
+
+    const outcomes = await projection.projectAll();
+    const noted = outcomes.flatMap((outcome) => outcome.idsTaken ?? []);
+    expect(noted.map((t) => `${folderOf.get(t.spaceId)}/${t.path} ${t.id} ${String(t.missing)}`).sort()).toEqual([
+      'Eng/Release Plan.md release-plan true',
+      'Ops/Meeting Notes.md meeting-notes true',
+      'Ops/pdf-reader/SKILL.md pdf true',
+      'Ops/sub/meeting-notes.md meeting-notes true',
+    ]);
+    // Kept without an id until the repair writes one.
+    expect(await nodes.byPath(ops.id, 'Meeting Notes.md')).toMatchObject({ publicId: null });
+
+    // An id a node had before is no free id either (D85): a node of a space on a folder git does not have.
+    const elsewhere = await spaceOn('Archive', 'Elsewhere');
+    const page = (publicId: string) => ({ spaceId: elsewhere.id, path: 'old.md', kind: 'page', name: 'old.md', content: 'x', blobId: null, mode: '100644', publicId });
+    await nodes.upsertFile(page('release-plan'));
+    await nodes.upsertFile(page('renamed'));
+
+    const pushes: string[] = [];
+    await new IdRepair({
+      taken: async (id) => (await nodes.byPublicId(id)) !== null,
+      read: async (spaceId, file) => fs.readFile(path.join(repo, folderOf.get(spaceId)!, file), 'utf-8').catch(() => null),
+      write: async (spaceId, file, text, push) => {
+        await write(`${folderOf.get(spaceId)}/${file}`, text);
+        await commit(`Give ${file} an id`);
+        pushes.push(`${folderOf.get(spaceId)}/${file} ${push}`);
+      },
+    }).repair(noted);
+    // Each written once; the last file of each space pushes, the others do not.
+    const lastOf = new Map(noted.map((t) => [t.spaceId, `${folderOf.get(t.spaceId)}/${t.path}`]));
+    expect(pushes).toHaveLength(4);
+    for (const line of pushes) {
+      const [file, push] = [line.slice(0, line.lastIndexOf(' ')), line.slice(line.lastIndexOf(' ') + 1)];
+      expect(push, file).toBe(String([...lastOf.values()].includes(file)));
+    }
+
+    await projection.projectAll();
+    const idOf = async (spaceId: string, file: string) => (await nodes.byPath(spaceId, file))?.publicId;
+    // Two files of one name in one pass: kept apart.
+    expect([await idOf(ops.id, 'Meeting Notes.md'), await idOf(ops.id, 'sub/meeting-notes.md')].sort()).toEqual(['meeting-notes', 'meeting-notes2']);
+    // A skill keeps the id it is known by: its name.
+    expect(await idOf(ops.id, 'pdf-reader/SKILL.md')).toBe('pdf');
+    expect((await nodes.byPath(ops.id, 'pdf-reader/SKILL.md'))!.content).toContain('id: pdf');
+    // A former id of another node is numbered past.
+    expect(await idOf(eng.id, 'Release Plan.md')).toBe('release-plan2');
+    // The generated access file and a binary file get none; a file with one keeps it.
+    expect(await idOf(ops.id, 'access.md')).toBeNull();
+    expect(await idOf(ops.id, 'logo.png')).toBeNull();
+    expect(await idOf(ops.id, 'has-id.md')).toBe('kept');
+    // Nothing is left to repair.
+    const again = await projection.projectAll();
+    expect(again.flatMap((outcome) => outcome.idsTaken ?? [])).toEqual([]);
   });
 
   it('reads the whole folder again when the commit it remembers is gone, and removes what is no longer there', async () => {

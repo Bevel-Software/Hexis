@@ -163,17 +163,6 @@ describe('acquireLock asks the read-before-write gate', () => {
     expect((err as AccessDeniedError).message).toContain('You don\'t have read access to "KnowledgeBase/Sealed/brief.pdf"');
   });
 
-  it('a coordination hold skips both gates: it grants no write and reads nothing', async () => {
-    const { gate, assertMayChange } = gateThat({ allowed: false, unreadable: '' });
-    const { svc, acquire, accessControl } = makeService({ gate });
-
-    const result = await svc.acquireLock(WS, PROTECTED, `${KB}/synced-groups.yaml`, USER, { coordination: true });
-    expect(result.acquired).toBe(true);
-    expect(assertMayChange).not.toHaveBeenCalled();
-    expect(accessControl.canWrite).not.toHaveBeenCalled();
-    expect(acquire).toHaveBeenCalledOnce();
-  });
-
   it('is asked with the canonical spelling of the path — the identity the lock is keyed by', async () => {
     const { gate, assertMayChange } = gateThat({ allowed: true, via: 'readable' });
     const { svc } = makeService({ gate });
@@ -235,13 +224,6 @@ describe('acquireLock refuses an access.md', () => {
       svc.acquireLock(WS, PROTECTED, `${KB}/KnowledgeBase/Team/access.md`, USER, { withFolder: true }),
     ).rejects.toMatchObject({ status: 403 });
     expect(acquire).not.toHaveBeenCalled();
-  });
-
-  it('a coordination hold on one is still given: it writes nothing', async () => {
-    const { svc, acquire } = makeService({});
-    const result = await svc.acquireLock(WS, DRAFT, `${KB}/access.md`, USER, { coordination: true });
-    expect(result.acquired).toBe(true);
-    expect(acquire).toHaveBeenCalledOnce();
   });
 
   it('a file whose name only looks like it is content: Access.md, access.md.bak, my-access.md, a folder named access.md', async () => {

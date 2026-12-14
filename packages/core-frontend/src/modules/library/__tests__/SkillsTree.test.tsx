@@ -309,14 +309,14 @@ describe('PluginsTree', () => {
     const labels = within(rootMenu).getAllByRole('menuitem').map((i) => i.textContent);
     expect(labels.indexOf('New plugin')).toBeGreaterThan(labels.indexOf('New folder'));
     fireEvent.click(within(rootMenu).getByRole('menuitem', { name: 'New plugin' }));
-    // The root: the plugin goes at the top of Plugins/.
-    expect(onCreatePlugin).toHaveBeenLastCalledWith('');
+    // The root: the plugin goes at the top of Plugins/, named by its path from the repository's root.
+    expect(onCreatePlugin).toHaveBeenLastCalledWith('Plugins');
     expect(screen.queryByRole('menu')).toBeNull();
 
-    // A folder below it: the plugin goes INSIDE, named by its path below the root.
+    // A folder below it: the plugin goes INSIDE, named by its path from the repository's root.
     fireEvent.contextMenu(row('GTM'));
     fireEvent.click(within(screen.getByRole('menu', { name: 'Actions for GTM' })).getByRole('menuitem', { name: 'New plugin' }));
-    expect(onCreatePlugin).toHaveBeenLastCalledWith('GTM');
+    expect(onCreatePlugin).toHaveBeenLastCalledWith('Plugins/GTM');
 
     fireEvent.click(row('GTM'));
     fireEvent.contextMenu(row('Plugin settings'));
@@ -350,11 +350,12 @@ describe('PluginsTree', () => {
 
     fireEvent.contextMenu(row('Team Plugins'));
     fireEvent.click(within(screen.getByRole('menu', { name: 'Actions for Team Plugins' })).getByRole('menuitem', { name: 'New plugin' }));
-    expect(onCreatePlugin).toHaveBeenLastCalledWith('');
+    // The tree says the folder; the layout turns it into the space's catalogue path.
+    expect(onCreatePlugin).toHaveBeenLastCalledWith('Plugins');
 
     fireEvent.contextMenu(row('GTM'));
     fireEvent.click(within(screen.getByRole('menu', { name: 'Actions for GTM' })).getByRole('menuitem', { name: 'New plugin' }));
-    expect(onCreatePlugin).toHaveBeenLastCalledWith('GTM');
+    expect(onCreatePlugin).toHaveBeenLastCalledWith('Plugins/GTM');
   });
 
   it('offers no New plugin when nothing is wired — the tree grows no verb of its own', () => {

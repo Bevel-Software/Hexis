@@ -5,6 +5,7 @@ import { makeFakeLockDb, type FakeLockDb } from '../../version-control/__tests__
 import { createFileReaderRegistry } from '../../workspace/file-readers/file-reader.registry.js';
 import type { DocExtractOutcome, DocExtractService } from '../../workspace/file-readers/doc-extract.service.js';
 import { testKbContext, TEST_BRANCH_MODEL } from '../../../__tests__/kb-context.js';
+import { embedPlaces } from './embed-places.js';
 import { EmbedService, createEmbedSealCrypto } from '../embed.service.js';
 import { EmbedLockedError } from '../embed.errors.js';
 
@@ -71,7 +72,7 @@ function build() {
   };
   const service = new EmbedService(
     { jwtSecret: 's', embedSharedSecret: '', publicFrontendUrl: 'https://hexis.example', kbDirName: KB },
-    testKbContext({ kbDirName: KB }),
+    embedPlaces(testKbContext({ kbDirName: KB })),
     workspaceService as never,
     { canRead: async () => true, canWrite: async () => true } as never,
     {
@@ -182,11 +183,4 @@ describe('a Save whose lock is not the viewer own', () => {
     expect(workspaceService.writeFile).not.toHaveBeenCalled();
   });
 
-  it('does not treat a coordination hold under the same id as write possession', async () => {
-    await locks.acquire(WS_ID, BRANCH, WS, ALICE, { coordination: true });
-    const { service, workspaceService } = build();
-    const { token } = await service.mintForUser({ userId: ALICE.id, reference: REPO });
-    await expect(service.save(token, 'x')).rejects.toThrow(EmbedLockedError);
-    expect(workspaceService.writeFile).not.toHaveBeenCalled();
-  });
 });

@@ -12,6 +12,8 @@ import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { KbPluginSource } from '../discovery/kb-plugin-source.js';
 import { PluginRenameError, PluginRenameService } from '../plugin-rename.service.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { releasedPlacesOf, withWorkingCopyReads } from '../../../__tests__/released-places.js';
+import type { SpaceToDiscover } from '../discovery/plugin-source.js';
 
 // The one walk of the checkout, with a switch that makes it report a hole —
 // the way a folder it cannot list would — to every listener on it. The
@@ -23,10 +25,11 @@ function holedDisk(): ReturnType<typeof realDisk> {
   const walkKb = disk.walkKb.bind(disk);
   disk.walkKb = async (root, listeners, options) => {
     const result = await walkKb(root, listeners, options);
-    if (walkMock.holeInTheWalk) {
+    // The hole is in the Plugins space, named from the walked folder.
+    if (walkMock.holeInTheWalk && path.basename(root) === 'Plugins') {
       const err = Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
-      for (const l of listeners) await l.onHole?.('Plugins/Hidden', err);
-      result.holes.push('Plugins/Hidden');
+      for (const l of listeners) await l.onHole?.('Hidden', err);
+      result.holes.push('Hidden');
     }
     return result;
   };
@@ -83,7 +86,7 @@ describe('PluginRenameService', () => {
     committed = new Map();
     walkMock.holeInTheWalk = false;
     invalidated = 0;
-    const workspaceService = {
+    const workspaceStub = {
       getOrCreateForBranch: async () => ({ id: wsId }),
       getWorkspacePath: async (id: string) => path.join(root, id),
       readFile: async (id: string, rel: string) => fs.readFile(path.join(root, id, rel), 'utf-8'),
@@ -97,7 +100,8 @@ describe('PluginRenameService', () => {
         await fs.writeFile(abs, text);
       },
       ensureRemotesFetched: async () => undefined,
-    } as unknown as WorkspaceService;
+    };
+    const workspaceService = withWorkingCopyReads(workspaceStub, KB_DIR) as unknown as WorkspaceService;
     const driver = {
       commitChanges: async (_ws: string, _user: AuthUser, summary: string, paths: string[]) => {
         if (failNextCommit) {
@@ -138,6 +142,7 @@ describe('PluginRenameService', () => {
       access,
       access.fixture.live,
       () => access.fixture.theSpaces(),
+      releasedPlacesOf(testKbContext({ kbDirName: KB_DIR })),
       new KbPluginSource(disk, testKbContext({ kbDirName: KB_DIR })),
       testKbContext({ kbDirName: KB_DIR }),
       undefined,
@@ -159,12 +164,16 @@ describe('PluginRenameService', () => {
   const overHole = (): PluginRenameService => {
     const real = new KbPluginSource(realDisk(), testKbContext({ kbDirName: KB_DIR }));
     return new PluginRenameService(
-      { getWorkspacePath: async (id: string) => path.join(root, id) } as unknown as WorkspaceService,
+      withWorkingCopyReads({ getWorkspacePath: async (id: string) => path.join(root, id) }, KB_DIR) as unknown as WorkspaceService,
       { commitChanges: async () => { throw new Error('must not commit'); } },
       access,
       access.fixture.live,
       () => access.fixture.theSpaces(),
-      { dialect: 'kb', discover: async (dir: string) => ({ ...(await real.discover(dir)), unreadable: ['Plugins/Hidden'] }) } as never,
+      releasedPlacesOf(testKbContext({ kbDirName: KB_DIR })),
+      {
+        dialect: 'kb',
+        discover: async (dir: string, space: SpaceToDiscover) => ({ ...(await real.discover(dir, space)), unreadable: ['Plugins/Hidden'] }),
+      } as never,
       testKbContext({ kbDirName: KB_DIR }),
     );
   };
@@ -263,7 +272,7 @@ describe('PluginRenameService', () => {
       expect(await pluginIds()).toEqual(['gtm']);
       // The three answers that must never diverge: the rename's, the
       // discovery source's, and the shared reader's over the file itself.
-      const { plugins } = await new KbPluginSource(realDisk(), testKbContext({ kbDirName: KB_DIR })).discover(repo);
+      const { plugins } = await new KbPluginSource(realDisk(), testKbContext({ kbDirName: KB_DIR })).discover(repo, { folder: 'Plugins' });
       const found = plugins.find((p) => p.folder === 'Plugins/GTM')!;
       expect([found.name, found.displayName]).toEqual([result.name, result.displayName]);
       expect(pluginDisplayNameOf(JSON.parse(await read('Plugins/GTM/plugin.json')))).toBe(result.displayName);

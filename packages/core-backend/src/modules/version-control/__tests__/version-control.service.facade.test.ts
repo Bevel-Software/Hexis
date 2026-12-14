@@ -730,19 +730,7 @@ describe('VersionControlService — file lock delegation', () => {
     const fileLocks = makeFileLockService();
     const svc = new VersionControlService(makeDb(), makeGit(), makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), fileLocks, makePendingCommits(), testKbContext(), openChangeGate());
     await svc.acquireLock('w1', 'b', 'p', makeUser());
-    expect(fileLocks.acquire).toHaveBeenCalledWith('w1', 'b', 'p', expect.objectContaining({ email: 'alice@example.com' }), undefined);
-  });
-
-  it('acquireLock forwards the coordination flag so the lock row persists its mode', async () => {
-    // The mode must reach the store: an in-memory-only distinction would let
-    // a coordination hold masquerade as an edit lock on the very next read
-    // (which is how the write paths decide what the holder may do).
-    const fileLocks = makeFileLockService();
-    const svc = new VersionControlService(makeDb(), makeGit(), makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), fileLocks, makePendingCommits(), testKbContext(), openChangeGate());
-    await svc.acquireLock('w1', 'b', 'p', makeUser(), { coordination: true });
-    expect(fileLocks.acquire).toHaveBeenCalledWith(
-      'w1', 'b', 'p', expect.objectContaining({ email: 'alice@example.com' }), { coordination: true },
-    );
+    expect(fileLocks.acquire).toHaveBeenCalledWith('w1', 'b', 'p', expect.objectContaining({ email: 'alice@example.com' }));
   });
 
   it('getLock delegates to FileLockService.get', async () => {
@@ -1772,7 +1760,7 @@ describe('VersionControlService.openChangeRequest — when the repository host r
     expect(bundle).toHaveBeenCalledTimes(1);
   });
 
-  it('stores the description as the whole body, and an access request\'s level and note on their own columns', async () => {
+  it('stores the description as the whole body, and no access request', async () => {
     const h = makeOpenHarness(vi.fn().mockResolvedValue(undefined));
     await h.svc.openChangeRequest('ali%2Fx', makeUser(), { ...INPUT, description: '  Why this.  ' });
     expect(h.values).toHaveBeenLastCalledWith(

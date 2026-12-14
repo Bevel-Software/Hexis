@@ -10,6 +10,7 @@ import type { IToolManualService, ToolManualSummary } from '../tool-manuals.cont
 import { McpServerEditService } from '../mcp-server-edit.service.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { realDisk } from '../../../__tests__/real-disk.js';
+import { withSpaces } from '../../../__tests__/released-places.js';
 
 const KB = 'knowledge-base';
 const USER: AuthUser = { id: 'u-1', email: 'ali@example.com', name: 'Ali' } as AuthUser;
@@ -78,7 +79,8 @@ beforeEach(async () => {
     }),
   } as unknown as IToolManualService;
 
-  svc = new McpServerEditService(workspaceService, commits, accessControl, toolManuals, testKbContext({ kbDirName: KB }), realDisk());
+  const kb = testKbContext({ kbDirName: KB });
+  svc = withSpaces(new McpServerEditService(workspaceService, commits, accessControl, toolManuals, kb, realDisk()), kb);
 });
 
 afterEach(async () => {

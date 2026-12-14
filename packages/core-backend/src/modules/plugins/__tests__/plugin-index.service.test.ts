@@ -14,6 +14,7 @@ import type { ISkillService, SkillSummary } from '../../skills/skills.contract.j
 import type { IToolManualService, ToolManualSummary } from '../../tool-manuals/tool-manuals.contract.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { FixtureAccessControlService } from '../../../__tests__/real-access.js';
+import { withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 
 const KB_DIR = 'knowledge-base';
 const wsId = workspaceIdForBranch(DEFAULT_BRANCH);
@@ -61,6 +62,15 @@ describe('PluginIndexService', () => {
   const emptyLinks = () =>
     ({ membership: async () => ({ bySkill: new Map(), byPlugin: new Map() }) }) as unknown as PluginLinkIndex;
 
+  /** A link index that resolves each named plugin's linked skill ids to these folders. */
+  const linksResolving = (rootsByPlugin: Record<string, string[]>) =>
+    ({
+      membership: async () => ({
+        bySkill: new Map(),
+        byPlugin: new Map(Object.entries(rootsByPlugin).map(([name, roots]) => [name, { name, roots }])),
+      }),
+    }) as unknown as PluginLinkIndex;
+
   const svc = (opts: {
     access?: IAccessControl;
     skills?: SkillSummary[];
@@ -69,15 +79,18 @@ describe('PluginIndexService', () => {
     /** Absent: the host that composes no link index — inline-only counts. */
     links?: PluginLinkIndex;
   } = {}) =>
-    new PluginIndexService(
-      opts.workspace ?? workspaceService,
-      opts.access ?? principals,
-      skillService(opts.skills),
-      toolService(opts.tools),
+    withSpaces(
+      new PluginIndexService(
+        withWorkingCopyReads(opts.workspace ?? workspaceService, KB_DIR),
+        opts.access ?? principals,
+        skillService(opts.skills),
+        toolService(opts.tools),
+        kbContext,
+        new KbPluginSource(new NodeFs(), kbContext),
+        Date.now,
+        opts.links,
+      ),
       kbContext,
-      new KbPluginSource(new NodeFs(), kbContext),
-      Date.now,
-      opts.links,
     );
 
   const kb = () => join(root, wsId, KB_DIR);
@@ -188,11 +201,11 @@ describe('PluginIndexService', () => {
    * which is why the tools it brings in are counted here too.
    */
   test("serves a plugin's linked roots, and counts the tools that reach it through them", async () => {
-    await pluginDir('GTM', ['Skills/Testing', 'Plugins/Shared/observability']);
+    await pluginDir('GTM', ['testing', 'observability']);
     await pluginDir('Product');
 
     const catalog = await svc({
-      links: emptyLinks(),
+      links: linksResolving({ gtm: ['Skills/Testing', 'Plugins/Shared/observability'] }),
       tools: tools(
         'Plugins/GTM/heyreach.tool',
         'Plugins/Shared/observability/grafana.tool',
@@ -212,9 +225,9 @@ describe('PluginIndexService', () => {
   });
 
   test('counts a tool ONCE for a plugin whose linked root sits inside its own folder', async () => {
-    await pluginDir('GTM', ['Plugins/GTM/tools']);
+    await pluginDir('GTM', ['tools']);
 
-    const catalog = await svc({ links: emptyLinks(), tools: tools('Plugins/GTM/tools/grafana.tool') }).catalog();
+    const catalog = await svc({ links: linksResolving({ gtm: ['Plugins/GTM/tools'] }), tools: tools('Plugins/GTM/tools/grafana.tool') }).catalog();
     expect(catalog.find((g) => g.name === 'gtm')!.toolCount).toBe(1);
   });
 
@@ -225,17 +238,17 @@ describe('PluginIndexService', () => {
    * uncounted would describe a plugin that exists on no screen.
    */
   test('counts tools inline-only when the host has no link index', async () => {
-    await pluginDir('GTM', ['Skills/Testing', 'Plugins/Shared/observability']);
+    await pluginDir('GTM', ['test-shared-linking', 'observability']);
 
     const catalog = await svc({
       skills: skills('Plugins/GTM/outreach', 'Skills/Testing/test-shared-linking'),
       tools: tools('Plugins/GTM/heyreach.tool', 'Plugins/Shared/observability/grafana.tool'),
     }).catalog();
 
-    // The roots are still SERVED — the page needs them to draw the pill; it is
-    // the counting that degrades, and it degrades the same way for both kinds.
+    // A manifest names skills by id, and only the link index resolves an id
+    // to a folder: without it no root is served, and only what the folder holds is counted.
     const gtm = catalog.find((g) => g.name === 'gtm')!;
-    expect(gtm.linkedRoots).toEqual(['Skills/Testing', 'Plugins/Shared/observability']);
+    expect(gtm.linkedRoots).toEqual([]);
     expect(gtm).toMatchObject({ skillCount: 1, toolCount: 1 });
   });
 
@@ -253,24 +266,33 @@ describe('PluginIndexService', () => {
       byPlugin: new Map(),
     }));
     const links = { membership } as unknown as PluginLinkIndex;
-    const catalog = await new PluginIndexService(
-      workspaceService,
-      principals,
-      skillService(skills('Skills/Eng/deploy', 'Skills/Eng/rollback', 'Plugins/Product/roadmap')),
-      toolService(),
+    const catalog = await withSpaces(
+      new PluginIndexService(
+        withWorkingCopyReads(workspaceService, KB_DIR),
+        principals,
+        skillService(skills('Skills/Eng/deploy', 'Skills/Eng/rollback', 'Plugins/Product/roadmap')),
+        toolService(),
+        kbContext,
+        new KbPluginSource(new NodeFs(), kbContext),
+        Date.now,
+        links,
+      ),
       kbContext,
-      new KbPluginSource(new NodeFs(), kbContext),
-      Date.now,
-      links,
     ).catalog();
 
     expect(catalog.find((g) => g.name === 'gtm')).toMatchObject({ skillCount: 2, brokenLinks: 1 });
     expect(catalog.find((g) => g.name === 'product')).toMatchObject({ skillCount: 1, brokenLinks: 0 });
-    // Both counts from ONE read of the index: its cache has no single-flight,
-    // so two concurrent reads of a cold catalog would build the tree twice.
-    expect(membership).toHaveBeenCalledTimes(1);
     // Without a link index there are no links to be broken.
     expect((await svc().catalog()).every((g) => g.brokenLinks === 0)).toBe(true);
+  });
+
+  // Fixed in 11a159d75: the catalogue reads membership once.
+  test('reads the link index once per catalogue build', async () => {
+    await pluginDir('GTM');
+    const membership = vi.fn(async () => ({ bySkill: new Map(), byPlugin: new Map() }));
+    await svc({ links: { membership } as unknown as PluginLinkIndex }).catalog();
+    // Its cache has no single-flight, so every read of a cold index builds the tree.
+    expect(membership).toHaveBeenCalledTimes(1);
   });
 
   test('marks a plugin private when the rules on its folder deny everyone and name only people', async () => {
@@ -387,8 +409,11 @@ describe('PluginIndexService', () => {
     const service = svc({ workspace: counting });
 
     await expect(service.catalog()).resolves.toEqual([]);
+    // One scan opens the branch once per Skills & Tools space.
+    const oneScan = scans;
+    expect(oneScan).toBeGreaterThan(0);
     await expect(service.catalog()).resolves.toEqual([]);
-    expect(scans).toBe(1);
+    expect(scans).toBe(oneScan);
   });
 
   test('caches for the TTL and rescans after invalidate()', async () => {

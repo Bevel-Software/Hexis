@@ -8,6 +8,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { releasedPlacesOf, withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 import { FixtureAccessControlService } from '../../../__tests__/real-access.js';
 import { MemoryAccessRequests } from '../../../__tests__/memory-access-requests.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
@@ -78,10 +79,13 @@ async function makeHarness(opts: HarnessOpts = {}) {
     await fs.writeFile(path.join(kbRoot, 'Plugins', folder, 'access.md'), opts.rules?.[folder] ?? olgas());
   }
 
-  const workspaceService = {
-    getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: workspaceIdForBranch(branch) })),
-    getWorkspacePath: async () => workspaceDir,
-  } as unknown as WorkspaceService;
+  const workspaceService = withWorkingCopyReads(
+    {
+      getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: workspaceIdForBranch(branch) })),
+      getWorkspacePath: async () => workspaceDir,
+    },
+    KB,
+  ) as unknown as WorkspaceService;
   const kb = testKbContext({ kbDirName: KB });
   const accessControl = new FixtureAccessControlService(workspaceService, KB);
   const store = new MemoryAccessRequests();
@@ -93,13 +97,16 @@ async function makeHarness(opts: HarnessOpts = {}) {
   });
   const index =
     opts.index ??
-    new PluginIndexService(
-      workspaceService,
-      accessControl,
-      { listSkills: async () => opts.skills ?? [] } as unknown as ISkillService,
-      { listAllSummaries: async () => opts.tools ?? [] } as unknown as IToolManualService,
+    withSpaces(
+      new PluginIndexService(
+        workspaceService,
+        accessControl,
+        { listSkills: async () => opts.skills ?? [] } as unknown as ISkillService,
+        { listAllSummaries: async () => opts.tools ?? [] } as unknown as IToolManualService,
+        kb,
+        new KbPluginSource(realDisk(), kb),
+      ),
       kb,
-      new KbPluginSource(realDisk(), kb),
     );
 
   // Who is calling: a header the suite sets, as a session would.
@@ -123,7 +130,7 @@ async function makeHarness(opts: HarnessOpts = {}) {
     deletePlugin: vi.fn(async () => undefined),
   };
   app.use('/api', createPluginCreationRoutes(provision as never, async (req) => callerOf(req)));
-  app.use('/api', createPluginsRoutes(index, accessControl, requests, provision as never, async (req) => callerOf(req), kb));
+  app.use('/api', createPluginsRoutes(index, accessControl, requests, provision as never, async (req) => callerOf(req), releasedPlacesOf(kb)));
 
   const server = await new Promise<Server>((resolve) => {
     const s = app.listen(0, () => resolve(s));
@@ -171,15 +178,16 @@ describe('/api/plugins routes', () => {
     expect(h.provision.ensurePersonalPlugin).not.toHaveBeenCalled();
   });
 
-  it('POST /plugins hands the service the name and, when given, the grouping folder to make it in', async () => {
+  it('POST /plugins hands the service the name and the space or folder of one to make it in', async () => {
     const h = await makeHarness();
     server = h.server;
-    expect((await h.call(ALI, 'POST', '/plugins', { name: 'Sales' })).status).toBe(201);
-    expect(h.provision.createPlugin).toHaveBeenLastCalledWith(expect.objectContaining({ email: ALI }), 'Sales', undefined);
-    expect((await h.call(ALI, 'POST', '/plugins', { name: 'Sales', parent: 'Teams/EU' })).status).toBe(201);
-    expect(h.provision.createPlugin).toHaveBeenLastCalledWith(expect.anything(), 'Sales', 'Teams/EU');
-    // A parent that is not a string is a bad request, not a service error.
-    expect((await h.call(ALI, 'POST', '/plugins', { name: 'Sales', parent: 7 })).status).toBe(400);
+    expect((await h.call(ALI, 'POST', '/plugins', { name: 'Sales', in: 'Plugins' })).status).toBe(201);
+    expect(h.provision.createPlugin).toHaveBeenLastCalledWith(expect.objectContaining({ email: ALI }), 'Sales', 'Plugins');
+    expect((await h.call(ALI, 'POST', '/plugins', { name: 'Sales', in: 'Plugins/Teams/EU' })).status).toBe(201);
+    expect(h.provision.createPlugin).toHaveBeenLastCalledWith(expect.anything(), 'Sales', 'Plugins/Teams/EU');
+    // No place, or a place that is not a string, is a bad request, not a service error.
+    expect((await h.call(ALI, 'POST', '/plugins', { name: 'Sales' })).status).toBe(400);
+    expect((await h.call(ALI, 'POST', '/plugins', { name: 'Sales', in: 7 })).status).toBe(400);
     expect(h.provision.createPlugin).toHaveBeenCalledTimes(2);
   });
 
@@ -321,7 +329,7 @@ describe('/api/plugins routes', () => {
     const res = await h.call(OLGA, 'DELETE', '/plugins/gtm');
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
-    expect(h.provision.deletePlugin).toHaveBeenCalledWith(expect.objectContaining({ email: OLGA }), 'GTM');
+    expect(h.provision.deletePlugin).toHaveBeenCalledWith(expect.objectContaining({ email: OLGA }), 'Plugins/GTM');
   });
 
   it("delete: passes a provision refusal through with the service's own status and words, and 500s with its own when the mechanism fails", async () => {

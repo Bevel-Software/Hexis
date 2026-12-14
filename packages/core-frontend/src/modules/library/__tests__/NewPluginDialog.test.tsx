@@ -20,28 +20,40 @@ vi.mock('../services/plugins.api', () => ({
 
 import { NewPluginDialog } from '../components/NewPluginDialog';
 import { LibraryToastProvider } from '../state/toast';
+import { SpacesContext, type SpacesState } from '../../spaces';
+import type { ReachableSpace } from '../../spaces/utils/space-location';
+import { firstSpaces, spaceFixture } from '../../../__tests__/space-addresses';
 
 function LocationProbe() {
   const location = useLocation();
   return <div aria-label="pathname">{location.pathname}</div>;
 }
 
-function renderDialog(existing: string[] = ['GTM', 'Finance'], parent?: string) {
+/** The spaces of both apps, as the provider says them: Skills & Tools has `Skills` and `Plugins`. */
+const SPACES = firstSpaces();
+
+function spacesState(spaces: readonly ReachableSpace[]): SpacesState {
+  return { spaces, mayManage: false, loading: false, refresh: async () => {}, put: () => {} };
+}
+
+function renderDialog(existing: string[] = ['GTM', 'Finance'], where?: string, spaces: readonly ReachableSpace[] = SPACES) {
   const onCreated = vi.fn();
   const onClose = vi.fn();
   render(
     <MemoryRouter initialEntries={['/skills-and-tools']}>
-      <LibraryToastProvider>
-        <Routes>
-          <Route
-            path="*"
-            element={
-              <NewPluginDialog existing={existing} parent={parent} onClose={onClose} onCreated={onCreated} />
-            }
-          />
-        </Routes>
-        <LocationProbe />
-      </LibraryToastProvider>
+      <SpacesContext.Provider value={spacesState(spaces)}>
+        <LibraryToastProvider>
+          <Routes>
+            <Route
+              path="*"
+              element={
+                <NewPluginDialog existing={existing} where={where} onClose={onClose} onCreated={onCreated} />
+              }
+            />
+          </Routes>
+          <LocationProbe />
+        </LibraryToastProvider>
+      </SpacesContext.Provider>
     </MemoryRouter>,
   );
   return {
@@ -69,25 +81,53 @@ describe('NewPluginDialog', () => {
     expect(submit()).toBeDisabled();
   });
 
-  it('creates the folder under Plugins/ and opens the new plugin', async () => {
+  it('with no place given, makes the plugin in the first space of Skills & Tools and opens it', async () => {
     const { field, submit, onCreated, pathname } = renderDialog();
     fireEvent.change(field(), { target: { value: '  Design  ' } });
     fireEvent.click(submit());
 
-    // Trimmed — the endpoint owns everything after the name. No parent: the root.
-    await waitFor(() => expect(pluginsMock.createPlugin).toHaveBeenCalledWith('Design', ''));
+    // Trimmed — the endpoint owns everything after the name. No place: the first Skills & Tools space.
+    await waitFor(() => expect(pluginsMock.createPlugin).toHaveBeenCalledWith('Design', 'Skills'));
     // The route is built from the SERVER's identity — not the typed name, not the folder.
     await waitFor(() => expect(pathname()).toBe('/skills-and-tools/plugins/design-id'));
     expect(onCreated).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/This one goes in/)).toBeNull();
   });
 
-  it('makes the plugin inside the folder it was opened from, and says so', async () => {
-    const { field, submit } = renderDialog(['GTM'], 'Teams/EU');
-    expect(screen.getByText(/This one goes in/)).toHaveTextContent('Teams/EU/');
+  it('with no place given, asks which space of Skills & Tools, and makes it in the one picked', async () => {
+    const { field, submit } = renderDialog();
+    const select = screen.getByRole('combobox', { name: /Space/ });
+    // Only the spaces of Skills & Tools are offered, never a Knowledge space.
+    expect([...select.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['Skills', 'Plugins']);
+    fireEvent.change(select, { target: { value: 'Plugins' } });
     fireEvent.change(field(), { target: { value: 'Design' } });
     fireEvent.click(submit());
-    await waitFor(() => expect(pluginsMock.createPlugin).toHaveBeenCalledWith('Design', 'Teams/EU'));
+    await waitFor(() => expect(pluginsMock.createPlugin).toHaveBeenCalledWith('Design', 'Plugins'));
+  });
+
+  it('asks no question when Skills & Tools has one space, and makes it there', async () => {
+    const team = spaceFixture({ id: 'sp-team', app: 'skills', name: 'Team Skills', folder: 'Skills' });
+    const { field, submit } = renderDialog([], undefined, [SPACES[0]!, team]);
+    expect(screen.queryByRole('combobox')).toBeNull();
+    fireEvent.change(field(), { target: { value: 'Design' } });
+    fireEvent.click(submit());
+    await waitFor(() => expect(pluginsMock.createPlugin).toHaveBeenCalledWith('Design', 'Team Skills'));
+  });
+
+  it('cannot make a plugin while no space of Skills & Tools is known', () => {
+    const { field, submit } = renderDialog([], undefined, []);
+    fireEvent.change(field(), { target: { value: 'Design' } });
+    expect(submit()).toBeDisabled();
+  });
+
+  it('makes the plugin inside the folder it was opened from, and says so', async () => {
+    const { field, submit } = renderDialog(['GTM'], 'Plugins/Teams/EU');
+    expect(screen.getByText(/This one goes in/)).toHaveTextContent('Plugins/Teams/EU/');
+    // The place is given: no question.
+    expect(screen.queryByRole('combobox')).toBeNull();
+    fireEvent.change(field(), { target: { value: 'Design' } });
+    fireEvent.click(submit());
+    await waitFor(() => expect(pluginsMock.createPlugin).toHaveBeenCalledWith('Design', 'Plugins/Teams/EU'));
   });
 
   it('refuses a name that is already taken, whoever can see it', () => {

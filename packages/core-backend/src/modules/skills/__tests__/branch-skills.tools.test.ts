@@ -170,7 +170,11 @@ describe('the skill tools read a branch when asked', () => {
     const body = (await (await post(`${base}/api/agent/tools/get_skill`, { name: 'rfi', branch: DRAFT })).json()) as {
       skill: { body: string; unmerged?: boolean; branch?: string };
     };
-    expect(getArgs).toEqual([['e@x', 'rfi', undefined, { version: undefined, branch: DRAFT }]]);
+    // The draft's skill, then the released one, whose files canWrite is judged on too.
+    expect(getArgs[0]).toEqual(['e@x', 'rfi', undefined, { version: undefined, branch: DRAFT }]);
+    expect(getArgs).toHaveLength(2);
+    expect(getArgs[1]!.slice(0, 3)).toEqual(['e@x', 'rfi', undefined]);
+    expect((getArgs[1]![3] as { branch?: string }).branch).toBeUndefined();
     expect(body.skill.body.split('\n')[0]).toBe(unmergedSkillNotice(DRAFT));
     expect(body.skill.unmerged).toBe(true);
     expect(body.skill.branch).toBe(DRAFT);
