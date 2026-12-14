@@ -1559,6 +1559,16 @@ export class GitService implements IGitService {
     return this.commitBatch(workspaceId, author, summary, paths, false);
   }
 
+  /**
+   * Commit what a change-queue entry put into the working tree, as one
+   * commit, with no write gate: the change was already made to the nodes,
+   * by a caller that had asked the write rule, and git follows (build note
+   * 22). The one caller is the change runner.
+   */
+  async commitQueuedChange(workspaceId: string, author: AuthUser, summary: string, paths: string[]): Promise<CommitAttribution | null> {
+    return this.commitBatch(workspaceId, author, summary, paths, false);
+  }
+
   /** `commitChanges`'s body. `gated` false leaves out the protected-branch write gate (see {@link commitAccessFiles}). */
   private async commitBatch(
     workspaceId: string,

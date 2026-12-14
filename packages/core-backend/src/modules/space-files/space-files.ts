@@ -1,3 +1,5 @@
+import { sql } from 'drizzle-orm';
+import type { ChangeAuthor, ChangeQueueItem, IChangeQueue } from '../change-queue/index.js';
 import type { DbExecutor } from '../database/index.js';
 import { FOLDER_NODE_KIND, fileNodeInput } from '../node-projection/index.js';
 import {
@@ -9,14 +11,20 @@ import {
 } from '../nodes/index.js';
 
 /**
- * The files of a space kept in the database only (D33): a personal space.
+ * What a space holds on its default branch, and the one way to change it
+ * (D16, D21; build note 22).
  *
- * Such a space has no repository. Each file is a node, shaped as the node of
- * a file read from a repository is (`fileNodeInput`), so whatever reads
- * nodes reads these the same. There are no branches, no drafts and no change
- * requests: a change applies at once. What a file was before a change is
- * kept as a version (`node_versions`), and a removed file stays recoverable
- * with its versions until they are pruned (D60).
+ * Each file is a node (`fileNodeInput`), and the node is the truth: a change
+ * applies at once, to the nodes, in one transaction. What a file was before
+ * a change is kept as a version (`node_versions`), and a removed file stays
+ * recoverable with its versions until they are pruned (D60).
+ *
+ * A space kept in the database only (D33) has nothing else. For a space in
+ * a repository, the same transaction queues the change for git
+ * (`change_queue`, one entry for the whole change, D57): the runner commits
+ * and pushes it in the order the changes were made (`ChangeRunner`). Git
+ * follows; nothing here waits for it. A draft is a git branch and is not
+ * described here (D20).
  *
  * Text only. A binary file needs object storage, which a deployment may not
  * have (D52): the caller refuses it before it gets here.
@@ -41,6 +49,35 @@ export interface SpaceFilesDeps {
    * keeps something read from these files. Absent: nobody is told.
    */
   onChanged?: (spaceId: string, paths: readonly string[]) => void;
+  /**
+   * Where the default branch of a space is kept in git, or null for a space
+   * kept in the database. Absent: every space is kept in the database.
+   */
+  repositoryOf?: (spaceId: string) => SpaceRepository | null;
+  /** The queue a change to a space in a repository is put on. Needed with `repositoryOf`. */
+  queue?: Pick<IChangeQueue, 'enqueue'>;
+  /** Told after a change was queued for this workspace, so the runner takes it now. */
+  queued?: (workspaceId: string) => void;
+}
+
+/** Where a space's default branch is kept in git. */
+export interface SpaceRepository {
+  /** The workspace of the repository's default branch: the queue the change goes on. */
+  readonly workspaceId: string;
+  readonly repositoryId: string | null;
+  /** The default branch, as a branch reference. */
+  readonly branch: string;
+  /** The folder of the repository the space shows; `''` for the whole repository. */
+  readonly folder: string;
+}
+
+/** Who makes a change, and what its commit says. Needed for a space in a repository. */
+export interface ChangeBy {
+  readonly author: ChangeAuthor;
+  /** The person behind the author, when the author is a bot. */
+  readonly madeBy?: ChangeAuthor;
+  /** The commit's message. Left out: one is formed from the paths. */
+  readonly message?: string;
 }
 
 export interface SpaceFileWrite {
@@ -93,12 +130,14 @@ export class SpaceFiles {
    * Make the file at `path` hold `content`. The folders it lies in are made
    * when they are not there. What the file held before is kept as a version.
    */
-  async write(spaceId: string, path: string, content: string, by: string | null): Promise<SpaceFileWrite> {
+  async write(spaceId: string, path: string, content: string, by: string | null, as?: ChangeBy): Promise<SpaceFileWrite> {
     assertNodePath(path);
     const size = Buffer.byteLength(content, 'utf-8');
     if (size > SPACE_FILE_MAX_BYTES) refuse(`"${path}" is larger than ${SPACE_FILE_MAX_BYTES / (1024 * 1024)} MiB.`, 'space-file-too-large', 413);
     if (content.includes('\0')) refuse(`"${path}" is not text: it holds a NUL character.`, 'space-file-not-text');
+    const kept = this.keptIn(spaceId, as);
     const written = await this.deps.transact(async (tx) => {
+      await this.inOrder(kept, tx);
       const before = await this.deps.nodes.byPath(spaceId, path, tx);
       if (before?.kind === FOLDER_NODE_KIND) refuse(`"${path}" is a folder.`, 'space-path-is-folder', 409);
       await this.ensureFolders(spaceId, path, by, tx);
@@ -116,10 +155,61 @@ export class SpaceFiles {
         );
       }
       if (before && result.contentChanged) await this.keepVersion(before, false, tx);
+      if (result.contentChanged) {
+        await this.queue(kept, [{ operation: 'write', path, content, nodeId: result.node.id }], `${result.created ? 'Add' : 'Update'} ${path}`, tx);
+      }
       return { created: result.created, changed: result.contentChanged };
     });
-    if (written.changed) this.deps.onChanged?.(spaceId, [path]);
+    if (written.changed) this.told(spaceId, kept, [path]);
     return written;
+  }
+
+  /** Where the space is kept in git and who changes it; null for a space kept in the database. */
+  private keptIn(spaceId: string, as: ChangeBy | undefined): { at: SpaceRepository; as: ChangeBy } | null {
+    const at = this.deps.repositoryOf?.(spaceId) ?? null;
+    if (at === null) return null;
+    if (!as || !this.deps.queue) throw new Error(`a change to the space ${spaceId} is committed to its repository, and needs its author and the queue`);
+    return { at, as };
+  }
+
+  /**
+   * Changes to one repository's default branch are made one at a time, so
+   * the nodes and the queue see them in the same order. Held to the end of
+   * the transaction.
+   */
+  private async inOrder(kept: { at: SpaceRepository } | null, tx: DbExecutor): Promise<void> {
+    if (kept) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`change-queue:${kept.at.workspaceId}`}))`);
+  }
+
+  /** Queue what was just done to the nodes, for git: one entry, with paths as the repository has them. */
+  private async queue(
+    kept: { at: SpaceRepository; as: ChangeBy } | null,
+    items: readonly ChangeQueueItem[],
+    summary: string,
+    tx: DbExecutor,
+  ): Promise<void> {
+    if (!kept || items.length === 0) return;
+    const { at, as } = kept;
+    const inRepository = (path: string): string => (at.folder === '' ? path : `${at.folder}/${path}`);
+    await this.deps.queue!.enqueue(
+      {
+        workspaceId: at.workspaceId,
+        repositoryId: at.repositoryId,
+        branch: at.branch,
+        kind: 'save',
+        author: as.author,
+        ...(as.madeBy ? { madeBy: as.madeBy } : {}),
+        message: as.message ?? summary,
+        items: items.map((item) => ({ ...item, path: inRepository(item.path), ...(item.newPath ? { newPath: inRepository(item.newPath) } : {}) })),
+      },
+      tx,
+    );
+  }
+
+  /** After the transaction: whoever reads these files is told, and the runner is woken. */
+  private told(spaceId: string, kept: { at: SpaceRepository } | null, paths: readonly string[]): void {
+    this.deps.onChanged?.(spaceId, paths);
+    if (kept) this.deps.queued?.(kept.at.workspaceId);
   }
 
   /** Make the folder at `path`, and the folders it lies in. Does nothing when it is there. */
@@ -133,38 +223,42 @@ export class SpaceFiles {
    * Each removed file keeps a last version, so it can be brought back.
    * Answers how many files went.
    */
-  async remove(spaceId: string, path: string): Promise<number> {
+  async remove(spaceId: string, path: string, as?: ChangeBy): Promise<number> {
     assertNodePath(path);
-    const removed = await this.removeAt(spaceId, path);
-    if (removed > 0) this.deps.onChanged?.(spaceId, [path]);
-    return removed;
-  }
-
-  private removeAt(spaceId: string, path: string): Promise<number> {
-    return this.deps.transact(async (tx) => {
+    const kept = this.keptIn(spaceId, as);
+    const removed = await this.deps.transact(async (tx) => {
+      await this.inOrder(kept, tx);
       const node = await this.deps.nodes.byPath(spaceId, path, tx);
       if (!node) return 0;
+      let gone = 1;
       if (node.kind !== FOLDER_NODE_KIND) {
         await this.keepVersion(node, true, tx);
         await this.deps.nodes.softDelete(node.id, tx);
-        return 1;
+      } else {
+        const below = (await this.pages(spaceId, path, true, tx)).filter((inside) => inside.kind !== FOLDER_NODE_KIND);
+        for (const file of below) await this.keepVersion(file, true, tx);
+        // The folder's own node goes with what is below it.
+        await this.deps.nodes.softDeleteUnder(spaceId, path, tx);
+        gone = below.length;
       }
-      const below = (await this.pages(spaceId, path, true, tx)).filter((inside) => inside.kind !== FOLDER_NODE_KIND);
-      for (const file of below) await this.keepVersion(file, true, tx);
-      // The folder's own node goes with what is below it.
-      await this.deps.nodes.softDeleteUnder(spaceId, path, tx);
-      return below.length;
+      // One item for a folder too: git removes what is below it.
+      if (gone > 0) await this.queue(kept, [{ operation: 'delete', path, nodeId: node.id }], `Delete ${path}`, tx);
+      return gone;
     });
+    if (removed > 0) this.told(spaceId, kept, [path]);
+    return removed;
   }
 
   /**
    * Move a file, or a folder with everything in it, to `toPath`. Refused when
    * something is already there. A file keeps its node, and so its versions.
    */
-  async move(spaceId: string, fromPath: string, toPath: string, by: string | null): Promise<void> {
+  async move(spaceId: string, fromPath: string, toPath: string, by: string | null, as?: ChangeBy): Promise<void> {
     assertNodePath(fromPath);
     assertNodePath(toPath);
+    const kept = this.keptIn(spaceId, as);
     await this.deps.transact(async (tx) => {
+      await this.inOrder(kept, tx);
       const node = await this.deps.nodes.byPath(spaceId, fromPath, tx);
       if (!node) refuse(`Nothing is at "${fromPath}".`, 'space-path-missing', 404);
       if (toPath === fromPath || toPath.startsWith(`${fromPath}/`)) refuse('A folder cannot be moved into itself.', 'space-move-into-itself');
@@ -173,12 +267,13 @@ export class SpaceFiles {
       await this.deps.nodes.move(spaceId, fromPath, toPath, tx);
       if (node!.kind === FOLDER_NODE_KIND) {
         await this.deps.nodes.update(node!.id, { name: toPath.slice(toPath.lastIndexOf('/') + 1), updatedBy: by }, tx);
-        return;
+      } else {
+        // Its name says what kind of file it is: read again under the new one.
+        await this.deps.nodes.upsertFile({ ...fileNodeInput(spaceId, toPath, node!.content), sizeBytes: node!.sizeBytes, updatedBy: by }, tx);
       }
-      // Its name says what kind of file it is: read again under the new one.
-      await this.deps.nodes.upsertFile({ ...fileNodeInput(spaceId, toPath, node!.content), sizeBytes: node!.sizeBytes, updatedBy: by }, tx);
+      await this.queue(kept, [{ operation: 'move', path: fromPath, newPath: toPath, nodeId: node!.id }], `Move ${fromPath} to ${toPath}`, tx);
     });
-    this.deps.onChanged?.(spaceId, [fromPath, toPath]);
+    this.told(spaceId, kept, [fromPath, toPath]);
   }
 
   /** Give every folder `path` lies in its node. Refuses a file standing where a folder is needed. */

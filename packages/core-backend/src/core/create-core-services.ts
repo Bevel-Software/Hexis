@@ -40,6 +40,7 @@ import {
 } from '../modules/spaces/index.js';
 import { AddressableKinds, DbNodeStore, DbNodeVersionStore, type INodeStore, type INodeVersionStore } from '../modules/nodes/index.js';
 import { SpaceFiles } from '../modules/space-files/index.js';
+import { ChangeRunner, DbChangeQueue } from '../modules/change-queue/index.js';
 import { DbAccessRequestStore, DbAccessRules, DbPrincipalStore, FOLDER_KIND, SPACE_KIND, type IAccessRules } from '../modules/access-index/index.js';
 import { importAccessRules } from '../modules/access/access-import.js';
 import { principalNodeKinds } from '../modules/access/principal-node-kinds.js';
@@ -2042,10 +2043,49 @@ async function buildCoreServices(
   // The nodes follow the default branches: one read at a time, and none once
   // this graph stops. A repository that is new here is put on this disk
   // first (the runner takes callers in turn).
+  /**
+   * The queue of changes made in Hexis that git has not been given yet, and
+   * the runner that commits them in order (build note 22). The nodes are the
+   * truth for a default branch: a change is in them when its entry exists.
+   */
+  const changeQueue = new DbChangeQueue(db);
+  /** Whether changes to this repository's default branch still wait for their commit. */
+  const hasWaitingChanges = async (repositoryKey: string): Promise<boolean> => {
+    const branch = kb.defaultBranchOfRepository(repositoryKey);
+    return branch !== '' && (await changeQueue.pendingCount(workspaceIdForBranch(branch))) > 0;
+  };
   const nodesFollow = new NodesFollow({
-    projectRepository: (key) => nodeProjection.projectRepository(key).then(afterProjection(key)),
-    projectAll: () => nodeProjection.projectAll().then(afterProjection(null)),
+    // Not while changes wait: git is behind the nodes then, and reading it
+    // would put an older text back. The runner asks again after its last commit.
+    projectRepository: async (key) => {
+      if (await hasWaitingChanges(key)) return;
+      await nodeProjection.projectRepository(key).then(afterProjection(key));
+    },
+    projectAll: async () => {
+      for (const key of new Set(spaceDirectory.spaces().flatMap((space) => (space.repositoryKey ? [space.repositoryKey] : [])))) {
+        if (await hasWaitingChanges(key)) return;
+      }
+      await nodeProjection.projectAll().then(afterProjection(null));
+    },
     beforeAll: () => kbStartupRunner.prepareOtherRepositories({ onlyNew: true }),
+  });
+  const changeRunner = new ChangeRunner({
+    queue: changeQueue,
+    checkoutDir: async (entry) => {
+      const workspace = await workspaceService.getOrCreateForBranch(entry.branch);
+      return path.join(await workspaceService.getWorkspacePath(workspace.id), kbDirName);
+    },
+    commit: (entry, paths) =>
+      versionControlService.commitQueuedChange(
+        entry.workspaceId,
+        { id: '', name: entry.author.name, email: entry.author.email, ...(entry.madeBy ? { madeBy: entry.madeBy } : {}) },
+        // A commit's subject is one line of at most 200 characters.
+        ((entry.message ?? '').split('\n')[0] ?? '').trim().slice(0, 200) || 'Update',
+        paths.map((repoPath) => `${kbDirName}/${repoPath}`),
+      ),
+    // The last commit of a burst: git holds what the nodes hold, so the
+    // nodes' commit pointer moves to it (a read that finds nothing to change).
+    committed: async (entry) => nodesFollow.repositoryMoved(repositoryKeyOfWorkspaceId(entry.workspaceId)),
   });
   const releasedPlaces = new ReleasedPlaces(kb, spaceDirectory);
   // Roles are the deployment's, whatever repositories it has.
@@ -2067,6 +2107,21 @@ async function buildCoreServices(
       onChanged: (_spaceId, paths) => {
         if (paths.some((path) => /\.tool$/i.test(path) || !/\.[^/.]+$/.test(path))) toolManualService.invalidate();
       },
+      // A space in a repository: its change is queued for git with the node write.
+      repositoryOf: (spaceId) => {
+        const space = spaceDirectory.byId(spaceId);
+        if (!space || space.repositoryKey === null) return null;
+        const branch = kb.defaultBranchOfRepository(space.repositoryKey);
+        if (branch === '') throw new Error(`the repository "${space.repositoryKey}" of the space "${space.name}" has no default branch yet`);
+        return {
+          workspaceId: workspaceIdForBranch(branch),
+          repositoryId: repositoryRegistry.byKey(space.repositoryKey)?.id ?? null,
+          branch,
+          folder: space.folder,
+        };
+      },
+      queue: changeQueue,
+      queued: (workspaceId) => changeRunner.wake(workspaceId),
     }),
     versions: nodeVersions,
     mayManage: (email) => managesSpaces(email),
@@ -3094,6 +3149,7 @@ async function buildCoreServices(
     ...agentDownloadStore.jobs(),
     ...versionControlService.jobs(),
     ...spaceSync.jobs(),
+    ...changeRunner.jobs(),
     ...spaceBin.jobs(),
     ...accessMirror.jobs(),
   ]) {

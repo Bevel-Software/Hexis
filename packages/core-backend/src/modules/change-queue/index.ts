@@ -13,3 +13,5 @@ export type {
   IChangeQueue,
 } from './change-queue.contract.js';
 export { DbChangeQueue } from './change-queue.store.js';
+// Brings git in step with the nodes: commits each queued change, in order.
+export { CHANGE_RUNNER_EVERY_MS, ChangeRunner, type ChangeRunnerDeps } from './change-runner.js';

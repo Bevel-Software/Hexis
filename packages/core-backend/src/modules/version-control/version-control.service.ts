@@ -1725,6 +1725,22 @@ export class VersionControlService implements IVersionControlService {
     await this.pushWithRecovery(workspaceId, branchForWorkspaceId(workspaceId), '(access.md)', author);
   }
 
+  /**
+   * Commit what a change-queue entry put into the working tree, as one
+   * commit by its author, and push it. Answers the commit, or null when the
+   * tree held nothing new. A push the host refuses leaves the commit here;
+   * it goes out with the next push of the branch. Called by the change
+   * runner alone (build note 22).
+   */
+  async commitQueuedChange(workspaceId: string, author: AuthUser, summary: string, paths: string[]): Promise<string | null> {
+    const change = await this.git.commitQueuedChange(workspaceId, author, summary, paths);
+    if (!change) return null;
+    await this.pushWithRecovery(workspaceId, branchForWorkspaceId(workspaceId), '(queued change)', author, { systemAuthorized: true }).catch(
+      (err: unknown) => log.warn(`a queued change was committed on workspace=${workspaceId} but not pushed; it goes out with the next push:`, { err }),
+    );
+    return change.sha;
+  }
+
   listChangesForFile(workspaceId: string, path: string, limit?: number): Promise<Change[]> {
     return this.git.logForFile(workspaceId, path, limit);
   }
