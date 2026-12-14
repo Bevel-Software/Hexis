@@ -9,7 +9,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalFilesystem } from '@mastra/core/workspace';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { testKbContext } from '../../../__tests__/kb-context.js';
-import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import { newWorkspaceService, testKbRepository, testStagedFilesRoot } from '../../../__tests__/workspace-service.js';
+import { onlyRepository } from '../kb-repositories.js';
 import { ToolRegistry } from '../../tool-registry/index.js';
 import { createToolHandlerFactory, VersionControlHooks } from '../../../__tests__/tool-wiring.js';
 import type { ToolContext } from '../../tool-helpers/index.js';
@@ -25,7 +26,7 @@ import { RoutineWritePolicyService } from '../routine-write-policy.js';
 import { ToolDescriptionNotes } from '../agent-access.gate.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
-import type { WorkspaceService } from '../workspace.service.js';
+import { WorkspaceService } from '../workspace.service.js';
 import { TMP_MAX_AGE_MS } from '../workspace-tmp.js';
 import { parkedResultsIn } from '../parked-results.js';
 import { JobRunner } from '../../../state-memory/index.js';
@@ -49,6 +50,8 @@ const PROTECTED = testKbContext().defaultBranch;
 const ME = 'u';
 /** Somebody else, whose staged files it does not. */
 const OTHER = 'v';
+/** A branch of a second repository (`~<key>~<branch>`, see `shared/workspace-id.ts`). */
+const SECOND_REPO_BRANCH = '~second~main';
 
 // ── fixtures: real bytes, built by the real libraries ────────────────────
 
@@ -168,13 +171,15 @@ let matcher: RipgrepPatternMatcher | undefined;
 let extractor: WorkerDocumentExtractor | undefined;
 let service: WorkspaceService;
 
-/** The directory of `branch`'s workspace: its checkout and its `tmp/` folder side by side. */
+/** The directory of `branch`'s workspace: its checkout, and no staged file. */
 const workspaceDir = (branch: string): string => join(root, encodeURIComponent(branch));
-/** `owner`'s folder inside `branch`'s tmp: where the platform stages what that person attaches. */
-const ownerDir = (branch: string, owner = ME): string => join(workspaceDir(branch), 'tmp', owner);
-/** Stage `bytes` at `rel` in `owner`'s folder of `branch`'s tmp, straight on disk, as `stageTmpFile` lays it out. */
-async function stage(rel: string, bytes: Buffer | string, branch = DRAFT, owner = ME): Promise<string> {
-  const abs = join(ownerDir(branch, owner), rel);
+/** The folder the service keeps staged files in: the one this suite passes it (`testStagedFilesRoot`). */
+const stagedRoot = (): string => testStagedFilesRoot(root);
+/** `owner`'s folder of the staged files: where the platform stages what that person attaches. */
+const ownerDir = (owner = ME): string => join(stagedRoot(), 'tmp', owner);
+/** Stage `bytes` at `rel` in `owner`'s folder, straight on disk, as `stageTmpFile` lays it out. */
+async function stage(rel: string, bytes: Buffer | string, owner = ME): Promise<string> {
+  const abs = join(ownerDir(owner), rel);
   await mkdir(dirname(abs), { recursive: true });
   await writeFile(abs, bytes);
   return abs;
@@ -189,7 +194,7 @@ async function commitFixture(rel: string, bytes: Buffer | string, branch = DRAFT
 async function start(): Promise<string> {
   root = await mkdtemp(join(tmpdir(), 'ws-tmp-ref-'));
   docCacheDir = await mkdtemp(join(tmpdir(), 'ws-tmp-ref-cache-'));
-  for (const branch of [DRAFT, PROTECTED]) await mkdir(join(workspaceDir(branch), KB_DIR), { recursive: true });
+  for (const branch of [DRAFT, PROTECTED, SECOND_REPO_BRANCH]) await mkdir(join(workspaceDir(branch), KB_DIR), { recursive: true });
   service = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext(), realDisk());
   matcher = new RipgrepPatternMatcher();
   extractor = new WorkerDocumentExtractor();
@@ -204,8 +209,8 @@ async function start(): Promise<string> {
     // directory as it already stands on disk.
     workspaceService: {
       readFileBinary: (id: string, p: string) => service.readFileBinary(id, p),
-      readTmpFile: (id: string, owner: string, ref: string) => service.readTmpFile(id, owner, ref),
-      statTmpFile: (id: string, owner: string, ref: string) => service.statTmpFile(id, owner, ref),
+      readTmpFile: (owner: string, ref: string) => service.readTmpFile(owner, ref),
+      statTmpFile: (owner: string, ref: string) => service.statTmpFile(owner, ref),
       getWorkspacePath: async (id: string) => join(root, id),
       readPlaceOf: async (id: string) => {
         const repoDir = join(root, id, 'knowledge-base');
@@ -338,12 +343,12 @@ describe('read_file on a tmp ref answers exactly as the same file under a reposi
   it('a tool result saved for the caller reads back whole and in slices, whichever branch the read names', async () => {
     const base = await start();
     const text = JSON.stringify({ rows: 'ä row, '.repeat(50) });
-    // Saved on the default branch, which is not the branch the calls here name by default.
-    const saved = await parkedResultsIn(service, () => PROTECTED)(ME).write(text);
+    // Saved where no branch is named: it reads back whichever branch the call names.
+    const saved = await parkedResultsIn(service)(ME).write(text);
 
     expect(saved.ref).toMatch(/^__tmp__\/tool-results\/[0-9a-f-]+\.json$/);
     expect(saved.bytes).toBe(Buffer.byteLength(text));
-    for (const branch of [DRAFT, PROTECTED]) {
+    for (const branch of [DRAFT, PROTECTED, SECOND_REPO_BRANCH]) {
       const whole = await call(base, 'read_file', { branch, path: saved.ref });
       expect(whole.status, branch).toBe(200);
       expect(whole.body.content, branch).toBe(text);
@@ -355,7 +360,7 @@ describe('read_file on a tmp ref answers exactly as the same file under a reposi
 
   it('a saved result holding a NUL character still reads as text, the NUL written as JSON writes it', async () => {
     const base = await start();
-    const saved = await parkedResultsIn(service, () => PROTECTED)(ME).write('before\0after ä');
+    const saved = await parkedResultsIn(service)(ME).write('before\0after ä');
 
     const read = await call(base, 'read_file', { path: saved.ref });
     expect(read.status).toBe(200);
@@ -365,8 +370,8 @@ describe('read_file on a tmp ref answers exactly as the same file under a reposi
 
   it('a tool result saved for another account is not there for the caller', async () => {
     const base = await start();
-    const mine = await parkedResultsIn(service, () => PROTECTED)(ME).write('mine');
-    const theirs = await parkedResultsIn(service, () => PROTECTED)('someone-else').write('theirs');
+    const mine = await parkedResultsIn(service)(ME).write('mine');
+    const theirs = await parkedResultsIn(service)('someone-else').write('theirs');
 
     expect(theirs.ref).not.toBe(mine.ref);
     expect((await call(base, 'read_file', { path: mine.ref })).body.content).toBe('mine');
@@ -375,20 +380,46 @@ describe('read_file on a tmp ref answers exactly as the same file under a reposi
     expect(JSON.stringify(res.body)).not.toContain('theirs');
   });
 
-  it('reads the workspace of the branch the call names, then the default branch\'s, and no other', async () => {
+  it.each([
+    ['a default branch', PROTECTED],
+    ['a draft', DRAFT],
+    ['a branch of a second repository', SECOND_REPO_BRANCH],
+  ])('a file staged for the caller reads by its ref through read_file, file_stat, grep and copy_file when the call names %s', async (_label, branch) => {
     const base = await start();
-    await stage('on-default.txt', 'default copy', PROTECTED);
-    await stage('on-draft.txt', 'draft copy', DRAFT);
-    await stage('on-both.txt', 'default copy', PROTECTED);
-    await stage('on-both.txt', 'draft copy', DRAFT);
-    // What is staged on the default branch reads from any branch.
-    expect((await call(base, 'read_file', { branch: PROTECTED, path: '__tmp__/on-default.txt' })).body.content).toBe('default copy');
-    expect((await call(base, 'read_file', { branch: DRAFT, path: '__tmp__/on-default.txt' })).body.content).toBe('default copy');
-    expect((await call(base, 'file_stat', { branch: DRAFT, path: '__tmp__/on-default.txt' })).status).toBe(200);
-    // The named branch's own file comes first.
-    expect((await call(base, 'read_file', { branch: DRAFT, path: '__tmp__/on-both.txt' })).body.content).toBe('draft copy');
-    // What is staged on another branch stays there.
-    expect((await call(base, 'read_file', { branch: PROTECTED, path: '__tmp__/on-draft.txt' })).status).toBe(404);
+    const ref = await service.stageTmpFile(ME, 'chat-uploads/notes.txt', Buffer.from('staged once\nsupply chain\n'));
+    const read = await call(base, 'read_file', { branch, path: ref });
+    expect(read.status).toBe(200);
+    expect(read.body.content).toBe('staged once\nsupply chain\n');
+    const st = await call(base, 'file_stat', { branch, path: ref });
+    expect(st.status).toBe(200);
+    expect(st.body).toMatchObject({ path: ref, size: Buffer.byteLength('staged once\nsupply chain\n') });
+    const found = await call(base, 'grep', { branch, pattern: 'supply', path: ref });
+    expect(found.status).toBe(200);
+    expect(found.body.matches).toHaveLength(1);
+    const copied = await call(base, 'copy_file', { branch, src: ref, dest: 'KnowledgeBase/notes.txt' });
+    expect(copied.status, JSON.stringify(copied.body)).toBe(200);
+    expect(await readFile(join(workspaceDir(branch), KB_DIR, 'KnowledgeBase/notes.txt'), 'utf8')).toBe('staged once\nsupply chain\n');
+  });
+
+  it.each([
+    ['a default branch', PROTECTED],
+    ['a draft', DRAFT],
+    ['a branch of a second repository', SECOND_REPO_BRANCH],
+  ])('a file staged for another owner is the plain not-found through all four tools when the call names %s', async (_label, branch) => {
+    const base = await start();
+    const ref = await service.stageTmpFile(OTHER, 'chat-uploads/notes.txt', Buffer.from('theirs\n'));
+    for (const [tool, body] of [
+      ['read_file', { path: ref }],
+      ['file_stat', { path: ref }],
+      ['grep', { pattern: 'theirs', path: ref }],
+      ['copy_file', { src: ref, dest: 'KnowledgeBase/notes.txt' }],
+    ] as const) {
+      const res = await call(base, tool, { branch, ...body });
+      expect(res.status, tool).toBe(404);
+      expect(JSON.stringify(res.body), tool).toContain(ref);
+      expect(JSON.stringify(res.body), tool).not.toContain('theirs\\n');
+    }
+    await expect(stat(join(workspaceDir(branch), KB_DIR, 'KnowledgeBase/notes.txt'))).rejects.toThrow();
   });
 });
 
@@ -425,11 +456,11 @@ describe('a tmp ref names one file inside the workspace\'s tmp folder', () => {
   it('never follows a link out of the folder, another owner\'s folder included', async () => {
     const base = await start();
     await commitFixture('secret.md', 'repository secret');
-    await stage('chat-uploads/theirs.md', 'their secret', DRAFT, OTHER);
-    await mkdir(ownerDir(DRAFT), { recursive: true });
-    await symlink(join(workspaceDir(DRAFT), KB_DIR), join(ownerDir(DRAFT), 'kb'));
-    await symlink(join(workspaceDir(DRAFT), KB_DIR, 'secret.md'), join(ownerDir(DRAFT), 'secret.md'));
-    await symlink(ownerDir(DRAFT, OTHER), join(ownerDir(DRAFT), 'theirs'));
+    await stage('chat-uploads/theirs.md', 'their secret', OTHER);
+    await mkdir(ownerDir(), { recursive: true });
+    await symlink(join(workspaceDir(DRAFT), KB_DIR), join(ownerDir(), 'kb'));
+    await symlink(join(workspaceDir(DRAFT), KB_DIR, 'secret.md'), join(ownerDir(), 'secret.md'));
+    await symlink(ownerDir(OTHER), join(ownerDir(), 'theirs'));
     for (const ref of ['__tmp__/kb/secret.md', '__tmp__/secret.md', '__tmp__/theirs/chat-uploads/theirs.md']) {
       const { status, body } = await call(base, 'read_file', { path: ref });
       expect(status, ref).toBe(400);
@@ -458,8 +489,8 @@ describe('a tmp ref names one file inside the workspace\'s tmp folder', () => {
 
   it('a loop of links is refused by the link rule, naming the ref and never a disk path', async () => {
     const base = await start();
-    await mkdir(ownerDir(DRAFT), { recursive: true });
-    await symlink(join(ownerDir(DRAFT), 'loop'), join(ownerDir(DRAFT), 'loop'));
+    await mkdir(ownerDir(), { recursive: true });
+    await symlink(join(ownerDir(), 'loop'), join(ownerDir(), 'loop'));
     const { status, body } = await call(base, 'read_file', { path: '__tmp__/loop' });
     expect(status).toBe(400);
     expect(body.kind).toBe('tmp-ref-invalid');
@@ -589,7 +620,7 @@ describe('copy_file from a tmp ref to a repository path', () => {
     expect(repoRead.content).toBe((tmpRead.content as string).replaceAll(ref, `${KB_DIR}/${dest}`));
     expect(repoRead.canWrite).toBe(true);
     expect((await call(base, 'file_stat', { path: dest })).body).toMatchObject({ managed: false, movable: true, deletable: true, textEditable: false });
-    expect(await readFile(join(ownerDir(DRAFT), 'chat-uploads/plan-a1b2c3d4e5f6.xlsx'))).toEqual(SPREADSHEET);
+    expect(await readFile(join(ownerDir(), 'chat-uploads/plan-a1b2c3d4e5f6.xlsx'))).toEqual(SPREADSHEET);
   });
 
   it('the dry run previews the access the staged file carries in, as a repository copy does', async () => {
@@ -621,7 +652,7 @@ describe('copy_file from a tmp ref to a repository path', () => {
 
   it('to a path the caller may not write: the refusal any repository write gives, and nothing lands', async () => {
     const base = await start();
-    await stage('a.md', 'staged', PROTECTED);
+    await stage('a.md', 'staged');
     await commitFixture('KnowledgeBase/a.md', 'repository', PROTECTED);
     const fromTmp = await call(base, 'copy_file', { branch: PROTECTED, src: '__tmp__/a.md', dest: 'Locked/a.md' });
     const fromRepo = await call(base, 'copy_file', { branch: PROTECTED, src: 'KnowledgeBase/a.md', dest: 'Locked/a.md' });
@@ -637,7 +668,7 @@ describe('copy_file from a tmp ref to a repository path', () => {
 
   it('a dry run to a path the caller may not write is refused before the staged bytes are read', async () => {
     const base = await start();
-    await stage('a.md', '---\nread:\n  - deny everyone\n---\n# Staged\n', PROTECTED);
+    await stage('a.md', '---\nread:\n  - deny everyone\n---\n# Staged\n');
     previews.length = 0;
     const read = vi.spyOn(service, 'readTmpFile');
     try {
@@ -711,8 +742,8 @@ describe('every writing tool refuses a tmp ref', () => {
 describe("a tmp ref reaches the caller's own staged files and nobody else's", () => {
   it('what somebody else staged is not there: the plain not-found, naming the ref, from every tool that takes one', async () => {
     const base = await start();
-    await stage('chat-uploads/notes.txt', 'theirs\n', DRAFT, OTHER);
-    await stage('chat-uploads/notes.txt', 'theirs\n', PROTECTED, OTHER);
+    await stage('chat-uploads/notes.txt', 'theirs\n', OTHER);
+    await stage('chat-uploads/notes.txt', 'theirs\n', OTHER);
     const ref = '__tmp__/chat-uploads/notes.txt';
     const never = '__tmp__/chat-uploads/never.txt';
     for (const [tool, args] of [
@@ -740,7 +771,7 @@ describe("a tmp ref reaches the caller's own staged files and nobody else's", ()
 
   it('the caller cannot reach another owner by spelling their folder into the ref', async () => {
     const base = await start();
-    await stage('chat-uploads/plan.xlsx', SPREADSHEET, DRAFT, OTHER);
+    await stage('chat-uploads/plan.xlsx', SPREADSHEET, OTHER);
     for (const ref of [`__tmp__/../${OTHER}/chat-uploads/plan.xlsx`, `__tmp__/${OTHER}/chat-uploads/plan.xlsx`]) {
       const { status, body } = await call(base, 'read_file', { path: ref });
       expect([400, 404], ref).toContain(status);
@@ -750,105 +781,122 @@ describe("a tmp ref reaches the caller's own staged files and nobody else's", ()
 
   it('WorkspaceService.stageTmpFile lays a file out where the owner, and only the owner, reads it back', async () => {
     await start();
-    const id = encodeURIComponent(DRAFT);
-    const ref = await service.stageTmpFile(id, ME, 'chat-uploads/plan.xlsx', SPREADSHEET);
+    const ref = await service.stageTmpFile(ME, 'chat-uploads/plan.xlsx', SPREADSHEET);
     expect(ref).toBe('__tmp__/chat-uploads/plan.xlsx');
-    expect(await readFile(join(ownerDir(DRAFT), 'chat-uploads/plan.xlsx'))).toEqual(SPREADSHEET);
-    expect(await service.readTmpFile(id, ME, ref)).toEqual(SPREADSHEET);
-    expect((await service.statTmpFile(id, ME, ref)).size).toBe(SPREADSHEET.length);
-    await expect(service.readTmpFile(id, OTHER, ref)).rejects.toBeInstanceOf(PathNotFoundError);
-    await expect(service.readTmpFile(id, ME, '__tmp__/chat-uploads')).rejects.toThrow(/names a folder/);
-    await expect(service.readTmpFile(id, ME, `__tmp__/../${KB_DIR}/x`)).rejects.toThrow(/`\.\.` segment/);
-    await expect(service.readTmpFile(id, ME, '__tmp__/gone.xlsx')).rejects.toMatchObject({ path: '__tmp__/gone.xlsx' });
+    expect(await readFile(join(ownerDir(), 'chat-uploads/plan.xlsx'))).toEqual(SPREADSHEET);
+    expect(await service.readTmpFile(ME, ref)).toEqual(SPREADSHEET);
+    expect((await service.statTmpFile(ME, ref)).size).toBe(SPREADSHEET.length);
+    await expect(service.readTmpFile(OTHER, ref)).rejects.toBeInstanceOf(PathNotFoundError);
+    await expect(service.readTmpFile(ME, '__tmp__/chat-uploads')).rejects.toThrow(/names a folder/);
+    await expect(service.readTmpFile(ME, `__tmp__/../${KB_DIR}/x`)).rejects.toThrow(/`\.\.` segment/);
+    await expect(service.readTmpFile(ME, '__tmp__/gone.xlsx')).rejects.toMatchObject({ path: '__tmp__/gone.xlsx' });
     // Staging again replaces: a staged file is the stager's own scratch.
-    await service.stageTmpFile(id, ME, 'chat-uploads/plan.xlsx', Buffer.from('v2'));
-    expect((await service.readTmpFile(id, ME, ref)).toString()).toBe('v2');
-    // A branch never cloned has no workspace directory yet: a staged file
-    // belongs beside where its checkout would be, so staging makes the way.
-    const uncloned = encodeURIComponent('nobody/not-cloned');
-    await expect(stat(workspaceDir('nobody/not-cloned'))).rejects.toThrow();
-    const staged = await service.stageTmpFile(uncloned, ME, 'chat-uploads/first.txt', Buffer.from('first'));
-    expect((await service.readTmpFile(uncloned, ME, staged)).toString()).toBe('first');
+    await service.stageTmpFile(ME, 'chat-uploads/plan.xlsx', Buffer.from('v2'));
+    expect((await service.readTmpFile(ME, ref)).toString()).toBe('v2');
+    // Nothing lands in a workspace directory: a staged file belongs to no branch.
+    for (const branch of [DRAFT, PROTECTED]) await expect(stat(join(workspaceDir(branch), 'tmp'))).rejects.toThrow();
     // The path obeys the ref's rules, and the refusal names the one it breaks.
-    await expect(service.stageTmpFile(id, ME, '../escape.txt', Buffer.from('x'))).rejects.toThrow(/`\.\.` segment/);
-    await expect(service.stageTmpFile(id, ME, '/abs.txt', Buffer.from('x'))).rejects.toThrow(/absolute/);
-    await expect(service.stageTmpFile(id, ME, 'a\\b.txt', Buffer.from('x'))).rejects.toThrow(/backslash/);
-    await expect(service.stageTmpFile(id, ME, 'folder/', Buffer.from('x'))).rejects.toThrow(/names a folder/);
-    await expect(stat(join(workspaceDir(DRAFT), 'tmp', 'escape.txt'))).rejects.toThrow();
-    // A workspace id that names no single workspace directory reaches nothing.
-    for (const bad of ['..', '.', '']) {
-      await expect(service.readTmpFile(bad, ME, '__tmp__/chat-uploads/plan.xlsx')).rejects.toThrow();
-    }
+    await expect(service.stageTmpFile(ME, '../escape.txt', Buffer.from('x'))).rejects.toThrow(/`\.\.` segment/);
+    await expect(service.stageTmpFile(ME, '/abs.txt', Buffer.from('x'))).rejects.toThrow(/absolute/);
+    await expect(service.stageTmpFile(ME, 'a\\b.txt', Buffer.from('x'))).rejects.toThrow(/backslash/);
+    await expect(service.stageTmpFile(ME, 'folder/', Buffer.from('x'))).rejects.toThrow(/names a folder/);
+    await expect(stat(join(stagedRoot(), 'tmp', 'escape.txt'))).rejects.toThrow();
     // An owner id that is not one path segment is a programming error, not a folder to make.
     for (const bad of ['', '.', '..', 'a/b', 'a\\b']) {
-      await expect(service.stageTmpFile(id, bad, 'x.txt', Buffer.from('x')), bad).rejects.toThrow(/owner id/);
-      await expect(service.readTmpFile(id, bad, '__tmp__/x.txt'), bad).rejects.toThrow(/owner id/);
+      await expect(service.stageTmpFile(bad, 'x.txt', Buffer.from('x')), bad).rejects.toThrow(/owner id/);
+      await expect(service.readTmpFile(bad, '__tmp__/x.txt'), bad).rejects.toThrow(/owner id/);
+    }
+  });
+
+  it('the constructor\'s default keeps the staged files beside the workspaces root, outside it', async () => {
+    const parent = await mkdtemp(join(tmpdir(), 'ws-tmp-default-'));
+    try {
+      const wsRoot = join(parent, 'workspaces');
+      await mkdir(wsRoot);
+
+      const own = new WorkspaceService(
+        wsRoot,
+        'https://example.invalid/kb.git',
+        { kbDirName: KB_DIR, defaultBranch: PROTECTED, layout: DEFAULT_KB_LAYOUT },
+        realDisk(),
+        undefined,
+        undefined,
+        undefined,
+        onlyRepository(testKbRepository(wsRoot, KB_DIR, 'https://example.invalid/kb.git')),
+      );
+      const ref = await own.stageTmpFile(ME, 'a.txt', Buffer.from('beside'));
+      expect(await readFile(join(parent, 'staged-files', 'tmp', ME, 'a.txt'), 'utf8')).toBe('beside');
+      expect((await own.readTmpFile(ME, ref)).toString()).toBe('beside');
+      expect((await fsp.readdir(wsRoot))).toEqual([]);
+    } finally {
+      await rm(parent, { recursive: true, force: true });
     }
   });
 
   it("never stages through a link: not on the way, not at the file's own name, not where the owner's folder or tmp/ should be", async () => {
     await start();
-    const id = encodeURIComponent(DRAFT);
     await commitFixture('secret.md', 'repository secret');
-    await mkdir(ownerDir(DRAFT), { recursive: true });
+    await mkdir(ownerDir(), { recursive: true });
     // A link on the way.
-    await symlink(join(workspaceDir(DRAFT), KB_DIR), join(ownerDir(DRAFT), 'kb'));
-    await expect(service.stageTmpFile(id, ME, 'kb/planted.md', Buffer.from('x'))).rejects.toThrow(/link that leads out/);
+    await symlink(join(workspaceDir(DRAFT), KB_DIR), join(ownerDir(), 'kb'));
+    await expect(service.stageTmpFile(ME, 'kb/planted.md', Buffer.from('x'))).rejects.toThrow(/link that leads out/);
     await expect(stat(join(workspaceDir(DRAFT), KB_DIR, 'planted.md'))).rejects.toThrow();
     // Nor are folders made through it: the link is refused before anything
     // beyond it is created, so nothing lands where the link leads.
-    await expect(service.stageTmpFile(id, ME, 'kb/deep/er/planted.md', Buffer.from('x'))).rejects.toThrow(/link that leads out/);
+    await expect(service.stageTmpFile(ME, 'kb/deep/er/planted.md', Buffer.from('x'))).rejects.toThrow(/link that leads out/);
     await expect(stat(join(workspaceDir(DRAFT), KB_DIR, 'deep'))).rejects.toThrow();
     // A link at the file's own name: a write would follow it into the repository.
-    await symlink(join(workspaceDir(DRAFT), KB_DIR, 'secret.md'), join(ownerDir(DRAFT), 'secret.md'));
-    await expect(service.stageTmpFile(id, ME, 'secret.md', Buffer.from('overwritten'))).rejects.toThrow(/not a file/);
+    await symlink(join(workspaceDir(DRAFT), KB_DIR, 'secret.md'), join(ownerDir(), 'secret.md'));
+    await expect(service.stageTmpFile(ME, 'secret.md', Buffer.from('overwritten'))).rejects.toThrow(/not a file/);
     expect(await readFile(join(workspaceDir(DRAFT), KB_DIR, 'secret.md'), 'utf8')).toBe('repository secret');
     // A link standing where the owner's folder should be: both real paths
     // would agree about the link's target, so it is refused before any of that.
-    await symlink(join(workspaceDir(DRAFT), KB_DIR), ownerDir(DRAFT, OTHER));
-    await expect(service.stageTmpFile(id, OTHER, 'planted.md', Buffer.from('x'))).rejects.toThrow(/not a folder of this workspace/);
-    await expect(service.readTmpFile(id, OTHER, '__tmp__/secret.md')).rejects.toThrow(/not a folder of this workspace/);
+    await symlink(join(workspaceDir(DRAFT), KB_DIR), ownerDir(OTHER));
+    await expect(service.stageTmpFile(OTHER, 'planted.md', Buffer.from('x'))).rejects.toThrow(/not a folder of this workspace/);
+    await expect(service.readTmpFile(OTHER, '__tmp__/secret.md')).rejects.toThrow(/not a folder of this workspace/);
     await expect(stat(join(workspaceDir(DRAFT), KB_DIR, 'planted.md'))).rejects.toThrow();
-    // A link standing where `tmp/` itself should be, in a workspace with none yet.
-    await symlink(join(workspaceDir(PROTECTED), KB_DIR), join(workspaceDir(PROTECTED), 'tmp'));
-    const other = encodeURIComponent(PROTECTED);
-    await expect(service.stageTmpFile(other, ME, 'planted.md', Buffer.from('x'))).rejects.toThrow(/not a folder of this workspace/);
-    await expect(service.readTmpFile(other, ME, '__tmp__/planted.md')).rejects.toThrow(/not a folder of this workspace/);
+  });
+
+  it('never stages through a link standing where tmp/ itself should be', async () => {
+    await start();
+    await mkdir(stagedRoot(), { recursive: true });
+    await symlink(join(workspaceDir(PROTECTED), KB_DIR), join(stagedRoot(), 'tmp'));
+    await expect(service.stageTmpFile(ME, 'planted.md', Buffer.from('x'))).rejects.toThrow(/not a folder of this workspace/);
+    await expect(service.readTmpFile(ME, '__tmp__/planted.md')).rejects.toThrow(/not a folder of this workspace/);
     await expect(stat(join(workspaceDir(PROTECTED), KB_DIR, 'planted.md'))).rejects.toThrow();
+    await expect(stat(join(workspaceDir(PROTECTED), KB_DIR, ME))).rejects.toThrow();
   });
 });
 
-// ── the seven-day sweep ──────────────────────────────────────────────────
-
-describe('the periodic sweep of every workspace\'s tmp folder', () => {
+describe('the periodic sweep of the staged files', () => {
   const DAY = 24 * 60 * 60 * 1000;
   const age = async (abs: string, days: number) => {
     const when = new Date(Date.now() - days * DAY);
     await utimes(abs, when, when);
   };
 
-  it('removes an entry last modified eight days ago and keeps one modified yesterday, in every workspace and for every owner', async () => {
+  it('removes an entry last modified eight days ago and keeps one modified yesterday, for every owner, in the one staged-files folder', async () => {
     await start();
     const old = await stage('chat-uploads/old.xlsx', SPREADSHEET);
     const fresh = await stage('chat-uploads/fresh.xlsx', SPREADSHEET);
-    const theirs = await stage('chat-uploads/theirs.xlsx', SPREADSHEET, DRAFT, OTHER);
-    const oldFolder = await stage('sharepoint/abc/doc.docx', docxBytes('x'), PROTECTED);
+    const theirs = await stage('chat-uploads/theirs.xlsx', SPREADSHEET, OTHER);
+    const oldFolder = await stage('sharepoint/abc/doc.docx', docxBytes('x'));
     await age(old, 8);
     await age(fresh, 1);
     await age(theirs, 8);
     await age(oldFolder, 8);
     await age(dirname(oldFolder), 8);
-    await age(join(ownerDir(PROTECTED), 'sharepoint'), 8);
+    await age(join(ownerDir(), 'sharepoint'), 8);
     // `chat-uploads/` itself is young (an upload landed in it yesterday): the
     // old file in it goes all the same, judged on its own.
     const { removed } = await service.sweepTmp();
     await expect(stat(old)).rejects.toThrow();
     await expect(stat(theirs)).rejects.toThrow();
     expect(await readFile(fresh)).toEqual(SPREADSHEET);
-    await expect(stat(join(ownerDir(PROTECTED), 'sharepoint'))).rejects.toThrow();
-    // The old file, then the folders it emptied that were old themselves.
-    expect(removed[encodeURIComponent(PROTECTED)]).toBe(3);
-    expect((await stat(join(ownerDir(DRAFT), 'chat-uploads'))).isDirectory()).toBe(true);
+    await expect(stat(join(ownerDir(), 'sharepoint'))).rejects.toThrow();
+    // Both owners' old files, then the folders the old docx emptied that were old themselves: one sweep, one count.
+    expect(removed).toBe(5);
+    expect((await stat(join(ownerDir(), 'chat-uploads'))).isDirectory()).toBe(true);
   });
 
   it('keeps the tmp folder itself, however old, and an old folder that still holds a young file', async () => {
@@ -858,18 +906,18 @@ describe('the periodic sweep of every workspace\'s tmp folder', () => {
     await age(file, 8);
     await age(young, 1);
     await age(dirname(young), 8);
-    await age(join(workspaceDir(DRAFT), 'tmp'), 8);
+    await age(join(stagedRoot(), 'tmp'), 8);
     await service.sweepTmp();
     await expect(stat(file)).rejects.toThrow();
     expect(await readFile(young, 'utf8')).toBe('y');
-    expect((await stat(join(workspaceDir(DRAFT), 'tmp'))).isDirectory()).toBe(true);
+    expect((await stat(join(stagedRoot(), 'tmp'))).isDirectory()).toBe(true);
   });
 
   it('removes a stale link as the link, never what it points at', async () => {
     await start();
     await commitFixture('keep.md', 'kept');
-    await mkdir(join(workspaceDir(DRAFT), 'tmp'), { recursive: true });
-    const link = join(workspaceDir(DRAFT), 'tmp', 'kb');
+    await mkdir(join(stagedRoot(), 'tmp'), { recursive: true });
+    const link = join(stagedRoot(), 'tmp', 'kb');
     await symlink(join(workspaceDir(DRAFT), KB_DIR), link);
     const when = new Date(Date.now() - 8 * DAY);
     const { lutimes } = await import('node:fs/promises');
@@ -917,9 +965,9 @@ describe('the periodic sweep of every workspace\'s tmp folder', () => {
   it('stopping cancels the sweep in flight: it removes nothing more, and the stop waits for it to end', async () => {
     await start();
     const files: string[] = [];
-    for (const ws of [DRAFT, PROTECTED]) {
+    for (const owner of [ME, OTHER]) {
       for (let i = 0; i < 3; i += 1) {
-        const abs = await stage(`old-${i}.txt`, 'x', ws);
+        const abs = await stage(`old-${i}.txt`, 'x', owner);
         await age(abs, 8);
         files.push(abs);
       }
@@ -969,7 +1017,7 @@ describe('the periodic sweep of every workspace\'s tmp folder', () => {
     try {
       const { removed } = await service.sweepTmp(undefined, undefined, stop.signal);
       expect(stop.signal.aborted).toBe(true);
-      expect(removed).toEqual({});
+      expect(removed).toBe(0);
     } finally {
       spy.mockRestore();
     }
@@ -987,7 +1035,10 @@ describe('the agent guide\'s file-tools section describes the ref', () => {
   it("states the ref, that it reaches the caller's own files, that it is read-only, copy_file to keep, and up to seven days", async () => {
     const rule = sharedFileRules(DEFAULT_KB_LAYOUT, '').find((r) => r.id === 'workspace-tmp')!.body;
     expect(rule).toContain('`__tmp__/<path>`');
-    expect(rule).toContain('`tmp/` folder');
+    expect(rule).not.toContain('`tmp/` folder');
+    expect(rule).not.toMatch(/default branch/);
+    expect(rule).toContain('to you and to no branch');
+    expect(rule).toContain('whichever branch the call names');
     expect(rule).toContain('YOU staged');
     expect(rule).toContain("nobody else's staged files");
     expect(rule).toContain('read-only');
@@ -998,5 +1049,112 @@ describe('the agent guide\'s file-tools section describes the ref', () => {
     const sections = await agentGuideSections(DEFAULT_KB_LAYOUT);
     const files = sections.find((s) => s.id === WORKING_WITH_FILES_SECTION_ID)!;
     expect(files.body).toContain(rule);
+  });
+});
+
+// ── the former tmp folders ───────────────────────────────────────────────
+
+describe('removeFormerTmpFolders', () => {
+  it('removes every workspace directory\'s tmp/, whole and whatever its age, and leaves the rest of the root alone', async () => {
+    await start();
+    await commitFixture('keep.md', 'kept');
+    const fresh = join(workspaceDir(DRAFT), 'tmp', ME, 'chat-uploads', 'fresh.txt');
+    const other = join(workspaceDir(PROTECTED), 'tmp', OTHER, 'x.txt');
+    for (const abs of [fresh, other]) {
+      await mkdir(dirname(abs), { recursive: true });
+      await writeFile(abs, 'former');
+    }
+    // A workspace directory without one, and a plain file at the root.
+    await mkdir(join(workspaceDir(SECOND_REPO_BRANCH), KB_DIR), { recursive: true });
+    await writeFile(join(root, 'plain-file'), 'plain');
+    // The new folder is not touched.
+    const staged = await stage('kept.txt', 'staged');
+
+    await service.removeFormerTmpFolders();
+
+    await expect(stat(join(workspaceDir(DRAFT), 'tmp'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(stat(join(workspaceDir(PROTECTED), 'tmp'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await readFile(join(workspaceDir(DRAFT), KB_DIR, 'keep.md'), 'utf8')).toBe('kept');
+    expect((await stat(join(workspaceDir(SECOND_REPO_BRANCH), KB_DIR))).isDirectory()).toBe(true);
+    expect(await readFile(join(root, 'plain-file'), 'utf8')).toBe('plain');
+    expect(await readFile(staged, 'utf8')).toBe('staged');
+  });
+
+  it('a missing workspaces root is nothing to do', async () => {
+    await start();
+    const gone = await mkdtemp(join(tmpdir(), 'ws-tmp-gone-'));
+    await rm(gone, { recursive: true, force: true });
+    const svc = newWorkspaceService(gone, 'https://example.invalid/kb.git', testKbContext(), realDisk());
+    await expect(svc.removeFormerTmpFolders()).resolves.toBeUndefined();
+    await expect(stat(gone)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('one folder that cannot be removed is said in the log, and the others still go', async () => {
+    await start();
+    for (const branch of [DRAFT, PROTECTED]) await mkdir(join(workspaceDir(branch), 'tmp', ME), { recursive: true });
+    const stuck = join(workspaceDir(DRAFT), 'tmp');
+    const rmReal = fsp.rm.bind(fsp);
+    const spy = vi.spyOn(fsp, 'rm').mockImplementation((async (p: string, ...rest: unknown[]) => {
+      if (String(p) === stuck) throw Object.assign(new Error(`EBUSY: resource busy, rm '${p}'`), { code: 'EBUSY' });
+      return (rmReal as (...a: unknown[]) => Promise<void>)(p, ...rest);
+    }) as typeof fsp.rm);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await expect(service.removeFormerTmpFolders()).resolves.toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+    const logged = warn.mock.calls.map((c) => c.map(String).join(' ')).join('\n');
+    warn.mockRestore();
+    expect((await stat(stuck)).isDirectory()).toBe(true);
+    await expect(stat(join(workspaceDir(PROTECTED), 'tmp'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(logged).toContain(`the former tmp folder of "${encodeURIComponent(DRAFT)}" could not be removed`);
+  });
+});
+
+// ── the staged-files folder is not a path ────────────────────────────────
+
+describe('the staged-files folder is not reachable as a path', () => {
+  it('a path that climbs to it, or a link in the space that leads to it, is refused and reads nothing', async () => {
+    const base = await start();
+    await stage('secret.txt', 'staged secret');
+    const name = `${root.split('/').pop()}.staged-files`;
+    for (const path of [
+      `../staged-files/tmp/${ME}/secret.txt`,
+      `../../${name}/tmp/${ME}/secret.txt`,
+      `${KB_DIR}/../../../${name}/tmp/${ME}/secret.txt`,
+      `KnowledgeBase/../../../../${name}/tmp/${ME}/secret.txt`,
+      `${stagedRoot()}/tmp/${ME}/secret.txt`,
+    ]) {
+      for (const [tool, body] of [
+        ['read_file', { path }],
+        ['file_stat', { path }],
+        ['grep', { pattern: 'secret', path }],
+        ['copy_file', { src: path, dest: 'KnowledgeBase/copied.txt' }],
+      ] as const) {
+        const res = await call(base, tool, body);
+        expect(res.status, `${tool} ${path}`).toBeGreaterThanOrEqual(400);
+        expect(JSON.stringify(res.body), `${tool} ${path}`).not.toContain('staged secret');
+      }
+    }
+    // A link inside the space that leads to the folder.
+    await mkdir(join(workspaceDir(DRAFT), KB_DIR, 'KnowledgeBase'), { recursive: true });
+    await symlink(stagedRoot(), join(workspaceDir(DRAFT), KB_DIR, 'KnowledgeBase', 'staged'));
+    await symlink(join(ownerDir(), 'secret.txt'), join(workspaceDir(DRAFT), KB_DIR, 'KnowledgeBase', 'secret-link.txt'));
+    for (const path of [`KnowledgeBase/staged/tmp/${ME}/secret.txt`, 'KnowledgeBase/secret-link.txt']) {
+      for (const [tool, body] of [
+        ['read_file', { path }],
+        ['file_stat', { path }],
+        ['grep', { pattern: 'secret', path }],
+        ['copy_file', { src: path, dest: 'KnowledgeBase/copied.txt' }],
+      ] as const) {
+        const res = await call(base, tool, body);
+        expect(JSON.stringify(res.body), `${tool} ${path}`).not.toContain('staged secret');
+        if (tool !== 'grep') expect(res.status, `${tool} ${path}`).toBeGreaterThanOrEqual(400);
+      }
+    }
+    const grepAll = await call(base, 'grep', { pattern: 'staged secret' });
+    expect(JSON.stringify(grepAll.body)).not.toContain('staged secret');
+    await expect(stat(join(workspaceDir(DRAFT), KB_DIR, 'KnowledgeBase/copied.txt'))).rejects.toThrow();
   });
 });
