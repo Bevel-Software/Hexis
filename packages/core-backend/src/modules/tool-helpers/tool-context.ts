@@ -118,21 +118,20 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
       const ws = await deps.workspaceService.getOrCreateForUser(user, branch);
       const workspaceId = ws.id;
       const basePath = await deps.workspaceService.getWorkspacePath(workspaceId);
+      const lock = {
+        versionControl: deps.versionControlService,
+        workspaceId,
+        branch: branchForWorkspaceId(workspaceId),
+        user,
+        kbDirName: deps.kbDirName,
+        creatorAccess: deps.creatorAccess,
+        // A batch answers once committed here, as a single file's write does; the commit queue pushes it.
+        queueBatchPush: true,
+      };
       const fs =
         auth.scope === 'write'
-          ? new LockingFilesystem(
-              { basePath, contained: true },
-              {
-                versionControl: deps.versionControlService,
-                workspaceId,
-                branch: branchForWorkspaceId(workspaceId),
-                user,
-                kbDirName: deps.kbDirName,
-                creatorAccess: deps.creatorAccess,
-                // A batch answers once committed here, as a single file's write does; the commit queue pushes it.
-                queueBatchPush: true,
-              },
-            )
+          ? // A default branch answers its own: inside a space its changes are changes to the nodes.
+            ((await deps.draftWrites?.writerFor(workspaceId, lock)) ?? new LockingFilesystem({ basePath, contained: true }, lock))
           : new ReadOnlyFilesystem({ basePath, contained: true });
       fsCache.set(branch, fs);
       return fs;
