@@ -1890,6 +1890,17 @@ async function buildCoreServices(
     setNodesCommit: (spaceId, commit, tx) => spaceStore.setNodesCommit(spaceId, commit, tx),
     nodes: nodeStore,
     transact: (fn) => db.transaction((tx) => fn(tx)),
+    // Under the lock a change to this default branch takes (`SpaceFiles`):
+    // git may be written into the nodes only while no change waits for its
+    // commit and the branch still stands at the commit that was read.
+    stillCurrent: async (space, head, tx) => {
+      const branch = kb.defaultBranchOfRepository(space.repositoryKey);
+      if (branch === '') return true;
+      const workspaceId = workspaceIdForBranch(branch);
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`change-queue:${workspaceId}`}))`);
+      if ((await new DbChangeQueue(tx).pendingCount(workspaceId)) > 0) return false;
+      return (await headOf(gitRunner, repositoryDirOf(kbRepository.dir, space.repositoryKey), space.gitBranch)) === head;
+    },
     foldersWithRules: async (spaceId) =>
       new Set((await accessRules.snapshot()).rules.filter((rule) => rule.node.spaceId === spaceId && rule.node.kind === FOLDER_KIND).map((rule) => rule.node.id)),
   });
@@ -2049,24 +2060,11 @@ async function buildCoreServices(
    * truth for a default branch: a change is in them when its entry exists.
    */
   const changeQueue = new DbChangeQueue(db);
-  /** Whether changes to this repository's default branch still wait for their commit. */
-  const hasWaitingChanges = async (repositoryKey: string): Promise<boolean> => {
-    const branch = kb.defaultBranchOfRepository(repositoryKey);
-    return branch !== '' && (await changeQueue.pendingCount(workspaceIdForBranch(branch))) > 0;
-  };
   const nodesFollow = new NodesFollow({
-    // Not while changes wait: git is behind the nodes then, and reading it
-    // would put an older text back. The runner asks again after its last commit.
-    projectRepository: async (key) => {
-      if (await hasWaitingChanges(key)) return;
-      await nodeProjection.projectRepository(key).then(afterProjection(key));
-    },
-    projectAll: async () => {
-      for (const key of new Set(spaceDirectory.spaces().flatMap((space) => (space.repositoryKey ? [space.repositoryKey] : [])))) {
-        if (await hasWaitingChanges(key)) return;
-      }
-      await nodeProjection.projectAll().then(afterProjection(null));
-    },
+    // What is read from git is written only while it is not older than the
+    // nodes (`stillCurrent` above): the runner asks again after each commit.
+    projectRepository: (key) => nodeProjection.projectRepository(key).then(afterProjection(key)),
+    projectAll: () => nodeProjection.projectAll().then(afterProjection(null)),
     beforeAll: () => kbStartupRunner.prepareOtherRepositories({ onlyNew: true }),
   });
   const changeRunner = new ChangeRunner({
@@ -2256,6 +2254,11 @@ async function buildCoreServices(
       const node = place.path === '' ? null : await spaces.files.at(place.spaceId, place.path);
       if (!node) return 'absent';
       return node.content === null ? 'not-text' : { text: node.content };
+    },
+    kind: async (place) => {
+      if (place.path === '') return 'dir';
+      const node = await spaces.files.at(place.spaceId, place.path);
+      return node === null ? null : node.kind === FOLDER_NODE_KIND ? 'dir' : 'file';
     },
     write: async (place, content, author, expect) => {
       const space = spaceDirectory.byId(place.spaceId)!;

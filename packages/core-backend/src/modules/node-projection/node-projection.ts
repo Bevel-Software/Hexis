@@ -40,7 +40,21 @@ export interface NodeProjectionDeps {
   foldersWithRules?: (spaceId: string) => Promise<ReadonlySet<string>>;
   /** A text file larger than this keeps no copy of its content in the database. Default 4 MiB. */
   maxTextBytes?: number;
+  /**
+   * Asked in each transaction that writes nodes from git, before it writes:
+   * whether git at `head` still is what the nodes are to become. The nodes
+   * are the truth for a default branch (build note 22), and git follows
+   * them: while a change made in Hexis waits for its commit, or once the
+   * branch has moved past `head`, what was read from git is older than the
+   * nodes, and writing it would put an old text back. The answer is given
+   * under the lock a change takes, so no change lands in between. False:
+   * nothing is written, and the next read does it. Absent: always written.
+   */
+  stillCurrent?: (space: ProjectedSpace, head: string, tx: DbExecutor) => Promise<boolean>;
 }
+
+/** What was read from git is older than the nodes by now: this read writes nothing more. */
+class Overtaken extends Error {}
 
 /** What one projection of one space did. */
 export interface ProjectionOutcome {
@@ -238,7 +252,11 @@ export class NodeProjection {
       const changes = await changesBetween(this.deps.git, dir, space.nodesCommit, head, space.folder);
       if (changes.length <= MAX_CHANGES_APPLIED) return this.applyChanges(space, dir, head, changes);
     }
-    return this.readWhole(space, dir, head);
+    return this.readWhole(space, dir, head).catch((err: unknown) => {
+      if (!(err instanceof Overtaken)) throw err;
+      // The next read does it, from where git is by then.
+      return { spaceId: space.id, commit: space.nodesCommit, read: 'none' as const, written: 0, removed: 0 };
+    });
   }
 
   /** The path inside the space of a path of the repository. */
@@ -257,6 +275,9 @@ export class NodeProjection {
     return this.deps.transact(async (tx) => {
       // One projection of a space at a time, on every server-worker.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`node-projection:${space.id}`}))`);
+      if (this.deps.stillCurrent && !(await this.deps.stillCurrent(space, head, tx))) {
+        return { spaceId: space.id, commit: space.nodesCommit, read: 'none' as const, written: 0, removed: 0 };
+      }
       // Moves first, so a file that took the path of a moved one finds it free.
       for (const [to, from] of movedFrom) {
         await this.deps.nodes.softDeleteUnder(space.id, this.inSpace(space, to), tx);
@@ -294,6 +315,7 @@ export class NodeProjection {
     for (let at = 0; at < files.length; at += WHOLE_READ_CHUNK) {
       const inputs = await this.inputsFor(space, dir, files.slice(at, at + WHOLE_READ_CHUNK));
       await this.deps.transact(async (tx) => {
+        if (this.deps.stillCurrent && !(await this.deps.stillCurrent(space, head, tx))) throw new Overtaken();
         for (const input of inputs) await this.write(input, tx, idsTaken);
         await this.ensureFolders(space.id, inputs.map((input) => input.path), tx);
       });
@@ -326,6 +348,8 @@ export class NodeProjection {
     }
     return this.deps.transact(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`node-projection:${space.id}`}))`);
+      // What the nodes hold beyond this commit may be a change made since: nothing is removed for it.
+      if (this.deps.stillCurrent && !(await this.deps.stillCurrent(space, head, tx))) throw new Overtaken();
       let removed = 0;
       for (const id of gone) if (await this.deps.nodes.softDelete(id, tx)) removed += 1;
       await this.deps.setNodesCommit(space.id, head, tx);
