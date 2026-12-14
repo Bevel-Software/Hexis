@@ -30,7 +30,7 @@ export function isGitMode(value: unknown): value is GitMode {
 export type SettingReader = (key: string) => string;
 
 /** The settings this file reads once and nothing else reads: stored values are cleared after the copy. */
-export const FORMER_REPOSITORY_SETTINGS = ['gitMode', 'kbRepoUrl', 'gitToken', 'gitUsername', 'defaultBranch'] as const;
+export const FORMER_REPOSITORY_SETTINGS = ['gitMode', 'kbRepoUrl', 'gitToken', 'gitUsername', 'defaultBranch', 'githubRepository'] as const;
 
 /**
  * The way the former settings name. One with an address or a token and no
@@ -41,26 +41,6 @@ export function gitModeIn(read: SettingReader, environmentToken = ''): GitMode {
   const named = read('gitMode').trim();
   if (isGitMode(named)) return named;
   return read('kbRepoUrl') || read('gitToken') || environmentToken ? 'token' : 'managed';
-}
-
-/**
- * A repository reached through a GitHub App: which one, and the short-lived
- * token the app is given for it. Implemented by the GitHub App module.
- */
-export interface GitHubAppRepository {
-  /** `https://github.com/<owner>/<name>.git`, or empty while none is chosen. */
-  url(read: SettingReader): string;
-  /** The installation token in hand, or null when there is none to give. */
-  token(): string | null;
-  /**
-   * Make sure {@link token} answers with one that is still good. `asked`
-   * is for a caller waiting on the answer itself, who is told a failure.
-   */
-  prepare(opts?: { asked?: boolean; refused?: boolean }): Promise<void>;
-  /** Whether the deployment may be pointed at this repository (`owner/name`). */
-  permits(repository: string, read: SettingReader): boolean;
-  /** Whether the app, its installation and a repository are all there. */
-  answered(read: SettingReader): boolean;
 }
 
 export interface FormerRepositorySettings {

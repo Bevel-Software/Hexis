@@ -9,4 +9,4 @@
 export type { DeploymentSettingsService, ResolvedSetting, SettingSource } from './deployment-settings.service.js';
 export { parseToolReadOnlyOverrides } from './deployment-settings.service.js';
 export { normalizeIssuerUrl } from './oidc-check.js';
-export type { GitHubAppRepository, SettingReader } from './repository-source.js';
+export type { SettingReader } from './repository-source.js';

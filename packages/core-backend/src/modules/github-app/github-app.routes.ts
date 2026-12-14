@@ -88,7 +88,9 @@ function same(a: string, b: string): boolean {
  *   POST /setup/github-app/install       where on GitHub the app is installed
  *   POST /setup/github-app/refresh       where to sign in, to read again what may be connected
  *   GET  /setup/github-app/callback      GitHub sends the browser back: the app is installed
- *   GET  /setup/github-app/repositories  what the deployment may be pointed at
+ *
+ * Which repositories a space may be made from is listed with the spaces
+ * (`GET /spaces/repositories`), not here.
  *
  * A ROUND TRIP IS STARTED BY A POST AND ENDED BY A GET. The two routes
  * GitHub sends the browser to are ordinary navigations, authenticated by
@@ -153,7 +155,6 @@ export function createGitHubAppRoutes(deps: GitHubAppRoutesDeps): express.Router
       installation: connection.installationId()
         ? { id: connection.installationId(), account: settings.resolve('githubInstallationAccount') }
         : null,
-      repository: settings.resolve('githubRepository') || null,
     });
   });
 
@@ -335,24 +336,6 @@ export function createGitHubAppRoutes(deps: GitHubAppRoutesDeps): express.Router
     } catch (err) {
       log.error('the installation could not be confirmed:', { detail: err instanceof Error ? err.message : String(err) });
       finish(res, outcomeOf(err));
-    }
-  });
-
-  router.get('/setup/github-app/repositories', requireAdmin, async (_req, res) => {
-    if (!connection.credentials() || !connection.installationId()) {
-      res.status(409).json({ error: 'Connect GitHub first.' });
-      return;
-    }
-    try {
-      res.json(await connection.repositories());
-    } catch (err) {
-      log.error('the repositories could not be listed:', { detail: err instanceof Error ? err.message : String(err) });
-      const unreachable = err instanceof GitHubAppError && err.kind === 'unreachable';
-      res.status(502).json({
-        error: unreachable
-          ? 'GitHub could not be reached. Try again shortly.'
-          : 'GitHub would not list the repositories. The app may have been uninstalled: connect it again.',
-      });
     }
   });
 
