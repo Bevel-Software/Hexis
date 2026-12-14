@@ -1,0 +1,184 @@
+import { randomBytes } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../../__tests__/pg-scratch.js';
+import type { Database } from '../../database/index.js';
+import { DbNodeStore, DbNodeVersionStore } from '../../nodes/index.js';
+import { DbSpaceStore } from '../../spaces/index.js';
+import { SPACE_FILE_MAX_BYTES, SpaceFiles } from '../index.js';
+
+/**
+ * The files of a space kept in the database, over the real node stores.
+ * Each test works in a space of its own. Runs where `TEST_DATABASE_URL`
+ * names a server.
+ */
+describe.skipIf(!PG_ADMIN_URL)('SpaceFiles', () => {
+  let db: Database;
+  let close: () => Promise<void>;
+  let nodes: DbNodeStore;
+  let versions: DbNodeVersionStore;
+  let files: SpaceFiles;
+  let spaceStore: DbSpaceStore;
+
+  beforeAll(async () => {
+    ({ db, close } = await openMigratedScratchDb('space_files'));
+    nodes = new DbNodeStore(db);
+    versions = new DbNodeVersionStore(db);
+    spaceStore = new DbSpaceStore(db, nodes);
+    files = new SpaceFiles({ nodes, versions, transact: (fn) => db.transaction((tx) => fn(tx)) });
+  }, PG_TEST_TIMEOUT);
+  afterAll(async () => {
+    await close?.();
+    await dropScratchDatabases();
+  }, PG_TEST_TIMEOUT);
+
+  /** A new space with no repository: its id. */
+  const newSpace = async (): Promise<string> =>
+    (await spaceStore.create({ app: 'knowledge', name: `Space ${randomBytes(4).toString('hex')}` })).id;
+
+  /** The refusal `run` ends with, or a failure when it ends without one. */
+  const refusal = async (run: Promise<unknown>): Promise<{ status: number; kind: unknown; message: string }> => {
+    try {
+      await run;
+    } catch (err) {
+      const e = err as { status: number; payload?: { kind?: unknown }; message: string };
+      return { status: e.status, kind: e.payload?.kind, message: e.message };
+    }
+    throw new Error('expected a refusal');
+  };
+
+  it('makes the folder nodes above a file it writes', async () => {
+    const space = await newSpace();
+    expect(await files.write(space, 'a/b/c.md', '# C\n', null)).toEqual({ created: true, changed: true });
+    expect(await files.at(space, 'a')).toMatchObject({ kind: 'folder', name: 'a', path: 'a' });
+    expect(await files.at(space, 'a/b')).toMatchObject({ kind: 'folder', name: 'b', path: 'a/b' });
+    expect(await files.at(space, 'a/b/c.md')).toMatchObject({ kind: 'page', name: 'c.md', content: '# C\n', sizeBytes: 4 });
+    expect((await files.list(space, '')).map((n) => n.path)).toEqual(['a']);
+    expect((await files.list(space, 'a')).map((n) => n.path)).toEqual(['a/b']);
+  });
+
+  it('keeps the earlier text as a version when the text changes, and nothing when it is the same', async () => {
+    const space = await newSpace();
+    await files.write(space, 'note.md', 'one', null);
+    const node = (await files.at(space, 'note.md'))!;
+    expect(await files.write(space, 'note.md', 'two', null)).toEqual({ created: false, changed: true });
+    const kept = await versions.list(node.id);
+    expect(kept).toHaveLength(1);
+    expect(await versions.get(node.id, kept[0]!.version)).toMatchObject({ content: 'one', deleted: false });
+
+    expect(await files.write(space, 'note.md', 'two', null)).toEqual({ created: false, changed: false });
+    expect(await versions.list(node.id)).toHaveLength(1);
+    expect((await files.at(space, 'note.md'))!.content).toBe('two');
+  });
+
+  it('refuses to write over a folder, and under a file', async () => {
+    const space = await newSpace();
+    await files.makeFolder(space, 'docs', null);
+    await files.write(space, 'plain.md', 'x', null);
+    expect(await refusal(files.write(space, 'docs', 'x', null))).toMatchObject({ status: 409, kind: 'space-path-is-folder' });
+    expect(await refusal(files.write(space, 'plain.md/inner.md', 'x', null))).toMatchObject({ status: 409, kind: 'space-path-is-file' });
+    expect(await files.at(space, 'plain.md/inner.md')).toBeNull();
+    expect((await files.at(space, 'docs'))!.kind).toBe('folder');
+  });
+
+  it('refuses text over 4 MiB and text with a NUL, and keeps nothing of either', async () => {
+    const space = await newSpace();
+    const big = 'a'.repeat(SPACE_FILE_MAX_BYTES + 1);
+    expect(await refusal(files.write(space, 'big.md', big, null))).toMatchObject({ status: 413, kind: 'space-file-too-large' });
+    expect(await refusal(files.write(space, 'nul.md', 'a\0b', null))).toMatchObject({ status: 400, kind: 'space-file-not-text' });
+    expect(await files.list(space, '')).toEqual([]);
+    // Exactly 4 MiB is still text it keeps.
+    expect(await files.write(space, 'edge.md', 'a'.repeat(SPACE_FILE_MAX_BYTES), null)).toMatchObject({ created: true });
+  });
+
+  it('keeps a last version marked deleted when it removes a file', async () => {
+    const space = await newSpace();
+    await files.write(space, 'gone.md', 'last words', null);
+    const node = (await files.at(space, 'gone.md'))!;
+    expect(await files.remove(space, 'gone.md')).toBe(1);
+    expect(await files.at(space, 'gone.md')).toBeNull();
+    const kept = await versions.list(node.id);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatchObject({ deleted: true });
+    expect(await versions.get(node.id, kept[0]!.version)).toMatchObject({ content: 'last words', deleted: true });
+    // Nothing at a path removes nothing.
+    expect(await files.remove(space, 'gone.md')).toBe(0);
+  });
+
+  it('takes everything in a folder when it removes the folder', async () => {
+    const space = await newSpace();
+    await files.write(space, 'box/one.md', '1', null);
+    await files.write(space, 'box/inner/two.md', '2', null);
+    await files.write(space, 'keep.md', 'k', null);
+    const two = (await files.at(space, 'box/inner/two.md'))!;
+    expect(await files.remove(space, 'box')).toBe(2);
+    for (const path of ['box', 'box/one.md', 'box/inner', 'box/inner/two.md']) expect(await files.at(space, path), path).toBeNull();
+    expect((await files.list(space, '')).map((n) => n.path)).toEqual(['keep.md']);
+    expect((await versions.list(two.id))[0]).toMatchObject({ deleted: true });
+  });
+
+  it('keeps the node id through a move, and makes the folders the destination needs', async () => {
+    const space = await newSpace();
+    await files.write(space, 'from.md', 'text', null);
+    const before = (await files.at(space, 'from.md'))!;
+    await files.move(space, 'from.md', 'deep/to.md', null);
+    expect(await files.at(space, 'from.md')).toBeNull();
+    const after = (await files.at(space, 'deep/to.md'))!;
+    expect(after.id).toBe(before.id);
+    expect(after).toMatchObject({ name: 'to.md', content: 'text' });
+    expect((await files.at(space, 'deep'))!.kind).toBe('folder');
+  });
+
+  it('moves a folder with what is in it, under the same nodes', async () => {
+    const space = await newSpace();
+    await files.write(space, 'old/a.md', 'a', null);
+    const folder = (await files.at(space, 'old'))!;
+    const file = (await files.at(space, 'old/a.md'))!;
+    await files.move(space, 'old', 'new', null);
+    expect(await files.at(space, 'old')).toBeNull();
+    expect(await files.at(space, 'new')).toMatchObject({ id: folder.id, name: 'new', kind: 'folder' });
+    expect(await files.at(space, 'new/a.md')).toMatchObject({ id: file.id, content: 'a' });
+  });
+
+  it('refuses a move to a place that is taken, a move into itself, and a move of nothing', async () => {
+    const space = await newSpace();
+    await files.write(space, 'a.md', 'a', null);
+    await files.write(space, 'b.md', 'b', null);
+    await files.makeFolder(space, 'dir', null);
+    expect(await refusal(files.move(space, 'a.md', 'b.md', null))).toMatchObject({ status: 409, kind: 'space-path-taken' });
+    expect(await refusal(files.move(space, 'dir', 'dir/sub', null))).toMatchObject({ status: 400, kind: 'space-move-into-itself' });
+    expect(await refusal(files.move(space, 'dir', 'dir', null))).toMatchObject({ status: 400, kind: 'space-move-into-itself' });
+    expect(await refusal(files.move(space, 'none.md', 'x.md', null))).toMatchObject({ status: 404, kind: 'space-path-missing' });
+    expect((await files.at(space, 'a.md'))!.content).toBe('a');
+    expect((await files.at(space, 'b.md'))!.content).toBe('b');
+  });
+
+  it('reads the kind again from the new name: a.md to a.txt is no longer a page', async () => {
+    const space = await newSpace();
+    await files.write(space, 'a.md', '# A\n', null);
+    expect((await files.at(space, 'a.md'))!.kind).toBe('page');
+    await files.move(space, 'a.md', 'a.txt', null);
+    expect(await files.at(space, 'a.txt')).toMatchObject({ kind: 'file', name: 'a.txt', content: '# A\n' });
+  });
+
+  it("makes a Markdown file's id its public id, and leaves a file whose id another node has without one", async () => {
+    const id = `mine-${randomBytes(4).toString('hex')}`;
+    const space = await newSpace();
+    await files.write(space, 'first.md', `---\nid: ${id}\n---\n# First\n`, null);
+    expect((await files.at(space, 'first.md'))!.publicId).toBe(id);
+
+    const other = await newSpace();
+    expect(await files.write(other, 'second.md', `---\nid: ${id}\n---\n# Second\n`, null)).toMatchObject({ created: true });
+    const second = (await files.at(other, 'second.md'))!;
+    expect(second.publicId).toBeNull();
+    expect(second.meta).toMatchObject({ idTakenByAnotherNode: id });
+    expect(second.content).toContain('# Second');
+    // The first keeps it.
+    expect((await nodes.byPublicId(id))!.id).toBe((await files.at(space, 'first.md'))!.id);
+  });
+
+  it('refuses a path that is no path inside a space', async () => {
+    const space = await newSpace();
+    expect(await refusal(files.write(space, '../out.md', 'x', null))).toMatchObject({ status: 400, kind: 'node-path-invalid' });
+    expect(await refusal(files.write(space, '/abs.md', 'x', null))).toMatchObject({ status: 400, kind: 'node-path-invalid' });
+  });
+});
