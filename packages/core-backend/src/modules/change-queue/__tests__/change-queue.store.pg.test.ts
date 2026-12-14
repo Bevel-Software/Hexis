@@ -207,8 +207,11 @@ describe.skipIf(!PG_ADMIN_URL)('DbChangeQueue', () => {
     await queue.claimNext(ws);
     expect(await queue.workspacesWithWaiting()).toContain(ws);
 
-    expect(await queue.reviveApplying()).toBe(1);
-    expect(await queue.reviveApplying()).toBe(0);
+    // A claim is a moment in time (`40bf61b0b`): a fresh one is a live runner's and stays.
+    expect(await queue.reviveApplying(60_000)).toBe(0);
+    await db.execute(sql`update change_queue set claimed_at = now() - interval '3 minutes' where id = ${first}`);
+    expect(await queue.reviveApplying(60_000)).toBe(1);
+    expect(await queue.reviveApplying(60_000)).toBe(0);
     // The runner that had it settles nothing now; the entry is claimed afresh, first as before.
     const again = await queue.claimNext(ws);
     expect(again).toMatchObject({ id: first, status: 'applying' });

@@ -67,6 +67,8 @@ async function makeHarness(): Promise<Harness> {
     // A draft with a checkout: its writes go to it.
     writesToStore: vi.fn(async () => false),
     withFolderTurn: async <T>(_id: string, _dir: string, op: () => Promise<T>) => op(),
+    // Not a space's default branch: the per-file deletes of a draft or a checkout.
+    changesAsNodes: () => false,
     deleteFile: vi.fn(async (_id: string, relPath: string) => {
       await fs.rm(path.resolve(workspaceDir, relPath));
     }),
