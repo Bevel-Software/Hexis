@@ -2199,12 +2199,34 @@ async function buildCoreServices(
     [config.adminEmail],
   );
 
-  // The starter-pack question: one commit on the default branch through the
-  // same batch write the roles admin uses, the choice kept as a deployment
-  // setting. Read by its routes and by `start_session`'s first-run note.
+  // The starter-pack question: the pack's own spaces (D126), one commit in
+  // each through the same batch write the roles admin uses, the choice kept
+  // as a deployment setting. Read by its routes and by `start_session`'s
+  // first-run note.
   const starterPackService = new StarterPackService({
     packsDir: config.starterPacksDir,
     kb,
+    spaces: {
+      list: () => spacesService.list(),
+      create: async (request) => {
+        const space = await spacesService.create(request);
+        if (space.app === 'knowledge') {
+          // A starter pack is for the whole team: everyone reads its pages,
+          // as everyone may use the plugin it ships.
+          const opened = await accessRules.write({ userId: request.createdBy }, (writer) =>
+            writer.edit({
+              target: { spaceId: space.id, path: '' },
+              principal: { kind: 'everyone' },
+              next: () => [{ verb: 'read', deny: false }],
+              action: 'create',
+              verb: 'read',
+            }),
+          );
+          accessControl.rulesChanged([space.id, ...opened.nodeIds]);
+        }
+        return space;
+      },
+    },
     workspaceService,
     versionControl: versionControlService,
     adminAccess,
@@ -2226,7 +2248,6 @@ async function buildCoreServices(
       accessControl.rulesChanged([...seeded.nodeIds, ...shipped.nodeIds]);
     },
     disk,
-    pluginSource,
     pluginLocks: pluginProvisionService,
     events: eventBus,
     // Its own lock: one starter-pack choice at a time, a concern no other

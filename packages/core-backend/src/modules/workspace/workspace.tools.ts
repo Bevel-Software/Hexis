@@ -2457,17 +2457,24 @@ export function registerWorkspaceTools(
         const verdicts = await accessControl.canReadBatch(workspaceId, ctx.user.email, rels.map((rel) => `${knowledgeDir}/${rel}`));
         return new Map(rels.map((rel) => [rel, verdicts.get(`${knowledgeDir}/${rel}`) === true]));
       };
-      // A starter pack's pages, still as the pack wrote them, are tasks to
-      // fill in rather than pages anyone wrote: they leave the note standing,
-      // and the note names what the pack suggests drafting first. A pack
-      // page the caller may not read keeps the note away altogether: it
-      // names the pack and what it suggests drafting, which is about pages
-      // this caller is not to know of — in the checkout or gone from it.
+      if (!(await knowledgeFolderIsNew(disk, join(root, kbDirName), knowledgeDir, undefined, mayRead))) return null;
+      // A starter pack's pages are in the Knowledge space the pack made
+      // (D126). Still as the pack wrote them, they are tasks to fill in
+      // rather than pages anyone wrote: they leave the note standing, and
+      // the note names the space and what the pack suggests drafting first.
+      // A pack page the caller may not read keeps the note away altogether:
+      // it names the pack and what it suggests drafting, which is about
+      // pages this caller is not to know of.
       const starter = (await starterPacks?.firstRunStarter()) ?? null;
-      const pages = starter ? await readableStarterPages(ctx, workspaceId, knowledgeDir, starter.pages) : undefined;
-      if (starter && pages && pages.size < starter.pages.size) return null;
-      if (!(await knowledgeFolderIsNew(disk, join(root, kbDirName), knowledgeDir, pages, mayRead))) return null;
-      return firstRunNote(`${kbDirName}/${knowledgeDir}`, starter ?? undefined);
+      if (!starter) return firstRunNote(knowledgeDir);
+      const starterWs = workspaceIdForBranch(starter.branch);
+      if (!(await ctx.workspaceService.hasBootstrappedWorkspace(starterWs))) return null;
+      const pages = await readableStarterPages(ctx, starterWs, starter.pages);
+      if (pages.size < starter.pages.size) return null;
+      const starterRoot = await ctx.workspaceService.getWorkspacePath(starterWs);
+      const mayReadStarter = (rels: string[]) => accessControl.canReadBatch(starterWs, ctx.user.email, rels);
+      if (!(await knowledgeFolderIsNew(disk, join(starterRoot, kbDirName), '', pages, mayReadStarter))) return null;
+      return firstRunNote(knowledgeDir, starter);
     } catch (err) {
       log.debug('start_session: could not tell whether the knowledge base is new', {
         error: err instanceof Error ? err.message : String(err),
@@ -2476,16 +2483,15 @@ export function registerWorkspaceTools(
     }
   };
 
-  /** The starter pages (paths below the knowledge folder → text) the caller may read, and no other. */
+  /** The starter pages (paths in the pack's space → text) the caller may read, and no other. */
   const readableStarterPages = async (
     ctx: ToolContext,
     workspaceId: string,
-    knowledgeDir: string,
     pages: ReadonlyMap<string, string>,
   ): Promise<ReadonlyMap<string, string>> => {
     const rels = [...pages.keys()];
-    const verdicts = await accessControl.canReadBatch(workspaceId, ctx.user.email, rels.map((rel) => `${knowledgeDir}/${rel}`));
-    return new Map(rels.filter((rel) => verdicts.get(`${knowledgeDir}/${rel}`)).map((rel) => [rel, pages.get(rel)!]));
+    const verdicts = await accessControl.canReadBatch(workspaceId, ctx.user.email, rels);
+    return new Map(rels.filter((rel) => verdicts.get(rel)).map((rel) => [rel, pages.get(rel)!]));
   };
 
   // ── reads ──────────────────────────────────────────────────────────────

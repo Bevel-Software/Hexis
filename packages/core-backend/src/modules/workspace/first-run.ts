@@ -30,7 +30,9 @@
 
 import nodeFs from 'node:fs/promises';
 import { join } from 'node:path';
+import { setFrontmatterField } from '@bevel-software/platform-shared';
 import type { ITreeWalker } from '../../shared/fs.contract.js';
+import { extractFrontmatterId } from '../../shared/frontmatter-id.js';
 import { NEW_KNOWLEDGE_BASE_SECTION_ID } from '../agent-guide/index.js';
 import { BevelIgnoreStack } from '../kb-fs/index.js';
 
@@ -50,13 +52,17 @@ export const FIRST_RUN_SECTION_ID = NEW_KNOWLEDGE_BASE_SECTION_ID;
 
 /**
  * The starter pack a knowledge base was filled from, as far as the first-run
- * check cares: what the team chose, the pages it suggests drafting, and the
- * pages it wrote — by path below the knowledge folder, with the text each was
- * written with.
+ * check cares: what the team chose, the pages it suggests drafting, the
+ * Knowledge space the pack made for them (D126), and the pages it wrote — by
+ * path inside that space, with the text each was written with.
  */
 export interface FirstRunStarter {
   name: string;
   suggestedPages: readonly string[];
+  /** The pack's Knowledge space, by name: the first part of every path into it. */
+  space: string;
+  /** The branch people read that space on, as a branch reference. */
+  branch: string;
   pages: ReadonlyMap<string, string>;
 }
 
@@ -183,13 +189,19 @@ const JUDGE_CHUNK = 200;
 /**
  * Whether the file at `file` still holds exactly `written`, the text a starter
  * pack put there (line endings aside: a CRLF checkout of the same text is the
- * same page). No `written` means no pack wrote it.
+ * same page), or that text with the id the platform gave the page since: a
+ * page with no `id` gets one written into its frontmatter by the platform,
+ * which is nobody's writing. No `written` means no pack wrote it.
  */
 export async function isUntouchedStarterPage(file: string, written: string | undefined): Promise<boolean> {
   if (written === undefined) return false;
   const norm = (text: string) => text.replace(/\r\n?/g, '\n');
   try {
-    return norm(await nodeFs.readFile(file, 'utf8')) === norm(written);
+    const now = norm(await nodeFs.readFile(file, 'utf8'));
+    const then = norm(written);
+    if (now === then) return true;
+    const id = extractFrontmatterId(now);
+    return id !== null && now === norm(setFrontmatterField(then, 'id', id));
   } catch {
     return false;
   }
@@ -202,12 +214,12 @@ export async function isUntouchedStarterPage(file: string, written: string | und
  */
 export function firstRunNote(
   knowledgeFolder: string,
-  starter?: Pick<FirstRunStarter, 'name' | 'suggestedPages'>,
+  starter?: Pick<FirstRunStarter, 'name' | 'suggestedPages' | 'space'>,
 ): string {
   if (starter) {
     const pages = starter.suggestedPages.length > 0 ? ` (${starter.suggestedPages.join(', ')})` : '';
     return (
-      `This knowledge base is new: \`${knowledgeFolder}/\` holds the starter guide and the ${starter.name} starter pages, which are short placeholders to fill in. ` +
+      `This knowledge base is new: the space \`${starter.space}/\` holds the ${starter.name} starter pages, which are short placeholders to fill in. ` +
       `Once in this conversation, offer to draft its first pages${pages} from the person's website, repository or a few sentences of theirs, for them to review. ` +
       'If they asked for something else, answer that first and make the offer in one line. ' +
       `The guide's \`${FIRST_RUN_SECTION_ID}\` section says how.`

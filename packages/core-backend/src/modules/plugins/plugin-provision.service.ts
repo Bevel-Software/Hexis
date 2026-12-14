@@ -277,7 +277,7 @@ export class PluginProvisionService {
       // become `sales-team`), and it is the identity a conformant client
       // keys plugins on — two folders sharing it would be two plugins one
       // key, with no telling which a client resolves.
-      const slugTwin = await this.manifestNameTwin(name);
+      const slugTwin = await this.pluginNamed(name);
       if (slugTwin !== null) {
         throw new PluginProvisionError(
           `"${name}" and the existing plugin "${slugTwin}" would share the manifest name ` +
@@ -735,7 +735,7 @@ export class PluginProvisionService {
    * Refuses on a HOLE: a listing that could not see part of the tree cannot
    * prove a name free.
    */
-  private async manifestNameTwin(name: string): Promise<string | null> {
+  async pluginNamed(name: string): Promise<string | null> {
     const slug = pluginManifestName(name);
     for (const { space, discovery } of await this.discoveredSpaces()) {
       if (discovery.unreadable.length > 0) throw incompleteDiscovery(discovery.unreadable);

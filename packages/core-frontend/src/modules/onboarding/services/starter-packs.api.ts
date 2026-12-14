@@ -19,8 +19,12 @@ export interface ChosenStarterPack {
   name: string;
   /** The team's own "write your first page" request. */
   firstPagePrompt: string;
-  /** The pack's pages still exactly as it wrote them (workspace-relative): placeholders, not pages. */
+  /** The Knowledge space the pack made for its pages, by name; null when it is not there. */
+  space: string | null;
+  /** The pack's pages still exactly as it wrote them, as space paths: placeholders, not pages. */
   starterPages: string[];
+  /** Whether somebody wrote a page in the pack's space: one that is not a placeholder. */
+  written: boolean;
 }
 
 export interface StarterPacksAnswer {
@@ -39,6 +43,8 @@ export interface StarterPackApplied {
   skills: number;
   /** "Added 4 pages and 4 skills for Engineering." — empty for a skip. */
   summary: string;
+  /** The spaces the pack made and wrote into, by name. Empty for a skip. */
+  spaces: string[];
 }
 
 /** The id that answers "Skip, I'll start from scratch". */

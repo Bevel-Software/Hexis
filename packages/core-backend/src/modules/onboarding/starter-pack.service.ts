@@ -11,14 +11,17 @@
  * deployment setting `starterPack`, and its presence retires the question for
  * good.
  *
- * HOW THE PACK LANDS. As ONE commit on the default branch, authored by the
- * admin who chose it ("Add starter pages and skills for Sales"), through the
- * platform's own multi-file write: `LockingFilesystem.writeFiles`, the batch
- * a group rename uses. It takes every path's
- * lock, writes, commits the set as one change and pushes it, and the
- * protected branch's write gate applies to it as to any write — which an
- * admin passes, as the root's `write: Admin` says. Nothing is overwritten: a
- * path that already exists when the locks are held is left out of the batch.
+ * HOW THE PACK LANDS. In spaces of its own (D126): a Knowledge space named
+ * after the pack for its pages (`Sales`), and a Skills and Tools space for
+ * its plugin (`Sales Skills and Tools`), both kept by Hexis and owned by the
+ * admin who chose the pack. A space of that name the pack made on an earlier,
+ * interrupted try is used again. Each space gets ONE commit, authored by that
+ * admin ("Add starter pages and skills for Sales"), through the platform's
+ * own multi-file write: `LockingFilesystem.writeFiles`, the batch a group
+ * rename uses. It takes every path's lock, writes, commits the set as one
+ * change and pushes it, and the write gate applies to it as to any write,
+ * which the space's owner passes. Nothing is overwritten: a path that already
+ * exists when the locks are held is left out of the batch.
  *
  * ONE commit across every replica, too. Before the write the admin takes a
  * CLAIM — a settings row inserted only if absent, so of two admins choosing
@@ -64,6 +67,7 @@ import {
 import { logger } from '../../shared/logging.js';
 import { PushNeedsAgentResolutionError, VersionControlDomainError } from '../../shared/domain-errors.js';
 import type { KbContext } from '../../shared/kb-context.js';
+import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import type { IAdminAccessService } from '../admin/index.js';
 import type { IAccessControl } from '../access/index.js';
 import type { WorkspaceMutex } from '../kb-fs/index.js';
@@ -76,7 +80,6 @@ import {
   type FirstRunStarterSource,
   type MayRead,
 } from '../workspace/index.js';
-import type { PluginSource } from '../plugins/index.js';
 import {
   NO_STARTER_PACK,
   loadStarterPacks,
@@ -87,8 +90,11 @@ import {
 import type {
   IStarterPackService,
   PluginIdentityLocks,
+  ChosenStarterPack,
   StarterPackApplied,
   StarterPackSettings,
+  StarterPackSpace,
+  StarterPackSpaces,
   StarterPackWorkspaces,
   StarterPacksAnswer,
 } from './onboarding.contract.js';
@@ -122,6 +128,8 @@ export interface StarterPackServiceDeps {
   /** The packs folder (`STARTER_PACKS_DIR`, else the packaged `starter-packs/`). */
   packsDir: string;
   kb: KbContext;
+  /** The spaces a pack makes for itself, and finds again. */
+  spaces: StarterPackSpaces;
   workspaceService: StarterPackWorkspaces;
   versionControl: IVersionControlService;
   adminAccess: IAdminAccessService;
@@ -135,7 +143,7 @@ export interface StarterPackServiceDeps {
   accessControl: Pick<IAccessControl, 'canReadBatch'>;
   /**
    * Write the rules a pack's plugin starts with on the folder at `folder`
-   * (from the root of the repository of the workspace the pack is written
+   * (from the root of the repository of the workspace the plugin is written
    * into): the plugin `plugin`, run by `user`, with the rules of the
    * `access.md` the pack ships for it, when it ships one.
    */
@@ -147,9 +155,7 @@ export interface StarterPackServiceDeps {
    * judges its writes against.
    */
   disk: ITreeWalker & IFsProbe;
-  /** Plugin discovery over the checkout: what "a plugin by that name is already there" means, at any depth. */
-  pluginSource: Pick<PluginSource, 'discover'>;
-  /** The plugin creation's identity lock, held over the name check and the commit of the pack's plugins. */
+  /** The plugin creation's identity lock, held over the name check and the commit of the pack's plugins, and what "a plugin by that name is already there" means. */
   pluginLocks: PluginIdentityLocks;
   /** The SSE bus: `fs-tree-changed` sends every open tree on the branch to fetch again. */
   events?: { emit(event: { kind: 'fs-tree-changed'; workspaceId: string; branch: string }): void };
@@ -179,12 +185,7 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
       chosen,
       packs: isAdmin ? packs.map(({ id, name, description, order }) => ({ id, name, description, order })) : [],
       chosenPack: pack
-        ? {
-            id: pack.id,
-            name: pack.name,
-            firstPagePrompt: pack.firstPagePrompt,
-            starterPages: await this.untouchedPages(pack, user.email),
-          }
+        ? { id: pack.id, name: pack.name, firstPagePrompt: pack.firstPagePrompt, ...(await this.packKnowledge(pack, user.email)) }
         : null,
     };
   }
@@ -207,7 +208,7 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
        */
       const lease: Lease = { claims: [await this.claim(user)] };
       let pack: StarterPack | null = null;
-      let added: string[] = [];
+      let added: AddedPack = { pages: 0, skills: 0, spaces: [] };
       try {
         // Judged UNDER the claim, so an answer another replica recorded and
         // released between this call's start and its claim — a `none`, say
@@ -248,25 +249,59 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
           });
       }
       await this.release(lease);
-      if (!pack) return { id, name: null, pages: 0, skills: 0, summary: '' };
-      const pages = added.filter((p) => this.isPage(p)).length;
-      const skills = added.filter((p) => path.posix.basename(p) === 'SKILL.md').length;
-      return { id: pack.id, name: pack.name, pages, skills, summary: summaryOf(pack, pages, skills) };
+      if (!pack) return { id, name: null, pages: 0, skills: 0, summary: '', spaces: [] };
+      const { pages, skills, spaces } = added;
+      return { id: pack.id, name: pack.name, pages, skills, summary: summaryOf(pack, pages, skills), spaces };
     });
   }
 
-  /** The chosen pack as the agent's first-run note needs it, or null. */
+  /**
+   * The chosen pack as the agent's first-run note needs it, or null: none
+   * chosen, or its Knowledge space is not there any more.
+   */
   async firstRunStarter(): Promise<FirstRunStarter | null> {
     const chosen = await this.recordedChoice();
     if (!chosen || chosen === NO_STARTER_PACK) return null;
     const pack = (await loadStarterPacks(this.deps.disk, this.deps.packsDir)).find((p) => p.id === chosen);
     if (!pack) return null;
-    const knowledgeDir = this.deps.kb.layout.knowledgeBaseDir;
+    const space = await this.spaceOf(pack, 'knowledge');
+    if (!space) return null;
     const pages = new Map<string, string>();
-    for (const file of await this.pagesOf(pack)) {
-      pages.set(file.repoPath.slice(knowledgeDir.length + 1), file.content as string);
-    }
-    return { name: pack.name, suggestedPages: pack.suggestedPages, pages };
+    for (const page of await this.pagesOf(pack)) pages.set(page.rel, page.content);
+    return { name: pack.name, suggestedPages: pack.suggestedPages, space: space.name, branch: space.branch, pages };
+  }
+
+  /** The space the pack made for `app`, while it is there under the name the pack gave it and kept by Hexis. */
+  private async spaceOf(pack: StarterPack, app: StarterPackSpace['app']): Promise<PackSpace | null> {
+    const name = packSpaceNames(pack)[app];
+    const found = (await this.deps.spaces.list()).find((space) => space.name.toLowerCase() === name.toLowerCase());
+    return found && found.app === app && found.source === 'hexis' && found.defaultBranch ? { name: found.name, branch: found.defaultBranch } : null;
+  }
+
+  /**
+   * The space the pack writes its `app` content into: the one an earlier try
+   * made, or a new one kept by Hexis and owned by `user`. Refused when
+   * something else has the name.
+   */
+  private async packSpace(user: AuthUser, pack: StarterPack, app: StarterPackSpace['app']): Promise<PackSpace> {
+    const existing = await this.spaceOf(pack, app);
+    if (existing) return existing;
+    const name = packSpaceNames(pack)[app];
+    const made = await this.deps.spaces.create({ app, name, createdBy: user.id, creatorEmail: user.email });
+    if (!made.defaultBranch) throw new StarterPackError(`The space "${name}" could not be made.`, 500);
+    return { name: made.name, branch: made.defaultBranch };
+  }
+
+  /** Every file of the pack, at its SPACE path: `Sales/About us.md`, `Sales Skills and Tools/sales-starter/plugin.json`. */
+  private filesOf(pack: StarterPack): Promise<StarterPackFile[]> {
+    const names = packSpaceNames(pack);
+    // The pack's texts name its folders by placeholder; each is the space the folder became.
+    return starterPackFiles(this.deps.disk, pack, {
+      ...this.deps.kb.layout,
+      knowledgeBaseDir: names.knowledge,
+      pluginsDir: names.skills,
+      skillsDir: names.skills,
+    });
   }
 
   /** The recorded answer, read from the database so every replica agrees. */
@@ -373,112 +408,146 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
     return knowledgeFolderIsNew(disk, path.join(root, kb.kbDirName), knowledgeDir, undefined, mayRead);
   }
 
-  /** The pack's pages: its text files under the knowledge folder. */
-  private async pagesOf(pack: StarterPack): Promise<StarterPackFile[]> {
-    const files = await starterPackFiles(this.deps.disk, pack, this.deps.kb.layout);
-    return files.filter((f) => f.root === 'KnowledgeBase' && typeof f.content === 'string' && this.isPage(f.repoPath));
-  }
-
-  /** A page: a file under the knowledge folder that is not its access rules. */
-  private isPage(repoOrWsPath: string): boolean {
-    const { kbDirName, layout } = this.deps.kb;
-    const rel = repoOrWsPath.startsWith(`${kbDirName}/`) ? repoOrWsPath.slice(kbDirName.length + 1) : repoOrWsPath;
-    return rel.startsWith(`${layout.knowledgeBaseDir}/`) && path.posix.basename(rel) !== 'access.md';
+  /** The pack's pages: its text files for the Knowledge space, each by its path inside that space. Access rules are not pages. */
+  private async pagesOf(pack: StarterPack): Promise<Array<{ rel: string; content: string }>> {
+    const out: Array<{ rel: string; content: string }> = [];
+    for (const file of await this.filesOf(pack)) {
+      if (file.root !== 'KnowledgeBase' || typeof file.content !== 'string') continue;
+      const rel = insideSpace(file);
+      if (path.posix.basename(rel) !== 'access.md') out.push({ rel, content: file.content });
+    }
+    return out;
   }
 
   /**
-   * The pack's pages still as it wrote them, workspace-relative, and only
-   * those the caller may read: the list says a page exists and holds what
-   * the pack wrote, which is nothing to tell someone the page's access rules
-   * keep out — the same verdict the file routes give. Never clones.
+   * What the pack's Knowledge space holds, as the caller may see it: which
+   * of the pack's pages are still as it wrote them, and whether anyone wrote
+   * a page there. A page the caller may not read is not theirs to know of:
+   * it is in neither answer. Never clones.
    */
-  private async untouchedPages(pack: StarterPack, userEmail: string): Promise<string[]> {
-    const { kb, workspaceService, accessControl } = this.deps;
+  private async packKnowledge(pack: StarterPack, userEmail: string): Promise<Pick<ChosenStarterPack, 'space' | 'starterPages' | 'written'>> {
+    const { kb, workspaceService, accessControl, disk } = this.deps;
     try {
-      if (!kb.isBranchModelConfigured()) return [];
-      const workspaceId = kb.defaultWorkspaceId();
-      if (!(await workspaceService.hasBootstrappedWorkspace(workspaceId))) return [];
-      const root = await workspaceService.getWorkspacePath(workspaceId);
+      const space = await this.spaceOf(pack, 'knowledge');
+      if (!space) return { space: null, starterPages: [], written: false };
+      const workspaceId = workspaceIdForBranch(space.branch);
+      if (!(await workspaceService.hasBootstrappedWorkspace(workspaceId))) return { space: space.name, starterPages: [], written: false };
+      const repoDir = path.join(await workspaceService.getWorkspacePath(workspaceId), kb.kbDirName);
       const pages = await this.pagesOf(pack);
       const readable = await accessControl.canReadBatch(
         workspaceId,
         userEmail,
-        pages.map((p) => p.repoPath),
+        pages.map((p) => p.rel),
       );
-      const out: string[] = [];
-      for (const page of pages) {
-        if (!readable.get(page.repoPath)) continue;
-        const wsPath = `${kb.kbDirName}/${page.repoPath}`;
-        if (await isUntouchedStarterPage(path.join(root, ...wsPath.split('/')), page.content as string)) out.push(wsPath);
+      const mine = pages.filter((page) => readable.get(page.rel) === true);
+      const starterPages: string[] = [];
+      for (const page of mine) {
+        if (await isUntouchedStarterPage(path.join(repoDir, ...page.rel.split('/')), page.content)) starterPages.push(`${space.name}/${page.rel}`);
       }
-      return out;
+      const mayRead: MayRead = (rels) => accessControl.canReadBatch(workspaceId, userEmail, rels);
+      const untouched = await knowledgeFolderIsNew(disk, repoDir, '', new Map(mine.map((page) => [page.rel, page.content])), mayRead);
+      return { space: space.name, starterPages, written: !untouched };
     } catch (err) {
-      // A courtesy for the first-page step; an unreadable clone just means
-      // every page counts as written.
+      // A courtesy for the first-page step: a space that cannot be read
+      // just leaves the step to the tree on screen.
       log.debug('could not tell which starter pages are untouched', {
         error: err instanceof Error ? err.message : String(err),
       });
-      return [];
+      return { space: null, starterPages: [], written: false };
     }
   }
 
   /**
-   * Write the pack's absent files to the default branch as one commit;
-   * resolve to the paths written. `lease` is this call's claim, checked and
-   * renewed at the last moment (see `fence`).
+   * Make the pack's spaces and write its absent files into them, one commit
+   * a space. `lease` is this call's claim, checked and renewed before
+   * anything is made and again at each commit (see `fence`).
    */
-  private async apply(user: AuthUser, pack: StarterPack, lease: Lease): Promise<string[]> {
-    const { kb, workspaceService, versionControl, disk } = this.deps;
-    const branch = kb.defaultBranch;
-    const ws = await workspaceService.getOrCreateForBranch(branch);
-    const basePath = await workspaceService.getWorkspacePath(ws.id);
-    const files = await starterPackFiles(disk, pack, kb.layout);
-    // Held from the name check to the commit: the names the pack's plugins
-    // would take, on the lock a creation or a deletion of one of them takes.
-    return this.deps.pluginLocks.withIdentities(packPluginFolders(files, kb.layout.pluginsDir), async () => {
-      const writes = await this.plan(user, pack, files, path.join(basePath, kb.kbDirName), ws.id);
-      const fsys = new LockingFilesystem(
-        { basePath, contained: true },
-        { versionControl, workspaceId: ws.id, branch, user, kbDirName: kb.kbDirName },
+  private async apply(user: AuthUser, pack: StarterPack, lease: Lease): Promise<AddedPack> {
+    const files = await this.filesOf(pack);
+    const pages = files.filter((file) => file.root === 'KnowledgeBase');
+    const library = files.filter((file) => file.root !== 'KnowledgeBase');
+    const added: AddedPack = { pages: 0, skills: 0, spaces: [] };
+    // A space is an effect too: nothing is made for a claim that was taken over.
+    await this.fence(lease, user);
+    if (pages.length > 0) {
+      const space = await this.packSpace(user, pack, 'knowledge');
+      const written = await this.writeInto(space, user, pack, lease, async () =>
+        pages.map((file) => ({ path: `${this.deps.kb.kbDirName}/${insideSpace(file)}`, content: file.content })),
       );
-      let written: string[] = [];
-      try {
-        await fsys.writeFiles(writes, commitSubjectOf(pack), [], async (candidates) => {
-          // With every lock held and nothing written yet: first that this
-          // call may still add anything at all (a check that throws refuses
-          // the whole batch untouched), then only what is STILL absent, so a
-          // page someone made a moment ago is never replaced.
-          await this.fence(lease, user);
-          const absent: (typeof candidates)[number][] = [];
-          for (const w of candidates) {
-            if (!(await disk.exists(path.join(basePath, ...w.path.split('/'))))) absent.push(w);
-          }
-          written = absent.map((w) => w.path);
-          return absent;
-        });
-      } catch (err) {
-        // The commit landed and only its push is waiting: the pending-commit
-        // worker retries it, and the sync banner says so. The pack IS added.
-        if (!(err instanceof PushNeedsAgentResolutionError)) throw err;
-        log.warn(`starter pack "${pack.id}" committed; its push is being retried`, { error: err.message });
-      }
-      if (written.length > 0) {
-        // The plugin's rules joined the access model with the commit.
-        this.deps.events?.emit({ kind: 'fs-tree-changed', workspaceId: ws.id, branch });
-      }
-      return written;
-    });
+      added.spaces.push(space.name);
+      added.pages = written.filter((p) => path.posix.basename(p) !== 'access.md').length;
+    }
+    if (library.length > 0) {
+      const space = await this.packSpace(user, pack, 'skills');
+      // Held from the name check to the commit: the names the pack's plugins
+      // would take, on the lock a creation or a deletion of one of them takes.
+      const written = await this.deps.pluginLocks.withIdentities(packPluginFolders(library), () =>
+        this.writeInto(space, user, pack, lease, (repoDir, workspaceId) => this.plan(user, pack, library, repoDir, workspaceId)),
+      );
+      added.spaces.push(space.name);
+      added.skills = written.filter((p) => path.posix.basename(p) === 'SKILL.md').length;
+    }
+    return added;
   }
 
   /**
-   * The batch to write, workspace-relative: every pack file, with each plugin
-   * the pack carries made the admin's (see the module doc) — or left out
-   * whole when a plugin by that name is already there: a folder of that name
-   * at the plugins root, whatever it holds, or a plugin discovery lists under
-   * the same slug at any depth (one in a grouping folder included — the
-   * catalog would show two plugins of one name, and a grant would reach the
-   * wrong one). Refused outright when discovery could not read part of the
-   * checkout: a name cannot be proved free over a hole.
+   * Write the files `planned` answers into `space` as one commit on the
+   * branch people read it on, leaving out every path that is already there;
+   * resolve to the paths written, from the workspace's root.
+   */
+  private async writeInto(
+    space: PackSpace,
+    user: AuthUser,
+    pack: StarterPack,
+    lease: Lease,
+    planned: (repoDir: string, workspaceId: string) => Promise<{ path: string; content: string | Buffer }[]>,
+  ): Promise<string[]> {
+    const { kb, workspaceService, versionControl, disk } = this.deps;
+    const ws = await workspaceService.getOrCreateForBranch(space.branch);
+    const basePath = await workspaceService.getWorkspacePath(ws.id);
+    const writes = await planned(path.join(basePath, kb.kbDirName), ws.id);
+    if (writes.length === 0) return [];
+    const fsys = new LockingFilesystem(
+      { basePath, contained: true },
+      { versionControl, workspaceId: ws.id, branch: space.branch, user, kbDirName: kb.kbDirName },
+    );
+    let written: string[] = [];
+    try {
+      await fsys.writeFiles(writes, commitSubjectOf(pack), [], async (candidates) => {
+        // With every lock held and nothing written yet: first that this
+        // call may still add anything at all (a check that throws refuses
+        // the whole batch untouched), then only what is STILL absent, so a
+        // page someone made a moment ago is never replaced.
+        await this.fence(lease, user);
+        const absent: (typeof candidates)[number][] = [];
+        for (const w of candidates) {
+          if (!(await disk.exists(path.join(basePath, ...w.path.split('/'))))) absent.push(w);
+        }
+        written = absent.map((w) => w.path);
+        return absent;
+      });
+    } catch (err) {
+      // The commit landed and only its push is waiting: the pending-commit
+      // worker retries it, and the sync banner says so. The pack IS added.
+      if (!(err instanceof PushNeedsAgentResolutionError)) throw err;
+      log.warn(`starter pack "${pack.id}" committed; its push is being retried`, { error: err.message });
+    }
+    if (written.length > 0) {
+      // The plugin's rules joined the access model with the commit.
+      this.deps.events?.emit({ kind: 'fs-tree-changed', workspaceId: ws.id, branch: space.branch });
+    }
+    return written;
+  }
+
+  /**
+   * The batch for the pack's Skills and Tools space, workspace-relative:
+   * every file, with each plugin the pack carries made the admin's (see the
+   * module doc), or left out whole when a plugin by that name is already
+   * there: a folder of that name at the top of the space, whatever it holds,
+   * or a plugin of any Skills and Tools space that answers to the same slug
+   * (the catalogue would show two plugins of one name, and a grant would
+   * reach the wrong one). Refused outright when a space could not be read: a
+   * name cannot be proved free over a hole.
    */
   private async plan(
     user: AuthUser,
@@ -488,25 +557,16 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
     /** The workspace the pack is written into. */
     workspaceId: string,
   ): Promise<{ path: string; content: string | Buffer }[]> {
-    const { kbDirName, layout } = this.deps.kb;
-    const [existingFolders, discovered] = await Promise.all([
-      folderNames(this.deps.disk, path.join(repoDir, layout.pluginsDir)),
-      this.deps.pluginSource.discover(repoDir, { folder: layout.pluginsDir }),
-    ]);
-    if (discovered.unreadable.length > 0) {
-      throw new StarterPackError(
-        `Some of the knowledge base could not be read (${discovered.unreadable.join(', ')}), so the pack cannot be checked against the plugins already there. Try again.`,
-        503,
-      );
-    }
+    const { kbDirName } = this.deps.kb;
+    const existingFolders = await folderNames(this.deps.disk, repoDir);
     const writes: { path: string; content: string | Buffer }[] = [];
     const plugins = new Map<string, StarterPackFile[]>();
     for (const file of files) {
       if (file.root !== 'Plugins') {
-        writes.push({ path: `${kbDirName}/${file.repoPath}`, content: file.content });
+        writes.push({ path: `${kbDirName}/${insideSpace(file)}`, content: file.content });
         continue;
       }
-      const folder = pluginFolderOf(file, layout.pluginsDir);
+      const folder = pluginFolderOf(file);
       plugins.set(folder, [...(plugins.get(folder) ?? []), file]);
     }
     for (const [folder, pluginFiles] of plugins) {
@@ -517,29 +577,57 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
       }
       const taken =
         existingFolders.find((name) => name.toLowerCase() === folder.toLowerCase() || pluginManifestName(name) === slug) ??
-        discovered.plugins.find((p) => pluginManifestName(p.name) === slug)?.folder;
+        (await this.deps.pluginLocks.pluginNamed(folder));
       if (taken) {
         log.info(`starter pack "${pack.id}": a plugin "${taken}" is already there — its files are left as they are.`);
         continue;
       }
-      const root = `${layout.pluginsDir}/${folder}`;
       let shippedAccess: string | null = null;
       let hasManifest = false;
       for (const file of pluginFiles) {
-        if (file.repoPath === `${root}/access.md`) {
+        const rel = insideSpace(file);
+        if (rel === `${folder}/access.md`) {
           shippedAccess = typeof file.content === 'string' ? file.content : null;
           continue;
         }
-        if (file.repoPath === `${root}/${PLUGIN_MANIFEST_FILE}`) hasManifest = true;
-        writes.push({ path: `${kbDirName}/${file.repoPath}`, content: file.content });
+        if (rel === `${folder}/${PLUGIN_MANIFEST_FILE}`) hasManifest = true;
+        writes.push({ path: `${kbDirName}/${rel}`, content: file.content });
       }
       // The rules before the files: the admin runs the plugin, and the rules
       // the pack ships (which open it to the team) are brought in beside theirs.
-      await this.deps.seedPluginRules(workspaceId, user, root, slug, shippedAccess);
-      if (!hasManifest) writes.push({ path: `${kbDirName}/${root}/${PLUGIN_MANIFEST_FILE}`, content: renderPluginManifest(folder) });
+      await this.deps.seedPluginRules(workspaceId, user, folder, slug, shippedAccess);
+      if (!hasManifest) writes.push({ path: `${kbDirName}/${folder}/${PLUGIN_MANIFEST_FILE}`, content: renderPluginManifest(folder) });
     }
     return writes;
   }
+}
+
+/** One of a pack's spaces: its name, and the branch people read it on, as a branch reference. */
+interface PackSpace {
+  name: string;
+  branch: string;
+}
+
+/** What a choice added: the pages and skills that were absent, and the spaces they went into. */
+interface AddedPack {
+  pages: number;
+  skills: number;
+  spaces: string[];
+}
+
+/**
+ * The names of the spaces a pack makes (D126): its Knowledge space is named
+ * after the pack, its Skills and Tools space after that. The catch-all pack
+ * has no team to name, so its spaces are the team's.
+ */
+export function packSpaceNames(pack: Pick<StarterPack, 'id' | 'name'>): Record<StarterPackSpace['app'], string> {
+  const base = pack.id === CATCH_ALL_PACK ? 'Team' : pack.name;
+  return { knowledge: base, skills: `${base} Skills and Tools` };
+}
+
+/** A pack file's path inside its space: its space path without the space's name. */
+function insideSpace(file: StarterPackFile): string {
+  return file.repoPath.slice(file.repoPath.indexOf('/') + 1);
 }
 
 /** One call's claim over time: every value it wrote as the claim, newest first (see `fence`, `release`). */
@@ -555,14 +643,14 @@ function beingAdded(): StarterPackError {
   return new StarterPackError('Starter pages are being added right now. Try again in a moment.', 409);
 }
 
-/** The plugin folder (its first segment under the plugins root) a pack's plugin file belongs to. */
-function pluginFolderOf(file: StarterPackFile, pluginsDir: string): string {
-  return file.repoPath.slice(pluginsDir.length + 1).split('/')[0]!;
+/** The plugin folder (the first part of its path inside the space) a pack's plugin file belongs to. */
+function pluginFolderOf(file: StarterPackFile): string {
+  return insideSpace(file).split('/')[0]!;
 }
 
 /** The plugin folders a pack carries, each once. */
-function packPluginFolders(files: StarterPackFile[], pluginsDir: string): string[] {
-  return [...new Set(files.filter((f) => f.root === 'Plugins').map((f) => pluginFolderOf(f, pluginsDir)))];
+function packPluginFolders(files: StarterPackFile[]): string[] {
+  return [...new Set(files.filter((f) => f.root === 'Plugins').map((f) => pluginFolderOf(f)))];
 }
 
 /** The commit's subject: "Add starter pages and skills for Sales". */
