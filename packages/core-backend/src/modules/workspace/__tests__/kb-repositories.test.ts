@@ -1,4 +1,4 @@
-import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, vi } from 'vitest';
 import { KbRepositories, onlyRepository } from '../kb-repositories.js';
 import type { IKbRepository } from '../kb-repository.contract.js';

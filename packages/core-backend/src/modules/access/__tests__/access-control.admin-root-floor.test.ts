@@ -1,4 +1,4 @@
-import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import fs from 'node:fs/promises';
@@ -10,7 +10,6 @@ import { NodeFs } from '../../kb-fs/node-fs.js';
 
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
 import type { AuthService } from '../../auth/auth.service.js';
-import type { VersionControlService } from '../../version-control/version-control.service.js';
 import type { VersionControlEventBus } from '../../version-control/event-bus.js';
 import { usersDbDouble } from './users-db-double.js';
 import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';

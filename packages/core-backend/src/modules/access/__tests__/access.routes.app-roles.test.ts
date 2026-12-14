@@ -7,10 +7,8 @@ import express from 'express';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { accessOverMemory } from '../../../__tests__/real-access.js';
 import type { AccessMutationService } from '../access-mutation.service.js';
-import type { WorkspaceService } from '../../workspace/index.js';
 import type { AuthService } from '../../auth/index.js';
-import type { VersionControlEventBus, VersionControlService } from '../../version-control/index.js';
-import { realDisk } from '../../../__tests__/real-disk.js';
+import type { VersionControlEventBus } from '../../version-control/index.js';
 import { rolesGroupsOf } from '../../../__tests__/roles-groups.js';
 import { createAccessRoutes } from '../access.routes.js';
 import { usersDbDouble } from './users-db-double.js';
@@ -40,12 +38,6 @@ async function serve(appRoles: { displayName: string; description: string }[]): 
   dir = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-app-roles-route-'));
   await fs.mkdir(path.join(dir, KB), { recursive: true });
   const rolesGroups = await rolesGroupsOf({ roles: { Admin: [ADMIN.email] } });
-  const workspaceDir = dir;
-  const workspaceService = {
-    getOrCreateForBranch: vi.fn(async () => ({})),
-    getWorkspacePath: vi.fn(async () => workspaceDir),
-    readFile: vi.fn(async (_id: string, wsRel: string) => fs.readFile(path.join(workspaceDir, wsRel), 'utf-8')),
-  } as unknown as WorkspaceService;
   const { access: accessControl, rules } = accessOverMemory(rolesGroups);
   const authService = { getUserById: vi.fn(async () => ADMIN) } as unknown as AuthService;
   const app = express();

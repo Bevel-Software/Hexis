@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { realDisk } from '../../../__tests__/real-disk.js';
 import { rolesGroupsOf } from '../../../__tests__/roles-groups.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';

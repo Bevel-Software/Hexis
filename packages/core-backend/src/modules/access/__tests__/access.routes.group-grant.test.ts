@@ -1,4 +1,4 @@
-import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, afterEach } from 'vitest';
 
 import { CALLER, KB, routesWorld, rulesFile, type RoutesWorld, type RoutesWorldSeed } from './access-routes-world.js';

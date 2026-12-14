@@ -86,13 +86,6 @@ describe('AccessControlService.previewAccessAfterRelocation', () => {
     await fs.rename(path.join(repo, from), dest);
   }
 
-  /** Copy `from` to `to` on disk, leaving the source where it is. */
-  async function reallyCopy(from: string, to: string): Promise<void> {
-    const dest = path.join(repo, to);
-    await fs.mkdir(path.dirname(dest), { recursive: true });
-    await fs.cp(path.join(repo, from), dest, { recursive: true });
-  }
-
   const BASE = {
     'roles.yaml': 'roles:\n  Admin:\n    - admin@x.io\n',
     'access.md': rules('read:\n  - everyone\n'),

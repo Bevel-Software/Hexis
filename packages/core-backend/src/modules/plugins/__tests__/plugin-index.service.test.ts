@@ -54,14 +54,6 @@ describe('PluginIndexService', () => {
   const toolService = (list: ToolManualSummary[] = []): IToolManualService =>
     ({ listAllSummaries: async () => list }) as unknown as IToolManualService;
 
-  /**
-   * A link index that resolves no memberships — enough to put the service in
-   * the mode every real host runs in (counts follow links), without a tree to
-   * discover. Omit it to get the degraded, inline-only host.
-   */
-  const emptyLinks = () =>
-    ({ membership: async () => ({ bySkill: new Map(), byPlugin: new Map() }) }) as unknown as PluginLinkIndex;
-
   /** A link index that resolves each named plugin's linked skill ids to these folders. */
   const linksResolving = (rootsByPlugin: Record<string, string[]>) =>
     ({

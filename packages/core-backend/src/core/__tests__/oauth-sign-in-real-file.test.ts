@@ -100,7 +100,7 @@ async function serve() {
   } as unknown as WorkspaceService;
   const toolManualService = withSpaces(new ToolManualService(withWorkingCopyReads(workspaceService, KB_DIR), accessControl, kb, disk, new KbPluginSource(disk, kb)), kb);
   toolManualService.setMcpAuthDiscovery({ statusFor: async () => ({ status: 'open' as const }) });
-  const beginToolOAuthByKey = vi.fn(async (..._args: unknown[]) => ({ id: 'row-1', url: `${AUTHORIZE}?client_id=x` }));
+  const beginToolOAuthByKey = vi.fn(async () => ({ id: 'row-1', url: `${AUTHORIZE}?client_id=x` }));
   const deps = {
     secretsVault: { beginToolOAuthByKey },
     toolManualService,

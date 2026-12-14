@@ -28,7 +28,7 @@ import type { IAccessControl } from '../../access/index.js';
 import { ConnectionScope, NOT_AVAILABLE_TO_CONNECTION } from '../../agent-scope/index.js';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { ArchiveRefusedError, type ArchiveEntryJudge, type ArchiveLanding, type WorkspaceService } from '../workspace.service.js';
-import { DEFAULT_KB_LAYOUT, isBranchAuthoredBy, isOwnSuggestionsBranch } from '@bevel-software/platform-shared';
+import { isBranchAuthoredBy, isOwnSuggestionsBranch } from '@bevel-software/platform-shared';
 import { LockingFilesystem, normalizeWorkspacePath } from '../../kb-fs/index.js';
 import { GIT_INTERNALS_MESSAGE, PathNotFoundError } from '../../../shared/domain-errors.js';
 import { isAbsence } from '../../../shared/fs.contract.js';
@@ -2705,14 +2705,8 @@ describe('start_session', () => {
       return (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { sessionId: string; connectedAs: unknown; firstRun?: string };
     };
 
-    // Production fault (90d60151f, workspace.tools.ts firstRunFor): on a
-    // deployment older than spaces, which has its knowledge folder, the note
-    // now names `KnowledgeBase/` (`firstRunNote(knowledgeDir)`) where it named
-    // the checkout-prefixed `knowledge-base/KnowledgeBase/` the file tools
-    // report and the guide asks for ("Write the prefix where you can"). The
-    // commit says nothing of it, and a test of an existing deployment must
-    // pass unchanged.
-    it.fails('is there while the knowledge folder holds only the starter guide', async () => {
+    // The note names the knowledge folder by its space path, as the guide tells agents to (90d60151f).
+    it('is there while the knowledge folder holds only the starter guide', async () => {
       // Folder placeholders and access rules are not pages either.
       await mkdir(join(knowledge(), 'Empty'), { recursive: true });
       await writeFile(join(knowledge(), 'Empty', '.gitkeep'), '');
@@ -2721,7 +2715,10 @@ describe('start_session', () => {
       const res = await startSession();
 
       expect(res.sessionId).toBe('thread-xyz');
-      expect(res.firstRun).toBe(firstRunNote(`${KB_DIR}/KnowledgeBase`));
+      expect(res.firstRun).toBe(firstRunNote('KnowledgeBase'));
+      // The space path, with no checkout prefix.
+      expect(res.firstRun).toContain('`KnowledgeBase/` has no pages yet');
+      expect(res.firstRun).not.toContain(`${KB_DIR}/`);
       // The note rides beside the connection, not instead of it.
       expect(res.connectedAs).toBeNull();
       expect(res.firstRun).toContain(`\`${FIRST_RUN_SECTION_ID}\``);
@@ -2825,14 +2822,8 @@ describe('start_session', () => {
       expect(res).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
     });
 
-    // Production fault (90d60151f, workspace.tools.ts firstRunFor): on a
-    // deployment older than spaces, which has its knowledge folder, the note
-    // now names `KnowledgeBase/` (`firstRunNote(knowledgeDir)`) where it named
-    // the checkout-prefixed `knowledge-base/KnowledgeBase/` the file tools
-    // report and the guide asks for ("Write the prefix where you can"). The
-    // commit says nothing of it, and a test of an existing deployment must
-    // pass unchanged.
-    it.fails('judges the folder as the caller may see it: a page they may not read leaves the note standing', async () => {
+    // The note names the knowledge folder by its space path, as the guide tells agents to (90d60151f).
+    it('judges the folder as the caller may see it: a page they may not read leaves the note standing', async () => {
       await mkdir(join(knowledge(), 'Leadership'), { recursive: true });
       await writeFile(join(knowledge(), 'Leadership', 'Plan.md'), '# Plan\n');
       const planClosed = {
@@ -2842,7 +2833,7 @@ describe('start_session', () => {
       } as unknown as IAccessControl;
       const base = await startSessionApp('external', undefined, wsDir, undefined, planClosed);
       const res = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
-      expect(res.firstRun).toBe(firstRunNote(`${KB_DIR}/KnowledgeBase`));
+      expect(res.firstRun).toBe(firstRunNote('KnowledgeBase'));
     });
 
     // Production fault: start_session answers its default branch as a reference.

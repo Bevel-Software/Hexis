@@ -178,11 +178,8 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
     PG_TEST_TIMEOUT,
   );
 
-  // Production fault, older than this change: a save that drops the page's id
-  // leaves "guide" in the node's formerIds, and the id repair asks byPublicId,
-  // which finds that same node by its former id. So "guide" counts as taken and
-  // the page is given "guide2". It should get its own id back.
-  it.fails(
+  // b9c99e07e: the file's own node does not hold the id it had (D87).
+  it(
     'a page saved without its id gets the same id back',
     async () => {
       const p = await startPlatform();

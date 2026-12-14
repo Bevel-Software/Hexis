@@ -5,7 +5,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import type { AuthUser } from '@bevel-software/platform-shared';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../../__tests__/pg-scratch.js';
-import { realDisk } from '../../../__tests__/real-disk.js';
 import { DbPrincipalStore } from '../../access-index/index.js';
 import type { Database } from '../../database/index.js';
 import { DbNodeStore, DbNodeVersionStore } from '../../nodes/index.js';
@@ -71,15 +70,6 @@ describe.skipIf(!PG_ADMIN_URL)('the index of roles and groups', () => {
     // What a release before this one kept in the repository.
     await fs.writeFile(path.join(repo, 'roles.yaml'), 'roles:\n  Admin:\n    - ada@x.io\n  Leads:\n    - lee@x.io\n    - group:GTM Team\n');
     await fs.writeFile(path.join(repo, 'groups.yaml'), 'groups:\n  GTM Team:\n    - gil@x.io\n    - Lee@x.io\n  Design: []\n');
-
-    const workspace = {
-      getWorkspacePath: async () => root,
-      getOrCreateForBranch: async () => ({}),
-      readFile: async (_id: string, wsRel: string) => fs.readFile(path.join(root, wsRel), 'utf-8'),
-      writeFile: async (_id: string, wsRel: string, content: string) => fs.writeFile(path.join(root, wsRel), content),
-      deleteFile: async (_id: string, wsRel: string) => fs.rm(path.join(root, wsRel)),
-    };
-    const versionControl = { commitChanges: async () => ({}) };
     const { access, rules } = accessOverMemory(rolesGroups);
     rolesAdmin = new RolesAdminService(rolesGroups, access, rules);
     groupsAdmin = new GroupsAdminService(rolesGroups, access, rules);

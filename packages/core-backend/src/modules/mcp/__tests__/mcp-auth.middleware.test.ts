@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { Request, Response } from 'express';
 import { InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import { createMcpAuthMiddleware } from '../mcp-auth.middleware.js';
 import type { AuthService } from '../../auth/index.js';
@@ -10,11 +11,11 @@ import { AccountDeactivatedError, AuthBackendError } from '../../auth/index.js';
 const RESOURCE_METADATA_URL = 'https://bevel.example/.well-known/oauth-protected-resource/api/mcp';
 
 function makeReqRes(authorization?: string) {
-  const req: any = { headers: authorization ? { authorization } : {} };
+  const req = { headers: authorization ? { authorization } : {} } as unknown as Request;
   const setHeader = vi.fn();
   const status = vi.fn().mockReturnThis();
   const json = vi.fn().mockReturnThis();
-  const res: any = { setHeader, status, json };
+  const res = { setHeader, status, json } as unknown as Response;
   const next = vi.fn();
   return { req, res, next, setHeader, status, json };
 }
@@ -116,7 +117,7 @@ describe('createMcpAuthMiddleware', () => {
     expect(req.userId).toBe('user-9');
     expect(next).toHaveBeenCalled();
     // Token extraction must not silently include the scheme prefix.
-    expect((externalApiKeys as any).verifyAndLoadToken).toHaveBeenCalledWith('bevel_abc');
+    expect(vi.mocked(externalApiKeys.verifyAndLoadToken)).toHaveBeenCalledWith('bevel_abc');
   });
 
   it('401s on a non-Bearer scheme', async () => {
@@ -146,7 +147,7 @@ describe('createMcpAuthMiddleware', () => {
     expect(next).toHaveBeenCalled();
     // JWT path must NOT be touched for a bevel_ token — otherwise a leaked
     // key would also get a JWT-verify error logged.
-    expect((auth as any).verifyToken).not.toHaveBeenCalled();
+    expect(vi.mocked(auth.verifyToken)).not.toHaveBeenCalled();
   });
 
   it('401s a bevel_ token that is unknown or revoked with a plain invalid_token challenge — no resource_metadata', async () => {
@@ -203,8 +204,8 @@ describe('createMcpAuthMiddleware', () => {
     expect(req.agentConnectionId).toBe('conn-5');
     expect(next).toHaveBeenCalled();
     // Neither the connection-key nor the JWT path may see this token shape.
-    expect((externalApiKeys as any).verifyAndLoadToken).not.toHaveBeenCalled();
-    expect((auth as any).verifyToken).not.toHaveBeenCalled();
+    expect(vi.mocked(externalApiKeys.verifyAndLoadToken)).not.toHaveBeenCalled();
+    expect(vi.mocked(auth.verifyToken)).not.toHaveBeenCalled();
   });
 
   it('binds no agent for an OAuth token minted before connections existed, and still admits it', async () => {
@@ -260,7 +261,7 @@ describe('createMcpAuthMiddleware', () => {
     expect(req.userEmail).toBe('bob@example.com');
     expect(next).toHaveBeenCalled();
     // Make sure we didn't try the external-api-key path for a JWT.
-    expect((externalApiKeys as any).verifyAndLoadToken).not.toHaveBeenCalled();
+    expect(vi.mocked(externalApiKeys.verifyAndLoadToken)).not.toHaveBeenCalled();
   });
 
   it('401s when JWT verification fails', async () => {
@@ -318,8 +319,8 @@ describe('createMcpAuthMiddleware', () => {
       expect(req.agentConnectionId).toBe('conn-7');
       // Every request through the exchanged grant asks whether the
       // connection still admits one, and counts as a use of it.
-      expect((oauth as any).liveConnectionChoice).toHaveBeenCalledWith('conn-7');
-      expect((oauth as any).noteConnectionUse).toHaveBeenCalledWith('conn-7');
+      expect(vi.mocked(oauth.liveConnectionChoice)).toHaveBeenCalledWith('conn-7');
+      expect(vi.mocked(oauth.noteConnectionUse)).toHaveBeenCalledWith('conn-7');
     });
 
     it("serves an exchanged grant as its connection's CURRENT choice, not the one it was minted with", async () => {
@@ -362,7 +363,7 @@ describe('createMcpAuthMiddleware', () => {
       expect(setHeader).toHaveBeenCalledWith('WWW-Authenticate', expect.stringContaining('resource_metadata'));
       expect(req.agentConnectionId).toBeUndefined();
       // A refused request is no use of the connection.
-      expect((oauth as any).noteConnectionUse).not.toHaveBeenCalled();
+      expect(vi.mocked(oauth.noteConnectionUse)).not.toHaveBeenCalled();
     });
 
     it('401s an expired internal token', async () => {

@@ -258,12 +258,12 @@ export class FixtureAccessControlService extends AccessControlService {
   }
 
   /** {@link reload}, as a suite that rewrites a fixture file says it. */
-  invalidate(_workspaceId?: string): void {
+  invalidate(): void {
     this.reload();
   }
 
   /** {@link reload}, as a suite that rewrites named fixture files says it. */
-  filesChanged(_workspaceId?: string, _paths?: readonly string[]): void {
+  filesChanged(): void {
     this.reload();
   }
 }
