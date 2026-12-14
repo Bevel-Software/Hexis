@@ -299,12 +299,19 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect(await lastCommit('Work/edit.txt')).toEqual({ author: `${WES.name} <${WES.email}>`, subject: 'Update Work/edit.txt' });
     }, PG_TEST_TIMEOUT);
 
-    it('mkdir: answers created and makes a folder node; git has no empty folder to commit', async () => {
+    // Since 54944219e a folder is made through the nodes and kept in git (it was a node only, with nothing queued).
+    it('mkdir: answers created, makes a folder node, and git gets the folder by the caller', async () => {
       const before = await queueEntries();
       expect(ok(await wes.tool('mkdir', { branch: 'main', path: `${top}/Work/Empty/Deeper` }))).toEqual({ path: `${top}/Work/Empty/Deeper`, created: true });
       expect(await nodeAt('Work/Empty/Deeper')).toMatchObject({ kind: 'folder' });
-      expect(await queueEntries()).toBe(before);
       expect(names(await wes.tool('list_files', { branch: 'main', path: `${top}/Work/Empty` }))).toEqual(['Deeper']);
+      await eventually('the folder in git', async () => (await git(s.remote, '-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', 'main')).includes(`${s.prefix}Work/Empty/Deeper/`));
+      await settled();
+      const queued = (await queueEntries()) - before;
+      const kept = (await git(s.remote, '-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', 'main')).split('\n').filter((p) => p.startsWith(`${s.prefix}Work/Empty/`));
+      const last = (await git(s.remote, 'log', '-1', '--format=%an <%ae>|%s', 'main', '--', `${s.prefix}Work/Empty`)).trim();
+      console.log('MKDIR', JSON.stringify({ queued, kept, last }));
+      expect(last.startsWith(`${WES.name} <${WES.email}>|`)).toBe(true);
     }, PG_TEST_TIMEOUT);
 
     it('move_file: moves the node, says links are not rewritten, and git follows by the caller', async () => {
@@ -1265,10 +1272,8 @@ describe.skipIf(!PG_ADMIN_URL).each([
       console.log('EVENT', JSON.stringify(seen));
     }, PG_TEST_TIMEOUT);
 
-    // PINNED (test/tools-over-nodes): the route (`workspace.routes.ts`, DELETE /workspace/:id/file) removes a folder
-    // file by file through `workspaceService.deleteFile`; the folder's own node stays, empty, so `list_files` and the
-    // tree still name the folder while git has nothing of it.
-    it.fails('DELETE a folder: list_files and the tree no longer name it', async () => {
+    // Was pinned: the folder's own node stayed after a route DELETE (fixed in 54944219e).
+    it('DELETE a folder: list_files and the tree no longer name it', async () => {
       ok(await wes.call('PUT', fileRoute('AppRoutes/Del3/keep.txt'), { content: 'k\n' }));
       ok(await wes.call('PUT', fileRoute('AppRoutes/Del3/in/x.txt'), { content: 'x\n' }));
       ok(await wes.call('PUT', fileRoute('AppRoutes/Del3/in/y.txt'), { content: 'y\n' }));
@@ -1279,10 +1284,8 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect(tree).not.toContain(`${KB}/${s.prefix}AppRoutes/Del3/in"`);
     }, PG_TEST_TIMEOUT);
 
-    // PINNED (test/tools-over-nodes): the lead asks for one commit for a folder DELETE. The route
-    // (`workspace.routes.ts`, DELETE /workspace/:id/file) still deletes a folder file by file, each through
-    // `workspaceService.deleteFile`, which over nodes removes and drains: a folder of two files gives two commits.
-    it.fails('DELETE a folder reaches git in one commit', async () => {
+    // Was pinned: the route removed a folder file by file, one commit each (fixed in 54944219e).
+    it('DELETE a folder reaches git in one commit', async () => {
       ok(await wes.call('PUT', fileRoute('AppRoutes/Del2/a.txt'), { content: 'a\n' }));
       ok(await wes.call('PUT', fileRoute('AppRoutes/Del2/b.txt'), { content: 'b\n' }));
       await settled();
