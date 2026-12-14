@@ -88,8 +88,8 @@
       "in-app agent"
     ],
     "arguments": [
-      "body.name (required)",
-      "body.parent"
+      "body.in (required)",
+      "body.name (required)"
     ]
   },
   "delete_branch": {
