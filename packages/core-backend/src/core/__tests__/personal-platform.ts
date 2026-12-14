@@ -44,6 +44,8 @@ export interface Person {
   call(method: string, url: string, body?: unknown): Promise<Answer>;
   /** An agent tool, with this person's connection key. */
   tool(name: string, body: unknown): Promise<Answer>;
+  /** A tool hosted on a route of its own (`/api<url>`), with this person's connection key. */
+  toolAt(url: string, body: unknown): Promise<Answer>;
 }
 
 const answerOf = async (res: Response): Promise<Answer> => {
@@ -121,6 +123,14 @@ export async function startPersonalPlatform() {
             method,
             headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
             ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          }),
+        ),
+      toolAt: async (url, body) =>
+        answerOf(
+          await fetch(`${baseUrl}/api${url}`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
           }),
         ),
       tool: async (name, body) =>
