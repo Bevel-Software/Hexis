@@ -187,6 +187,8 @@ export class SpaceFiles {
           if (free === null) throw err;
           content = setFrontmatterField(content, 'id', free);
           size = Buffer.byteLength(content, 'utf-8');
+          // The number made the text longer: the limit holds for what is kept.
+          if (size > SPACE_FILE_MAX_BYTES) refuse(`"${path}" is larger than ${SPACE_FILE_MAX_BYTES / (1024 * 1024)} MiB.`, 'space-file-too-large', 413);
           input = { ...fileNodeInput(spaceId, path, content), sizeBytes: size, updatedBy: by };
           result = await this.deps.nodes.upsertFile(input, tx);
         }
