@@ -335,20 +335,7 @@ export interface IVersionControlService {
    * Pessimistic per the spec. Auto-released when the lock expires past TTL
    * without a heartbeat — stale locks must not block forever.
    *
-   * `opts.coordination` acquires the lock as a PURE MUTEX: the implementation
-   * skips its write-permission gate for the path, because the caller only
-   * wants to serialize against the path's writer (e.g. hold a
-   * file steady across a read → check → decide flow) and will never write the
-   * path itself. A coordination hold grants NO write authority — the mode is
-   * persisted on the lock row, and every path that would treat "you hold the
-   * lock" as write possession (`commitFileWhileLocked`, `releaseLock`'s
-   * commit enqueue) refuses a coordination hold. Contention, TTL, and
-   * heartbeat behave identically. Release ONLY via `releaseLockNoCommit` (or
-   * `releaseLockUntouched`) — `releaseLock` rejects rather than ever enqueue
-   * a commit for a hold that was never allowed to write. Internal callers
-   * only; never plumbed from a route.
-   *
-   * Every non-coordination acquire also passes the READ-BEFORE-WRITE gate, on
+   * Every acquire also passes the READ-BEFORE-WRITE gate, on
    * every branch: the caller must be able to read the path (for a new path,
    * where it lands), or the path must start a new folder directly under one
    * of the three roots (knowledge, skills, plugins). Nothing is created,
@@ -365,7 +352,7 @@ export interface IVersionControlService {
     branch: string,
     path: string,
     user: AuthUser,
-    opts?: { coordination?: boolean; withFolder?: boolean },
+    opts?: { withFolder?: boolean },
   ): Promise<AcquireLockResult>;
   /** Heartbeat to keep an acquired lock alive past its current TTL. */
   heartbeatLock(workspaceId: string, branch: string, path: string, user: AuthUser): Promise<FileLock>;
@@ -446,20 +433,8 @@ export interface IVersionControlService {
     user: AuthUser,
   ): Promise<void>;
   /**
-   * Whether the background commit queue holds a LIVE row (one the worker
-   * will still drive — pending or running, not a terminally-escalated one)
-   * for `(branch, path)`. Lets a caller that landed a commit but hit a push
-   * failure PROVE the retry vehicle exists instead of inferring it from
-   * lock state (a release that failed before its enqueue and a release that
-   * enqueued-then-dropped both leave the lock gone — only the queue itself
-   * can tell them apart).
-   */
-  hasQueuedCommit(workspaceId: string, branch: string, path: string): Promise<boolean>;
-  /**
    * Whether the workspace's local branch is ahead of (or has no) upstream —
-   * i.e. holds commits not yet published. The complement of `hasQueuedCommit`
-   * for push-retry proofs: no live queued row AND nothing unpushed means the
-   * worker already drained the row and published it.
+   * i.e. holds commits not yet published.
    */
   hasUnpushedCommits(workspaceId: string): Promise<boolean>;
   /** Current lock holder for `(branch, path)`, or null when nobody holds it. */

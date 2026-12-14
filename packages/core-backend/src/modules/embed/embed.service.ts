@@ -583,9 +583,7 @@ export class EmbedService implements IEmbedService {
   private async ensureHoldsLock(workspaceId: string, branch: string, wsPath: string, user: AuthUser): Promise<void> {
     const current = await this.versionControlService.getLock(workspaceId, branch, wsPath);
     if (current) {
-      // A coordination hold grants no write authority, so it is not "ours"
-      // for a save even when the id matches.
-      if (current.holderUserId === user.id && current.mode !== 'coordination') return;
+      if (current.holderUserId === user.id) return;
       throw new EmbedLockedError(current.holderName);
     }
     const taken = await this.versionControlService.acquireLock(workspaceId, branch, wsPath, user);
