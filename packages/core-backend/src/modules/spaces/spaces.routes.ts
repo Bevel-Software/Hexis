@@ -8,7 +8,9 @@ import '../auth/index.js'; // Express Request augmentation
 
 /** What the routes need beside the service: who may see a space, and who may make, change or remove one. */
 export interface SpacesRoutesDeps {
-  spaces: Pick<SpacesService, 'list' | 'get' | 'create' | 'update' | 'remove' | 'repositoryChoices' | 'repositoryChoice'>;
+  spaces: Pick<SpacesService, 'list' | 'get' | 'create' | 'update' | 'remove' | 'repositoryChoices' | 'repositoryChoice' | 'ensurePersonal'>;
+  /** The person's name as they are shown, for the name of their personal space; `''` when none is known. */
+  nameOf(userId: string): Promise<string>;
   /** Whether this person holds the "Create Spaces" capability. */
   mayManage(userEmail: string): Promise<boolean>;
   /** Whether this person may read the space at all: one they may not is not listed. */
@@ -125,6 +127,7 @@ function sourceOf(value: unknown): UpdateSpaceRequest['source'] {
  *
  *   GET    /            the spaces this person may read, and whether they may manage spaces
  *   POST   /            make a space (kept by Hexis, or a mirror of a git repository)
+ *   POST   /personal    the caller's personal space of an app, made when they have none (anyone signed in)
  *   PATCH  /:id         rename a space, change its mirror's token and settings, or change where its content is kept (`source`)
  *   POST   /:id/sync    "Sync now": bring the space's repository up to its host
  *   DELETE /:id         remove a space: a mirror leaves Hexis, a space kept by Hexis goes to the bin for 30 days
@@ -210,6 +213,21 @@ export function createSpacesRoutes(deps: SpacesRoutesDeps): express.Router {
       if (!email) return;
       const creator = { createdBy: req.userId ?? null, creatorEmail: email };
       res.status(201).json({ space: await answered(email, await deps.spaces.create(createRequestOf(req.body, creator))) });
+    } catch (err) {
+      sendError(res, err, 'spaces');
+    }
+  });
+
+  // A person's own space of an app: the one they have, or a new one. Anyone signed in may ask, for themselves only.
+  router.post('/personal', async (req, res) => {
+    try {
+      const email = userOf(req, res);
+      if (!email) return;
+      const userId = req.userId;
+      if (!userId) return void res.status(401).json({ error: 'Unauthenticated' });
+      const app = appOf((req.body as Record<string, unknown> | undefined)?.app);
+      const space = await deps.spaces.ensurePersonal({ userId, email, fullName: await deps.nameOf(userId) }, app);
+      res.status(200).json({ space: await answered(email, space) });
     } catch (err) {
       sendError(res, err, 'spaces');
     }

@@ -212,6 +212,9 @@ function asRefusal(err: unknown, name: string): unknown {
   if (pgErrorCode(err) === UNIQUE_VIOLATION && constraintOf(err) === 'spaces_name_unq') {
     return new SpaceRefusedError(`A space named "${name}" already exists.`, 409, 'space-name-taken');
   }
+  if (pgErrorCode(err) === UNIQUE_VIOLATION && constraintOf(err) === 'spaces_personal_unq') {
+    return new SpaceRefusedError('This person already has a personal space in this app.', 409, 'space-personal-exists');
+  }
   return err;
 }
 

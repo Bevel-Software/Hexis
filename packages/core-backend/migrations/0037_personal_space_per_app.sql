@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "spaces_personal_unq" ON "spaces" USING btree ("owner_user_id","app") WHERE "spaces"."kind" = 'personal' AND "spaces"."deleted_at" IS NULL;

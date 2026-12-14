@@ -260,6 +260,13 @@
       "when": 1797235043236,
       "tag": "0036_qualified_branch_refs",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797239967852,
+      "tag": "0037_personal_space_per_app",
+      "breakpoints": true
     }
   ]
 }
