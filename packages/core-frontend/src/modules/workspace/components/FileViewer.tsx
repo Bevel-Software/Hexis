@@ -17,7 +17,8 @@ import { useGit } from '../../git';
 import { LayoutContext } from '../../layout';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { fileHasAddress, useAddressedFile, useCanonicalFileUrl, useFileNav } from '../routing/kb-routes';
-import { SPACE_APP_ROOT, useSpaceLocation } from '../../spaces';
+import { SPACE_APP_ROOT, addressInSpace, isReachable, spacesOfApp, useSpaceLocation, useSpaces } from '../../spaces';
+import { NewSpaceDialog } from '../../spaces/components/NewSpaceDialog';
 import { PullNeededBanner } from '../../git/components/PullNeededBanner';
 import { GitSyncFailedBanner } from '../../git/components/GitSyncFailedBanner';
 import { ManageAccessDialog } from '../../access/components/ManageAccessDialog';
@@ -1156,6 +1157,10 @@ export function FileViewer() {
   // would flash under an admin for the length of one request, suggestions
   // and all, before the question replaced it.
   const starterPending = !starterPacks.settled || (starterPacks.answer?.offered === true && workspaceBranch === null);
+  // The list of spaces was read and Knowledge has none: nothing to open yet.
+  const { spaces: allSpaces, known: spacesKnown, mayManage: mayManageSpaces } = useSpaces();
+  const noKnowledgeSpace = spacesKnown && spacesOfApp(allSpaces, 'knowledge').length === 0;
+  const [makingSpace, setMakingSpace] = useState(false);
   // Opening a suggestion is NAVIGATION, the same as clicking the file in the
   // explorer or a tab: the URL is the canonical record of what is open, and a
   // refresh, share or back-press must land on the page — not on the empty
@@ -1199,7 +1204,32 @@ export function FileViewer() {
                 }}
               />
             </div>
-          ) : starterPending ? null : (
+          ) : starterPending ? null : noKnowledgeSpace ? (
+            // No space to read in (D114): the first step is to make one.
+            <div className="w-full max-w-md text-center">
+              <h2 className="mb-2 text-head text-ink">Create your first space.</h2>
+              <p className="mb-6 text-ui text-ink-muted">
+                {mayManageSpaces
+                  ? 'A space holds a team’s pages. Make one, then write in it or connect a repository.'
+                  : 'No space is shared with you yet. Ask an admin to make one or to share one with you.'}
+              </p>
+              {mayManageSpaces && (
+                <Button variant="primary" onClick={() => setMakingSpace(true)}>
+                  New space
+                </Button>
+              )}
+              {makingSpace && (
+                <NewSpaceDialog
+                  app="knowledge"
+                  onClose={() => setMakingSpace(false)}
+                  // A space with no repository yet cannot be opened: the list shows it once it can.
+                  onCreated={(space) => {
+                    if (isReachable(space)) navigate(addressInSpace(space));
+                  }}
+                />
+              )}
+            </div>
+          ) : (
             <div className="w-full max-w-md text-center">
               {starterNote && (
                 <p role="status" className="mb-4 text-ui text-ok">

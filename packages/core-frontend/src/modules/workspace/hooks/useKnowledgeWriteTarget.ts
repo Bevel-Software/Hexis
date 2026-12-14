@@ -227,9 +227,13 @@ export function useKnowledgeWriteTarget(knowledgeRoot: string | null): Knowledge
     return recheck();
   }, [recheck]);
 
+  // No Knowledge folder on screen (a page of no space): nothing is asked, so
+  // the answer is known at once, and an answer about a space just left is
+  // not this page's.
+  const nowhere = knowledgeRoot === null && kbDirName !== null;
   return {
-    folder: withdrawn ? null : answer.folder,
-    settled: answer.settled,
+    folder: withdrawn || nowhere ? null : answer.folder,
+    settled: answer.settled || nowhere,
     current: answer.settled && answer.askedFor === askingFor,
     recheck,
     resolve,
