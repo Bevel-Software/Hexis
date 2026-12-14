@@ -44,7 +44,7 @@ function stripKbDir(path: string, kbDirName: string): string {
 // Read at call time, not captured: the branch model is applied during boot,
 // and a value taken at registration would be the empty set that exists before it.
 const protectedInline = (kb: Pick<KbContext, 'protectedBranches'>) =>
-  [...kb.protectedBranches].map((b) => `\`${b}\``).join(' / ');
+  [...kb.protectedBranches].map((b) => `\`${gitBranchOf(b)}\``).join(' / ');
 
 // Output sub-schemas for the git-aliased version-control payloads (Branch, Change,
 // ChangeRequest, …). Defined once and referenced by the individual tool
@@ -550,7 +550,7 @@ export function registerVersionControlTools(
       type: 'object',
       properties: {
         sourceBranch: { type: 'string', minLength: 1, description: 'The draft branch carrying the changes.' },
-        targetBranch: { type: 'string', minLength: 1, description: `The branch to apply to (e.g. '${kb.defaultBranch}').` },
+        targetBranch: { type: 'string', minLength: 1, description: `The branch to apply to (e.g. '${gitBranchOf(kb.defaultBranch)}').` },
         title: { type: 'string', minLength: 1, maxLength: 256, description: 'Short imperative title (≤256 chars).' },
         description: { type: 'string', maxLength: 64_000, description: 'Optional markdown body shown verbatim to reviewers (≤64,000 chars).' },
         include: {

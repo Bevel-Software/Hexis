@@ -9,7 +9,7 @@ import { logger } from '../../../shared/logging.js';
 // callback of its own, and a module logger of the same name would be
 // shadowed exactly where it is meant to be the default.
 const startupLog = logger('kb-startup');
-import { branchForWorkspaceId, workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { branchForWorkspaceId, branchRefFor, workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import type { KbBranch, OnServerStart, ServerStartContext } from './on-server-start.js';
 import { BOT_EMAIL, BOT_NAME, git, lsRemoteHeads, stampIdentity, withTempDir } from './kb-git.js';
 import { StoreTree, type StoreObjects } from './store-tree.js';
@@ -640,6 +640,9 @@ export class KbStartupRunner {
       // each run asks afresh.
       this.goneFromRemote.clear();
       this.listedAt = fetchInstant();
+      // Before the remote is asked: it needs none, and a server that starts
+      // with the remote down must still find its checkouts where it looks.
+      await this.qualifyCheckoutFolders();
       const heads = await this.ensureRemote();
       // AFTER the remote answered: the configured address is known to be a
       // repository we can reach, so a clone of a different one is stale, not
@@ -754,7 +757,7 @@ export class KbStartupRunner {
     // fails for reasons of ours; this fails for reasons of the host's.
     let heads: Set<string>;
     try {
-      heads = await lsRemoteHeads(this.opts.gitRunner, url);
+      heads = await lsRemoteHeads(this.opts.gitRunner, url, this.repository.key);
       this.remoteContact = { at: Date.now(), ok: true };
     } catch (err) {
       // Git that never ran — no executable, a spawn refused — is a fact about
@@ -806,7 +809,7 @@ export class KbStartupRunner {
           // who seeded. A foreign seed is just an "existing remote"
           // discovered late, the same contract as a repo populated before
           // boot.
-          const reread = await lsRemoteHeads(this.opts.gitRunner, url);
+          const reread = await lsRemoteHeads(this.opts.gitRunner, url, this.repository.key);
           if (protectedBranches.every((b) => reread.has(b))) return reread;
           throw err;
         }
@@ -1184,6 +1187,51 @@ export class KbStartupRunner {
    * in place (its tip was imported before it moved, and the worktree was not
    * used yet: the rename of step 5 comes first), and put back when it is not.
    */
+  /**
+   * The disk half of migration `0036_qualified_branch_refs`: a checkout
+   * folder is named by its workspace id, and an id written before every
+   * branch named its repository has no `~<key>~` in front. Each such folder
+   * is renamed to the id it has now, and the repository is told where its
+   * worktrees went (`git worktree repair`).
+   *
+   * Safe to run again: a folder already renamed is not looked at, and the
+   * repair is asked for every checkout of this repository at each start that
+   * renamed one. A folder whose new name is taken stays, named in the log.
+   */
+  private async qualifyCheckoutFolders(): Promise<void> {
+    const entries = await fs.readdir(this.opts.workspacesRoot, { withFileTypes: true }).catch(() => []);
+    const prefix = branchRefFor(this.repository.key, '');
+    let renamed = 0;
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name.startsWith('~')) continue;
+      // Only a folder named as a workspace id of a branch: anything else is not ours.
+      const branch = branchForWorkspaceId(entry.name);
+      try {
+        if (workspaceIdForBranch(branch) !== entry.name) continue;
+        assertValidBranchName(branch);
+      } catch {
+        continue;
+      }
+      const from = path.join(this.opts.workspacesRoot, entry.name);
+      const to = path.join(this.opts.workspacesRoot, `${prefix}${entry.name}`);
+      if (await fs.stat(to).then(() => true, () => false)) {
+        startupLog.warn(`the checkout folder "${entry.name}" was not renamed: "${prefix}${entry.name}" is already there.`);
+        continue;
+      }
+      await fs.rename(from, to);
+      renamed += 1;
+    }
+    if (renamed === 0) return;
+    const checkouts: string[] = [];
+    for (const entry of await fs.readdir(this.opts.workspacesRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith(prefix)) continue;
+      const checkout = path.join(this.opts.workspacesRoot, entry.name, this.opts.kbDirName);
+      if ((await workingCopyShape(checkout).catch(() => 'none')) === 'worktree') checkouts.push(checkout);
+    }
+    if (checkouts.length > 0) await git(this.opts.gitRunner, this.repository.dir, ['worktree', 'repair', ...checkouts]);
+    startupLog.info(`renamed ${renamed} checkout folder(s) to name their repository.`);
+  }
+
   private async convertLegacyClones(): Promise<void> {
     let entries: import('node:fs').Dirent[];
     try {

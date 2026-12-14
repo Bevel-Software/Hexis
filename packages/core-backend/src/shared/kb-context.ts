@@ -74,25 +74,29 @@ export class KbContext {
     return this.model;
   }
 
-  /** The branch users land on and the default propose target; `''` until configured. */
+  /**
+   * The default branch of the repository the settings describe, as a branch
+   * reference: the branch users land on and the default propose target; `''`
+   * until configured. The settings themselves hold git names.
+   */
   get defaultBranch(): string {
-    return this.model.defaultBranch;
+    return this.defaultBranchOfRepository(PRIMARY_REPOSITORY_KEY);
   }
 
+  /** The protected branches of the repository the settings describe, as branch references. */
   get protectedBranches(): ReadonlySet<string> {
-    return this.model.protectedBranches;
+    return new Set([...this.model.protectedBranches].map((name) => branchRefFor(PRIMARY_REPOSITORY_KEY, name)));
   }
 
   /**
-   * Whether writes to this branch go through a change request. For the first
-   * repository that is its branch model. Every other repository has exactly
-   * one such branch, its default: asked with a branch reference
-   * (`~<key>~<branch>`), the answer is whether it names that one.
+   * Whether writes to this branch go through a change request. For the
+   * repository the settings describe that is its branch model. Every other
+   * repository has exactly one such branch, its default.
    */
   isProtectedBranch(name: string | null | undefined): boolean {
     if (!name) return false;
     const { repositoryKey, branch } = partsOfBranchRef(name);
-    if (repositoryKey === PRIMARY_REPOSITORY_KEY) return isProtectedBranch(this.model, name);
+    if (repositoryKey === PRIMARY_REPOSITORY_KEY) return isProtectedBranch(this.model, branch);
     return this.otherDefaults.get(repositoryKey) === branch;
   }
 
@@ -108,8 +112,7 @@ export class KbContext {
 
   /** The default branch of the repository with this key, as a branch reference; `''` when unknown. */
   defaultBranchOfRepository(repositoryKey: string): string {
-    if (repositoryKey === PRIMARY_REPOSITORY_KEY) return this.model.defaultBranch;
-    const branch = this.otherDefaults.get(repositoryKey);
+    const branch = repositoryKey === PRIMARY_REPOSITORY_KEY ? this.model.defaultBranch : this.otherDefaults.get(repositoryKey);
     return branch ? branchRefFor(repositoryKey, branch) : '';
   }
 
@@ -121,7 +124,7 @@ export class KbContext {
   /** The default branch of every repository, the first repository's first; unconfigured ones left out. */
   defaultBranches(): string[] {
     const others = [...this.otherDefaults.keys()].sort().map((key) => this.defaultBranchOfRepository(key));
-    return [this.model.defaultBranch, ...others].filter((ref) => ref !== '');
+    return [this.defaultBranch, ...others].filter((ref) => ref !== '');
   }
 
   /**
@@ -143,7 +146,7 @@ export class KbContext {
 
   /** The workspace id of the default branch's clone — the released catalog's home. */
   defaultWorkspaceId(): string {
-    return workspaceIdForBranch(this.model.defaultBranch);
+    return workspaceIdForBranch(this.defaultBranch);
   }
 
   /** The layout in effect: the three roots and the guide's file name, every name trimmed. */

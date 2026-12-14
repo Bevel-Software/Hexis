@@ -8,6 +8,7 @@ import { createBranch, deleteBranch, GitApiError } from '../../git';
 import { getOrCreateWorkspace, writeFile } from '../../workspace';
 import { openChangeRequest, fetchPrDetail } from '../../pr';
 import { listMyChangeRequests } from './change-requests.api';
+import { siblingBranch } from '../../spaces';
 
 /** The default branch's workspace id (id = encodeURIComponent(branch)), read lazily. */
 const defaultWorkspaceId = () => encodeURIComponent(DEFAULT_BRANCH);
@@ -38,7 +39,8 @@ export interface ProposalAuthor {
  * for the human reading the branch list.
  */
 export function knowledgeSuggestionBranchFor(user: ProposalAuthor): string {
-  return `${suggestionsBranchPrefixFor(user)}knowledge`;
+  // A branch of the repository the default branch is in.
+  return siblingBranch(DEFAULT_BRANCH, `${suggestionsBranchPrefixFor(user)}knowledge`);
 }
 
 export interface ProposeKnowledgeChangeInput {

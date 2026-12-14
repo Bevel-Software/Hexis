@@ -1,4 +1,4 @@
-import { PRIMARY_REPOSITORY_KEY, branchRefFor, partsOfBranchRef } from '../../shared/workspace-id.js';
+import { PRIMARY_REPOSITORY_KEY, branchRefFor, gitBranchOf, partsOfBranchRef } from '../../shared/workspace-id.js';
 import { SpaceRefusedError } from './space-names.js';
 import type { SpaceApp, SpaceKind } from './spaces.contract.js';
 
@@ -71,27 +71,27 @@ function spaceNamed(spaces: readonly SpaceView[], name: string): { space: SpaceV
  * The branch of the repository `repositoryKey` that `branch` means.
  *
  * `branch` is what a caller named: a branch reference, or a plain name. A
- * plain name is a branch of the space's own repository, and the name of the
- * deployment's default branch means that repository's default branch,
- * whatever it is called there: "the default branch" is one thing to a
- * person, in every space. A reference to ANOTHER repository cannot be meant:
- * a draft belongs to one repository.
+ * plain name is a branch of the space's own repository. The deployment's
+ * default branch, by reference or by its plain name, means that repository's
+ * default branch, whatever it is called there: "the default branch" is one
+ * thing to a person, in every space. Any other reference to ANOTHER
+ * repository cannot be meant: a draft belongs to one repository.
  */
 export function branchInRepository(branch: string, repositoryKey: string, defaults: DefaultBranches): string {
   const given = partsOfBranchRef(branch);
   if (given.repositoryKey === repositoryKey) return branch;
-  if (given.repositoryKey !== PRIMARY_REPOSITORY_KEY) {
+  const meansDefault = branch === defaults.defaultBranch || (given.repositoryKey === '' && branch === gitBranchOf(defaults.defaultBranch));
+  if (meansDefault) {
+    const own = defaults.defaultBranchOfRepository(repositoryKey);
+    if (own) return own;
+  } else if (given.repositoryKey !== '') {
     throw new SpaceRefusedError(
       'That branch belongs to another space. A draft holds changes to the spaces of one repository only.',
       400,
       'space-branch-mismatch',
     );
   }
-  if (branch === defaults.defaultBranch) {
-    const own = defaults.defaultBranchOfRepository(repositoryKey);
-    if (own) return own;
-  }
-  return branchRefFor(repositoryKey, branch);
+  return branchRefFor(repositoryKey, given.branch);
 }
 
 /**
@@ -112,14 +112,21 @@ export function resolveSpacePath(
 
   if (!found) {
     // No space of that name: a path of the first repository, as it is.
-    if (partsOfBranchRef(branch).repositoryKey !== PRIMARY_REPOSITORY_KEY) {
+    const named = partsOfBranchRef(branch).repositoryKey;
+    if (named !== PRIMARY_REPOSITORY_KEY && named !== '') {
       throw new SpaceRefusedError(
         `"${first}" is not a space of the repository that branch belongs to. Start the path with the name of a space.`,
         400,
         'space-branch-mismatch',
       );
     }
-    return { space: null, repositoryKey: PRIMARY_REPOSITORY_KEY, branch, path, viaFormerName: false };
+    return {
+      space: null,
+      repositoryKey: PRIMARY_REPOSITORY_KEY,
+      branch: branchInRepository(branch, PRIMARY_REPOSITORY_KEY, defaults),
+      path,
+      viaFormerName: false,
+    };
   }
 
   const { space, viaFormerName } = found;

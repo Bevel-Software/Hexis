@@ -8,8 +8,7 @@ import { PRIMARY_REPOSITORY_KEY, isRepositoryKey, repositoryKeyOfWorkspaceId } f
  * The first repository stays where it always was. Every other repository has
  * a folder of its own under {@link OTHER_REPOSITORIES_DIR}, named by its key.
  * A working copy, and every other folder kept per branch, is named by the
- * workspace id, and the id of a branch of another repository starts with
- * `~<key>~` (`workspace-id.ts`).
+ * workspace id, which starts with `~<key>~` (`workspace-id.ts`).
  *
  * So the repository a git command is for can be read from the folder it runs
  * in ({@link repositoryKeyOfDir}), which is how the git runner picks the
@@ -43,13 +42,11 @@ export function repositoryKeyOfDir(dir: string): string {
     const segment = segments[i]!;
     if (segment === OTHER_REPOSITORIES_DIR) {
       const key = segments[i + 1];
-      if (key !== undefined && isRepositoryKey(key) && key !== PRIMARY_REPOSITORY_KEY) return key;
+      if (key !== undefined && isRepositoryKey(key)) return key;
       continue;
     }
-    if (segment.startsWith('~')) {
-      const key = repositoryKeyOfWorkspaceId(segment);
-      if (key !== PRIMARY_REPOSITORY_KEY) return key;
-    }
+    const key = repositoryKeyOfWorkspaceId(segment);
+    if (key !== '') return key;
   }
   return PRIMARY_REPOSITORY_KEY;
 }

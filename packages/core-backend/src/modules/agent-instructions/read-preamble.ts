@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { KbContext } from '../../shared/kb-context.js';
 import { isAbsence, type IFsProbe } from '../../shared/fs.contract.js';
+import { gitBranchOf } from '../../shared/workspace-id.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import { PREAMBLE_FILE } from './compose.js';
 
@@ -48,7 +49,7 @@ export async function readAgentPreamble(
   const { kbDirName, defaultBranch } = kb;
   const notRegular = (kind: string): Error =>
     new Error(
-      `${PREAMBLE_FILE} on branch "${defaultBranch}" is a ${kind}, not a regular file at its own place; ` +
+      `${PREAMBLE_FILE} on branch "${gitBranchOf(defaultBranch)}" is a ${kind}, not a regular file at its own place; ` +
         'refusing to read it. Replace it with a plain markdown file in the repository folder.',
     );
   await workspace.getOrCreateForBranch(defaultBranch);

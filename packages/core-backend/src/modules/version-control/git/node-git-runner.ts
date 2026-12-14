@@ -12,6 +12,7 @@ import {
 } from '../../../shared/git.contract.js';
 import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { PRIMARY_REPOSITORY_KEY } from '../../../shared/workspace-id.js';
+import { repositoryKeyOfDir } from '../../../shared/repository-dirs.js';
 import { logger } from '../../../shared/logging.js';
 import { credentialHelperValue, sharedCheckoutFlock } from '../../kb-fs/index.js';
 
@@ -294,8 +295,8 @@ export class NodeGitRunner implements IGitRunner {
 
   /** The repository a command run in `cwd` is for, and what it authenticates with. */
   private repositoryOf(cwd: string): { key: string; credentials: GitCredentials } {
-    const key = this.repositories?.keyOfDir(cwd) ?? PRIMARY_REPOSITORY_KEY;
-    if (key === PRIMARY_REPOSITORY_KEY || !this.repositories) return { key: PRIMARY_REPOSITORY_KEY, credentials: this.credentials };
+    const key = this.repositories?.keyOfDir(cwd) ?? repositoryKeyOfDir(cwd);
+    if (key === PRIMARY_REPOSITORY_KEY || !this.repositories) return { key, credentials: this.credentials };
     return { key, credentials: this.repositories.credentialsOf(key) };
   }
 

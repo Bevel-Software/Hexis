@@ -79,7 +79,7 @@ import { redactSecret } from '../../shared/redact-secret.js';
 import { writesEveryChangedPath, type PullRequestService } from './git/pull-request.service.js';
 import type { IChangeRequestReviewService } from './change-request-review/change-request-review.interface.js';
 import type { WorkspaceService } from '../workspace/index.js';
-import { PRIMARY_REPOSITORY_KEY, branchRefFor, workspaceIdForBranch, branchForWorkspaceId, gitBranchOf, repositoryKeyOfBranch, siblingBranchRef } from '../../shared/workspace-id.js';
+import { branchRefFor, workspaceIdForBranch, branchForWorkspaceId, gitBranchOf, repositoryKeyOfBranch, siblingBranchRef } from '../../shared/workspace-id.js';
 import type { IAccessControl } from '../access/index.js';
 import type { FileLockService } from './file-lock.service.js';
 import { canonicalFileIdentity } from '../../shared/canonical-file-identity.js';
@@ -1014,8 +1014,8 @@ export class VersionControlService implements IVersionControlService {
     const source = repositoryKeyOfBranch(sourceBranch);
     const target = repositoryKeyOfBranch(targetBranch);
     if (source === target) return [sourceBranch, targetBranch];
-    if (target === PRIMARY_REPOSITORY_KEY) return [sourceBranch, branchRefFor(source, targetBranch)];
-    if (source === PRIMARY_REPOSITORY_KEY) return [branchRefFor(target, sourceBranch), targetBranch];
+    if (target === '') return [sourceBranch, branchRefFor(source, targetBranch)];
+    if (source === '') return [branchRefFor(target, sourceBranch), targetBranch];
     throw new VersionControlValidationError(
       `"${sourceBranch}" and "${targetBranch}" are in different repositories. A change across two repositories is two change requests, one in each.`,
       { kind: 'cross-repository', sourceBranch, targetBranch },

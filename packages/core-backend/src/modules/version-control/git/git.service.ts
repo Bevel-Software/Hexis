@@ -42,7 +42,7 @@ export function branchInRepositoryOf(within: string, name: string): string {
   const own = repositoryKeyOfBranch(within);
   const given = partsOfBranchRef(name);
   if (given.repositoryKey === own) return name;
-  if (given.repositoryKey === PRIMARY_REPOSITORY_KEY) return branchRefFor(own, name);
+  if (given.repositoryKey === '') return branchRefFor(own, name);
   throw new VersionControlValidationError(`"${name}" is in another repository than "${within}".`, { kind: 'cross-repository', branch: name });
 }
 
@@ -1125,7 +1125,8 @@ export class GitService implements IGitService {
    * of a person whose address has no usable localpart.
    */
   async mayDeleteBranch(_workspaceId: string, name: string, user: AuthUser): Promise<boolean> {
-    if (isOwnBranch(name, { email: user.email, id: user.id })) return true;
+    // Authorship is in the branch's own name, not in which repository it is in.
+    if (isOwnBranch(gitBranchOf(name), { email: user.email, id: user.id })) return true;
     return this.accessControl ? await this.accessControl.isAdmin(user.email) : false;
   }
 

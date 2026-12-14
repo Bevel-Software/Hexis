@@ -899,7 +899,7 @@ export function ChangeRequestDialog({
    * confirm something they have no way to recognise. Authors and admins read
    * the same sentence; what varies is the branch, not who is looking.
    */
-  const armedDeleteLabel = cr.branch.startsWith('suggestions/')
+  const armedDeleteLabel = branchLabel(cr.branch).startsWith('suggestions/')
     ? 'Really delete request and branch?'
     : `Really delete request and branch ${branchLabel(cr.branch)}?`;
   async function deleteRequest() {

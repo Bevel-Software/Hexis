@@ -2,6 +2,7 @@ import path from 'node:path';
 import { gitignoreLiteral, renderKbLayoutPlaceholders, type KbLayout } from '@bevel-software/platform-shared';
 import { IGNORE_FILENAME, isAbsence, type EntryStat, type IFsProbe } from '../../../../shared/fs.contract.js';
 import type { KbContext } from '../../../../shared/kb-context.js';
+import { gitBranchOf } from '../../../../shared/workspace-id.js';
 
 import { PREAMBLE_FILE } from '../../../agent-instructions/index.js';
 import { sharedFileRulesSection } from '../../../agent-instructions/index.js';
@@ -81,7 +82,8 @@ export type TemplateKb = Pick<KbContext, 'layout'> & Partial<Pick<KbContext, 'de
 export function renderTemplateText(text: string, layout: KbLayout, defaultBranch = ''): string {
   return renderKbLayoutPlaceholders(text, layout).replaceAll(
     SHARED_FILE_RULES_PLACEHOLDER,
-    () => sharedFileRulesSection(layout, defaultBranch),
+    // The rules name the branch as people and agents write it: git's own name.
+    () => sharedFileRulesSection(layout, gitBranchOf(defaultBranch)),
   );
 }
 

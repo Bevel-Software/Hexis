@@ -13,7 +13,7 @@ import { sql } from 'drizzle-orm';
 import { DEFAULT_DB_SCHEMA, assertSearchPath } from '../modules/database/connection.js';
 import { DEFAULT_SECRETS_SCOPE } from '../modules/secrets-vault/secrets-variable-loader.js';
 import { KbContext } from '../shared/kb-context.js';
-import { branchForWorkspaceId, gitBranchOf, repositoryKeyOfBranch, repositoryKeyOfWorkspaceId, workspaceIdForBranch } from '../shared/workspace-id.js';
+import { branchForWorkspaceId, gitBranchOf, isBranchRef, repositoryKeyOfBranch, repositoryKeyOfWorkspaceId, workspaceIdForBranch } from '../shared/workspace-id.js';
 import { fileBodyReader } from '../modules/code-mode/index.js';
 import { getDb, type Database } from '../modules/database/connection.js';
 import { runCoreMigrations } from '../modules/database/migrate.js';
@@ -827,11 +827,14 @@ async function buildCoreServices(
   // for an overlay that still reads them — now, and again when the setup-
   // completing save applies a model or a layout. Nothing in this package
   // reads them; a host serving several knowledge bases turns this off.
+  // The model as the settings hold it: git names, not branch references.
+  const settingsModel = () => ({
+    defaultBranch: kb.branchModel.defaultBranch,
+    protectedBranches: [...kb.branchModel.protectedBranches],
+  });
   if (ports.mirrorSharedBindings !== false) {
     const mirrorBranchModel = () => {
-      if (kb.isBranchModelConfigured()) {
-        configureBranchModel({ defaultBranch: kb.defaultBranch, protectedBranches: [...kb.protectedBranches] });
-      }
+      if (kb.isBranchModelConfigured()) configureBranchModel(settingsModel());
     };
     const mirrorLayout = () => configureKbLayout(kb.layout);
     mirrorBranchModel();
@@ -857,10 +860,7 @@ async function buildCoreServices(
   };
   kb.onBranchModelApplied(() => {
     if (applyingFromAnotherWorker) return;
-    recordApplied(
-      branchModelEverywhere.applied({ defaultBranch: kb.defaultBranch, protectedBranches: [...kb.protectedBranches] }),
-      'branch model',
-    );
+    recordApplied(branchModelEverywhere.applied(settingsModel()), 'branch model');
   });
   kb.onLayoutApplied(() => {
     if (applyingFromAnotherWorker) return;
@@ -1853,7 +1853,8 @@ async function buildCoreServices(
     },
     connectedRepositoryInside: (fullName, branch) => githubApp.insideOf(fullName, branch),
     first: {
-      defaultBranch: () => kb.defaultBranch,
+      // Git's own name: it is stored in the repository's row.
+      defaultBranch: () => kb.branchModel.defaultBranch,
       folders: () => ({
         knowledge: kb.layout.knowledgeBaseDir,
         skills: kb.layout.skillsDir,
@@ -2343,7 +2344,7 @@ async function buildCoreServices(
   // save applies lands without a restart, and the distribution's hook sees
   // every composition.
   const agentGuideSectionsReader: AgentGuideSectionsReader = () =>
-    agentGuideSections(kb.layout, ports.agentGuide, { kbDirName, defaultBranch: kb.defaultBranch });
+    agentGuideSections(kb.layout, ports.agentGuide, { kbDirName, defaultBranch: kb.branchModel.defaultBranch });
   const agentGuide: AgentGuideReader = async () => joinGuideSections(await agentGuideSectionsReader());
   const agentGuideStart: AgentGuideReader = async () => guideStartText(await agentGuideSectionsReader());
   // The Audit log. Records through the proxy below (every call an external
@@ -2441,8 +2442,8 @@ async function buildCoreServices(
       // read per request so a layout the setup save applies lands without a restart.
       kbLayout: () => kb.layout,
       // The branch the shared rules name as the one people read — a getter
-      // too, so the name in effect is the one an agent is told.
-      defaultBranch: () => kb.defaultBranch,
+      // too, so the name in effect is the one an agent is told. Git's own name.
+      defaultBranch: () => kb.branchModel.defaultBranch,
       secretsScope,
       // Read at listing time, by when the hints below exist.
       readOnlyOverrides: () => readOnlyHints.overrides(),
@@ -2627,10 +2628,14 @@ async function buildCoreServices(
   // default), the existence asked without cloning anything.
   const toolHandlerFactory = createToolHandlerFactory(resolveToolContext, writeAccess, {
     defaultBranch: () => kb.defaultBranch,
-    isMissing: (branch) => workspaceService.isBranchMissing(branch),
-    // A plain draft name names one repository; anything else is passed on as it came.
+    // A plain name is in no repository yet: the space of the call's path places it, or opening it answers.
+    isMissing: async (branch) => isBranchRef(branch) && (await workspaceService.isBranchMissing(branch)),
+    // A plain draft name names one repository. The default branch's plain
+    // name means the default branch, which a path's space reads as its own
+    // repository's. Anything else is passed on as it came.
     inward: async (name) => {
-      if (name.startsWith('~')) return name;
+      if (isBranchRef(name)) return name;
+      if (name === kb.branchModel.defaultBranch) return kb.defaultBranch;
       const found = await workspaceService.branchesNamed(name);
       return found.length === 1 ? found[0]! : name;
     },

@@ -253,6 +253,13 @@
       "when": 1797209385592,
       "tag": "0035_drop_lock_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797235043236,
+      "tag": "0036_qualified_branch_refs",
+      "breakpoints": true
     }
   ]
 }

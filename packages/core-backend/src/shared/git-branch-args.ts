@@ -1,11 +1,11 @@
-import { PRIMARY_REPOSITORY_KEY, isRepositoryKey } from './workspace-id.js';
+import { isRepositoryKey } from './workspace-id.js';
 
 /**
  * Where a branch reference becomes a git branch name: in the arguments of a
  * git command, at the one place commands are run.
  *
- * The application names a branch of any repository but the first as
- * `~<repository key>~<git branch>` (`workspace-id.ts`). Git knows only the
+ * The application names a branch as `~<repository key>~<git branch>`
+ * (`workspace-id.ts`). Git knows only the
  * git name, and the directory a command runs in already says which
  * repository it is for. So the runner takes the prefix of THAT repository out
  * of every argument that can carry a branch, and code above it passes
@@ -63,12 +63,11 @@ function isPathOrAddress(text: string): boolean {
 
 /**
  * `args` with the references of the repository `repositoryKey` turned into
- * git branch names. For the first repository, whose references are git names
- * already, and for a key that is none, the arguments are answered as they
- * came.
+ * git branch names. For a key that is none, the arguments are answered as
+ * they came.
  */
 export function gitArgsWithBranchNames(repositoryKey: string, args: readonly string[]): string[] {
-  if (repositoryKey === PRIMARY_REPOSITORY_KEY || !isRepositoryKey(repositoryKey)) return [...args];
+  if (!isRepositoryKey(repositoryKey)) return [...args];
   const prefix = new RegExp(`(^|[/:.^=+])~${escapeRegExp(repositoryKey)}~`, 'g');
   const out: string[] = [];
   let subcommand: string | null = null;
