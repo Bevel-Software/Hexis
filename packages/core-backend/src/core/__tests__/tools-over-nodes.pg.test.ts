@@ -1,0 +1,898 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { join } from 'node:path';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import AdmZip from 'adm-zip';
+import { sql } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
+import { KB, startPersonalPlatform, type Answer, type Person, type PersonalPlatform } from './personal-platform.js';
+
+/**
+ * The file tools over nodes (f47a75533), through the whole server on Postgres
+ * with real git.
+ *
+ * On a space's default branch, `list_files`, `read_file`, `grep`,
+ * `write_file`, `edit_file`, `delete_file`, `delete_folder`, `mkdir` and
+ * `move_file` are answered from the nodes, for every space; a change is
+ * queued for git and a runner commits it shortly after, as the caller. A draft
+ * is a git branch, and the tools' own handlers answer it.
+ *
+ * Two spaces in a repository are run through the same cases: one kept by
+ * Hexis in a repository of its own, and one that is a folder of the first
+ * repository of an existing deployment. A personal space has a block of its
+ * own below.
+ */
+
+const run = promisify(execFile);
+const git = async (dir: string, ...args: string[]): Promise<string> => (await run('git', args, { cwd: dir, maxBuffer: 16 * 1024 * 1024 })).stdout;
+
+/** `check` until it answers something truthy, for up to `ms`. */
+async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 25_000): Promise<T> {
+  const until = Date.now() + ms;
+  let last: unknown;
+  for (;;) {
+    try {
+      const got = await check();
+      if (got) return got;
+    } catch (err) {
+      last = err;
+    }
+    if (Date.now() > until) throw new Error(`${what} did not happen within ${ms} ms${last ? `: ${String(last)}` : ''}`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+
+const ok = (res: Answer): Record<string, unknown> => {
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return res.body;
+};
+
+const names = (res: Answer): string[] => ((res.body.entries as Array<{ name: string }> | undefined) ?? []).map((e) => e.name).sort();
+
+function docx(text: string): Buffer {
+  const zip = new AdmZip();
+  zip.addFile('[Content_Types].xml', Buffer.from('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>'));
+  zip.addFile(
+    'word/document.xml',
+    Buffer.from(
+      `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:body></w:document>`,
+    ),
+  );
+  return zip.toBuffer();
+}
+
+/** A 1x1 PNG. */
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+const MEMO = 'The memo the document holds';
+
+const WES = { email: 'wes@example.com', name: 'Wes Writer' };
+const RITA = { email: 'rita@example.com', name: 'Rita Reader' };
+const NORA = { email: 'nora@example.com', name: 'Nora Nobody' };
+
+/** One space in a repository, as the cases below need it. */
+interface RepoSpace {
+  label: string;
+  /** The space's name, as a tool path names it. */
+  name: string;
+  id: string;
+  /** The workspace of its default branch. */
+  workspaceId: string;
+  /** The bare repository its default branch is pushed to. */
+  remote: string;
+  /** The space's folder in that repository, with a trailing slash; '' for the whole repository. */
+  prefix: string;
+  /** The `space` argument of a branch tool, when the space has a repository of its own. */
+  spaceArg: Record<string, string>;
+}
+
+type Setup = (p: PersonalPlatform) => Promise<RepoSpace>;
+
+const keptByHexis: Setup = async (p) => {
+  const made = await p.admin.call('POST', '/spaces', { app: 'knowledge', name: 'Hand Book' });
+  expect(made.status, JSON.stringify(made.body)).toBe(201);
+  const space = made.body.space as { id: string; defaultBranch: string };
+  await eventually('the space at the repository root', async () => names(await p.admin.tool('list_files', { branch: 'main', path: KB })).includes('Hand Book'));
+  return {
+    label: 'a space kept by Hexis in a repository of its own',
+    name: 'Hand Book',
+    id: space.id,
+    workspaceId: space.defaultBranch,
+    remote: join(p.backupsRoot, 'managed-repositories', 'hand-book', 'knowledge-base.git'),
+    prefix: '',
+    spaceArg: { space: 'Hand Book' },
+  };
+};
+
+const folderOfFirst: Setup = async (p) => {
+  const spaces = (await p.admin.call('GET', '/spaces')).body.spaces as Array<{ id: string; name: string; defaultBranch: string }>;
+  const space = spaces.find((s) => s.name === 'KnowledgeBase')!;
+  // The seeded files are nodes once the first sync has read them.
+  await eventually('the seeded page as a node', () => p.core.spaces.files.at(space.id, 'Guide.md'));
+  return {
+    label: 'a folder of the first repository of an existing deployment',
+    name: 'KnowledgeBase',
+    id: space.id,
+    workspaceId: space.defaultBranch,
+    remote: p.repository,
+    prefix: 'KnowledgeBase/',
+    spaceArg: {},
+  };
+};
+
+const SEEDED = {
+  'KnowledgeBase/Docs/memo.docx': docx(MEMO),
+  'KnowledgeBase/Docs/dot.png': PNG,
+};
+
+describe.skipIf(!PG_ADMIN_URL).each([
+  ['kept by Hexis', keptByHexis],
+  ['a folder of the first repository', folderOfFirst],
+] as Array<[string, Setup]>)('the file tools over nodes, in a space %s', (_label, setup) => {
+  let p: PersonalPlatform;
+  let s: RepoSpace;
+  let wes: Person;
+  let rita: Person;
+  let nora: Person;
+  /** The space, as the tools address it. */
+  let top: string;
+
+  const nodeAt = (path: string) => p.core.spaces.files.at(s.id, path);
+  /** A file of the default branch as git holds it, or null. */
+  const committed = (path: string) => git(s.remote, 'show', `main:${s.prefix}${path}`).then((out) => out, () => null);
+  const queueEntries = async (): Promise<number> => {
+    const res = (await p.core.db.execute(sql`select count(*)::int as n from change_queue where workspace_id = ${s.workspaceId}`)) as unknown as { rows: Array<{ n: number }> };
+    return res.rows[0]!.n;
+  };
+  /** Wait until the runner has nothing waiting for this space's repository. */
+  const settled = () =>
+    eventually('the queue drained', async () => {
+      const res = (await p.core.db.execute(
+        sql`select count(*)::int as n from change_queue where workspace_id = ${s.workspaceId} and status in ('waiting', 'applying')`,
+      )) as unknown as { rows: Array<{ n: number }> };
+      return res.rows[0]!.n === 0;
+    });
+  const failedEntries = async () => {
+    const res = (await p.core.db.execute(
+      sql`select id, status from change_queue where workspace_id = ${s.workspaceId} and status in ('conflict', 'failed')`,
+    )) as unknown as { rows: Array<{ id: number; status: string }> };
+    return res.rows;
+  };
+  /**
+   * Every file of the space as its nodes hold it, against git: [] when equal,
+   * else the paths that differ. A change made in git (the access.md the rules
+   * write, a handler's commit) reaches the nodes a moment later: asked again
+   * for up to 20 s before a difference is reported.
+   */
+  const nodesAgainstGit = async (): Promise<string[]> => {
+    let differ: string[] = [];
+    const until = Date.now() + 20_000;
+    do {
+      await settled();
+      differ = await differences();
+      if (differ.length === 0) return differ;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    } while (Date.now() < until);
+    return differ;
+  };
+  const differences = async (): Promise<string[]> => {
+    const differ: string[] = [];
+    const nodes = await p.core.spaces.files.filesBelow(s.id, '');
+    const inGit = (await git(s.remote, 'ls-tree', '-r', '--name-only', 'main'))
+      .split('\n')
+      .filter((path) => path !== '' && path.startsWith(s.prefix))
+      .map((path) => path.slice(s.prefix.length));
+    const nodePaths = new Set(nodes.map((n) => n.path!));
+    for (const path of inGit) if (!nodePaths.has(path)) differ.push(`only in git: ${path}`);
+    for (const node of nodes) {
+      const there = await committed(node.path!);
+      if (there === null) differ.push(`only in the nodes: ${node.path}`);
+      else if (node.content !== null && there !== node.content) differ.push(`differs: ${node.path}`);
+    }
+    return differ;
+  };
+  const lastCommit = async (path: string) => {
+    const out = await git(s.remote, 'log', '-1', '--format=%an <%ae>%x00%s', 'main', '--', `${s.prefix}${path}`);
+    const [author, subject] = out.trim().split('\0');
+    return { author, subject };
+  };
+  const grant = async (path: string, verb: string, who: { email: string; name: string }, action = 'grant') => {
+    const at = path === '' ? top : `${top}/${path}`;
+    const res = await eventually(`${action} ${verb} on ${at}`, async () => {
+      const got = await p.admin.tool('set_access', { path: at, action, verb, principal: `${who.name} <${who.email}>` });
+      return got.status === 200 ? got : null;
+    });
+    return res;
+  };
+
+  beforeAll(async () => {
+    p = await startPersonalPlatform({ seeded: SEEDED });
+    s = await setup(p);
+    top = `${KB}/${s.name}`;
+    wes = await p.person(WES.email, WES.name);
+    rita = await p.person(RITA.email, RITA.name);
+    nora = await p.person(NORA.email, NORA.name);
+  }, PG_TEST_TIMEOUT);
+  afterAll(async () => {
+    await p?.stop();
+    await dropScratchDatabases();
+  }, PG_TEST_TIMEOUT);
+
+  describe('each tool on the default branch', () => {
+    beforeAll(async () => {
+      // Wes writes the whole of the "Work" folder.
+      ok(await p.admin.tool('mkdir', { branch: 'main', path: `${top}/Work` }));
+      await grant('Work', 'write', WES);
+    }, PG_TEST_TIMEOUT);
+
+    it('write_file: answers with no note, the node has the text with its id, and the commit by the caller follows', async () => {
+      const written = ok(await wes.tool('write_file', { branch: 'main', path: `${top}/Work/Plan.md`, content: '# Plan\n', mode: 'create' }));
+      expect(written).toEqual({ path: `${top}/Work/Plan.md`, bytes: 7, outcome: 'created' });
+      const node = (await nodeAt('Work/Plan.md'))!;
+      expect(node).toMatchObject({ kind: 'page', content: '---\nid: plan\n---\n# Plan\n', publicId: 'plan' });
+      // The commit follows, by Wes, and holds what the node holds.
+      expect(await eventually('the commit of Plan.md', () => committed('Work/Plan.md'))).toBe(node.content);
+      expect(await lastCommit('Work/Plan.md')).toEqual({ author: `${WES.name} <${WES.email}>`, subject: 'Add Work/Plan.md' });
+      // A plain text file is kept as written.
+      ok(await wes.tool('write_file', { branch: 'main', path: `${top}/Work/notes.txt`, content: 'plain\n' }));
+      expect((await nodeAt('Work/notes.txt'))!.content).toBe('plain\n');
+      expect(await eventually('the commit of notes.txt', () => committed('Work/notes.txt'))).toBe('plain\n');
+    }, PG_TEST_TIMEOUT);
+
+    it('read_file, list_files and grep answer from the node', async () => {
+      ok(await wes.tool('write_file', { branch: 'main', path: `${top}/Work/Read/a.txt`, content: 'alpha\nneedle one\n' }));
+      ok(await wes.tool('write_file', { branch: 'main', path: `${top}/Work/Read/sub/b.txt`, content: 'needle two\n' }));
+      expect(ok(await wes.tool('read_file', { branch: 'main', path: `${top}/Work/Read/a.txt` }))).toEqual({
+        path: `${top}/Work/Read/a.txt`,
+        content: 'alpha\nneedle one\n',
+        canWrite: true,
+      });
+      const listed = ok(await wes.tool('list_files', { branch: 'main', path: `${top}/Work/Read` }));
+      expect(listed).toEqual({
+        path: `${top}/Work/Read`,
+        entries: [
+          { name: 'a.txt', type: 'file', size: 17, canWrite: true },
+          { name: 'sub', type: 'directory', canWrite: true },
+        ],
+      });
+      expect(ok(await wes.tool('grep', { branch: 'main', path: `${top}/Work/Read`, pattern: 'needle' }))).toEqual({
+        matches: [
+          { path: `${top}/Work/Read/a.txt`, line: 2, text: 'needle one' },
+          { path: `${top}/Work/Read/sub/b.txt`, line: 1, text: 'needle two' },
+        ],
+        truncated: false,
+      });
+    }, PG_TEST_TIMEOUT);
+
+    it('edit_file: answers the count, the node changes, and its commit follows by the caller', async () => {
+      ok(await wes.tool('write_file', { branch: 'main', path: `${top}/Work/edit.txt`, content: 'one two one\n' }));
+      expect(ok(await wes.tool('edit_file', { branch: 'main', path: `${top}/Work/edit.txt`, old_string: 'one', new_string: 'ONE', replace_all: true }))).toEqual({
+        path: `${top}/Work/edit.txt`,
+        replaced: 2,
+      });
+      expect((await nodeAt('Work/edit.txt'))!.content).toBe('ONE two ONE\n');
+      expect(await eventually('the edit in git', async () => (await committed('Work/edit.txt')) === 'ONE two ONE\n')).toBe(true);
+      expect(await lastCommit('Work/edit.txt')).toEqual({ author: `${WES.name} <${WES.email}>`, subject: 'Update Work/edit.txt' });
+    }, PG_TEST_TIMEOUT);
+
+    it('mkdir: answers created and makes a folder node; git has no empty folder to commit', async () => {
+      const before = await queueEntries();
+      expect(ok(await wes.tool('mkdir', { branch: 'main', path: `${top}/Work/Empty/Deeper` }))).toEqual({ path: `${top}/Work/Empty/Deeper`, created: true });
+      expect(await nodeAt('Work/Empty/Deeper')).toMatchObject({ kind: 'folder' });
+      expect(await queueEntries()).toBe(before);
+      expect(names(await wes.tool('list_files', { branch: 'main', path: `${top}/Work/Empty` }))).toEqual(['Deeper']);
+    }, PG_TEST_TIMEOUT);
+
+    it('move_file: moves the node, says links are not rewritten, and git follows by the caller', async () => {
+      ok(await wes.tool('write_file', { branch: 'main', path: `${top}/Work/from.txt`, content: 'moving\n' }));
+      const node = (await nodeAt('Work/from.txt'))!;
+      const moved = ok(await wes.tool('move_file', { branch: 'main', src: `${top}/Work/from.txt`, dest: `${top}/Work/Moved/to.txt` }));
+      expect(moved).toEqual({
+        src: `${top}/Work/from.txt`,
+        dest: `${top}/Work/Moved/to.txt`,
+        kind: 'file',
+        descendants: 1,
+        accessChanges: false,
+        allowed: true,
+        moved: true,
+        message: 'Moved. Links that name its old path are not rewritten.',
+      });
+      expect(await nodeAt('Work/from.txt')).toBeNull();
+      expect((await nodeAt('Work/Moved/to.txt'))!.id).toBe(node.id);
+      await eventually('the move in git', async () => (await committed('Work/Moved/to.txt')) === 'moving\n' && (await committed('Work/from.txt')) === null);
+      expect(await lastCommit('Work/Moved/to.txt')).toEqual({ author: `${WES.name} <${WES.email}>`, subject: 'Move Work/from.txt to Work/Moved/to.txt' });
+
+      // A folder moves with what is in it.
+      ok(await wes.tool('write_file', { branch: 'main', path: `${top}/Work/Box/in.txt`, content: 'in the box\n' }));
+      const folder = ok(await wes.tool('move_file', { branch: 'main', src: `${top}/Work/Box`, dest: `${top}/Work/Crate` }));
+      expect(folder).toMatchObject({ kind: 'folder', descendants: 1, moved: true });
+      expect((await nodeAt('Work/Crate/in.txt'))!.content).toBe('in the box\n');
+      await eventually('the folder move in git', async () => (await committed('Work/Crate/in.txt')) === 'in the box\n' && (await committed('Work/Box/in.txt')) === null);
+    }, PG_TEST_TIMEOUT);
+
+    it('delete_file: answers deleted, the node goes, and git follows by the caller', async () => {
+      ok(await wes.tool('write_file', { branch: 'main', path: `${top}/Work/gone.txt`, content: 'bye\n' }));
+      await eventually('the file in git', () => committed('Work/gone.txt'));
+      expect(ok(await wes.tool('delete_file', { branch: 'main', path: `${top}/Work/gone.txt` }))).toEqual({ path: `${top}/Work/gone.txt`, deleted: true });
+      expect(await nodeAt('Work/gone.txt')).toBeNull();
+      await eventually('the delete in git', async () => (await committed('Work/gone.txt')) === null);
+      const out = await git(s.remote, 'log', '-1', '--format=%an <%ae>%x00%s', 'main');
+      expect(out.trim().split('\0')).toEqual([`${WES.name} <${WES.email}>`, 'Delete Work/gone.txt']);
+    }, PG_TEST_TIMEOUT);
+
+    it('delete_folder: asks to confirm, then the folder and its files go, in nodes and git', async () => {
+      ok(await wes.tool('write_file', { branch: 'main', path: `${top}/Work/Old/a.txt`, content: 'a\n' }));
+      ok(await wes.tool('write_file', { branch: 'main', path: `${top}/Work/Old/deep/b.txt`, content: 'b\n' }));
+      await eventually('the folder in git', () => committed('Work/Old/deep/b.txt'));
+      const asked = ok(await wes.tool('delete_folder', { branch: 'main', path: `${top}/Work/Old` }));
+      expect(asked).toMatchObject({ confirmationRequired: true, descendants: 2 });
+      expect(await nodeAt('Work/Old/a.txt')).not.toBeNull();
+      const gone = ok(await wes.tool('delete_folder', { branch: 'main', path: `${top}/Work/Old`, confirm: true }));
+      expect(gone).toMatchObject({
+        path: `${top}/Work/Old`,
+        kind: 'folder',
+        descendants: 2,
+        files: [`${top}/Work/Old/a.txt`, `${top}/Work/Old/deep/b.txt`],
+        deleted: true,
+        message: 'Deleted the folder and 2 file(s).',
+      });
+      expect(await nodeAt('Work/Old')).toBeNull();
+      expect(await nodeAt('Work/Old/deep/b.txt')).toBeNull();
+      await eventually('the folder gone from git', async () => (await committed('Work/Old/a.txt')) === null && (await committed('Work/Old/deep/b.txt')) === null);
+    }, PG_TEST_TIMEOUT);
+
+    it('three writes in a row arrive as three commits, in order, by the caller', async () => {
+      const path = 'Work/three.txt';
+      ok(await wes.tool('write_file', { branch: 'main', path: `${top}/${path}`, content: 'first\n' }));
+      ok(await wes.tool('write_file', { branch: 'main', path: `${top}/${path}`, content: 'second\n', mode: 'overwrite' }));
+      ok(await wes.tool('write_file', { branch: 'main', path: `${top}/${path}`, content: 'third\n', mode: 'overwrite' }));
+      await eventually('the third write in git', async () => (await committed(path)) === 'third\n');
+      await settled();
+      const shas = (await git(s.remote, 'log', '--format=%H', 'main', '--', `${s.prefix}${path}`)).trim().split('\n');
+      expect(shas).toHaveLength(3);
+      const contents = await Promise.all(shas.reverse().map((sha) => git(s.remote, 'show', `${sha}:${s.prefix}${path}`)));
+      expect(contents).toEqual(['first\n', 'second\n', 'third\n']);
+      const authors = (await git(s.remote, 'log', '-3', '--format=%an <%ae>', 'main', '--', `${s.prefix}${path}`)).trim().split('\n');
+      expect(new Set(authors)).toEqual(new Set([`${WES.name} <${WES.email}>`]));
+      expect(await failedEntries()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+
+    it('three writes to three files at once each arrive, and the nodes end equal to git', async () => {
+      await Promise.all(['x', 'y', 'z'].map((n) => wes.tool('write_file', { branch: 'main', path: `${top}/Work/burst/${n}.txt`, content: `${n}\n` }).then(ok)));
+      await eventually('the three files in git', async () => (await Promise.all(['x', 'y', 'z'].map((n) => committed(`Work/burst/${n}.txt`)))).every((c) => c !== null));
+      expect(await nodesAgainstGit()).toEqual([]);
+      expect(await failedEntries()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+  });
+
+  describe('read-your-write', () => {
+    it('write_file then at once read_file, list_files and grep see it, before its commit is asked for', async () => {
+      const path = `${top}/Ryw/fresh-${Date.now()}.txt`;
+      const content = 'a fresh needle-ryw\n';
+      // No wait between the calls.
+      ok(await p.admin.tool('write_file', { branch: 'main', path, content }));
+      const [read, listed, grepped] = await Promise.all([
+        p.admin.tool('read_file', { branch: 'main', path }),
+        p.admin.tool('list_files', { branch: 'main', path: `${top}/Ryw` }),
+        p.admin.tool('grep', { branch: 'main', path: `${top}/Ryw`, pattern: 'needle-ryw' }),
+      ]);
+      expect(ok(read).content).toBe(content);
+      expect(names(listed)).toContain(path.slice(path.lastIndexOf('/') + 1));
+      expect((ok(grepped).matches as Array<{ path: string }>).map((m) => m.path)).toEqual([path]);
+    }, PG_TEST_TIMEOUT);
+
+    it('a grep from the space, the call that names no folder in it, sees a write at once', async () => {
+      const content = 'needle-from-top\n';
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/Ryw/top.txt`, content }));
+      const grepped = ok(await p.admin.tool('grep', { branch: 'main', path: top, pattern: 'needle-from-top' }));
+      expect((grepped.matches as Array<{ path: string }>).map((m) => m.path)).toEqual([`${top}/Ryw/top.txt`]);
+    }, PG_TEST_TIMEOUT);
+  });
+
+  describe('access', () => {
+    /**
+     * Acc/Folder: Rita reads it, Wes writes it. Acc/Solo.txt: Rita reads it,
+     * Wes writes it. Nora has no rule anywhere. Acc/Folder/hidden.txt is denied
+     * to Rita's reading. Acc/Mixed: Wes writes it but not Acc/Mixed/locked.txt.
+     */
+    beforeAll(async () => {
+      for (const [path, content] of [
+        ['Acc/Folder/a.txt', 'needle in a\n'],
+        ['Acc/Folder/hidden.txt', 'needle hidden\n'],
+        ['Acc/Solo.txt', 'needle solo\n'],
+        ['Acc/Mixed/free.txt', 'free\n'],
+        ['Acc/Mixed/locked.txt', 'locked\n'],
+      ]) {
+        ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/${path}`, content }));
+      }
+      await grant('Acc/Folder', 'read', RITA);
+      await grant('Acc/Solo.txt', 'read', RITA);
+      await grant('Acc/Folder', 'write', WES);
+      await grant('Acc/Solo.txt', 'write', WES);
+      await grant('Acc/Folder/hidden.txt', 'read', RITA, 'deny');
+      await grant('Acc/Mixed', 'write', WES);
+      await grant('Acc/Mixed/locked.txt', 'write', WES, 'deny');
+    }, PG_TEST_TIMEOUT);
+
+    const readRefusal = (path: string) => ({ status: 403, body: { error: `You don't have permission to read "${path}".` } });
+    const writeRefusal = (path: string) => ({ status: 403, body: { error: `You don't have permission to write "${path}".` } });
+
+    it('read_file: refused to who may not read, read-only says canWrite false, a writer true', async () => {
+      for (const file of ['Acc/Folder/a.txt', 'Acc/Solo.txt']) {
+        const path = `${top}/${file}`;
+        expect(await nora.tool('read_file', { branch: 'main', path })).toEqual(readRefusal(path));
+        expect(ok(await rita.tool('read_file', { branch: 'main', path }))).toMatchObject({ canWrite: false });
+        expect(ok(await wes.tool('read_file', { branch: 'main', path }))).toMatchObject({ canWrite: true });
+      }
+      expect(await rita.tool('read_file', { branch: 'main', path: `${top}/Acc/Folder/hidden.txt` })).toEqual(readRefusal(`${top}/Acc/Folder/hidden.txt`));
+      // A file nobody may read is refused as one, whether it is there or not.
+      expect(await nora.tool('read_file', { branch: 'main', path: `${top}/Acc/Folder/nothing.txt` })).toEqual(readRefusal(`${top}/Acc/Folder/nothing.txt`));
+    }, PG_TEST_TIMEOUT);
+
+    it('list_files names only the files the caller may read, each with its own canWrite', async () => {
+      expect(await nora.tool('list_files', { branch: 'main', path: `${top}/Acc/Folder` })).toEqual(readRefusal(`${top}/Acc/Folder`));
+      const ofRita = ok(await rita.tool('list_files', { branch: 'main', path: `${top}/Acc/Folder` }));
+      expect(ofRita.entries).toEqual([{ name: 'a.txt', type: 'file', size: 12, canWrite: false }]);
+      const ofWes = ok(await wes.tool('list_files', { branch: 'main', path: `${top}/Acc/Folder` }));
+      expect(ofWes.entries).toEqual([
+        { name: 'a.txt', type: 'file', size: 12, canWrite: true },
+        { name: 'hidden.txt', type: 'file', size: 14, canWrite: true },
+      ]);
+      // Wes may write Mixed, but not locked.txt in it.
+      const mixed = ok(await wes.tool('list_files', { branch: 'main', path: `${top}/Acc/Mixed` }));
+      expect(mixed.entries).toEqual([
+        { name: 'free.txt', type: 'file', size: 5, canWrite: true },
+        { name: 'locked.txt', type: 'file', size: 7, canWrite: false },
+      ]);
+    }, PG_TEST_TIMEOUT);
+
+    it('list_files of a folder the caller may not read, above one they may, does not name what is in it', async () => {
+      // Rita reads Acc/Folder and Acc/Solo.txt, but no rule gives her Acc.
+      const res = await rita.tool('list_files', { branch: 'main', path: `${top}/Acc` });
+      if (res.status === 200) {
+        // A folder is always named; a file only to who may read it.
+        expect(names(res)).not.toContain('hidden.txt');
+        expect(names(res).filter((n) => n.endsWith('.txt'))).toEqual(['Solo.txt']);
+      } else {
+        expect(res).toEqual(readRefusal(`${top}/Acc`));
+      }
+      expect(await nora.tool('list_files', { branch: 'main', path: top })).toEqual(readRefusal(top));
+    }, PG_TEST_TIMEOUT);
+
+    it('grep skips what the caller may not read, and names nothing of it', async () => {
+      expect(await nora.tool('grep', { branch: 'main', path: `${top}/Acc/Folder`, pattern: 'needle' })).toEqual(readRefusal(`${top}/Acc/Folder`));
+      const ofRita = ok(await rita.tool('grep', { branch: 'main', path: `${top}/Acc/Folder`, pattern: 'needle' }));
+      expect(ofRita).toEqual({ matches: [{ path: `${top}/Acc/Folder/a.txt`, line: 1, text: 'needle in a' }], truncated: false });
+      expect(JSON.stringify(ofRita)).not.toContain('hidden');
+      const ofWes = ok(await wes.tool('grep', { branch: 'main', path: `${top}/Acc/Folder`, pattern: 'needle' }));
+      expect((ofWes.matches as Array<{ path: string }>).map((m) => m.path)).toEqual([`${top}/Acc/Folder/a.txt`, `${top}/Acc/Folder/hidden.txt`]);
+      // One file named outright.
+      expect(await rita.tool('grep', { branch: 'main', path: `${top}/Acc/Folder/hidden.txt`, pattern: 'needle' })).toEqual(
+        readRefusal(`${top}/Acc/Folder/hidden.txt`),
+      );
+      expect(ok(await rita.tool('grep', { branch: 'main', path: `${top}/Acc/Solo.txt`, pattern: 'needle' })).matches).toHaveLength(1);
+    }, PG_TEST_TIMEOUT);
+
+    it('a grep from higher up names no file the caller may not read', async () => {
+      for (const who of [rita, nora]) {
+        for (const path of [KB, top, `${top}/Acc`]) {
+          const res = await who.tool('grep', { branch: 'main', path, pattern: 'needle' });
+          const text = JSON.stringify(res.body);
+          expect(text, `${who.email} grep ${path}`).not.toContain('hidden');
+          expect(text, `${who.email} grep ${path}`).not.toContain('locked');
+          if (who === nora) expect(text, `${who.email} grep ${path}`).not.toContain('needle in a');
+        }
+      }
+    }, PG_TEST_TIMEOUT);
+
+    it('write_file, edit_file and delete_file: refused without write, in the words of each, and change nothing', async () => {
+      for (const file of ['Acc/Folder/a.txt', 'Acc/Solo.txt']) {
+        const path = `${top}/${file}`;
+        for (const who of [nora, rita]) {
+          expect(await who.tool('write_file', { branch: 'main', path, content: 'x\n', mode: 'overwrite' })).toEqual(writeRefusal(path));
+          expect(await who.tool('edit_file', { branch: 'main', path, old_string: 'needle', new_string: 'pin' })).toEqual(writeRefusal(path));
+          expect(await who.tool('delete_file', { branch: 'main', path })).toEqual(writeRefusal(path));
+        }
+        expect((await nodeAt(file))!.content).toMatch(/^needle/);
+      }
+      expect(await rita.tool('write_file', { branch: 'main', path: `${top}/Acc/Folder/new.txt`, content: 'x\n' })).toEqual(writeRefusal(`${top}/Acc/Folder/new.txt`));
+      expect(await nodeAt('Acc/Folder/new.txt')).toBeNull();
+    }, PG_TEST_TIMEOUT);
+
+    it('write_file, edit_file and delete_file: a writer of the file, or of its folder, may', async () => {
+      ok(await wes.tool('edit_file', { branch: 'main', path: `${top}/Acc/Solo.txt`, old_string: 'solo', new_string: 'SOLO' }));
+      expect((await nodeAt('Acc/Solo.txt'))!.content).toBe('needle SOLO\n');
+      ok(await wes.tool('write_file', { branch: 'main', path: `${top}/Acc/Folder/by-wes.txt`, content: 'wes\n' }));
+      ok(await wes.tool('delete_file', { branch: 'main', path: `${top}/Acc/Folder/by-wes.txt` }));
+      expect(await nodeAt('Acc/Folder/by-wes.txt')).toBeNull();
+      // Not where only a file of his is: the folder around Solo.txt is not his to write.
+      expect(await wes.tool('write_file', { branch: 'main', path: `${top}/Acc/beside-solo.txt`, content: 'x\n' })).toEqual(writeRefusal(`${top}/Acc/beside-solo.txt`));
+    }, PG_TEST_TIMEOUT);
+
+    it('mkdir: refused without write on the folder', async () => {
+      for (const who of [nora, rita]) {
+        expect(await who.tool('mkdir', { branch: 'main', path: `${top}/Acc/Folder/sub` })).toEqual(writeRefusal(`${top}/Acc/Folder/sub`));
+      }
+      expect(await nodeAt('Acc/Folder/sub')).toBeNull();
+      ok(await wes.tool('mkdir', { branch: 'main', path: `${top}/Acc/Folder/sub` }));
+      expect(await nodeAt('Acc/Folder/sub')).toMatchObject({ kind: 'folder' });
+    }, PG_TEST_TIMEOUT);
+
+    it('delete_folder and move_file of a folder need write on every file below it', async () => {
+      expect(await rita.tool('delete_folder', { branch: 'main', path: `${top}/Acc/Folder`, confirm: true })).toEqual(writeRefusal(`${top}/Acc/Folder`));
+      const refused = await wes.tool('delete_folder', { branch: 'main', path: `${top}/Acc/Mixed`, confirm: true });
+      expect(refused).toEqual({
+        status: 403,
+        body: { error: `You don't have permission to write "${top}/Acc/Mixed/locked.txt", which is in "${top}/Acc/Mixed".` },
+      });
+      const notMoved = await wes.tool('move_file', { branch: 'main', src: `${top}/Acc/Mixed`, dest: `${top}/Acc/Folder/Mixed` });
+      expect(notMoved.status).toBe(403);
+      expect(await nodeAt('Acc/Mixed/locked.txt')).not.toBeNull();
+      expect(await nodeAt('Acc/Mixed/free.txt')).not.toBeNull();
+    }, PG_TEST_TIMEOUT);
+
+    it('move_file needs write where the file is and where it goes', async () => {
+      expect(await rita.tool('move_file', { branch: 'main', src: `${top}/Acc/Solo.txt`, dest: `${top}/Acc/Folder/Solo.txt` })).toEqual(writeRefusal(`${top}/Acc/Solo.txt`));
+      // Wes writes Folder, but not Acc where he would put it.
+      expect(await wes.tool('move_file', { branch: 'main', src: `${top}/Acc/Folder/a.txt`, dest: `${top}/Acc/a.txt` })).toEqual(writeRefusal(`${top}/Acc/a.txt`));
+      expect(await nodeAt('Acc/Folder/a.txt')).not.toBeNull();
+      ok(await wes.tool('move_file', { branch: 'main', src: `${top}/Acc/Folder/a.txt`, dest: `${top}/Acc/Folder/a2.txt` }));
+      expect(await nodeAt('Acc/Folder/a2.txt')).not.toBeNull();
+    }, PG_TEST_TIMEOUT);
+
+    it('a member who may write a file but not read it is refused its edit', async () => {
+      // Wes writes Acc/Folder; a deny on reading one file of it.
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/Acc/Folder/unread.txt`, content: 'unread\n' }));
+      await grant('Acc/Folder/unread.txt', 'read', WES, 'deny');
+      const mayWrite = await p.core.accessControl.canWrite(s.workspaceId, WES.email, `${s.prefix}Acc/Folder/unread.txt`);
+      const mayRead = await p.core.accessControl.canRead(s.workspaceId, WES.email, `${s.prefix}Acc/Folder/unread.txt`);
+      expect(mayRead).toBe(false);
+      const read = await wes.tool('read_file', { branch: 'main', path: `${top}/Acc/Folder/unread.txt` });
+      expect(read.status).toBe(403);
+      // edit_file would tell him what the file holds by whether old_string is found.
+      const edit = await wes.tool('edit_file', { branch: 'main', path: `${top}/Acc/Folder/unread.txt`, old_string: 'unread', new_string: 'seen' });
+      expect({ mayWrite, edit: edit.status }).toEqual({ mayWrite, edit: 403 });
+      expect((await nodeAt('Acc/Folder/unread.txt'))!.content).toBe('unread\n');
+    }, PG_TEST_TIMEOUT);
+
+    it('the nodes end equal to git after the access cases', async () => {
+      expect(await nodesAgainstGit()).toEqual([]);
+      expect(await failedEntries()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+  });
+
+  describe('what the handlers refused before', () => {
+    it('write_file of an access.md is refused, and neither the node nor git takes it', async () => {
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/Shared/page.txt`, content: 'p\n' }));
+      await grant('Shared', 'read', RITA);
+      const file = await eventually('the generated access.md', async () => {
+        await settled();
+        return committed('Shared/access.md');
+      });
+      const entries = await queueEntries();
+      const written = await p.admin.tool('write_file', { branch: 'main', path: `${top}/Shared/access.md`, content: '---\n---\nread:\n  - everyone\n', mode: 'overwrite' });
+      expect(written.status).toBe(409);
+      expect(written.body).toMatchObject({ kind: 'access-file-not-edited' });
+      const edited = await p.admin.tool('edit_file', { branch: 'main', path: `${top}/Shared/access.md`, old_string: 'read', new_string: 'write' });
+      expect(edited.status).toBe(409);
+      const deleted = await p.admin.tool('delete_file', { branch: 'main', path: `${top}/Shared/access.md` });
+      expect(deleted.status).toBe(409);
+      const moved = await p.admin.tool('move_file', { branch: 'main', src: `${top}/Shared/access.md`, dest: `${top}/Shared/elsewhere.md` });
+      expect(moved.status).toBe(409);
+      const onto = await p.admin.tool('move_file', { branch: 'main', src: `${top}/Shared/page.txt`, dest: `${top}/Ryw/access.md` });
+      expect(onto.status).toBe(409);
+      expect(await queueEntries()).toBe(entries);
+      expect((await nodeAt('Shared/access.md'))?.content).toBe(file);
+      expect(await committed('Shared/access.md')).toBe(file);
+    }, PG_TEST_TIMEOUT);
+
+    it('write_file of text over a document or an image is refused as binary_not_writable, and git keeps the bytes', async () => {
+      for (const name of ['report.docx', 'picture.png']) {
+        const path = `${top}/Bin/${name}`;
+        const res = await p.admin.tool('write_file', { branch: 'main', path, content: 'not a document\n', mode: 'create' });
+        expect(res.status, `${name}: ${JSON.stringify(res.body)}`).toBe(415);
+        expect(res.body).toMatchObject({ kind: 'binary_not_writable' });
+        expect(await nodeAt(`Bin/${name}`)).toBeNull();
+      }
+    }, PG_TEST_TIMEOUT);
+
+    it('a missing path answers each tool in its own words, as on a draft', async () => {
+      const nowhere = `${top}/Nowhere/none.txt`;
+      const lead = (tool: string, args: Record<string, unknown>) => p.admin.tool(tool, { branch: 'main', ...args }).then((r) => [r.status, r.body.error]);
+      expect(await lead('delete_file', { path: nowhere })).toEqual([404, `Nothing to delete: there is no file or directory at "${nowhere}" in this workspace. Check the path with list_files.`]);
+      expect(await lead('delete_folder', { path: `${top}/Nowhere` })).toEqual([404, `Nothing to delete: there is no file or directory at "${top}/Nowhere" in this workspace. Check the path with list_files.`]);
+      expect(await lead('move_file', { src: nowhere, dest: `${top}/Nowhere/b.txt` })).toEqual([404, `Nothing to move: there is no file or directory at "${nowhere}" in this workspace. Check the path with list_files.`]);
+      expect(await lead('list_files', { path: `${top}/Nowhere` })).toEqual([404, `Nothing to list: there is no file or directory at "${top}/Nowhere" in this workspace. Check the path with list_files.`]);
+      expect(await lead('grep', { path: `${top}/Nowhere`, pattern: 'x' })).toEqual([404, `Nothing to search: there is no file or directory at "${top}/Nowhere" in this workspace. Check the path with list_files.`]);
+      expect(await lead('read_file', { path: nowhere })).toEqual([404, `There is no file or directory at "${nowhere}" in this workspace. Check the path with list_files.`]);
+    }, PG_TEST_TIMEOUT);
+
+    it('move_file into another space is refused with cross_space_move, and nothing moves', async () => {
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/Cross/stay.txt`, content: 'stay\n' }));
+      const other = s.name === 'KnowledgeBase' ? 'Skills' : 'KnowledgeBase';
+      const res = await p.admin.tool('move_file', { branch: 'main', src: `${top}/Cross/stay.txt`, dest: `${KB}/${other}/stay.txt` });
+      expect(res.status).toBe(400);
+      expect(res.body).toMatchObject({ code: 'cross_space_move' });
+      expect(await nodeAt('Cross/stay.txt')).not.toBeNull();
+    }, PG_TEST_TIMEOUT);
+  });
+
+  describe('a draft', () => {
+    it('is read and written by the handlers: the default branch node and the queue do not change, and a merge brings the text to the node', async () => {
+      const page = `${top}/Draft/page.txt`;
+      ok(await p.admin.tool('write_file', { branch: 'main', path: page, content: 'on main\n' }));
+      await eventually('the page in git', async () => (await committed('Draft/page.txt')) === 'on main\n');
+      await settled();
+      const made = ok(await p.admin.tool('create_branch', { branch: 'main', name: `admin/draft-${s.prefix ? 'first' : 'kept'}`, ...s.spaceArg }));
+      const draft = (made.branch as { name: string }).name;
+      const entries = await queueEntries();
+
+      // Each tool on the draft: its own handler.
+      const written = ok(await p.admin.tool('write_file', { branch: draft, path: page, content: 'on the draft\n', mode: 'overwrite' }));
+      expect(written.note).toBeUndefined();
+      ok(await p.admin.tool('write_file', { branch: draft, path: `${top}/Draft/only-draft.txt`, content: 'draft only\n' }));
+      ok(await p.admin.tool('edit_file', { branch: draft, path: `${top}/Draft/only-draft.txt`, old_string: 'only', new_string: 'ONLY' }));
+      ok(await p.admin.tool('mkdir', { branch: draft, path: `${top}/Draft/DraftFolder` }));
+      expect(ok(await p.admin.tool('read_file', { branch: draft, path: page })).content).toBe('on the draft\n');
+      expect(names(await p.admin.tool('list_files', { branch: draft, path: `${top}/Draft` }))).toEqual(expect.arrayContaining(['only-draft.txt', 'page.txt']));
+      expect((ok(await p.admin.tool('grep', { branch: draft, path: `${top}/Draft`, pattern: 'ONLY' })).matches as unknown[]).length).toBe(1);
+
+      // The default branch did not see any of it.
+      expect((await nodeAt('Draft/page.txt'))!.content).toBe('on main\n');
+      expect(await nodeAt('Draft/only-draft.txt')).toBeNull();
+      expect(await nodeAt('Draft/DraftFolder')).toBeNull();
+      expect(await queueEntries()).toBe(entries);
+      expect(ok(await p.admin.tool('read_file', { branch: 'main', path: page })).content).toBe('on main\n');
+      expect(await committed('Draft/page.txt')).toBe('on main\n');
+
+      // Merged: the default branch's node has the merged text.
+      const opened = ok(await p.admin.tool('open_change_request', { sourceBranch: draft, targetBranch: 'main', title: 'From the draft', ...s.spaceArg }));
+      const number = (opened.number ?? (opened.changeRequest as { number?: number } | undefined)?.number) as number;
+      ok(await p.admin.tool('merge_change_request', { number }));
+      await eventually('the merged text in the node', async () => (await nodeAt('Draft/page.txt'))?.content === 'on the draft\n');
+      await eventually('the new file in the node', async () => (await nodeAt('Draft/only-draft.txt'))?.content === 'draft ONLY\n');
+      expect(ok(await p.admin.tool('read_file', { branch: 'main', path: page })).content).toBe('on the draft\n');
+      expect(await nodesAgainstGit()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+
+    it('delete_file and move_file on a draft leave the default branch alone', async () => {
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/Draft2/keep.txt`, content: 'keep\n' }));
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/Draft2/move.txt`, content: 'move\n' }));
+      await eventually('both in git', async () => (await committed('Draft2/keep.txt')) !== null && (await committed('Draft2/move.txt')) !== null);
+      await settled();
+      const made = ok(await p.admin.tool('create_branch', { branch: 'main', name: `admin/draft2-${s.prefix ? 'first' : 'kept'}`, ...s.spaceArg }));
+      const draft = (made.branch as { name: string }).name;
+      const entries = await queueEntries();
+      ok(await p.admin.tool('delete_file', { branch: draft, path: `${top}/Draft2/keep.txt` }));
+      ok(await p.admin.tool('move_file', { branch: draft, src: `${top}/Draft2/move.txt`, dest: `${top}/Draft2/moved.txt` }));
+      ok(await p.admin.tool('delete_folder', { branch: draft, path: `${top}/Draft2`, confirm: true }));
+      expect(await nodeAt('Draft2/keep.txt')).not.toBeNull();
+      expect(await nodeAt('Draft2/move.txt')).not.toBeNull();
+      expect(await nodeAt('Draft2/moved.txt')).toBeNull();
+      expect(await queueEntries()).toBe(entries);
+      expect(await committed('Draft2/keep.txt')).toBe('keep\n');
+    }, PG_TEST_TIMEOUT);
+  });
+
+  describe('a document and an image', () => {
+    /** Put the document and the image on the default branch through git, as the git host would, and sync. */
+    beforeAll(async () => {
+      if (s.prefix === '') {
+        const work = await mkdtemp(join(tmpdir(), 'tools-over-nodes-push-'));
+        try {
+          await git(work, 'clone', '-q', s.remote, 'repo');
+          const repo = join(work, 'repo');
+          await run('mkdir', ['-p', join(repo, 'Docs')]);
+          await writeFile(join(repo, 'Docs/memo.docx'), SEEDED['KnowledgeBase/Docs/memo.docx']);
+          await writeFile(join(repo, 'Docs/dot.png'), PNG);
+          await git(repo, 'add', '.');
+          await git(repo, '-c', 'user.name=Host', '-c', 'user.email=host@example.com', 'commit', '-qm', 'Add a document and an image');
+          await git(repo, 'push', '-q', 'origin', 'HEAD:main');
+        } finally {
+          await rm(work, { recursive: true, force: true });
+        }
+      }
+      await eventually('the document as a node', async () => {
+        await p.admin.call('POST', `/spaces/${s.id}/sync`);
+        return (await nodeAt('Docs/memo.docx')) && (await nodeAt('Docs/dot.png'));
+      });
+    }, PG_TEST_TIMEOUT);
+
+    it('the node keeps no text of them', async () => {
+      expect((await nodeAt('Docs/memo.docx'))!.content).toBeNull();
+      expect((await nodeAt('Docs/dot.png'))!.content).toBeNull();
+    }, PG_TEST_TIMEOUT);
+
+    it('read_file answers the extracted text of the document, and the picture itself', async () => {
+      const doc = ok(await p.admin.tool('read_file', { branch: 'main', path: `${top}/Docs/memo.docx` }));
+      expect(String(doc.content)).toContain(MEMO);
+      expect(String(doc.content)).toContain('[extracted text of');
+      const pic = await p.admin.tool('read_file', { branch: 'main', path: `${top}/Docs/dot.png` });
+      expect(pic.status, JSON.stringify(pic.body)).toBe(200);
+      expect(JSON.stringify(pic.body)).toMatch(/image/);
+    }, PG_TEST_TIMEOUT);
+
+    it('file_stat answers as the handler does', async () => {
+      expect(ok(await p.admin.tool('file_stat', { branch: 'main', path: `${top}/Docs/memo.docx` }))).toMatchObject({ name: 'memo.docx', type: 'file', contentMode: 'document', textEditable: false });
+      expect(ok(await p.admin.tool('file_stat', { branch: 'main', path: `${top}/Docs/dot.png` }))).toMatchObject({ name: 'dot.png', type: 'file', contentMode: 'binary' });
+      expect(ok(await p.admin.tool('file_stat', { branch: 'main', path: `${top}/Docs` }))).toMatchObject({ name: 'Docs', type: 'directory' });
+    }, PG_TEST_TIMEOUT);
+
+    it('list_files names them, grep searches the text only of what a node keeps, and edit_file refuses them', async () => {
+      expect(names(await p.admin.tool('list_files', { branch: 'main', path: `${top}/Docs` }))).toEqual(['dot.png', 'memo.docx']);
+      const grepped = ok(await p.admin.tool('grep', { branch: 'main', path: `${top}/Docs`, pattern: 'memo' }));
+      expect(grepped.matches).toEqual([]);
+      const edit = await p.admin.tool('edit_file', { branch: 'main', path: `${top}/Docs/memo.docx`, old_string: 'memo', new_string: 'note' });
+      expect(edit.status).toBe(400);
+      expect(edit.body).toMatchObject({ kind: 'binary_not_writable' });
+    }, PG_TEST_TIMEOUT);
+
+    it('write_file of text over the document is refused, and git keeps the document', async () => {
+      const res = await p.admin.tool('write_file', { branch: 'main', path: `${top}/Docs/memo.docx`, content: 'text over a document\n', mode: 'overwrite' });
+      expect(res.status, JSON.stringify(res.body)).toBe(415);
+      await settled();
+      const bytes = (await run('git', ['show', `main:${s.prefix}Docs/memo.docx`], { cwd: s.remote, encoding: 'buffer', maxBuffer: 1 << 24 })).stdout as unknown as Buffer;
+      expect(bytes.equals(SEEDED['KnowledgeBase/Docs/memo.docx'])).toBe(true);
+    }, PG_TEST_TIMEOUT);
+
+    it('move_file and delete_file of the document move the node and git keeps the bytes', async () => {
+      ok(await p.admin.tool('move_file', { branch: 'main', src: `${top}/Docs/dot.png`, dest: `${top}/Docs/moved/dot.png` }));
+      await settled();
+      const bytes = await run('git', ['show', `main:${s.prefix}Docs/moved/dot.png`], { cwd: s.remote, encoding: 'buffer' }).then((r) => r.stdout as unknown as Buffer, () => null);
+      expect(bytes && Buffer.from(bytes).equals(PNG)).toBe(true);
+      expect(await committed('Docs/dot.png')).toBeNull();
+      expect(await nodesAgainstGit()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+  });
+
+  describe('a folder change reaches git (d9817426e)', () => {
+    it('delete_folder and a folder move_file each give one commit, and the checkout is clean after', async () => {
+      ok(await p.admin.tool('write_files', {
+        branch: 'main',
+        files: [
+          { path: `${top}/Fold/A/one.txt`, content: '1\n' },
+          { path: `${top}/Fold/A/deep/two.txt`, content: '2\n' },
+          { path: `${top}/Fold/B/three.txt`, content: '3\n' },
+        ],
+      }));
+      await eventually('the folders in git', async () => (await committed('Fold/B/three.txt')) !== null && (await committed('Fold/A/deep/two.txt')) !== null);
+      await settled();
+      const before = Number((await git(s.remote, 'rev-list', '--count', 'main')).trim());
+
+      ok(await p.admin.tool('move_file', { branch: 'main', src: `${top}/Fold/A`, dest: `${top}/Fold/Moved` }));
+      await eventually('the folder move in git', async () => (await committed('Fold/Moved/deep/two.txt')) === '2\n' && (await committed('Fold/A/one.txt')) === null);
+      await settled();
+      expect(Number((await git(s.remote, 'rev-list', '--count', 'main')).trim())).toBe(before + 1);
+      expect((await git(s.remote, 'log', '-1', '--format=%s', 'main')).trim()).toBe('Move Fold/A to Fold/Moved');
+
+      ok(await p.admin.tool('delete_folder', { branch: 'main', path: `${top}/Fold/B`, confirm: true }));
+      await eventually('the folder delete in git', async () => (await committed('Fold/B/three.txt')) === null);
+      await settled();
+      expect(Number((await git(s.remote, 'rev-list', '--count', 'main')).trim())).toBe(before + 2);
+      expect((await git(s.remote, 'log', '-1', '--format=%s', 'main')).trim()).toBe('Delete Fold/B');
+
+      expect(await nodesAgainstGit()).toEqual([]);
+      expect(await failedEntries()).toEqual([]);
+      const checkout = await checkoutOf(p.workspacesRoot, s.remote);
+      expect(checkout, 'a checkout of the repository').not.toBeNull();
+      expect((await git(checkout!, 'status', '--porcelain')).trim()).toBe('');
+    }, PG_TEST_TIMEOUT);
+  });
+
+  describe('the tools still on their handler on the default branch', () => {
+    it('an upload of a zip lands as its entries through the handler; they reach git and the nodes follow', async () => {
+      const zip = new AdmZip();
+      zip.addFile('inner/a.txt', Buffer.from('zipped a\n'));
+      zip.addFile('b.md', Buffer.from('# B\n'));
+      const up = ok(await upload('bundle.zip', zip.toBuffer(), `${top}/Zip`));
+      expect(up).toMatchObject({ count: 2, total: 2 });
+      expect(await eventually('the entries in git', async () => (await committed('Zip/inner/a.txt')) === 'zipped a\n')).toBe(true);
+      await eventually('the nodes of the entries', async () => (await nodeAt('Zip/inner/a.txt'))?.content === 'zipped a\n' && (await nodeAt('Zip/b.md')) !== null);
+      expect(await nodesAgainstGit()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+
+    it('an upload lands through the handler; the file reaches git and the node follows', async () => {
+      const entries = await queueEntries();
+      const up = await upload('up.txt', Buffer.from('uploaded\n'), `${top}/Up`);
+      expect(up.status, JSON.stringify(up.body)).toBe(200);
+      console.log('ITEM6 upload', JSON.stringify(up.body).slice(0, 400), 'queued', (await queueEntries()) - entries);
+      expect(await eventually('the upload in git', async () => (await committed('Up/up.txt')) === 'uploaded\n')).toBe(true);
+      console.log('ITEM6 upload node at once', JSON.stringify((await nodeAt('Up/up.txt'))?.content ?? null));
+      await eventually('the node of the upload', async () => (await nodeAt('Up/up.txt'))?.content === 'uploaded\n');
+      const md = await upload('up.md', Buffer.from('# Up\n'), `${top}/Up`);
+      expect(md.status, JSON.stringify(md.body)).toBe(200);
+      await eventually('the node of the Markdown upload', () => nodeAt('Up/up.md'));
+      await settled();
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      console.log('ITEM6 upload md', JSON.stringify({ node: (await nodeAt('Up/up.md'))?.content, git: await committed('Up/up.md') }));
+      const png = await upload('dot.png', PNG, `${top}/Up`);
+      expect(png.status, JSON.stringify(png.body)).toBe(200);
+      await eventually('the node of the uploaded image', () => nodeAt('Up/dot.png'));
+      expect(await nodesAgainstGit()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+
+    it('an upload of a file a write_file just changed, before its commit: the node and git end the same', async () => {
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/Up/race.txt`, content: 'by write_file\n' }));
+      const up = await upload('race.txt', Buffer.from('by upload\n'), `${top}/Up`);
+      console.log('ITEM6 upload race', up.status, JSON.stringify(up.body).slice(0, 300));
+      await settled();
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      await settled();
+      const result = { node: (await nodeAt('Up/race.txt'))?.content, git: await committed('Up/race.txt') };
+      console.log('ITEM6 upload race result', JSON.stringify(result));
+      expect(result.node).toBe(result.git);
+    }, PG_TEST_TIMEOUT);
+
+    /** `request_file_upload`, the bytes POSTed to its address, then `apply_file_upload` into `destination`. */
+    async function upload(filename: string, bytes: Buffer, destination: string): Promise<Answer> {
+      const issued = ok(await p.admin.tool('request_file_upload', {}));
+      const sent = await fetch(`${String(issued.uploadUrl)}?filename=${encodeURIComponent(filename)}`, { method: 'POST', body: bytes });
+      expect(sent.status, await sent.clone().text()).toBeLessThan(300);
+      return p.admin.tool('apply_file_upload', { branch: 'main', token: issued.token, destination, mode: 'overwrite' });
+    }
+  });
+});
+
+describe.skipIf(!PG_ADMIN_URL)('the file tools over nodes, in a personal space', () => {
+  let p: PersonalPlatform;
+  let fay: Person;
+  let top: string;
+  let spaceId: string;
+
+  beforeAll(async () => {
+    p = await startPersonalPlatform();
+    fay = await p.person('fay@example.com', 'Fay Files');
+    const made = await fay.call('POST', '/spaces/personal', { app: 'knowledge' });
+    expect(made.status).toBe(200);
+    const space = made.body.space as { id: string; name: string };
+    spaceId = space.id;
+    top = `${KB}/${space.name}`;
+  }, PG_TEST_TIMEOUT);
+  afterAll(async () => {
+    await p?.stop();
+    await dropScratchDatabases();
+  }, PG_TEST_TIMEOUT);
+
+  const nodeAt = (path: string) => p.core.spaces.files.at(spaceId, path);
+
+  it('still says a change applies at once, and gives a Markdown file its id', async () => {
+    const written = ok(await fay.tool('write_file', { branch: 'main', path: `${top}/note.md`, content: '# Note\n' }));
+    expect(written).toMatchObject({ outcome: 'created' });
+    expect(String(written.note)).toMatch(/applies at once/);
+    expect(ok(await fay.tool('read_file', { branch: 'main', path: `${top}/note.md` })).content).toBe('---\nid: note\n---\n# Note\n');
+    expect(String(ok(await fay.tool('edit_file', { branch: 'main', path: `${top}/note.md`, old_string: 'Note', new_string: 'Memo' })).note)).toMatch(/applies at once/);
+    expect(String(ok(await fay.tool('delete_file', { branch: 'main', path: `${top}/note.md` })).note)).toMatch(/applies at once/);
+    expect(await nodeAt('note.md')).toBeNull();
+  }, PG_TEST_TIMEOUT);
+
+  it('queues nothing for git', async () => {
+    ok(await fay.tool('write_file', { branch: 'main', path: `${top}/q.txt`, content: 'q\n' }));
+    const res = (await p.core.db.execute(sql`select count(*)::int as n from change_queue_items where path like ${'%q.txt'}`)) as unknown as { rows: Array<{ n: number }> };
+    expect(res.rows[0]!.n).toBe(0);
+  }, PG_TEST_TIMEOUT);
+});
+
+/** The server's checkout of `remote` under `root`, or null. */
+async function checkoutOf(root: string, remote: string): Promise<string | null> {
+  const { readdir } = await import('node:fs/promises');
+  const walk = async (dir: string, depth: number): Promise<string | null> => {
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    if (entries.some((e) => e.name === '.git')) {
+      const url = await git(dir, 'remote', 'get-url', 'origin').then((u) => u.trim(), () => '');
+      const branch = await git(dir, 'rev-parse', '--abbrev-ref', 'HEAD').then((u) => u.trim(), () => '');
+      return url === remote && branch === 'main' ? dir : null;
+    }
+    if (depth === 0) return null;
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      const found = await walk(join(dir, e.name), depth - 1);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(root, 5);
+}

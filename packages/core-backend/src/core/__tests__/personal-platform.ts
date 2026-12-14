@@ -1,11 +1,11 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   createCoreServices,
   createCoreServer,
@@ -69,6 +69,8 @@ export async function startPersonalPlatform(opts: {
   branches?: readonly string[];
   /** More settings from the environment, as a deployment sets them. */
   env?: Record<string, string>;
+  /** More files of the first repository, by their path from its root, committed with the seed. */
+  seeded?: Record<string, string | Buffer>;
 } = {}) {
   const stops: Array<() => Promise<void>> = [];
   const root = await mkdtemp(join(tmpdir(), 'personal-spaces-'));
@@ -77,6 +79,10 @@ export async function startPersonalPlatform(opts: {
   await seedExistingDeployment(seed);
   await writeFile(join(seed, 'roles.yaml'), `roles:\n  Admin:\n    - ${ADMIN_EMAIL}\n  Create Spaces:\n    - ${MAKER_EMAIL}\n`);
   await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '---\nid: guide\n---\n# Guide\n');
+  for (const [file, content] of Object.entries(opts.seeded ?? {})) {
+    await mkdir(dirname(join(seed, file)), { recursive: true });
+    await writeFile(join(seed, file), content);
+  }
   const identity = ['-c', 'user.name=Test', '-c', `user.email=${ADMIN_EMAIL}`];
   await run('git', ['init', '-q', '-b', 'main'], { cwd: seed });
   await run('git', ['add', '.'], { cwd: seed });
@@ -173,6 +179,12 @@ export async function startPersonalPlatform(opts: {
     core,
     admin,
     person,
+    /** The bare repository the first repository is cloned from. */
+    repository,
+    /** Where the repositories of spaces kept by Hexis are: `<backupsRoot>/managed-repositories/<key>/knowledge-base.git`. */
+    backupsRoot: join(root, 'backups'),
+    /** Where the server keeps its checkouts. */
+    workspacesRoot: join(root, 'workspaces'),
     stop: async () => {
       for (const stop of stops.reverse()) await stop();
     },
