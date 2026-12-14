@@ -15,14 +15,14 @@ import { SkillService } from '../../skills/skills.service.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { PluginLinkIndex } from '../plugin-links.js';
 import { PluginLinksService, PluginLinkError } from '../plugin-links.service.js';
-import type { ProvisionCommitDriver } from '../plugin-provision.service.js';
+import { withRecordedChanges, type RecordedChanges } from '../../../__tests__/recorded-changes.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 
 /**
  * Linking end to end over a real tree: the real resolver decides who may
  * link and who may read afterwards, the real catalog resolves roots, and the
- * commit driver is the only thing stubbed (it records what would land).
+ * workspace is a stand-in that records the changes made to the nodes (what the queue would commit).
  */
 
 const KB_DIR = 'knowledge-base';
@@ -40,11 +40,10 @@ const ROLES_YAML = `roles:
 describe('PluginLinksService', () => {
   let root: string;
   let repo: string;
-  let commits: string[];
-  /** The commit SUBJECT each of those landed with — `undefined` = the default. */
-  let subjects: (string | undefined)[];
-  /** Set to make the commit driver refuse every path containing it. */
-  let failCommitsUnder: string | null;
+  /** The changes the features made to the nodes, each the one commit the queue makes of it. */
+  let recorded: RecordedChanges;
+  /** The paths changed, one per change, in order. */
+  const commits = () => recorded.changes.flatMap((change) => change.items.map((item) => item.path));
   /** Set to make a grant on every path containing it fail. */
   let failGrantsUnder: string | null;
   let access: AccessControlService;
@@ -62,11 +61,8 @@ describe('PluginLinksService', () => {
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-links-'));
     repo = path.join(root, wsId, KB_DIR);
-    commits = [];
-    subjects = [];
-    failCommitsUnder = null;
     failGrantsUnder = null;
-    const workspaceService = withWorkingCopyReads(
+    const standIn = withWorkingCopyReads(
       {
         getOrCreateForBranch: async () => ({ id: wsId }),
         getWorkspacePath: async (id: string) => path.join(root, id),
@@ -79,16 +75,10 @@ describe('PluginLinksService', () => {
         ensureRemotesFetched: async () => undefined,
       },
       KB_DIR,
-    ) as unknown as WorkspaceService;
-    const driver: ProvisionCommitDriver = {
-      runPendingCommit: async (_ws, _branch, target, _user, opts) => {
-        if (failCommitsUnder !== null && target.includes(failCommitsUnder)) {
-          throw new Error('the push gate said no');
-        }
-        commits.push(target);
-        subjects.push(opts?.summary);
-      },
-    };
+    );
+    const made = withRecordedChanges(standIn, root);
+    recorded = made.recorded;
+    const workspaceService = made.workspace as unknown as WorkspaceService;
 
     await write('roles.yaml', ROLES_YAML);
     await write('access.md', '---\nwrite:\n  - Admin\n---\n');
@@ -117,7 +107,7 @@ describe('PluginLinksService', () => {
       },
       revoke: (...args) => mutation.revoke(...args),
     };
-    svc = withSpaces(new PluginLinksService(workspaceService, driver, access, grants, skills, index, kb), kb);
+    svc = withSpaces(new PluginLinksService(workspaceService, access, grants, skills, index, kb), kb);
   });
 
   /** The rules on the folder at a path, each as `<verb> <who>`, sorted. A plugin's group is `plugin/<id>/<verb>`. */
@@ -146,7 +136,9 @@ describe('PluginLinksService', () => {
     expect(manifest.extensions['software.bevel.hexis'].skills).toEqual(['deploy']);
     expect(await rulesAt('Skills/Eng/deploy')).toEqual(['read plugin/gtm/read', 'write plugin/gtm/write']);
     // The rules are rows: the manifest is the one file that changes.
-    expect(commits).toEqual([`${KB_DIR}/Plugins/GTM/plugin.json`]);
+    expect(commits()).toEqual([`${KB_DIR}/Plugins/GTM/plugin.json`]);
+    // As the person who linked it: the queue commits it as them.
+    expect(recorded.changes.map((change) => change.author)).toEqual([manager.email]);
 
     // The point of it all: Sam, a GTM member, can now read the skill; Mia can edit it.
     expect(await access.canRead(wsId, member.email, 'Skills/Eng/deploy/SKILL.md')).toBe(true);
@@ -202,7 +194,7 @@ describe('PluginLinksService', () => {
       status: 409,
       payload: { kind: 'needs-skill-write' },
     });
-    expect(commits).toEqual([]);
+    expect(commits()).toEqual([]);
     expect(await fs.readFile(path.join(repo, 'Plugins/GTM/plugin.json'), 'utf-8')).not.toContain('skills');
   });
 
@@ -210,7 +202,7 @@ describe('PluginLinksService', () => {
     await write('Skills/Eng/access.md', '---\n---\nwrite:\n  - Eve <eve@x.io>\n  - Mia <mia@x.io>\n');
     access.invalidate(wsId);
     await expect(svc.link(manager, 'gtm', 'Skills/Eng')).rejects.toMatchObject({ status: 422, payload: { kind: 'no-skills' } });
-    expect(commits).toEqual([]);
+    expect(commits()).toEqual([]);
     expect(await pluginRulesAt('Skills/Eng')).toEqual([]);
     expect(await access.canRead(wsId, member.email, 'Skills/Eng/rollback/SKILL.md')).toBe(false);
   });
@@ -246,20 +238,20 @@ describe('PluginLinksService', () => {
     await write('Skills/Eng/access.md', '---\n---\nwrite:\n  - Mia <mia@x.io>\n');
     access.invalidate(wsId);
     await svc.link(manager, 'gtm', 'Skills/Eng/deploy');
-    commits.length = 0;
+    recorded.changes.length = 0;
 
     expect(await svc.unlink(manager, 'gtm', 'Skills/Eng/deploy')).toEqual({ root: 'Skills/Eng/deploy', revoked: true });
     expect(JSON.parse(await read('Plugins/GTM/plugin.json')).extensions).toBeUndefined();
     expect(await rulesAt('Skills/Eng/deploy')).toEqual([]);
     expect(await access.canRead(wsId, member.email, 'Skills/Eng/deploy/SKILL.md')).toBe(false);
-    expect(commits).toEqual([`${KB_DIR}/Plugins/GTM/plugin.json`]);
+    expect(commits()).toEqual([`${KB_DIR}/Plugins/GTM/plugin.json`]);
   });
 
   it('unlink takes the grants away before the manifest: when the manifest cannot be committed the link is still listed, with no grant', async () => {
     await write('Skills/Eng/access.md', '---\n---\nwrite:\n  - Mia <mia@x.io>\n');
     await svc.link(manager, 'gtm', 'Skills/Eng/deploy');
-    failCommitsUnder = 'Plugins/GTM';
-    await expect(svc.unlink(manager, 'gtm', 'Skills/Eng/deploy')).rejects.toThrow('the push gate said no');
+    recorded.failUnder = 'Plugins/GTM';
+    await expect(svc.unlink(manager, 'gtm', 'Skills/Eng/deploy')).rejects.toThrow('the change was refused');
     // The half-state that shows: never a grant left behind a link nobody lists.
     expect(await rulesAt('Skills/Eng/deploy')).toEqual([]);
     expect(await access.canRead(wsId, member.email, 'Skills/Eng/deploy/SKILL.md')).toBe(false);
@@ -403,7 +395,7 @@ describe('PluginLinksService', () => {
         '---\n---\nread:\n  - plugin/gtm/read\n  - deny plugin/gtm/read\nwrite:\n  - Mia <mia@x.io>\n  - plugin/gtm/write\n',
       );
       await linkByHand('Skills/Eng/deploy');
-      commits.length = 0;
+      recorded.changes.length = 0;
 
       const report = await svc.repairAll(manager, 'gtm');
       expect(report.repaired).toEqual([]);
@@ -413,24 +405,24 @@ describe('PluginLinksService', () => {
       // Eve edits Skills/Eng (the fixture's own rule) and Mia the root itself:
       // both can remove the deny, so both are named.
       expect(report.skipped[0].editors.users.map((u) => u.email).sort()).toEqual(['eve@x.io', 'mia@x.io']);
-      expect(commits).toEqual([]);
+      expect(commits()).toEqual([]);
       expect(await grantedOf('Skills/Eng/deploy')).toBe(false);
     });
 
     it('repairs every link the writer may write, silently, and says nothing about them', async () => {
       await write('Skills/Eng/access.md', '---\n---\nwrite:\n  - Eve <eve@x.io>\n  - Mia <mia@x.io>\n');
       await linkByHand('Skills/Eng/deploy', 'Skills/Eng/rollback');
-      commits.length = 0;
+      recorded.changes.length = 0;
 
       expect(await svc.repairAll(manager, 'gtm')).toEqual({
         repaired: ['Skills/Eng/deploy', 'Skills/Eng/rollback'],
         skipped: [],
       });
       // A repair writes rules, and no file.
-      expect(commits).toEqual([]);
+      expect(commits()).toEqual([]);
       // The record of changes is the trace a silent repair leaves: who, where, what.
-      const recorded = (await access.fixture.live.changes({ limit: 4 })).map((c) => `${c.actorUserId} ${c.action} ${c.verb} ${c.nodeLabel}`);
-      expect(recorded.sort()).toEqual([
+      const trace = (await access.fixture.live.changes({ limit: 4 })).map((c) => `${c.actorUserId} ${c.action} ${c.verb} ${c.nodeLabel}`);
+      expect(trace.sort()).toEqual([
         'u-mia grant read Fixture/Skills/Eng/deploy',
         'u-mia grant read Fixture/Skills/Eng/rollback',
         'u-mia grant write Fixture/Skills/Eng/deploy',
@@ -453,7 +445,7 @@ describe('PluginLinksService', () => {
     it('leaves a link the writer may not repair alone, and names who can', async () => {
       // Skills/Eng is Eve's. Mia manages GTM and nothing else.
       await linkByHand('Skills/Eng/deploy');
-      commits.length = 0;
+      recorded.changes.length = 0;
 
       const report = await svc.repairAll(manager, 'gtm');
       expect(report.repaired).toEqual([]);
@@ -468,7 +460,7 @@ describe('PluginLinksService', () => {
           editors: { roles: ['Admin'], users: [{ name: 'eve@x.io', email: 'eve@x.io' }] },
         },
       ]);
-      expect(commits).toEqual([]);
+      expect(commits()).toEqual([]);
       expect(await grantedOf('Skills/Eng/deploy')).toBe(false);
     });
 
@@ -479,7 +471,7 @@ describe('PluginLinksService', () => {
       await expect(svc.repairAll(member, 'gtm')).rejects.toMatchObject({ status: 404 });
       await expect(svc.repairAll(manager, 'Ghost')).rejects.toMatchObject({ status: 404 });
       // Sam may write the skill; being unable to write GTM is what stopped it.
-      expect(commits).toEqual([]);
+      expect(commits()).toEqual([]);
       expect(await grantedOf('Skills/Eng/deploy')).toBe(false);
     });
 
@@ -487,10 +479,10 @@ describe('PluginLinksService', () => {
       await write('Skills/Eng/access.md', '---\n---\nwrite:\n  - Mia <mia@x.io>\n');
       await linkByHand('Skills/Eng/deploy');
       await svc.repairAll(manager, 'gtm');
-      commits.length = 0;
+      recorded.changes.length = 0;
 
       expect(await svc.repairAll(manager, 'gtm')).toEqual({ repaired: [], skipped: [] });
-      expect(commits).toEqual([]);
+      expect(commits()).toEqual([]);
       expect(await rulesAt('Skills/Eng/deploy')).toEqual(['read plugin/gtm/read', 'write plugin/gtm/write']);
     });
 
@@ -498,7 +490,7 @@ describe('PluginLinksService', () => {
       await write('Skills/Eng/access.md', '---\n---\nwrite:\n  - Eve <eve@x.io>\n  - Mia <mia@x.io>\n');
       await linkByHand('Skills/Eng/deploy', 'Skills/Eng/rollback');
       failGrantsUnder = 'Skills/Eng/rollback';
-      commits.length = 0;
+      recorded.changes.length = 0;
 
       const report = await svc.repairAll(manager, 'gtm');
       expect(report.repaired).toEqual(['Skills/Eng/deploy']);
@@ -515,10 +507,10 @@ describe('PluginLinksService', () => {
     it('has nothing to do for a plugin whose links are all healthy', async () => {
       await write('Skills/Eng/access.md', '---\n---\nwrite:\n  - Mia <mia@x.io>\n');
       await svc.link(manager, 'gtm', 'Skills/Eng/deploy');
-      commits.length = 0;
+      recorded.changes.length = 0;
 
       expect(await svc.repairAll(manager, 'gtm')).toEqual({ repaired: [], skipped: [] });
-      expect(commits).toEqual([]);
+      expect(commits()).toEqual([]);
     });
   });
 });
