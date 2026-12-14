@@ -29,7 +29,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { isAbsence, type IFsProbe } from '../../shared/fs.contract.js';
+import type { IFsProbe } from '../../shared/fs.contract.js';
 import type { Discovery, PluginSource } from './discovery/plugin-source.js';
 
 import {
@@ -56,6 +56,7 @@ import type { IAccessControl } from '../access/index.js';
 import { canonicalEmail, creatorPrincipal, validatePrincipal, type Creator } from '../access-model/index.js';
 import type { IAccessRules, RuleWriter } from '../access-index/index.js';
 import { repositoryKeyOfWorkspaceId } from '../../shared/workspace-id.js';
+import { utf8Text } from '../../shared/utf8-text.js';
 import { spaceHolding, type ReleasedPlaces, type SpaceView } from '../spaces/index.js';
 import { discoverInSpaces, type SpacePlugins } from './discovery/space-plugins.js';
 import { WorkspaceMutex } from '../kb-fs/index.js';
@@ -598,32 +599,105 @@ export class PluginProvisionService {
       // clear; a delete must never destroy anything but the plugin it names).
       // FIXED LENGTH: the plugin's own name is not part of it, so a name near
       // the filesystem's component limit parks as well as a short one.
-      const parkedDir = path.join(path.dirname(folderDir), `.deleting-${randomUUID()}`);
-      await fs.rename(folderDir, parkedDir);
-      try {
-        // Inline and `systemAuthorized`: the endpoint has already
-        // authorized the delete (owner verdict), so the per-user push gate
-        // is skipped for exactly this commit. `commitFile` is path-scoped
-        // (`git add -- <path>`), and a folder path stages every deletion
-        // under it: one commit, one removed plugin.
-        await this.commits.runPendingCommit(wsId, place.branch, `${this.kbDirName}/${place.folder}`, user, { systemAuthorized: true });
-      } catch (err) {
-        // The commit did not land: put the folder back, so a failed delete
-        // is a no-op rather than a plugin that exists at origin but not here.
-        try {
-          await fs.rename(parkedDir, folderDir);
-        } catch {
-          /* the park survives for the next attempt — better than masking the real error */
-        }
-        throw err;
-      }
-      await fs.rm(parkedDir, { recursive: true, force: true }).catch(() => {});
-      // The plugin is gone, and so are its rules. A folder with rules keeps
-      // its node, so without this a plugin made there later would start
-      // with the old one's members.
-      await this.clearRulesOf(wsId, user, place.folder);
-      this.events?.emit({ kind: 'fs-tree-changed', workspaceId: wsId, branch: place.branch });
+      await this.removeFolder(user, place, folderDir);
     });
+  }
+
+  /**
+   * Remove the folder of `place` in ONE commit, with its rules. The folder
+   * is parked (renamed to a dot-prefixed sibling the scanners ignore), the
+   * deletion is committed, and only a landed commit lets the parked bytes
+   * go: a refused commit puts the folder back as it was.
+   */
+  private async removeFolder(user: AuthUser, place: Place, folderDir: string): Promise<void> {
+    const { wsId } = place;
+    const parkedDir = path.join(path.dirname(folderDir), `.deleting-${randomUUID()}`);
+    await fs.rename(folderDir, parkedDir);
+    try {
+      // Inline and `systemAuthorized`: the caller has already authorized
+      // the removal, so the per-user push gate is skipped for exactly this
+      // commit. `commitFile` is path-scoped (`git add -- <path>`), and a
+      // folder path stages every deletion under it: one commit.
+      await this.commits.runPendingCommit(wsId, place.branch, `${this.kbDirName}/${place.folder}`, user, { systemAuthorized: true });
+    } catch (err) {
+      // The commit did not land: put the folder back, so a failed removal
+      // is a no-op rather than a folder that exists at origin but not here.
+      try {
+        await fs.rename(parkedDir, folderDir);
+      } catch {
+        /* the park survives for the next attempt — better than masking the real error */
+      }
+      throw err;
+    }
+    await fs.rm(parkedDir, { recursive: true, force: true }).catch(() => {});
+    // The folder is gone, and so are its rules. A folder with rules keeps
+    // its node, so without this one made there later would start with the
+    // old one's members.
+    await this.clearRulesOf(wsId, user, place.folder);
+    this.events?.emit({ kind: 'fs-tree-changed', workspaceId: wsId, branch: place.branch });
+  }
+
+  /**
+   * Move what a person kept in their old personal folder of `app` into
+   * their personal space (D121): the personal plugin below the plugins
+   * root (`personal/<leaf>`, or a `personal-<id>` folder from before that),
+   * or the personal knowledge folder. Each text file is handed to `into` by
+   * its path inside the folder, and the folder is then removed in one commit.
+   *
+   * ALL OR NOTHING. A folder holding something a personal space cannot keep
+   * (a file that is not text, or an `mcp.json`: a personal space has no MCP
+   * servers) is left exactly as it is, and goes on working where it is; the
+   * answer names what was in the way. The folder's own `access.md` and a
+   * plugin manifest are not content and do not go along.
+   *
+   * Null when the person has no such folder, or the deployment has no place
+   * for one (a deployment that started with spaces never had any).
+   */
+  async moveOldPersonalFolder(
+    user: AuthUser,
+    app: 'knowledge' | 'skills',
+    into: (path: string, content: string) => Promise<void>,
+  ): Promise<{ from: string; moved: number; inTheWay: string[] } | null> {
+    let place: Place;
+    try {
+      place = await this.oldPersonalPlace(user, app);
+    } catch (err) {
+      // No space shows the old folders' root: there is nothing to look in.
+      if (err instanceof PluginProvisionError && (err.status === 404 || err.status === 422)) return null;
+      throw err;
+    }
+    const folderDir = path.join(await this.workspaceService.getWorkspacePath(place.wsId), this.kbDirName, ...place.folder.split('/'));
+    const names = await fs.readdir(folderDir, { recursive: true, withFileTypes: true }).catch(() => null);
+    if (names === null) return null;
+    const files: Array<{ path: string; content: string }> = [];
+    const inTheWay: string[] = [];
+    for (const entry of names) {
+      if (!entry.isFile()) continue;
+      const rel = path.relative(folderDir, path.join(entry.parentPath, entry.name)).split(path.sep).join('/');
+      if (rel.split('/').some((segment) => segment.startsWith('.'))) continue;
+      if (rel === 'access.md' || rel === PLUGIN_MANIFEST_FILE) continue;
+      const text = entry.name === 'mcp.json' ? null : utf8Text(await fs.readFile(path.join(entry.parentPath, entry.name)));
+      if (text === null) inTheWay.push(rel);
+      else files.push({ path: rel, content: text });
+    }
+    if (inTheWay.length > 0) return { from: place.listed, moved: 0, inTheWay };
+    for (const file of files) await into(file.path, file.content);
+    await this.removeFolder(user, place, folderDir);
+    return { from: place.listed, moved: files.length, inTheWay: [] };
+  }
+
+  /** Where the person's old personal folder of `app` is. Throws 404 when they have none. */
+  private async oldPersonalPlace(user: AuthUser, app: 'knowledge' | 'skills'): Promise<Place> {
+    if (app === 'knowledge') {
+      const found = await this.findOwnKnowledgeFolder(this.kb.layout.knowledgeBaseDir, user);
+      if (found === null) throw new PluginProvisionError('No personal folder', 404);
+      return this.anyPlace(found);
+    }
+    const root = this.placeOf(this.pluginsRoot);
+    const before = personalPluginFolderName(user.id);
+    const leaf = (await this.findPersonalFolder(root, user)) ?? ((await this.exactFolderExists(root, `${root.folder}/${before}`)) ? before : null);
+    if (leaf === null) throw new PluginProvisionError('No personal plugin', 404);
+    return { ...root, folder: `${root.folder}/${leaf}`, listed: `${root.listed}/${leaf}` };
   }
 
   /** Take every rule off the repo-relative `folder` and off what is below it. */

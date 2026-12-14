@@ -152,6 +152,12 @@ export interface SpacesServiceDeps {
   grantOwner?: (spaceId: string, creator: { userId: string | null; email: string }, tx: DbExecutor) => Promise<void>;
   /** Say, once the space is saved, that its rules changed. */
   ownerGranted?: (spaceId: string) => void;
+  /**
+   * Told once a person's personal space was made, before it is answered:
+   * what they kept in a personal folder before spaces moves in here. A
+   * failure is logged and does not undo the space.
+   */
+  personalMade?: (space: SpaceSummary, person: { userId: string; email: string; fullName: string }) => Promise<void>;
   /** Open on this server every repository that is new to it. Absent: they are opened by whoever reads the directory. */
   openNewRepositories?: () => Promise<unknown>;
   /**
@@ -329,7 +335,11 @@ export class SpacesService {
         });
         this.deps.ownerGranted?.(record.id);
         await this.deps.directory.changed();
-        return summaryOf(record, null);
+        const made = summaryOf(record, null);
+        await this.deps.personalMade?.(made, person).catch((err: unknown) => {
+          log.warn(`what "${made.name}" held before spaces could not be moved into it:`, { err });
+        });
+        return made;
       } catch (err) {
         const kind = err instanceof SpaceRefusedError ? err.payload?.kind : undefined;
         // Made at the same moment by another call of theirs: the next turn finds it.

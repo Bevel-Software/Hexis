@@ -1810,6 +1810,13 @@ async function buildCoreServices(
     folders: repositoryFolders,
     author: { name: BOT_NAME, email: BOT_EMAIL },
   });
+  /**
+   * What a person kept in a personal folder before spaces moves into the
+   * personal space they just made (D121). Set once the file storage and the
+   * provisioning service exist; until then there is nothing to move with.
+   */
+  let moveOldPersonalFolderInto: (space: SpaceSummary, person: { userId: string; email: string; fullName: string }) => Promise<void> =
+    async () => {};
   const spacesService = new SpacesService({
     spaces: spaceStore,
     repositories: repositoryStore,
@@ -1840,6 +1847,9 @@ async function buildCoreServices(
       );
     },
     ownerGranted: (spaceId) => accessControl.rulesChanged([spaceId]),
+    // Reaches FORWARD to the file storage and the provisioning service: set
+    // where both exist. A personal space is made by a request, long after.
+    personalMade: (space, person) => moveOldPersonalFolderInto(space, person),
     openNewRepositories: openNewSpaceRepositories,
     connectedToken: spaceConnectedToken,
     sourceChange: spaceSourceChange,
@@ -2153,6 +2163,21 @@ async function buildCoreServices(
     disk,
     state.locks,
   );
+  moveOldPersonalFolderInto = async (space, person) => {
+    const moved = await pluginProvisionService.moveOldPersonalFolder(
+      { id: person.userId, email: person.email, name: person.fullName },
+      space.app,
+      async (file, content) => {
+        await spaces.files.write(space.id, file, content, person.userId);
+      },
+    );
+    if (!moved) return;
+    if (moved.inTheWay.length > 0) {
+      spacesLog.warn(`"${moved.from}" stays where it is: a personal space cannot keep ${moved.inTheWay.join(', ')}.`);
+    } else {
+      spacesLog.info(`moved ${moved.moved} file(s) from "${moved.from}" into the personal space "${space.name}".`);
+    }
+  };
 
   // Pending skills: the other half of the catalog — skills that exist only on
   // an open change request's branch. Built here rather than beside
