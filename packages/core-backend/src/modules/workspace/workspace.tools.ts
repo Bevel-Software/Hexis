@@ -77,7 +77,7 @@ import { FIRST_RUN_SECTION_ID, firstRunNote, knowledgeFolderIsNew, type FirstRun
 import { planMoveLinks } from './move-links.js';
 import { rethrowAsWriteDenial } from './write-denial.js';
 import type { IChangeReadGate } from '../access-model/index.js';
-import { notFound, orDeclaredNotFound, orNotFound } from './not-found.js';
+import { MISSING_LEAD, notFound, orDeclaredNotFound, orNotFound } from './not-found.js';
 import { sliceContent } from './content-slice.js';
 import { logger } from '../../shared/logging.js';
 import { printable } from '../../shared/printable.js';
@@ -3648,7 +3648,7 @@ export function registerWorkspaceTools(
       await notifyAgentRead(agentAccessGate, ctx, branch, path);
       const fs = await ctx.getFilesystem(branch);
       const kind = await kindOf(fs, path);
-      if (kind === null) throw new ToolError(`"${path}" does not exist.`, 404);
+      if (kind === null) throw notFound(path, MISSING_LEAD.delete_folder);
       if (kind === 'file') {
         throw new ToolError(`"${path}" is a file, not a folder — use delete_file to delete it.`, 400);
       }

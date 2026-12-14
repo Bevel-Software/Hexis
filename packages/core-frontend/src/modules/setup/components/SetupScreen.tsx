@@ -870,7 +870,10 @@ export function SetupScreen({
     if (edits.length > 0) {
       if (result === 'failed') return { kind: 'failed' };
       const only = rowFields.length === 1 ? rowFields[0] : null;
-      const single = only
+      // "Still <value>" names the row's one field. Only when that field is
+      // the edit: a row's edit can also be a choice that is no field (the
+      // way of having a repository), and the note then names the choice.
+      const single = only && isEdit(only.key)
         ? {
             inForce:
               only.key === 'auditRetentionDays'
