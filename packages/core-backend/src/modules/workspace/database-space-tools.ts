@@ -18,6 +18,7 @@
  * image, anything not text, a text above 4 MiB) is read by the tool's own
  * handler from git: {@link IN_GIT}.
  */
+import { ACCESS_FILE_REFUSAL, isAccessFile } from '../kb-fs/index.js';
 import { FOLDER_NODE_KIND } from '../node-projection/index.js';
 import type { NodeRecord } from '../nodes/index.js';
 import type { SpaceFiles } from '../space-files/index.js';
@@ -59,6 +60,8 @@ export interface DatabaseSpaceToolsDeps {
     canRead(workspaceId: string, userEmail: string, repoPath: string): Promise<boolean>;
     canWrite(workspaceId: string, userEmail: string, repoPath: string): Promise<boolean>;
   };
+  /** Refuses text written at `path` when its kind is not text (a document, an image), as `write_file` refuses it. */
+  assertTextWritable?(path: string): void;
 }
 
 /**
@@ -137,6 +140,16 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
   const assertMayWrite = async (at: Placed, ctx: ToolContext): Promise<void> => {
     if (!(await mayWrite(at, ctx))) throw new ToolError(`You don't have permission to write "${at.value}".`, 403);
   };
+  /** An `access.md` of a space in a repository is written by Hexis from the rules: no person or agent writes, moves or deletes one. */
+  const assertNotAccessFile = (at: Placed): void => {
+    if (at.inRepository !== null && isAccessFile(at.path)) {
+      throw new ToolError(ACCESS_FILE_REFUSAL, 409, { kind: 'access-file-not-edited', path: at.value });
+    }
+  };
+  /** Text over a file whose kind is not text (a document, an image) in a space in a repository: refused, as `write_file` refuses it. */
+  const assertTextWritable = (at: Placed): void => {
+    if (at.inRepository !== null) deps.assertTextWritable?.(at.value);
+  };
   /** The repository path of a node of the place's space. */
   const repoPathOf = (at: Placed, node: NodeRecord): string => (at.space.folder === '' ? node.path! : `${at.space.folder}/${node.path!}`);
 
@@ -148,12 +161,12 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
       : { name: node.name, type: 'file' as const, size: node.sizeBytes ?? 0, canWrite: true };
 
   /** The file at the place, or the tool's refusal: nothing there, or a folder. */
-  const fileAt = async (at: Placed): Promise<NodeRecord> => {
+  const fileAt = async (at: Placed, what?: string): Promise<NodeRecord> => {
     const node = await files.at(at.space.id, at.path);
     if (at.path === '' || node?.kind === FOLDER_NODE_KIND) {
       throw new ToolError(`"${at.value}" is a folder. List it with list_files.`, 400, { code: 'is_directory', path: at.value });
     }
-    if (!node) throw notFound(at.value);
+    if (!node) throw notFound(at.value, what);
     return node;
   };
 
@@ -239,7 +252,9 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
   const write = async (args: Record<string, unknown>, at: Placed, ctx: ToolContext): Promise<unknown> => {
     if (typeof args.content !== 'string') throw new ToolError('`content` must be text.', 400);
     if (at.path === '') throw new ToolError(`"${at.value}" is a space, not a file.`, 400, { code: 'is_directory', path: at.value });
+    assertNotAccessFile(at);
     await assertMayWrite(at, ctx);
+    assertTextWritable(at);
     const there = await files.at(at.space.id, at.path);
     const outcome = deps.decideWrite(deps.modeOf(args), at.value, there !== null);
     await deps.beforeWrite(ctx, args.branch as string, at.value);
@@ -248,7 +263,10 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
   };
 
   const edit = async (args: Record<string, unknown>, at: Placed, ctx: ToolContext): Promise<unknown> => {
+    assertNotAccessFile(at);
     await assertMayWrite(at, ctx);
+    // An edit tells what the file holds (whether `old_string` is in it): who may not read it may not edit it, as the lock refuses it.
+    await assertMayRead(at, ctx);
     await deps.beforeRead(ctx, args.branch as string, at.value);
     const node = await fileAt(at);
     if (node.content === null) throw new ToolError(`"${at.value}" is not a text file, so it cannot be edited as text.`, 400, { kind: 'binary_not_writable', path: at.value });
@@ -268,8 +286,9 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
   };
 
   const removeFile = async (args: Record<string, unknown>, at: Placed, ctx: ToolContext): Promise<unknown> => {
+    assertNotAccessFile(at);
     await assertMayWrite(at, ctx);
-    await fileAt(at);
+    await fileAt(at, MISSING_LEAD.delete_file);
     await deps.beforeWrite(ctx, args.branch as string, at.value);
     await files.remove(at.space.id, at.path, changeBy(ctx));
     return { path: at.value, deleted: true, ...noteOf(at) };
@@ -287,7 +306,7 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
 
   const removeFolder = async (args: Record<string, unknown>, at: Placed, ctx: ToolContext): Promise<unknown> => {
     if (at.path === '') throw new ToolError('A space is removed in its settings, not with delete_folder.', 400, { code: 'is_space', path: at.value });
-    if (!(await isFolderAt(at))) throw new ToolError(`"${at.value}" is a file. Delete it with delete_file.`, 400, { code: 'not_a_directory', path: at.value });
+    if (!(await isFolderAt(at, MISSING_LEAD.delete_folder))) throw new ToolError(`"${at.value}" is a file. Delete it with delete_file.`, 400, { code: 'not_a_directory', path: at.value });
     const inside = await files.filesBelow(at.space.id, at.path);
     await assertMayWriteAll(at, ctx, inside);
     const impact = {
@@ -316,7 +335,11 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
       });
     }
     if (from.path === '' || to.path === '') throw new ToolError('A space is renamed in its settings, not moved.', 400, { code: 'is_space', path: from.value });
-    const folder = await isFolderAt(from);
+    const folder = await isFolderAt(from, MISSING_LEAD.move_file);
+    if (!folder) {
+      assertNotAccessFile(from);
+      assertNotAccessFile(to);
+    }
     const inside = folder ? await files.filesBelow(from.space.id, from.path) : [];
     await assertMayWriteAll(from, ctx, inside);
     await assertMayWrite(to, ctx);
@@ -347,7 +370,9 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
       try {
         if (typeof file.content !== 'string') throw new ToolError('`content` must be text.', 400, { code: 'binary_not_writable', path: at.value });
         if (at.path === '') throw new ToolError(`"${at.value}" is a space, not a file.`, 400, { code: 'is_directory', path: at.value });
+        assertNotAccessFile(at);
         await assertMayWrite(at, ctx);
+        assertTextWritable(at);
         await deps.beforeWrite(ctx, args.branch as string, at.value);
         const writes = bySpace.get(at.space.id) ?? [];
         // An earlier entry of this batch counts as existing: two `create` entries for one path are a mistake.
@@ -388,6 +413,7 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
       throw new ToolError(`"${from.value}" holds a file that is not text, which a personal space cannot keep.`, 400, { code: 'binary_not_writable', path: from.value });
     }
     if (to.path === '') throw new ToolError(`"${to.value}" is a space: name the place inside it.`, 400, { code: 'is_directory', path: to.value });
+    if (!folder) assertNotAccessFile(to);
     await assertMayWrite(to, ctx);
     if ((await files.at(to.space.id, to.path)) !== null) {
       throw new ToolError(`"${to.value}" already exists. A copy never overwrites: choose another destination.`, 409, { code: 'exists', path: to.value });
@@ -395,10 +421,13 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     if (args.dryRun === true) return { src: from.value, dest: to.value, kind: folder ? 'folder' : 'file', descendants: sources.length, accessChanges: false, allowed: true, dryRun: true, copied: false };
     await deps.beforeRead(ctx, args.branch as string, from.value);
     await deps.beforeWrite(ctx, args.branch as string, to.value);
-    const writes = sources.map((node) => ({
-      path: folder ? `${to.path}${node.path!.slice(from.path.length)}` : to.path,
-      content: node.content!,
-    }));
+    const writes = sources
+      .map((node) => ({
+        path: folder ? `${to.path}${node.path!.slice(from.path.length)}` : to.path,
+        content: node.content!,
+      }))
+      // A folder's access.md is written by Hexis from the rules: it is not copied (git never takes one from a person).
+      .filter((write) => !(folder && to.inRepository !== null && isAccessFile(write.path)));
     await files.writeMany(to.space.id, writes, ctx.user.id, changeBy(ctx));
     return { src: from.value, dest: to.value, copied: true };
   };

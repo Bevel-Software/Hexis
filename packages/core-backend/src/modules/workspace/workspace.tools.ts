@@ -2157,6 +2157,7 @@ export function registerWorkspaceTools(
           isDefaultBranch: (branch) => kb.isDefaultBranch(branch),
           workspaceIdOf: workspaceIdForBranch,
           access: accessControl,
+          assertTextWritable: (path) => assertNotDocumentEdit(readers, path),
         })
       : null;
 
