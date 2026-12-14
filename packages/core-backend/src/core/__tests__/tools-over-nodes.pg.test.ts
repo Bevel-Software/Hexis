@@ -146,7 +146,10 @@ describe.skipIf(!PG_ADMIN_URL).each([
   /** A file of the default branch as git holds it, or null. */
   const committed = (path: string) => git(s.remote, 'show', `main:${s.prefix}${path}`).then((out) => out, () => null);
   const queueEntries = async (): Promise<number> => {
-    const res = (await p.core.db.execute(sql`select count(*)::int as n from change_queue where workspace_id = ${s.workspaceId}`)) as unknown as { rows: Array<{ n: number }> };
+    // The access.md files the rules write are queued too, at moments of their own: not counted.
+    const res = (await p.core.db.execute(
+      sql`select count(*)::int as n from change_queue q where q.workspace_id = ${s.workspaceId} and exists (select 1 from change_queue_items i where i.queue_id = q.id and i.path not like ${'%access.md'})`,
+    )) as unknown as { rows: Array<{ n: number }> };
     return res.rows[0]!.n;
   };
   /** Wait until the runner has nothing waiting for this space's repository. */
@@ -347,7 +350,7 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect(ok(await wes.tool('delete_file', { branch: 'main', path: `${top}/Work/gone.txt` }))).toEqual({ path: `${top}/Work/gone.txt`, deleted: true });
       expect(await nodeAt('Work/gone.txt')).toBeNull();
       await eventually('the delete in git', async () => (await committed('Work/gone.txt')) === null);
-      const out = await git(s.remote, 'log', '-1', '--format=%an <%ae>%x00%s', 'main');
+      const out = await git(s.remote, 'log', '-1', '--format=%an <%ae>%x00%s', 'main', '--', `${s.prefix}Work/gone.txt`);
       expect(out.trim().split('\0')).toEqual([`${WES.name} <${WES.email}>`, 'Delete Work/gone.txt']);
     }, PG_TEST_TIMEOUT);
 
@@ -460,18 +463,21 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect(await nora.tool('read_file', { branch: 'main', path: `${top}/Acc/Folder/nothing.txt` })).toEqual(readRefusal(`${top}/Acc/Folder/nothing.txt`));
     }, PG_TEST_TIMEOUT);
 
+    /** The entries of a listing, without the access.md the rules write (it is a node once they have, at a moment of its own). */
+    const withoutAccessFile = (body: Record<string, unknown>) => (body.entries as Array<{ name: string }>).filter((e) => e.name !== 'access.md');
+
     it('list_files names only the files the caller may read, each with its own canWrite', async () => {
       expect(await nora.tool('list_files', { branch: 'main', path: `${top}/Acc/Folder` })).toEqual(readRefusal(`${top}/Acc/Folder`));
       const ofRita = ok(await rita.tool('list_files', { branch: 'main', path: `${top}/Acc/Folder` }));
-      expect(ofRita.entries).toEqual([{ name: 'a.txt', type: 'file', size: 12, canWrite: false }]);
+      expect(withoutAccessFile(ofRita)).toEqual([{ name: 'a.txt', type: 'file', size: 12, canWrite: false }]);
       const ofWes = ok(await wes.tool('list_files', { branch: 'main', path: `${top}/Acc/Folder` }));
-      expect(ofWes.entries).toEqual([
+      expect(withoutAccessFile(ofWes)).toEqual([
         { name: 'a.txt', type: 'file', size: 12, canWrite: true },
         { name: 'hidden.txt', type: 'file', size: 14, canWrite: true },
       ]);
       // Wes may write Mixed, but not locked.txt in it.
       const mixed = ok(await wes.tool('list_files', { branch: 'main', path: `${top}/Acc/Mixed` }));
-      expect(mixed.entries).toEqual([
+      expect(withoutAccessFile(mixed)).toEqual([
         { name: 'free.txt', type: 'file', size: 5, canWrite: true },
         { name: 'locked.txt', type: 'file', size: 7, canWrite: false },
       ]);
@@ -788,19 +794,19 @@ describe.skipIf(!PG_ADMIN_URL).each([
       }));
       await eventually('the folders in git', async () => (await committed('Fold/B/three.txt')) !== null && (await committed('Fold/A/deep/two.txt')) !== null);
       await settled();
-      const before = Number((await git(s.remote, 'rev-list', '--count', 'main')).trim());
+      const before = Number((await git(s.remote, 'rev-list', '--count', 'main', '--', `${s.prefix}Fold`)).trim());
 
       ok(await p.admin.tool('move_file', { branch: 'main', src: `${top}/Fold/A`, dest: `${top}/Fold/Moved` }));
       await eventually('the folder move in git', async () => (await committed('Fold/Moved/deep/two.txt')) === '2\n' && (await committed('Fold/A/one.txt')) === null);
       await settled();
-      expect(Number((await git(s.remote, 'rev-list', '--count', 'main')).trim())).toBe(before + 1);
-      expect((await git(s.remote, 'log', '-1', '--format=%s', 'main')).trim()).toBe('Move Fold/A to Fold/Moved');
+      expect(Number((await git(s.remote, 'rev-list', '--count', 'main', '--', `${s.prefix}Fold`)).trim())).toBe(before + 1);
+      expect((await git(s.remote, 'log', '-1', '--format=%s', 'main', '--', `${s.prefix}Fold`)).trim()).toBe('Move Fold/A to Fold/Moved');
 
       ok(await p.admin.tool('delete_folder', { branch: 'main', path: `${top}/Fold/B`, confirm: true }));
       await eventually('the folder delete in git', async () => (await committed('Fold/B/three.txt')) === null);
       await settled();
-      expect(Number((await git(s.remote, 'rev-list', '--count', 'main')).trim())).toBe(before + 2);
-      expect((await git(s.remote, 'log', '-1', '--format=%s', 'main')).trim()).toBe('Delete Fold/B');
+      expect(Number((await git(s.remote, 'rev-list', '--count', 'main', '--', `${s.prefix}Fold`)).trim())).toBe(before + 2);
+      expect((await git(s.remote, 'log', '-1', '--format=%s', 'main', '--', `${s.prefix}Fold`)).trim()).toBe('Delete Fold/B');
 
       expect(await nodesAgainstGit()).toEqual([]);
       expect(await failedEntries()).toEqual([]);
@@ -840,7 +846,7 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect(ok(await wes.tool('read_file', { branch: 'main', path: `${top}/Batch/two.md` })).content).toBe('---\nid: two\n---\n# Two\n');
       expect(await queueEntries()).toBe(entries + 1);
       await eventually('the batch in git', async () => (await committed('Batch/two.md')) === '---\nid: two\n---\n# Two\n' && (await committed('Batch/one.txt')) === 'one\n');
-      const out = (await git(s.remote, 'log', '-1', '--format=%an <%ae>%x00%s', 'main')).trim().split('\0');
+      const out = (await git(s.remote, 'log', '-1', '--format=%an <%ae>%x00%s', 'main', '--', `${s.prefix}Batch`)).trim().split('\0');
       expect(out).toEqual([`${WES.name} <${WES.email}>`, 'Update 2 files']);
       expect(await nodesAgainstGit()).toEqual([]);
     }, PG_TEST_TIMEOUT);
@@ -853,7 +859,7 @@ describe.skipIf(!PG_ADMIN_URL).each([
       await settled();
       const after = (await nodeAt('Batch/two.md'))!;
       console.log('PIN batch', JSON.stringify({ versionBefore: two.version, versionAfter: after.version, same: after.content === two.content, subject: (await git(s.remote, 'log', '-1', '--format=%s', 'main')).trim() }));
-      expect((await git(s.remote, 'log', '-1', '--format=%s', 'main')).trim()).toBe('Update Batch/one.txt');
+      expect((await git(s.remote, 'log', '-1', '--format=%s', 'main', '--', `${s.prefix}Batch/one.txt`)).trim()).toBe('Update Batch/one.txt');
     }, PG_TEST_TIMEOUT);
 
     it('a refused path is its own outcome and the others land', async () => {
@@ -947,12 +953,12 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect(second.content).toBe('---\nid: shared-id2\n---\n# Second\n');
       expect(ok(await p.admin.tool('read_file', { branch: 'main', path: `${top}/Ids/second.md` })).content).toBe(second.content);
       await eventually('the page in git', async () => (await committed('Ids/second.md')) === second.content);
-      const commits = (await git(s.remote, 'rev-list', '--count', 'main')).trim();
+      const commits = (await git(s.remote, 'rev-list', '--count', 'main', '--', `${s.prefix}Ids`)).trim();
       await settled();
       await new Promise((resolve) => setTimeout(resolve, 1500));
       await settled();
       // No later commit repairs it.
-      expect((await git(s.remote, 'rev-list', '--count', 'main')).trim()).toBe(commits);
+      expect((await git(s.remote, 'rev-list', '--count', 'main', '--', `${s.prefix}Ids`)).trim()).toBe(commits);
       expect((await nodeAt('Ids/first.md'))!.publicId).toBe('shared-id');
     }, PG_TEST_TIMEOUT);
 
