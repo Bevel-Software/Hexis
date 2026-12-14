@@ -96,7 +96,7 @@ afterEach(async () => {
 });
 
 /** The repository the service makes beside the workspaces root, and the objects store reads take from it. */
-const repositoryDir = () => path.join(root, 'workspaces.repository', 'knowledge-base.git');
+const repositoryDir = () => path.join(root, 'workspaces.repository', '.kb-repositories', 'primary', 'knowledge-base.git');
 const storeObjects = (runner = new NodeGitRunner()) => new GitStoreObjects(runner, repositoryDir());
 
 function service(storeReads = true): WorkspaceService {

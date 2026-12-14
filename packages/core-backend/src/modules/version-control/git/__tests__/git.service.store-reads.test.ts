@@ -73,9 +73,9 @@ afterEach(async () => {
 
 function services(floating = false) {
   const ws: WorkspaceService = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: primaryBranch('main') }, realDisk(), new NodeGitRunner());
-  ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')));
+  ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(root, 'workspaces.repository', '.kb-repositories', 'primary', 'knowledge-base.git')));
   // As a deployment reads a draft: over the default branch as it stands now.
-  if (floating) ws.readDraftsOverDefaultBranch(new FloatingReads(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')));
+  if (floating) ws.readDraftsOverDefaultBranch(new FloatingReads(new NodeGitRunner(), path.join(root, 'workspaces.repository', '.kb-repositories', 'primary', 'knowledge-base.git')));
   const gitService = realGitService(ws, realVersionControlHooks(), testKbContext({ kbDirName: KB_DIR }));
   gitService.readCheckoutlessFromStore();
   return { ws, gitService };
@@ -105,7 +105,7 @@ describe('a file\'s history on a draft with no checkout', () => {
     const { ws, gitService } = services();
     await ws.getOrCreateForBranch(primaryBranch('main'));
     // Where git's default branch is `main`, the repository's HEAD names it: an answer read from HEAD is main's.
-    await git(root, ['-C', path.join(root, 'workspaces.repository', 'knowledge-base.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+    await git(root, ['-C', path.join(root, 'workspaces.repository', '.kb-repositories', 'primary', 'knowledge-base.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main']);
 
     const history = async () => {
       const settle = <T>(p: Promise<T>) => p.then((v) => ({ ok: v }), (e: Error) => ({ err: e.name }));

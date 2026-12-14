@@ -36,7 +36,7 @@ describe('NodeGitRunner with several repositories', () => {
 
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'git-runner-repos-'));
-    primaryDir = path.join(root, 'backups', '.kb-repository', 'kb.git');
+    primaryDir = path.join(root, 'backups', '.kb-repositories', 'primary', 'kb.git');
     docsDir = repositoryDirOf(primaryDir, 'docs');
   });
 

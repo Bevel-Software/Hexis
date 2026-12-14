@@ -4,11 +4,19 @@ import { OTHER_REPOSITORIES_DIR, repositoryDirOf, repositoryKeyOfDir } from '../
 import { PRIMARY_REPOSITORY_KEY, branchRefFor, workspaceIdForBranch } from '../workspace-id.js';
 import { testKbContext } from '../../__tests__/kb-context.js';
 
-const primaryDir = path.join('/data', 'backups', '.kb-repository', 'knowledge-base.git');
+const primaryDir = path.join('/data', 'backups', OTHER_REPOSITORIES_DIR, PRIMARY_REPOSITORY_KEY, 'knowledge-base.git');
 
 describe('repositoryDirOf', () => {
-  it('keeps the first repository where it is', () => {
-    expect(repositoryDirOf(primaryDir, PRIMARY_REPOSITORY_KEY)).toBe(primaryDir);
+  it('gives the first repository the folder of its key, as every other one', () => {
+    expect(repositoryDirOf(primaryDir, PRIMARY_REPOSITORY_KEY)).toBe(path.resolve(primaryDir));
+    expect(repositoryDirOf(repositoryDirOf(primaryDir, 'docs'), PRIMARY_REPOSITORY_KEY)).toBe(path.resolve(primaryDir));
+  });
+
+  it('has no first-repository case: a folder outside the rule is not answered as itself', () => {
+    const former = path.join('/data', 'backups', '.kb-repository', 'knowledge-base.git');
+    expect(repositoryDirOf(former, PRIMARY_REPOSITORY_KEY)).toBe(
+      path.join(path.resolve('/data', 'backups'), PRIMARY_REPOSITORY_KEY, 'knowledge-base.git'),
+    );
   });
 
   it('gives every other repository a folder of its own beside it', () => {

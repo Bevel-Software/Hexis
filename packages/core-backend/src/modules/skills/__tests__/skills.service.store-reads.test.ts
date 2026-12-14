@@ -95,7 +95,7 @@ afterEach(async () => {
 
 function services(objectsRunner: NodeGitRunner = new NodeGitRunner()) {
   const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: primaryBranch('main') }, realDisk(), new NodeGitRunner());
-  ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(objectsRunner, path.join(root, 'workspaces.repository', 'knowledge-base.git')));
+  ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(objectsRunner, path.join(root, 'workspaces.repository', '.kb-repositories', 'primary', 'knowledge-base.git')));
   // The rules are the same on every branch: the draft is judged by them with no checkout.
   const access = new AccessControlService(ws, KB_DIR, realDisk(), [], new NodeGitRunner());
   // The repository's default branch is main here, and the catalogue reads its spaces there.
@@ -158,7 +158,7 @@ describe('the skills of a draft with no checkout', () => {
     const { ws, skills } = services();
     await ws.getOrCreateForBranch(primaryBranch('main'));
     // Where git's default branch is `main`, the repository's HEAD names it: history read from HEAD has no v2.
-    await git(root, ['-C', path.join(root, 'workspaces.repository', 'knowledge-base.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+    await git(root, ['-C', path.join(root, 'workspaces.repository', '.kb-repositories', 'primary', 'knowledge-base.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main']);
 
     const earlier = async () => ({
       skill: await skills.getSkill(ME, 'deploy', undefined, { branch: DRAFT, version: '2' }),

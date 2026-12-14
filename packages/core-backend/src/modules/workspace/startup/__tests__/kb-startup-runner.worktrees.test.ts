@@ -106,7 +106,7 @@ function makeRunner(steps: OnServerStart[], overrides: Record<string, unknown> =
 }
 
 const checkoutOf = (branch: string) => path.join(workspacesRoot, primaryWorkspaceId(branch), 'knowledge-base');
-const repositoryDir = () => path.join(`${workspacesRoot}.repository`, 'knowledge-base.git');
+const repositoryDir = () => path.join(`${workspacesRoot}.repository`, '.kb-repositories', 'primary', 'knowledge-base.git');
 const upstreamTip = async (branch: string) => (await git(upstream, ['rev-parse', branch])).trim();
 
 /** A full clone of `branch` at its workspace path — what a release before worktrees left there. */

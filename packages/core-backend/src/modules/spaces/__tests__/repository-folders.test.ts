@@ -28,7 +28,7 @@ describe('the folders of a repository on disk', () => {
     root = await mkdtemp(join(tmpdir(), 'repository-folders-'));
     forgotten = [];
     made = {
-      firstStore: await folder('backups', '.kb-repository', 'knowledge-base.git'),
+      firstStore: await folder('backups', '.kb-repositories', 'primary', 'knowledge-base.git'),
       firstCopy: await folder('workspaces', 'main', 'knowledge-base'),
       firstDraft: await folder('workspaces', 'alice%2Fdocs', 'knowledge-base'),
       store: await folder('backups', '.kb-repositories', 'docs', 'knowledge-base.git'),
@@ -57,13 +57,14 @@ describe('the folders of a repository on disk', () => {
     for (const kept of ['firstStore', 'firstCopy', 'firstDraft', 'otherStore', 'otherManaged', 'otherCopy']) {
       expect(await exists(made[kept]!), kept).toBe(true);
     }
+    expect(await exists(join(root, 'backups', '.kb-repositories', 'docs')), 'the folder of its key').toBe(false);
     expect(forgotten.sort()).toEqual(['~docs~alice%2Ffix', '~docs~main', '~docs~main']);
     // Again, with nothing left: nothing to do.
     await folders.remove('docs');
   });
 
   it('refuses the first repository, and anything that is not a repository key', async () => {
-    for (const key of ['primary', '', '..', '../docs', 'docs/..', 'Docs', '~docs~main', '.kb-repository']) {
+    for (const key of ['primary', '', '..', '../docs', 'docs/..', 'Docs', '~docs~main', '.kb-repository', '.kb-repositories']) {
       await expect(folders.remove(key), key).rejects.toThrow(/not the key of a repository/);
     }
     for (const kept of Object.values(made)) expect(await exists(kept)).toBe(true);

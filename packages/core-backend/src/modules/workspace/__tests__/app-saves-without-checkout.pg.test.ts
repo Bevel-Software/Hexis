@@ -163,7 +163,7 @@ async function startPlatform(opts: { mirror?: boolean } = {}) {
     return (await run('git', gitArgsWithBranchNames('primary', ['rev-parse', 'HEAD']), { cwd: clone })).stdout.trim();
   };
   /** The server's own repository, which every branch is read from. */
-  const shared = repositoryDirFor(workspacesRoot, KB, join(config.backupsRoot, '.kb-repository'));
+  const shared = repositoryDirFor(workspacesRoot, KB, config.backupsRoot);
   return { call, ok, tool, checkedOut, published, repository, core, mainMovesOn, pushedElsewhere, shared };
 }
 

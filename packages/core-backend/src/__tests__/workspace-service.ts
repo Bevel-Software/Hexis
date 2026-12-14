@@ -27,7 +27,8 @@ export function testKbRepository(
   gitRunner?: IGitRunner,
 ): IKbRepository {
   const dir = repositoryDirFor(workspacesRoot, kbDirName);
-  recordTestRepositoryRoot(path.dirname(dir));
+  // `<root>.repository`, which holds `.kb-repositories/<key>/` (`repositoryDirFor`).
+  recordTestRepositoryRoot(`${path.resolve(workspacesRoot)}.repository`);
   return new KbRepository({
     dir,
     kbRepoUrl: typeof kbRepoUrl === 'function' ? kbRepoUrl : () => kbRepoUrl,
