@@ -106,7 +106,7 @@ describe('a skill made and removed in its own space', () => {
       spaceFixture({ id: 'sp-kit', app: 'skills', name: 'Kit', folder: 'Kit', source: 'hexis', repositoryKey: 'second', defaultBranch: SECOND }),
     ]);
     vi.mocked(getOrCreateWorkspace).mockImplementation(
-      async (branch: string) => ({ workspace: { id: `ws:${branch}`, kbDirName: 'kb' } }) as Awaited<ReturnType<typeof getOrCreateWorkspace>>,
+      async (branch?: string) => ({ workspace: { id: `ws:${branch}`, kbDirName: 'kb' } }) as Awaited<ReturnType<typeof getOrCreateWorkspace>>,
     );
     vi.mocked(writeFile).mockResolvedValue({} as Awaited<ReturnType<typeof writeFile>>);
   });

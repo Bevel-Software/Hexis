@@ -284,7 +284,7 @@ describe('HexisLocalVariableLoader', () => {
    */
   it('drops what a binding cached when its local manuals are swapped, and keeps the binding', async () => {
     const before = stubVariables({ git: { variables: { TOKEN: 'from-the-old-file' } } });
-    const manuals = local({ git: { slug: 'git', path: 'Plugins/Everyone/git.tool' } });
+    const manuals = local({ git: { slug: 'git', plugin: 'Everyone' } });
     const id = bindLocalVariableResolver(config, manuals);
     const loader = new HexisLocalVariableLoader(id);
     expect(await loader.get('git_TOKEN')).toBe('from-the-old-file');
@@ -294,7 +294,7 @@ describe('HexisLocalVariableLoader', () => {
     // The refresh: the deployment now answers for the redefined manual, the
     // live map is updated in place, and the cache is dropped with the old set.
     const after = stubVariables({ git: { variables: { TOKEN: 'from-the-new-file' } } });
-    manuals.set('git', { slug: 'git', path: 'Plugins/Everyone/git.tool' });
+    manuals.set('git', { slug: 'git', plugin: 'Everyone' });
     dropLocalVariableCache(id);
     expect(await loader.get('git_TOKEN')).toBe('from-the-new-file');
     expect(after).toHaveLength(1);
