@@ -1037,7 +1037,7 @@ export const repositories = pgTable('repositories', {
   createdBy: uuid('created_by').references(() => users.id),
 }, (t) => ({
   keyUnq: uniqueIndex('repositories_key_unq').on(t.key),
-  sourceCheck: check('repositories_source', sql`${t.source} IN ('primary', 'managed', 'external')`),
+  sourceCheck: check('repositories_source', sql`${t.source} IN ('managed', 'external')`),
   syncDirectionCheck: check('repositories_sync_direction', sql`${t.syncDirection} IN ('hexis', 'both')`),
   crMirrorCheck: check(
     'repositories_cr_mirror',

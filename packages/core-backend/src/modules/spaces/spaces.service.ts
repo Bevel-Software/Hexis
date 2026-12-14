@@ -1,5 +1,6 @@
 import type { DbExecutor } from '../database/index.js';
 import type {
+  FirstRepositoryFacts,
   IRepositoryRegistry,
   IRepositoryStore,
   RepositoryCrMirror,
@@ -7,7 +8,7 @@ import type {
   RepositorySyncDirection,
   RepositorySyncErrorKind,
 } from '../repositories/index.js';
-import { gitUsernameForUrl } from '../repositories/index.js';
+import { gitUsernameForUrl, isFirstRepository } from '../repositories/index.js';
 import { PRIMARY_REPOSITORY_KEY, branchRefFor, isRepositoryKey } from '../../shared/workspace-id.js';
 import { logger } from '../../shared/logging.js';
 import { SpaceRefusedError, spaceNameProblem } from './space-names.js';
@@ -172,7 +173,8 @@ export interface SpacesServiceDeps {
   bin?: Pick<SpaceBin, 'spaceRemoved'>;
   /** The first repository's layout and default branch, for the first spaces. */
   first: {
-    defaultBranch: () => string;
+    /** What the settings say of it now. An empty default branch: it is not set up yet. */
+    facts: () => FirstRepositoryFacts;
     /** The folders the first spaces are: knowledge, skills, plugins, and the dashboards folder. */
     folders: () => { knowledge: string; skills: string; plugins: string; dashboards: string };
     /** The names of the files and folders at the root of the first repository's default branch. */
@@ -342,14 +344,15 @@ export class SpacesService {
    * The spaces a deployment that had one repository starts with: its
    * knowledge, skills and plugins folders, and its dashboards folder when
    * there is one. Each is named after its folder, so every path written
-   * before spaces existed still leads where it led. Run at every start; does
-   * nothing once any space exists, and nothing before the first repository
-   * has a default branch.
+   * before spaces existed still leads where it led. Run at every start:
+   * the first repository's row is brought in step with the settings each
+   * time, and the spaces are made only while no space exists. Does nothing
+   * before the first repository has a default branch.
    */
   async seedFirstSpaces(): Promise<void> {
-    const defaultBranch = this.deps.first.defaultBranch();
-    if (!defaultBranch) return;
-    const primary = await this.deps.repositories.ensurePrimary(defaultBranch);
+    const facts = this.deps.first.facts();
+    if (!facts.defaultBranch) return;
+    const primary = await this.deps.repositories.ensureFirst(facts);
     if ((await this.deps.spaces.list({ includeDeleted: true })).length > 0) return;
     const folders = this.deps.first.folders();
     const rootNames = new Set(await this.deps.first.rootNames());
@@ -424,7 +427,8 @@ export class SpacesService {
 
     // A second space of a repository this deployment already mirrors: another folder of the same repository.
     const existing = (await this.deps.repositories.list()).find(
-      (repository) => repository.source === 'external' && repository.url !== null && normalizedRepositoryUrl(repository.url) === normalizedRepositoryUrl(url),
+      // The first repository's folders are its first spaces: another space of it is not made this way yet.
+      (repository) => !isFirstRepository(repository) && repository.source === 'external' && repository.url !== null && normalizedRepositoryUrl(repository.url) === normalizedRepositoryUrl(url),
     );
     if (existing) {
       if (mirror.branch && mirror.branch !== existing.defaultBranch) {
@@ -476,14 +480,14 @@ export class SpacesService {
       }
       if (!this.deps.sourceChange) refuse('This deployment cannot change where a space keeps its content.', 'space-source-change-unavailable', 409);
     }
-    if (changesMirror && repository?.source !== 'external') {
+    if (changesMirror && (repository?.source !== 'external' || isFirstRepository(repository))) {
       refuse('Only a space that mirrors a git repository has a token and sync settings.', 'space-not-a-mirror');
     }
     if (request.name !== undefined && request.name !== record.name) await this.refuseNameOfFirstRepositoryEntry(request.name, record);
     if (request.description !== undefined && request.description.trim().length > MAX_DESCRIPTION) {
       refuse(`The description can be at most ${MAX_DESCRIPTION} characters.`, 'space-description-too-long');
     }
-    if (request.app !== undefined && request.app !== record.app && repository?.source === 'primary') {
+    if (request.app !== undefined && request.app !== record.app && repository && isFirstRepository(repository)) {
       // Its folder is what that app reads on every deployment: the knowledge, skills or plugins folder.
       refuse('This space is one the deployment was set up with. It stays in its app.', 'space-is-first', 409);
     }
@@ -525,7 +529,7 @@ export class SpacesService {
     if (!record || record.deletedAt) return false;
     const repository = record.repositoryId ? await this.deps.repositories.byId(record.repositoryId) : null;
     // The first spaces are the folders the deployment itself reads its knowledge, skills and plugins from.
-    if (repository?.source === 'primary') {
+    if (repository && isFirstRepository(repository)) {
       refuse('This space is one the deployment was set up with and cannot be removed.', 'space-is-first', 409);
     }
     const removed = await this.deps.spaces.softDelete(id);
@@ -591,7 +595,7 @@ export function repositoryNameOf(url: string): string {
 function summaryOf(record: SpaceRecord, repository: RepositoryRecord | null): SpaceSummary {
   const source: SpaceSummary['source'] = !repository
     ? 'database'
-    : repository.source === 'primary'
+    : isFirstRepository(repository)
       ? 'first'
       : repository.source === 'managed'
         ? 'hexis'
@@ -607,7 +611,7 @@ function summaryOf(record: SpaceRecord, repository: RepositoryRecord | null): Sp
     defaultBranch: repository ? branchRefFor(repository.key, repository.defaultBranch) : null,
     folder: record.folder,
     mirror:
-      repository && repository.source === 'external'
+      repository && repository.source === 'external' && !isFirstRepository(repository)
         ? {
             url: repository.url ?? '',
             branch: repository.defaultBranch,

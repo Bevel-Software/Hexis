@@ -1,5 +1,14 @@
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
-import { isRepositoryKey } from '../../shared/workspace-id.js';
+import { PRIMARY_REPOSITORY_KEY, isRepositoryKey } from '../../shared/workspace-id.js';
+
+/**
+ * Whether this is the repository the deployment was set up with. Its row
+ * reads like any other's; what still sets it apart is asked here, and goes
+ * with the last of it (D113).
+ */
+export function isFirstRepository(repository: { readonly key: string }): boolean {
+  return repository.key === PRIMARY_REPOSITORY_KEY;
+}
 
 /** A repository could not be made, changed or removed as asked. `payload.kind` says which rule refused. */
 export class RepositoryRefusedError extends VersionControlDomainError {

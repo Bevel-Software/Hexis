@@ -10,6 +10,7 @@ import type {
   RepositorySyncDirection,
 } from '../repositories/index.js';
 import type { ManagedSpaceAuthor } from './managed-space-repository.js';
+import { isFirstRepository } from '../repositories/index.js';
 import type { IRepositoryFolders } from './repository-folders.js';
 import type { IRepositoryWork } from './repository-work.js';
 import type { SpaceBin } from './space-bin.js';
@@ -98,7 +99,7 @@ export class SpaceSourceChange {
     if (!repository) {
       return refuse('This space is kept in the database only. Where its content is kept cannot be changed.', 'space-has-no-repository', 409);
     }
-    if (repository.source === 'primary') {
+    if (isFirstRepository(repository)) {
       return refuse(
         'This space is one the deployment was set up with. Its content stays in the repository of the deployment.',
         'space-is-first',

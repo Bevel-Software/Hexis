@@ -2,6 +2,7 @@ import type { JobDeclaration } from '../../contracts/state/index.js';
 import { logger } from '../../shared/logging.js';
 import type { DbExecutor } from '../database/index.js';
 import type { IRepositoryRegistry, IRepositoryStore, RepositoryRecord } from '../repositories/index.js';
+import { isFirstRepository } from '../repositories/index.js';
 import type { IRepositoryFolders } from './repository-folders.js';
 import { SpaceRefusedError } from './space-names.js';
 import type { ISpaceStore, SpaceRecord } from './spaces.contract.js';
@@ -55,7 +56,7 @@ export class SpaceBin {
   async discardRepository(repositoryId: string): Promise<boolean> {
     const repository = await this.deps.repositories.byId(repositoryId);
     if (!repository) return false;
-    if (repository.source === 'primary') {
+    if (isFirstRepository(repository)) {
       throw new SpaceRefusedError('The repository the deployment was set up with cannot be removed.', 400, 'repository-primary-reserved');
     }
     const named = (await this.deps.spaces.list({ includeDeleted: true })).filter((space) => space.repositoryId === repository.id);
@@ -81,7 +82,7 @@ export class SpaceBin {
    * by Hexis stays in the bin until {@link empty} finds it old enough.
    */
   async spaceRemoved(space: SpaceRecord, repository: RepositoryRecord | null): Promise<void> {
-    if (repository?.source !== 'external') return;
+    if (repository?.source !== 'external' || isFirstRepository(repository)) return;
     await this.deleteForGood(space, repository);
   }
 
@@ -102,7 +103,7 @@ export class SpaceBin {
 
   /** The removed space, and its repository when it is not the first one and no live space uses it. */
   private async deleteForGood(space: SpaceRecord, repository: RepositoryRecord | null): Promise<void> {
-    if (repository && repository.source !== 'primary') {
+    if (repository && !isFirstRepository(repository)) {
       const usedByLive = (await this.deps.spaces.list()).some((other) => other.repositoryId === repository.id);
       if (!usedByLive) {
         // Takes the space with it, and every other removed space of the repository.
