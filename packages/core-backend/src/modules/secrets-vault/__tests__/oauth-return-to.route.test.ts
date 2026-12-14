@@ -1,3 +1,5 @@
+import { testKbContext } from '../../../__tests__/kb-context.js';
+import { releasedPlacesOf } from '../../../__tests__/released-places.js';
 import type { Server as HttpServer } from 'node:http';
 import { createHmac } from 'node:crypto';
 import express from 'express';
@@ -76,7 +78,7 @@ const connectionProbe = {
   probe: async () => ({ status: 'unverifiable' as const, detail: null, checkedAt: new Date() }),
 } as unknown as Parameters<typeof createSecretsVaultRoutes>[0]['connectionProbe'];
 
-const deps = {
+const deps = { kb: testKbContext(), places: releasedPlacesOf(testKbContext()),
   secretsVault,
   toolManualService,
   accessControl,

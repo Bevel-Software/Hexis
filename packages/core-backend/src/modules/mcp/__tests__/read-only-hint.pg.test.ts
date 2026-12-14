@@ -148,7 +148,7 @@ async function startPlatform(opts: PlatformOptions = {}) {
       app.get('/api/agent/utcp', counted('platformManualRoute'));
       app.get('/api/tools/:slug/manual', counted('inlineManualRoute'));
     },
-  }, { boot: true });
+  }, { boot: false });
   server.on('request', app);
   // This server is not booted, so no space is made or read: they are here, as
   // a start does it. The rules the seed's `access.md` files state come in

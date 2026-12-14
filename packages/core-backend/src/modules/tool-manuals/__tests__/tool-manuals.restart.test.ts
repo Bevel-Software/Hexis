@@ -280,7 +280,7 @@ describe('external tools and their sign-ins across a restart', () => {
         { name: 'auto_crm', setup: 'oauth-auto', variables: [{ key: autoKey, authorized: true }] },
         { name: 'manual_crm', setup: 'oauth-manual', variables: [{ key: manualKey, authorized: true }] },
       ],
-      onBranchOnly: [{ name: 'notes', branch: DRAFT }],
+      onBranchOnly: [{ name: 'notes', branch: DRAFT.replace(/^~primary~/, '') }],
     });
     expect(remote.registrations()).toBe(1);
     const rowsBefore = structuredClone(rows);

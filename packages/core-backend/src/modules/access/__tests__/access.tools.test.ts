@@ -94,7 +94,7 @@ async function toolWorld(seed: RoutesWorldSeed = {}): Promise<ToolWorld> {
     { recoveryBotEmail: 'recovery-bot@bevel.local', hooks: new VersionControlHooks(), notes: new ToolDescriptionNotes() },
     new RoutineWritePolicyService(),
     {} as never,
-    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
     createAccessTools({
       accessControl: world.access,
       mutation: world.mutation,

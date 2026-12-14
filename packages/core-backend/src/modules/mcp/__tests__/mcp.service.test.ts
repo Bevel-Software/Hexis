@@ -1049,7 +1049,7 @@ describe('McpService — the Audit log records what an agent calls', () => {
   it('offers the platform onboard prompt, pointing at the guide section, while no skill takes its name', async () => {
     const client = await setup();
     const got = await client.getPrompt({ name: 'onboard' });
-    expect(got.messages[0].content.text).toContain('get_agent_guide({ body: { section: "onboarding" } })');
+    expect((got.messages[0].content as { type: 'text'; text: string }).text).toContain('get_agent_guide({ body: { section: "onboarding" } })');
   });
 
   it("serves a workspace's own onboard skill in the platform prompt's place, and never the platform text when reading it fails", async () => {

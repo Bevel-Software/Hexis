@@ -373,7 +373,7 @@ describe('the personal knowledge folder', () => {
     // `x-b-7` is b-7's, private, and also ends in `-7`. Ann (id 7) has no folder, or one made by hand with no rules.
     const seven = { id: '7', email: 'ann@x.io', name: 'Ann' } as AuthUser;
     const xi = { name: 'Xi', email: 'x@x.io' };
-    for (const hers of [{}, { 'KnowledgeBase/personal/ann-7/planted.md': 'x\n' }]) {
+    for (const hers of [{}, { 'KnowledgeBase/personal/ann-7/planted.md': 'x\n' }] as Record<string, string>[]) {
       const h = await harness({ ...hers, 'KnowledgeBase/personal/x-b-7/access.md': privateTo(xi) });
       // Her own is made; Xi's is neither handed over nor named.
       expect(await h.svc.ensurePersonalKnowledgeFolder(seven)).toEqual({ path: 'KnowledgeBase/personal/ann-7', created: true });
@@ -474,7 +474,7 @@ describe('the name personal under the plugins root is reserved', () => {
   it('refuses a plugin created as personal, in any spelling, saying the name is reserved', async () => {
     const h = await harness();
     for (const name of ['personal', 'Personal', ' PERSONAL ', 'personal-x']) {
-      await expect(h.svc.createPlugin(ALI, name)).rejects.toMatchObject({
+      await expect(h.svc.createPlugin(ALI, name, 'Plugins')).rejects.toMatchObject({
         status: 422,
         message: expect.stringContaining('reserved for personal folders'),
       });

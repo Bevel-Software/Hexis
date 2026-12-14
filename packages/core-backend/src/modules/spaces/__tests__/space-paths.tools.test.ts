@@ -153,7 +153,6 @@ beforeAll(async () => {
     undefined,
     undefined,
     undefined,
-    undefined,
     directory,
   );
   app.use('/api', router);

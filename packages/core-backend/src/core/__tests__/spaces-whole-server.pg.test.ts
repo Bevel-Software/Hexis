@@ -518,6 +518,7 @@ describe.skipIf(!PG_ADMIN_URL)('branches of a space kept in a repository of its 
       const page = `${KB}/Team Handbook/Welcome.md`;
       const first = await p.tool('write_file', { branch: 'main', path: page, content: WELCOME });
       expect(first.status, JSON.stringify(first.body)).toBe(200);
+      await eventually('the initial page on the remote', async () => (await p.committed(join(p.backupsRoot, 'managed-repositories', 'team-handbook', 'knowledge-base.git'), 'Welcome.md')) === WELCOME);
 
       // A draft of the space: forked in its repository, answered by its plain name.
       const draft = await p.tool('create_branch', { branch: 'main', name: 'admin/handbook-edit', space: 'Team Handbook' });
@@ -585,6 +586,7 @@ describe.skipIf(!PG_ADMIN_URL)('branches of a space kept in a repository of its 
       });
       const page = `${KB}/Team Handbook/Welcome.md`;
       expect((await p.tool('write_file', { branch: 'main', path: page, content: WELCOME })).status).toBe(200);
+      await eventually('the initial page on the remote', async () => (await p.committed(join(p.backupsRoot, 'managed-repositories', 'team-handbook', 'knowledge-base.git'), 'Welcome.md')) === WELCOME);
       // As in the test above: a draft of the space, written and proposed.
       const draft = await p.tool('create_branch', { branch: 'main', name: 'admin/handbook-edit', space: 'Team Handbook' });
       const name = (draft.body.branch as { name: string }).name;

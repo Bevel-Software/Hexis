@@ -29,9 +29,9 @@ const ALICE = { id: 'user-alice', email: 'alice@x.com', name: 'Alice' };
 const PLUGIN_MAKER = { id: 'user-plugin-maker', email: 'plugin-maker@agent.hexis', name: 'Plugin maker' };
 
 /** `my_plugin` as the catalog lists it for `layout`, on the external surface. */
-async function listedMyPlugin(layout = DEFAULT_KB_LAYOUT): Promise<{ description: string }> {
+async function listedMyPlugin(layout: Partial<typeof DEFAULT_KB_LAYOUT> = DEFAULT_KB_LAYOUT): Promise<{ description: string }> {
   const registry = new ToolRegistry();
-  registerPluginsTools(registry, testKbContext({ layout }));
+  registerPluginsTools(registry, testKbContext({ layout: { ...DEFAULT_KB_LAYOUT, ...layout } }));
   const listed = (await registry.listExternal({ userEmail: ALICE.email })).find((t) => t.name === 'my_plugin');
   expect(listed, 'my_plugin is not in the external catalog').toBeDefined();
   return listed as { description: string };
@@ -71,7 +71,7 @@ describe('the tool definitions', () => {
 describe('what my_knowledge_folder tells an agent', () => {
   async function listed(layout: Partial<Parameters<typeof myKnowledgeFolderDef>[0]> = DEFAULT_KB_LAYOUT): Promise<string> {
     const registry = new ToolRegistry();
-    registerPluginsTools(registry, testKbContext({ layout }));
+    registerPluginsTools(registry, testKbContext({ layout: { ...DEFAULT_KB_LAYOUT, ...layout } }));
     return (await registry.listExternal({ userEmail: ALICE.email })).find((t) => t.name === 'my_knowledge_folder')!.description!;
   }
 
@@ -304,7 +304,7 @@ describe('the creation endpoints behind the key-or-session gate', () => {
       keyOrSessionAuth({
         sessionAuth: createAuthMiddleware(authService),
         toolAuth: createToolAuthMiddleware(externalApiKeyService, internalToken, undefined, undefined, identities),
-        isToolCredential: (t) => internalToken.looksLikeInternalToken(t) || externalApiKeyService.looksLikeExternalApiKey(t),
+        isToolCredential: (t) => internalToken.looksLikeInternalToken(t) || (externalApiKeyService as { looksLikeExternalApiKey(t: string): boolean }).looksLikeExternalApiKey(t),
       }),
       createPluginCreationRoutes({ ensurePersonalPlugin, ensurePersonalKnowledgeFolder, createPlugin } as never, async (req) =>
         req.userId ? ((await (authService as { getUserById(id: string): Promise<unknown> }).getUserById(req.userId)) as never) : null,

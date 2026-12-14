@@ -100,7 +100,7 @@ async function serve(opts: {
     listAccessibleCatalog: async () => ({ tools: manuals, invalid: [] }),
     liveDeclaration: async (_email: string, slug: string, varName: string) => {
       const manual = manuals.find((m) => m.slug === slug);
-      const variable = manual?.variables.find((v) => v.name === varName);
+      const variable = manual?.variables?.find((v) => v.name === varName);
       return manual ? { manual, variable } : null;
     },
   } as unknown as Deps['toolManualService'];

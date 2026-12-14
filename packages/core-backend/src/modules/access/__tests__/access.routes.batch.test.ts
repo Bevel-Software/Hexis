@@ -63,11 +63,10 @@ async function makeHarness(): Promise<Harness> {
       {} as Parameters<typeof createAccessRoutes>[1],
       {} as Parameters<typeof createAccessRoutes>[2],
       authService,
-      {} as unknown as VersionControlService,
+      {} as Parameters<typeof createAccessRoutes>[4],
       { emit: vi.fn() } as unknown as VersionControlEventBus,
       usersDbDouble(),
       testKbContext({ kbDirName: KB }),
-      new NodeFs(),
     ),
   );
 

@@ -97,7 +97,6 @@ export async function hexisCatalog(
     unused(),
     // The guide reader, not needed to build defs; then the download store,
     // mounted on the same terms as the upload one.
-    undefined,
     unused(),
     // Starter packs and the tree walk, not needed; then the grep matcher,
     // mounted on the same terms (it spawns no worker until a search runs).

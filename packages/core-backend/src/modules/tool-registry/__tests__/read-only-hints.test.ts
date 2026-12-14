@@ -99,7 +99,7 @@ const INTERNAL_ONLY = new Set(['switch_branch']);
 function platformRegistry(): ToolRegistry {
   const registry = new ToolRegistry();
   const kb = testKbContext();
-  registerVersionControlTools(registry, express.Router(), pass, handler, kb, async () => true);
+  registerVersionControlTools(registry, express.Router(), pass, handler, kb, async () => true, {} as Parameters<typeof registerVersionControlTools>[6], {} as Parameters<typeof registerVersionControlTools>[7]);
   registerChangeRequestReadTools(registry, express.Router(), pass, handler, nothing, kb);
   registerWorkspaceTools(
     registry,
@@ -115,7 +115,6 @@ function platformRegistry(): ToolRegistry {
     undefined,
     undefined,
     nothing,
-    undefined,
     nothing,
     undefined,
     undefined,

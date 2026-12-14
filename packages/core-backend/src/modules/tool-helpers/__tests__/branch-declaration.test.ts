@@ -1,4 +1,4 @@
-import { primaryBranch } from '../../../__tests__/branch-refs.js';
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
 import type { Server as HttpServer } from 'node:http';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
@@ -275,7 +275,7 @@ describe('a tool declares how it treats its branch', () => {
         error: 'There is no branch named no-such-branch.',
       });
       expect(received).toEqual([]);
-      expect(await workspaceDirs()).toEqual([]);
+      expect(await workspaceDirs()).toEqual([primaryWorkspaceId(DEFAULT_BRANCH)]);
     });
 
     it('answers a storage fault while checking the branch as a 500 that carries no path, and runs nothing', async () => {
@@ -374,7 +374,7 @@ describe('a tool declares how it treats its branch', () => {
         expect(res.status).toBe(404);
         expect(res.body).toMatchObject({ kind: 'branch-not-found', branch: 'no-such-branch' });
         expect(received).toEqual([]);
-        expect(await workspaceDirs()).toEqual([]);
+        expect(await workspaceDirs()).toEqual([primaryWorkspaceId(DEFAULT_BRANCH)]);
       });
 
       it(`${tool}: answers 404 for a branch only a longer ref name ends in`, async () => {

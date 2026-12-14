@@ -19,7 +19,7 @@ const READER = 'ali@example.com';
 const space = (over: Partial<SpaceSummary>): SpaceSummary => ({
   id: 'space-1',
   app: 'knowledge',
-  name: 'Handbook', description: '', owned: false,
+  name: 'Handbook', description: '',
   kind: 'space',
   source: 'hexis',
   repositoryKey: 'handbook',
