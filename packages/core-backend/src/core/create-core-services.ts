@@ -2224,16 +2224,18 @@ async function buildCoreServices(
   // the tools. A caller here acts on what it then reads from the working
   // copy (the tree, a commit of its own), so a change answers once the
   // runner has given it to git.
+  /** Where a workspace path is in a space, when the workspace is the default branch of the space's repository; else null. */
+  const placeOnDefaultBranch = (workspaceId: string, wsPath: string): { spaceId: string; path: string } | null => {
+    if (!wsPath.startsWith(`${kbDirName}/`)) return null;
+    const branch = branchForWorkspaceId(workspaceId);
+    if (!kb.isDefaultBranch(branch)) return null;
+    const repoPath = wsPath.slice(kbDirName.length + 1).replace(/\/+$/, '');
+    const space = spaceDirectory.spaceHolding(repositoryKeyOfBranch(branch), repoPath);
+    if (!space) return null;
+    return { spaceId: space.id, path: space.folder === '' ? repoPath : repoPath === space.folder ? '' : repoPath.slice(space.folder.length + 1) };
+  };
   workspaceService.useDefaultBranchContent({
-    place: (workspaceId, wsPath) => {
-      if (!wsPath.startsWith(`${kbDirName}/`)) return null;
-      const branch = branchForWorkspaceId(workspaceId);
-      if (!kb.isDefaultBranch(branch)) return null;
-      const repoPath = wsPath.slice(kbDirName.length + 1).replace(/\/+$/, '');
-      const space = spaceDirectory.spaceHolding(repositoryKeyOfBranch(branch), repoPath);
-      if (!space) return null;
-      return { spaceId: space.id, path: space.folder === '' ? repoPath : repoPath === space.folder ? '' : repoPath.slice(space.folder.length + 1) };
-    },
+    place: placeOnDefaultBranch,
     read: async (place) => {
       const node = place.path === '' ? null : await spaces.files.at(place.spaceId, place.path);
       if (!node) return 'absent';
@@ -2363,7 +2365,23 @@ async function buildCoreServices(
       },
     },
     workspaceService,
-    versionControl: versionControlService,
+    writeAbsent: async (branch, files, user, message, before) => {
+      const workspaceId = workspaceIdForBranch(branch);
+      await before();
+      const bySpace = new Map<string, Array<{ path: string; content: string; wsPath: string }>>();
+      for (const file of files) {
+        const place = placeOnDefaultBranch(workspaceId, file.path);
+        if (!place) throw new Error(`"${file.path}" is in no space on its default branch, so a starter pack cannot add it`);
+        if ((await spaces.files.at(place.spaceId, place.path)) !== null) continue;
+        bySpace.set(place.spaceId, [...(bySpace.get(place.spaceId) ?? []), { path: place.path, content: file.content, wsPath: file.path }]);
+      }
+      for (const [spaceId, group] of bySpace) {
+        await spaces.files.writeMany(spaceId, group, user.id, { author: { name: user.name, email: user.email }, message });
+      }
+      // Answered once git holds it: whoever chose the pack opens its pages next.
+      await changeRunner.drain(workspaceId);
+      return [...bySpace.values()].flat().map((file) => file.wsPath);
+    },
     adminAccess,
     settings,
     accessControl,

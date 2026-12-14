@@ -64,16 +64,14 @@ import {
   pluginManifestName,
   renderPluginManifest,
   type AuthUser,
-  type IVersionControlService,
 } from '@bevel-software/platform-shared';
 import { logger } from '../../shared/logging.js';
-import { PushNeedsAgentResolutionError, VersionControlDomainError } from '../../shared/domain-errors.js';
+import { VersionControlDomainError } from '../../shared/domain-errors.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import type { IAdminAccessService } from '../admin/index.js';
 import type { IAccessControl } from '../access/index.js';
 import type { WorkspaceMutex } from '../kb-fs/index.js';
-import { LockingFilesystem } from '../kb-fs/index.js';
 import { withItsId } from '../node-projection/index.js';
 import type { IFsProbe, ITreeWalker } from '../../shared/fs.contract.js';
 import {
@@ -134,7 +132,20 @@ export interface StarterPackServiceDeps {
   /** The spaces a pack makes for itself, and finds again. */
   spaces: StarterPackSpaces;
   workspaceService: StarterPackWorkspaces;
-  versionControl: IVersionControlService;
+  /**
+   * Add `files` (workspace-relative paths) to a space's default branch as
+   * ONE change by `user`, with `message` as its commit: only the files that
+   * are not there yet, so a page someone made a moment ago is never
+   * replaced. `before` runs first; when it throws, nothing is written.
+   * Answers the paths written.
+   */
+  writeAbsent: (
+    branch: string,
+    files: ReadonlyArray<{ path: string; content: string }>,
+    user: AuthUser,
+    message: string,
+    before: () => Promise<void>,
+  ) => Promise<string[]>;
   adminAccess: IAdminAccessService;
   /** The claim and the answer (see the module doc). */
   settings: StarterPackSettings;
@@ -529,36 +540,16 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
     lease: Lease,
     planned: (repoDir: string, workspaceId: string) => Promise<{ path: string; content: string | Buffer }[]>,
   ): Promise<string[]> {
-    const { kb, workspaceService, versionControl, disk } = this.deps;
+    const { kb, workspaceService } = this.deps;
     const ws = await workspaceService.getOrCreateForBranch(space.branch);
     const basePath = await workspaceService.getWorkspacePath(ws.id);
     const writes = await planned(path.join(basePath, kb.kbDirName), ws.id);
     if (writes.length === 0) return [];
-    const fsys = new LockingFilesystem(
-      { basePath, contained: true },
-      { versionControl, workspaceId: ws.id, branch: space.branch, user, kbDirName: kb.kbDirName },
-    );
-    let written: string[] = [];
-    try {
-      await fsys.writeFiles(writes, commitSubjectOf(pack), [], async (candidates) => {
-        // With every lock held and nothing written yet: first that this
-        // call may still add anything at all (a check that throws refuses
-        // the whole batch untouched), then only what is STILL absent, so a
-        // page someone made a moment ago is never replaced.
-        await this.fence(lease, user);
-        const absent: (typeof candidates)[number][] = [];
-        for (const w of candidates) {
-          if (!(await disk.exists(path.join(basePath, ...w.path.split('/'))))) absent.push(w);
-        }
-        written = absent.map((w) => w.path);
-        return absent;
-      });
-    } catch (err) {
-      // The commit landed and only its push is waiting: the pending-commit
-      // worker retries it, and the sync banner says so. The pack IS added.
-      if (!(err instanceof PushNeedsAgentResolutionError)) throw err;
-      log.warn(`starter pack "${pack.id}" committed; its push is being retried`, { error: err.message });
-    }
+    // A pack holds text only. One change for the whole space: its nodes, and one commit.
+    const texts = writes.map((w) => ({ path: w.path, content: typeof w.content === 'string' ? w.content : w.content.toString('utf-8') }));
+    // First that this call may still add anything at all (a check that
+    // throws refuses the whole batch untouched), then only what is absent.
+    const written = await this.deps.writeAbsent(space.branch, texts, user, commitSubjectOf(pack), () => this.fence(lease, user));
     if (written.length > 0) {
       // The plugin's rules joined the access model with the commit.
       this.deps.events?.emit({ kind: 'fs-tree-changed', workspaceId: ws.id, branch: space.branch });

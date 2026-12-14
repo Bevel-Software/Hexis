@@ -70,6 +70,8 @@ export interface ChangeQueueEntry {
   readonly commitSha: string | null;
   readonly createdAt: Date;
   readonly appliedAt: Date | null;
+  /** When a runner took it; null while it waits. The claim is that moment (`holds`). */
+  readonly claimedAt: Date | null;
 }
 
 /**
@@ -105,8 +107,14 @@ export interface IChangeQueue {
   /** How many entries are not settled yet (`waiting`, `applying` or `failed`), of one workspace or of all. */
   pendingCount(workspaceId?: string): Promise<number>;
   /**
-   * For a start: every `applying` entry back to `waiting`, because the runner
-   * that took it is gone. Answers how many.
+   * Every entry a runner took more than `olderThanMs` ago and never settled,
+   * back to `waiting`: the runner that took it is gone. A claim younger than
+   * that is a live runner's and is left. Answers how many.
    */
-  reviveApplying(): Promise<number>;
+  reviveApplying(olderThanMs: number): Promise<number>;
+  /**
+   * Whether the entry is still this runner's: `applying`, under the claim the
+   * entry was read with. False once it was taken back and claimed again.
+   */
+  holds(entry: Pick<ChangeQueueEntry, 'id' | 'claimedAt'>): Promise<boolean>;
 }

@@ -9,6 +9,15 @@ const log = logger('change-runner');
 /** How often the queue is looked at when nobody woke the runner: what a crash or another server-worker left. */
 export const CHANGE_RUNNER_EVERY_MS = 60_000;
 
+/**
+ * A claim older than this is a stopped process's. An entry is applied in
+ * well under a second; a push that keeps being refused gives up long before.
+ */
+const STALE_CLAIM_MS = 10 * 60_000;
+
+/** The entry this runner took is no longer its own. */
+class ClaimLost extends Error {}
+
 /** An entry is tried this many times in a row before it is left `failed`, holding its place. */
 const ATTEMPTS = 3;
 
@@ -41,7 +50,8 @@ export interface ChangeRunnerDeps {
 export class ChangeRunner {
   // eslint-disable-next-line bevel/no-worker-local-state -- the drains this worker has running; another worker's are its own, and the queue's claim keeps them apart
   private readonly draining = new Map<string, Promise<void>>();
-  private revived = false;
+  // eslint-disable-next-line bevel/no-worker-local-state -- the drains of this worker that were asked for while running; the queue is the shared state
+  private readonly again = new Set<string>();
 
   constructor(private readonly deps: ChangeRunnerDeps) {}
 
@@ -53,10 +63,17 @@ export class ChangeRunner {
   /** Apply the workspace's waiting entries, in order, until none is left or one fails for good. */
   drain(workspaceId: string): Promise<void> {
     const running = this.draining.get(workspaceId);
-    if (running) return running;
-    const run = this.drainNow(workspaceId)
-      .catch((err: unknown) => log.error(`the queue of workspace=${workspaceId} could not be read:`, { err }))
-      .finally(() => this.draining.delete(workspaceId));
+    if (running) {
+      // The running drain may already have found the queue empty: it looks once more before it ends.
+      this.again.add(workspaceId);
+      return running;
+    }
+    const run = (async () => {
+      do {
+        this.again.delete(workspaceId);
+        await this.drainNow(workspaceId).catch((err: unknown) => log.error(`the queue of workspace=${workspaceId} could not be read:`, { err }));
+      } while (this.again.has(workspaceId));
+    })().finally(() => this.draining.delete(workspaceId));
     this.draining.set(workspaceId, run);
     return run;
   }
@@ -70,6 +87,11 @@ export class ChangeRunner {
         await this.deps.queue.markApplied(entry.id, { commitSha: commit });
         if (commit) await this.deps.committed?.(entry, commit);
       } catch (err) {
+        if (err instanceof ClaimLost) {
+          // Nothing is settled: the entry is another runner's now, and so is what follows it.
+          log.warn(`change ${entry.id} of workspace=${workspaceId} was taken over by another runner; left to it.`);
+          return;
+        }
         const message = err instanceof Error ? err.message : String(err);
         await this.deps.queue.markFailed(entry.id, message);
         if (entry.attempts + 1 >= ATTEMPTS) {
@@ -92,6 +114,9 @@ export class ChangeRunner {
       touched.push(item.path, ...(item.newPath ? [item.newPath] : []));
     }
     if (touched.length === 0) return null;
+    // Still this runner's, asked just before the commit: an entry taken back
+    // from a runner that was thought gone is the other runner's to commit.
+    if (!(await this.deps.queue.holds(entry))) throw new ClaimLost();
     return this.deps.commit(entry, touched);
   }
 
@@ -115,14 +140,11 @@ export class ChangeRunner {
 
   /** Every workspace that has a change waiting. For the start, and the slow look. */
   async drainAll(signal?: AbortSignal): Promise<void> {
-    // Once per process, at its first look: an entry a runner took and never
-    // settled was left by a process that is gone. The job runs on one
-    // server-worker at a time, and a deployment's workers start together.
-    if (!this.revived) {
-      this.revived = true;
-      const back = await this.deps.queue.reviveApplying();
-      if (back > 0) log.warn(`${back} change(s) were left half-taken by a process that stopped; they are taken again.`);
-    }
+    // An entry a runner took long ago and never settled was left by a
+    // process that is gone. A younger claim is a live runner's, on this
+    // server-worker or another, and is left alone.
+    const back = await this.deps.queue.reviveApplying(STALE_CLAIM_MS);
+    if (back > 0) log.warn(`${back} change(s) were left half-taken by a process that stopped; they are taken again.`);
     for (const workspaceId of await this.deps.queue.workspacesWithWaiting()) {
       if (signal?.aborted) return;
       await this.drain(workspaceId);

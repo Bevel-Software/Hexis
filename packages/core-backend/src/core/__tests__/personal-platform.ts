@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
@@ -69,6 +69,12 @@ export async function startPersonalPlatform(opts: {
   branches?: readonly string[];
   /** More settings from the environment, as a deployment sets them. */
   env?: Record<string, string>;
+  /**
+   * False: a deployment that started with spaces, whose repository is the
+   * template alone, with none of the old knowledge, skills and plugins
+   * folders. Default true: an existing deployment that has them.
+   */
+  existing?: boolean;
   /** More files of the first repository, by their path from its root, committed with the seed. */
   seeded?: Record<string, string | Buffer>;
 } = {}) {
@@ -76,9 +82,10 @@ export async function startPersonalPlatform(opts: {
   const root = await mkdtemp(join(tmpdir(), 'personal-spaces-'));
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const seed = join(root, 'seed');
-  await seedExistingDeployment(seed);
+  if (opts.existing === false) await cp(defaultKbTemplateDir(), seed, { recursive: true });
+  else await seedExistingDeployment(seed);
   await writeFile(join(seed, 'roles.yaml'), `roles:\n  Admin:\n    - ${ADMIN_EMAIL}\n  Create Spaces:\n    - ${MAKER_EMAIL}\n`);
-  await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '---\nid: guide\n---\n# Guide\n');
+  if (opts.existing !== false) await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '---\nid: guide\n---\n# Guide\n');
   for (const [file, content] of Object.entries(opts.seeded ?? {})) {
     await mkdir(dirname(join(seed, file)), { recursive: true });
     await writeFile(join(seed, file), content);
@@ -179,7 +186,7 @@ export async function startPersonalPlatform(opts: {
     core,
     admin,
     person,
-    /** The bare repository the first repository is cloned from. */
+    /** The bare repository the server clones from and pushes to: the git host. */
     repository,
     /** Where the repositories of spaces kept by Hexis are: `<backupsRoot>/managed-repositories/<key>/knowledge-base.git`. */
     backupsRoot: join(root, 'backups'),
