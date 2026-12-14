@@ -145,6 +145,17 @@ async function startPlatform(seeded: Record<string, string> = {}) {
 type Space = { id: string; name: string; app: string; source: string; repositoryKey: string; defaultBranch: string; folder: string };
 
 describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
+  it('resolves the default plain name before a tool opens its branch', async () => {
+    const p = await startPlatform();
+    const status = await p.tool('branch_status', { branch: 'main' });
+    expect(status.status, JSON.stringify(status.body)).toBe(200);
+    expect(status.body).toMatchObject({ branch: 'main', isProtected: true, hasRemote: true });
+    expect(p.core.kb.defaultBranch).toBe('~primary~main');
+    // The service accepts references, not the plain name the tool caller used.
+    await expect(p.core.workspaceService.getOrCreateForBranch('main')).rejects.toThrow();
+    expect((await p.core.workspaceService.getOrCreateForBranch('~primary~main')).id).toBe('~primary~main');
+  }, PG_TEST_TIMEOUT);
+
   it(
     'starts with the folders of the one repository as spaces, named after them',
     async () => {

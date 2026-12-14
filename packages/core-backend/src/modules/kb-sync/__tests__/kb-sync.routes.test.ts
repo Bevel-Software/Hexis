@@ -4,13 +4,14 @@ import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createKbSyncRoutes, isSyncRawBodyPath } from '../kb-sync.routes.js';
 import type { IKbSyncService, SyncResult } from '../kb-sync.interface.js';
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { AuthBackendError } from '../../auth/account-admission.js';
 
 const SECRET = 'a-very-long-and-random-sync-secret';
 
 const SYNCED: SyncResult = {
   status: 'synced',
-  results: [{ branch: 'main', outcome: 'updated', from: 'aaa', to: 'bbb' }],
+  results: [{ branch: primaryBranch('main'), outcome: 'updated', from: 'aaa', to: 'bbb' }],
   changeRequests: { closedDeletedBranch: 0 },
 };
 
@@ -134,11 +135,32 @@ describe('POST /api/sync — credentials', () => {
       body,
     });
     expect(res.status).toBe(200);
-    expect(sync).toHaveBeenCalledWith(expect.objectContaining({ branches: ['main'] }));
+    expect(sync).toHaveBeenCalledWith(expect.objectContaining({ branches: [primaryBranch('main')] }));
   });
 });
 
 describe('POST /api/sync — body and result', () => {
+  it('qualifies plain names for the service and answers with the names given', async () => {
+    const { base, sync } = await mount({ result: {
+      status: 'synced',
+      results: [
+        { branch: primaryBranch('main'), outcome: 'up-to-date' },
+        { branch: primaryBranch('alice/a'), outcome: 'not-cloned' },
+      ],
+      changeRequests: { closedDeletedBranch: 0 },
+    } });
+    const res = await post(base, {
+      headers: { authorization: `Bearer ${SECRET}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ branches: ['main', 'alice/a'] }),
+    });
+    expect(sync).toHaveBeenCalledWith({ branches: [primaryBranch('main'), primaryBranch('alice/a')], by: 'shared-secret' });
+    expect(res.status).toBe(200);
+    expect((await res.json() as SyncResult).results).toEqual([
+      { branch: 'main', outcome: 'up-to-date' },
+      { branch: 'alice/a', outcome: 'not-cloned' },
+    ]);
+  });
+
   it('an empty body syncs everything', async () => {
     const { base, sync } = await mount({});
     const res = await post(base, { headers: { authorization: `Bearer ${SECRET}` } });
@@ -153,7 +175,7 @@ describe('POST /api/sync — body and result', () => {
       headers: { authorization: `Bearer ${SECRET}`, 'content-type': 'application/json' },
       body: JSON.stringify({ branches: ['main', 'ali/x'] }),
     });
-    expect(sync).toHaveBeenCalledWith(expect.objectContaining({ branches: ['main', 'ali/x'] }));
+    expect(sync).toHaveBeenCalledWith(expect.objectContaining({ branches: [primaryBranch('main'), primaryBranch('ali/x')] }));
   });
 
   it('an Azure DevOps push payload names the pushed branch', async () => {
@@ -165,7 +187,7 @@ describe('POST /api/sync — body and result', () => {
         resource: { refUpdates: [{ name: 'refs/heads/ali/x' }] },
       }),
     });
-    expect(sync).toHaveBeenCalledWith(expect.objectContaining({ branches: ['ali/x'] }));
+    expect(sync).toHaveBeenCalledWith(expect.objectContaining({ branches: [primaryBranch('ali/x')] }));
   });
 
   it('400 for a branch name git would refuse, and for a body that is not JSON', async () => {
@@ -235,7 +257,7 @@ describe('POST /api/sync/<branch> — the branch in the URL', () => {
       headers: { authorization: `Bearer ${SECRET}`, 'content-type': 'application/json' },
       body: JSON.stringify({ branches: ['other'] }),
     });
-    expect(sync).toHaveBeenCalledWith(expect.objectContaining({ branches: ['main'] }));
+    expect(sync).toHaveBeenCalledWith(expect.objectContaining({ branches: [primaryBranch('main')] }));
   });
 
   it('still checks the credential first', async () => {
@@ -262,7 +284,7 @@ describe('POST /api/sync — behind the production JSON parser', () => {
       body,
     });
     expect(res.status).toBe(200);
-    expect(sync).toHaveBeenCalledWith(expect.objectContaining({ branches: ['main'] }));
+    expect(sync).toHaveBeenCalledWith(expect.objectContaining({ branches: [primaryBranch('main')] }));
   });
 
   it('and so does the bare route', async () => {
@@ -315,7 +337,7 @@ describe('POST /api/Sync — an odd-cased URL', () => {
       body,
     });
     expect(res.status).toBe(200);
-    expect(sync).toHaveBeenCalledWith(expect.objectContaining({ branches: ['main'] }));
+    expect(sync).toHaveBeenCalledWith(expect.objectContaining({ branches: [primaryBranch('main')] }));
     expect(isSyncRawBodyPath('/api/Sync')).toBe(true);
     expect(isSyncRawBodyPath('/API/SYNC/main')).toBe(true);
   });
