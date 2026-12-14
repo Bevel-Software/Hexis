@@ -52,6 +52,31 @@ const ROWS: Row[] = [
     ignored: null,
   },
   {
+    name: 'the default username x-access-token, stored: no username in the row',
+    settings: { gitMode: 'token', kbRepoUrl: HOST_URL, gitToken: 'tok-1', gitUsername: 'x-access-token', defaultBranch: 'main' },
+    facts: { source: 'external', url: HOST_URL, defaultBranch: 'main', credentialSealed: 'sealed(tok-1)', username: null },
+    ignored: null,
+  },
+  {
+    name: 'the default username x-access-token, from the environment: no username in the row',
+    settings: { kbRepoUrl: HOST_URL, defaultBranch: 'main' },
+    fallback: { token: 'env-tok', username: 'x-access-token' },
+    facts: { source: 'external', url: HOST_URL, defaultBranch: 'main', credentialSealed: 'sealed(env-tok)', username: null },
+    ignored: null,
+  },
+  {
+    name: 'a username with spaces around it: kept, trimmed',
+    settings: { kbRepoUrl: HOST_URL, gitToken: 'tok-1', gitUsername: '  oauth2 ', defaultBranch: 'main' },
+    facts: { source: 'external', url: HOST_URL, defaultBranch: 'main', credentialSealed: 'sealed(tok-1)', username: 'oauth2' },
+    ignored: null,
+  },
+  {
+    name: 'a username of spaces only: no username in the row',
+    settings: { kbRepoUrl: HOST_URL, gitToken: 'tok-1', gitUsername: '   ', defaultBranch: 'main' },
+    facts: { source: 'external', url: HOST_URL, defaultBranch: 'main', credentialSealed: 'sealed(tok-1)', username: null },
+    ignored: null,
+  },
+  {
     name: 'no mode, an address and a token: inferred token',
     settings: { kbRepoUrl: HOST_URL, gitToken: 'tok-1', defaultBranch: 'main' },
     facts: { source: 'external', url: HOST_URL, defaultBranch: 'main', credentialSealed: 'sealed(tok-1)', username: null },
