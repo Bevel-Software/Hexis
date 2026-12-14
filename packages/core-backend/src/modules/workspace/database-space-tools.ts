@@ -330,6 +330,79 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     return { ...impact, moved: true, message: `Moved. Links that name its old path are not rewritten.${said}` };
   };
 
+  /**
+   * `write_files`: every file that may be written lands as ONE change per
+   * space (one commit, for a space in a repository). A path that is refused
+   * is that path's outcome, and the others still land.
+   */
+  const writeMany = async (args: Record<string, unknown>, places: ReadonlyArray<Placed>, ctx: ToolContext): Promise<unknown> => {
+    const given = args.files as Array<{ path: string; content: unknown }>;
+    const mode = deps.modeOf(args);
+    const outcomes: Record<string, unknown>[] = [];
+    const bySpace = new Map<string, Array<{ path: string; content: string }>>();
+    for (const [i, file] of given.entries()) {
+      const at = places[i]!;
+      const entry: Record<string, unknown> = { path: file.path };
+      outcomes.push(entry);
+      try {
+        if (typeof file.content !== 'string') throw new ToolError('`content` must be text.', 400, { code: 'binary_not_writable', path: at.value });
+        if (at.path === '') throw new ToolError(`"${at.value}" is a space, not a file.`, 400, { code: 'is_directory', path: at.value });
+        await assertMayWrite(at, ctx);
+        await deps.beforeWrite(ctx, args.branch as string, at.value);
+        const writes = bySpace.get(at.space.id) ?? [];
+        // An earlier entry of this batch counts as existing: two `create` entries for one path are a mistake.
+        const exists = writes.some((write) => write.path === at.path) || (await files.at(at.space.id, at.path)) !== null;
+        entry.outcome = deps.decideWrite(mode, at.value, exists);
+        writes.push({ path: at.path, content: file.content });
+        bySpace.set(at.space.id, writes);
+      } catch (err) {
+        if (!(err instanceof ToolError)) throw err;
+        const details = (err.details ?? {}) as { code?: string; kind?: string };
+        entry.outcome = 'refused';
+        entry.error = details.code ?? details.kind ?? (err.status === 403 ? 'forbidden' : 'refused');
+        entry.message = err.message;
+      }
+    }
+    for (const [spaceId, writes] of bySpace) await files.writeMany(spaceId, writes, ctx.user.id, changeBy(ctx));
+    return { count: outcomes.filter((entry) => entry.outcome !== 'refused').length, files: outcomes };
+  };
+
+  /**
+   * `copy_file`: the text of a file, or of every file of a folder, written
+   * at a place where nothing is. Whatever a node does not keep the text of,
+   * and a dry run in a space that has git, is the tool's own handler's.
+   */
+  const copy = async (args: Record<string, unknown>, from: Placed, to: Placed, ctx: ToolContext): Promise<unknown> => {
+    const inGit = from.inRepository !== null || to.inRepository !== null;
+    if (args.dryRun === true && inGit) return IN_GIT;
+    await assertMayRead(from, ctx);
+    const folder = await isFolderAt(from, 'Nothing to copy');
+    const sources = folder ? await files.filesBelow(from.space.id, from.path) : [await fileAt(from)];
+    for (const node of sources) {
+      if (!(await mayRead(from, ctx, repoPathOf(from, node)))) {
+        throw new ToolError(`You don't have permission to read "${pathOf(from.space, node.path!)}".`, 403);
+      }
+    }
+    if (sources.some((node) => node.content === null)) {
+      if (inGit) return IN_GIT;
+      throw new ToolError(`"${from.value}" holds a file that is not text, which a personal space cannot keep.`, 400, { code: 'binary_not_writable', path: from.value });
+    }
+    if (to.path === '') throw new ToolError(`"${to.value}" is a space: name the place inside it.`, 400, { code: 'is_directory', path: to.value });
+    await assertMayWrite(to, ctx);
+    if ((await files.at(to.space.id, to.path)) !== null) {
+      throw new ToolError(`"${to.value}" already exists. A copy never overwrites: choose another destination.`, 409, { code: 'exists', path: to.value });
+    }
+    if (args.dryRun === true) return { src: from.value, dest: to.value, kind: folder ? 'folder' : 'file', descendants: sources.length, accessChanges: false, allowed: true, dryRun: true, copied: false };
+    await deps.beforeRead(ctx, args.branch as string, from.value);
+    await deps.beforeWrite(ctx, args.branch as string, to.value);
+    const writes = sources.map((node) => ({
+      path: folder ? `${to.path}${node.path!.slice(from.path.length)}` : to.path,
+      content: node.content!,
+    }));
+    await files.writeMany(to.space.id, writes, ctx.user.id, changeBy(ctx));
+    return { src: from.value, dest: to.value, copied: true };
+  };
+
   const mkdir = async (args: Record<string, unknown>, at: Placed, ctx: ToolContext): Promise<unknown> => {
     if (at.path !== '') {
       await assertMayWrite(at, ctx);
@@ -355,6 +428,13 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
         first ??= at;
       }
       if (first === null) return undefined;
+      // A batch is answered here only when every file of it is: one that
+      // names a draft, or a place in no space, leaves the batch to the handler.
+      const batch =
+        tool === 'write_files' && Array.isArray(args.files)
+          ? (args.files as Array<{ path?: unknown }>).map((file) => (typeof file?.path === 'string' ? (placed.get(file.path) ?? null) : null))
+          : null;
+      if (batch?.some((at) => at === null)) return undefined;
       const here = first;
       const of = (key: string): Placed | null => (typeof args[key] === 'string' ? (placed.get(args[key] as string) ?? null) : null);
       return (async () => {
@@ -363,6 +443,7 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
         for (const at of placed.values()) {
           if (at !== null && at.inRepository === null && !isOwn(at.space, ctx)) throw notFound(at.value, MISSING_LEAD[tool]);
         }
+        if (batch) return writeMany(args, batch as Placed[], ctx);
         const at = of('path');
         if (at !== null) {
           if (tool === 'list_files') return list(at, ctx);
@@ -377,6 +458,8 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
         }
         const from = of('src');
         if (tool === 'move_file' && from !== null) return move(args, from, of('dest'), ctx);
+        const to = of('dest');
+        if (tool === 'copy_file' && from !== null && to !== null) return copy(args, from, to, ctx);
         // A tool not written over nodes yet, in a space that has git: its own handler.
         if (here.inRepository !== null) return IN_GIT;
         throw new ToolError(

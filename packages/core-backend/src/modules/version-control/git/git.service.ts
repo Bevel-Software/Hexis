@@ -1604,7 +1604,10 @@ export class GitService implements IGitService {
       // new path records an add and strands the deletion of the old one.
       if (onlyPaths) {
         const scope = new Set(onlyPaths.map((p) => this.stripRepoPrefix(p)));
-        touched = touched.filter((p) => scope.has(p));
+        // A path that names a folder stands for every file below it: a
+        // removed or moved folder shows in the status as its files.
+        const folders = [...scope].map((p) => `${p}/`);
+        touched = touched.filter((p) => scope.has(p) || folders.some((folder) => p.startsWith(folder)));
         for (const p of touched.slice()) {
           const oldPath = detailed.renameOldByNew.get(p);
           if (oldPath && !touched.includes(oldPath)) touched.push(oldPath);

@@ -41,6 +41,7 @@ export interface ChangeRunnerDeps {
 export class ChangeRunner {
   // eslint-disable-next-line bevel/no-worker-local-state -- the drains this worker has running; another worker's are its own, and the queue's claim keeps them apart
   private readonly draining = new Map<string, Promise<void>>();
+  private revived = false;
 
   constructor(private readonly deps: ChangeRunnerDeps) {}
 
@@ -114,6 +115,14 @@ export class ChangeRunner {
 
   /** Every workspace that has a change waiting. For the start, and the slow look. */
   async drainAll(signal?: AbortSignal): Promise<void> {
+    // Once per process, at its first look: an entry a runner took and never
+    // settled was left by a process that is gone. The job runs on one
+    // server-worker at a time, and a deployment's workers start together.
+    if (!this.revived) {
+      this.revived = true;
+      const back = await this.deps.queue.reviveApplying();
+      if (back > 0) log.warn(`${back} change(s) were left half-taken by a process that stopped; they are taken again.`);
+    }
     for (const workspaceId of await this.deps.queue.workspacesWithWaiting()) {
       if (signal?.aborted) return;
       await this.drain(workspaceId);
