@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AdminContext, type AdminContextValue } from '../../../admin';
 import { AppRegistryContext, EMPTY_REGISTRY, type AppRegistry } from '../../../../core/registry';
 
@@ -25,6 +25,10 @@ vi.mock('../../../../lib/api', async (importOriginal) => ({
   authFetch: vi.fn(async (input: RequestInfo | URL) => {
     if (input === '/api/setup/status') return server.status();
     if (input === '/api/setup/settings') return server.save();
+    // The GitHub connection row: no app yet.
+    if (input === '/api/setup/github-app') {
+      return new Response(JSON.stringify({ registeredBy: null, app: null, installation: null }), { status: 200 });
+    }
     return new Response('{}', { status: 404 });
   }),
 }));
@@ -53,13 +57,13 @@ function admin(isAdmin: boolean): AdminContextValue {
   return { isAdmin } as AdminContextValue;
 }
 
-/** A settled status: setup is COMPLETE — this page exists for exactly then. */
+/** A deployment that has started: what an admin finds here any day. */
 const COMPLETE_STATUS = {
   complete: true,
   awaitingRestart: false,
   isAdmin: true,
   settings: [
-    { key: 'kbRepoUrl', section: 'knowledge-base', source: 'saved', value: 'https://git.example.com/kb.git' },
+    { key: 'knowledgeBaseDir', section: 'knowledge-base', source: 'stored', value: 'KnowledgeBase' },
     { key: 'oidcIssuerUrl', section: 'sign-in', source: 'saved', value: '' },
     { key: 'oidcClientId', section: 'sign-in', source: 'saved', value: '' },
     { key: 'oidcClientSecret', section: 'sign-in', source: 'saved', value: '' },
@@ -98,17 +102,22 @@ describe('DeploymentPage', () => {
     expect(screen.getByRole('button', { name: 'Test sign-in configuration' })).toBeInTheDocument();
   });
 
-  it('shows the setup form to an admin — AFTER setup is complete', async () => {
+  it('shows an admin the settings rows, with no repository among them', async () => {
     renderPage(admin(true));
     // The single-sign-on fields are reachable again: the whole point of the page.
     expect(await screen.findByText('Provider address')).toBeInTheDocument();
     // And the same redirect-URI helper the setup screen shows.
     expect(screen.getByText(/api\/auth\/oidc\/callback/)).toBeInTheDocument();
-    // Post-setup only: the caution against repointing a LIVE deployment at a
-    // different repository (first-run has nothing to lose yet).
-    expect(
-      screen.getByText(/Only change this if the same repository was moved or renamed/),
-    ).toBeInTheDocument();
+    // A repository is connected in its space (D114): none of its fields or questions are here.
+    expect(screen.getByRole('form', { name: 'Folders and updates' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Knowledge folder')).toHaveValue('KnowledgeBase');
+    for (const gone of ['Repository address', 'Access token', 'Token username', 'Main branch']) {
+      expect(screen.queryByLabelText(gone)).toBeNull();
+    }
+    expect(screen.queryByText(/Only change this if the same repository was moved or renamed/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Test connection' })).toBeNull();
+    // And the GitHub connection is a row of its own, read on its own.
+    expect(await screen.findByTestId('row-github')).toHaveTextContent('Optional, not connected');
   });
 
   /**
@@ -218,37 +227,23 @@ describe('DeploymentPage', () => {
     fireEvent.change(screen.getByLabelText('Provider address'), { target: { value: 'https://login.example.com' } });
     fireEvent.click(saveButton('Single sign-on'));
 
-    expect(await screen.findByText(/needs a restart/)).toBeInTheDocument();
+    expect(await screen.findByText(/only takes effect when the server starts/)).toBeInTheDocument();
     expect(await screen.findByText(/Couldn't refresh the deployment settings/)).toBeInTheDocument();
     // Still the form, not a blank page: the last good settings render on.
     expect(screen.getByText('Provider address')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 
-  it('an out-of-date status answer cannot bring back a failure a retry cleared', async () => {
-    const WRITE_REFUSED = { kind: 'write-refused' as const, cause: 'Grant the token push access, then retry.' };
-    const FAILED = { ...COMPLETE_STATUS, complete: false, kbInit: WRITE_REFUSED };
-    server.status.mockImplementationOnce(async () => ok(FAILED));
+  /** A start failure is the gate's to say (D114): this page offers no retry of it. */
+  it('shows no start failure and no "Retry initialization" when the status carries one', async () => {
+    server.status.mockImplementation(async () =>
+      ok({ ...COMPLETE_STATUS, kbInit: { kind: 'write-refused', cause: 'Grant the token push access, then retry.' } }),
+    );
     renderPage(admin(true));
-    await screen.findByTestId('kb-init-failure');
-
-    // The refresh after a failed save is slow to answer…
-    let answerStale!: (s: Response) => void;
-    server.status.mockImplementationOnce(() => new Promise((r) => (answerStale = r)));
-    server.save.mockImplementationOnce(async () => answer(500, { kbInit: WRITE_REFUSED }));
-    fireEvent.change(screen.getByLabelText('Provider address'), { target: { value: 'https://login.example.com' } });
-    fireEvent.click(saveButton('Single sign-on'));
-    await waitFor(() => expect(server.status).toHaveBeenCalledTimes(2));
-
-    // …a retry succeeds meanwhile, and its refresh answers first.
-    server.status.mockImplementationOnce(async () => ok(COMPLETE_STATUS));
-    server.save.mockImplementationOnce(async () => ok({ ...COMPLETE_STATUS, restartRequired: false }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Retry initialization' }));
-    await waitFor(() => expect(server.status).toHaveBeenCalledTimes(3));
-    await waitFor(() => expect(screen.queryByTestId('kb-init-failure')).toBeNull());
-
-    await act(async () => answerStale(ok(FAILED)));
+    await screen.findByText('Provider address');
     expect(screen.queryByTestId('kb-init-failure')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry initialization' })).toBeNull();
+    expect(screen.queryByText(/Grant the token push access/)).toBeNull();
   });
 
   it('offers a retry when the status cannot be loaded, and the retry fetches again', async () => {

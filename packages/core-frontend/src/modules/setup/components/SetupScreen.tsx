@@ -5,6 +5,7 @@ import { copyToClipboard } from '../../../lib/clipboard';
 import { useAppRegistry } from '../../../core/registry';
 import { MarketplaceSection } from '../../settings/components/MarketplaceSection';
 import { DeploymentRow } from '../../settings/components/DeploymentRow';
+import { RowArrival } from '../../settings';
 import { GitHubConnectionRow } from './GitHubConnectionRow';
 import { SaveBar, type SaveBarState } from './SaveBar';
 import {
@@ -281,6 +282,12 @@ export function SetupScreen({ settings, onSaved, sync, oidcVerification, trailin
   /** Whether a setting is a secret: one with no stored value to show. */
   const isSecret = (key: string) => settings.find((s) => s.key === key)?.secret !== false;
   const [draft, setDraft] = useState<Record<string, string>>({});
+  /**
+   * Back from GitHub: the GitHub row opens on arrival, so no row the address
+   * also names by its anchor opens beside it. Read here, before that row
+   * takes the outcome off the address.
+   */
+  const [backFromGitHub] = useState(() => new URLSearchParams(window.location.search ?? '').has('github'));
   const [syncing, setSyncing] = useState(false);
   /** What the last "Update now" from THIS page came back with (a failure to ask is `error`). */
   const [syncResult, setSyncResult] = useState<SyncNowResult | null>(null);
@@ -882,6 +889,7 @@ export function SetupScreen({ settings, onSaved, sync, oidcVerification, trailin
             with its own Save; the rows after them act at once and are
             outside every form. */}
         <div className="mt-6 space-y-3" data-testid="deployment-rows">
+          <RowArrival.Provider value={backFromGitHub}>
           {SECTIONS.map((section) => {
             const fields = editable.filter((s) => s.section === section.id && FIELDS[s.key] !== undefined);
             // A section whose every field comes from the environment has
@@ -1071,6 +1079,7 @@ export function SetupScreen({ settings, onSaved, sync, oidcVerification, trailin
           <GitHubConnectionRow />
           <MarketplaceSection />
           {trailingRows}
+          </RowArrival.Provider>
         </div>
 
         {fromEnv.length > 0 && (
