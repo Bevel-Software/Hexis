@@ -88,7 +88,7 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
-const repositoryDir = () => path.join(root, 'workspaces.repository', 'knowledge-base.git');
+const repositoryDir = () => path.join(root, 'workspaces.repository', '.kb-repositories', 'primary', 'knowledge-base.git');
 const exists = (p: string) => fs.access(p).then(() => true, () => false);
 
 /** What outlives a process: the saves and the review rows, with their tables' rules. */

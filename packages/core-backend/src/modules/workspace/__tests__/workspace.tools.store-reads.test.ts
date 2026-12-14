@@ -144,7 +144,7 @@ async function start(
           return place
             ? new StoreLockingFilesystem(place.workspaceDir, lock, {
                 repoDir: place.repoDir,
-                store: new GitDraftStore(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')),
+                store: new GitDraftStore(new NodeGitRunner(), path.join(root, 'workspaces.repository', '.kb-repositories', 'primary', 'knowledge-base.git')),
                 saves: write.saves,
                 read: place.read,
                 
@@ -182,7 +182,7 @@ async function start(
 
 function workspaces(saves?: DraftSaveRows): WorkspaceService {
   const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: primaryBranch('main') }, realDisk(), new NodeGitRunner());
-  svc.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')), saves);
+  svc.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(root, 'workspaces.repository', '.kb-repositories', 'primary', 'knowledge-base.git')), saves);
   return svc;
 }
 

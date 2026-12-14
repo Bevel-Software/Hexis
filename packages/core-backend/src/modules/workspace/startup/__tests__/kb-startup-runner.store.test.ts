@@ -190,7 +190,7 @@ describe('the startup phase, a draft with no working copy', () => {
       for (const h of await ctx.allBranches()) await h.repoDir();
       return { outcome: 'ok' };
     })]).runAll();
-    await git(path.join(`${workspacesRoot}.repository`, 'knowledge-base.git'), ['worktree', 'remove', '--force', checkoutOf(workspacesRoot, 'alice/legacy')]);
+    await git(path.join(`${workspacesRoot}.repository`, '.kb-repositories', 'primary', 'knowledge-base.git'), ['worktree', 'remove', '--force', checkoutOf(workspacesRoot, 'alice/legacy')]);
 
     const startupFs = new StartupFs(realDisk());
     const seen: Record<string, string> = {};

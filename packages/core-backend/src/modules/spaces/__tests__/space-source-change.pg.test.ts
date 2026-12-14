@@ -66,7 +66,7 @@ describe.skipIf(!PG_ADMIN_URL)('where a space keeps its content, and removing on
     const kb = testKbContext({ branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } });
     const backups = join(root, 'backups');
     const workspaces = join(root, 'workspaces');
-    const primaryDir = join(backups, '.kb-repository', `${KB}.git`);
+    const primaryDir = join(backups, '.kb-repositories', 'primary', `${KB}.git`);
     const managedRoot = join(backups, 'managed-repositories');
     const managedDir = (key: string) => join(managedRoot, key, `${KB}.git`);
     const storeDir = (key: string) => repositoryDirOf(primaryDir, key);

@@ -95,7 +95,7 @@ async function world(name: string, draft: Files, main: Files) {
   const theirs = Object.keys(main).length > 0 ? await commit(primaryBranch('main'), main) : (await git(seed, ['rev-parse', primaryBranch('main')])).trim();
 
   const workspacesRoot = path.join(root, 'workspaces');
-  const repository = path.join(`${workspacesRoot}.repository`, 'knowledge-base.git');
+  const repository = path.join(`${workspacesRoot}.repository`, '.kb-repositories', 'primary', 'knowledge-base.git');
   const ws: WorkspaceService = newWorkspaceService(workspacesRoot, upstream, { kbDirName: KB_DIR, defaultBranch: primaryBranch('main') }, realDisk(), new NodeGitRunner());
   ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), repository));
   const hooks = realVersionControlHooks();
