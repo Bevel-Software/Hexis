@@ -13,7 +13,9 @@ import {
   readPersonalFile,
   readPersonalVersion,
   removePersonalEntry,
+  removeSpace,
   savePersonalFile,
+  updateSpace,
   type PersonalEntry,
   type PersonalVersion,
   type SpaceApp,
@@ -37,7 +39,7 @@ export function PersonalSpacePage() {
   const path = (params['*'] ?? '').replace(/\/+$/, '');
   const navigate = useNavigate();
   const confirm = useConfirm();
-  const { personal, put, loading } = useSpaces();
+  const { personal, put, refresh, loading } = useSpaces();
   const space = personal.find((candidate) => candidate.app === app) ?? null;
 
   const [folder, setFolder] = useState('');
@@ -154,6 +156,41 @@ export function PersonalSpacePage() {
           ))}
         </nav>
         <span className="flex-none text-meta text-ink-faint">Only you can see this space</span>
+        <IconButton
+          size={22}
+          title="Rename this space"
+          aria-label="Rename this space"
+          disabled={busy}
+          onClick={() => {
+            const name = window.prompt('Name of your space', space.name)?.trim();
+            if (name && name !== space.name) void change(async () => put(await updateSpace(space.id, { name })));
+          }}
+        >
+          <Pencil size={13} />
+        </IconButton>
+        <IconButton
+          size={22}
+          title="Remove this space"
+          aria-label="Remove this space"
+          disabled={busy}
+          onClick={() =>
+            void confirm({
+              title: 'Remove your personal space',
+              message: `Remove "${space.name}" and everything in it? It is kept for 30 days, then deleted for good.`,
+              confirmLabel: 'Remove',
+              destructive: true,
+            }).then((answer) => {
+              if (!answer.confirmed) return;
+              void change(async () => {
+                await removeSpace(space.id);
+                await refresh();
+                navigate(back);
+              });
+            })
+          }
+        >
+          <Trash2 size={13} />
+        </IconButton>
       </header>
       {error && (
         <div className="flex-none px-4 pt-3">
