@@ -7,6 +7,7 @@ export {
   NodeProjection,
   fileNodeInput,
   fileNodeKind,
+  withItsId,
   type NodeProjectionDeps,
   type ProjectedSpace,
   type ProjectionOutcome,

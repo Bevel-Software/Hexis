@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { parse as parseYaml } from 'yaml';
+import { setFrontmatterField } from '@bevel-software/platform-shared';
 import { catFileBatchBytes } from '../../shared/cat-file-batch.js';
 import { extractFrontmatter, extractFrontmatterId, resolveDeclaredId } from '../../shared/frontmatter-id.js';
 import type { IGitRunner } from '../../shared/git.contract.js';
@@ -140,6 +141,23 @@ export function fileNodeInput(spaceId: string, path: string, content: string | n
     publicId: markdown ? extractFrontmatterId(content) : null,
     meta: frontmatter ? { frontmatter } : {},
   };
+}
+
+/** Whether a file is one the platform writes an id into when it has none (D87). */
+function wantsAnId(input: UpsertFileInput): boolean {
+  return !input.publicId && input.content !== null && input.kind !== ACCESS_FILE_NODE_KIND && input.path.toLowerCase().endsWith('.md');
+}
+
+/**
+ * The text of a Markdown file with the id the platform would write into it,
+ * for whoever writes many new files at once: a file that arrives with its id
+ * needs no commit of its own afterwards. A file that has an id, and one that
+ * gets none, comes back as it is. An id another node already has is numbered
+ * by the repair, as for any file.
+ */
+export function withItsId(path: string, text: string): string {
+  const input = fileNodeInput('', path, text);
+  return wantsAnId(input) ? setFrontmatterField(text, 'id', idOfFile(input)) : text;
 }
 
 /** A generated `access.md` and the folder it says it was written for. */
@@ -368,7 +386,7 @@ export class NodeProjection {
     }
     // A Markdown file carries its id (D78, D81): one with none gets one formed
     // from its name (D87). A generated `access.md` is the platform's own file.
-    if (!input.publicId && input.content !== null && input.kind !== ACCESS_FILE_NODE_KIND && input.path.toLowerCase().endsWith('.md')) {
+    if (wantsAnId(input)) {
       // A file that lost its id gets back the one its node had last (D87).
       const node = await this.deps.nodes.byPath(input.spaceId, input.path, tx);
       const former = (node?.meta as { formerIds?: unknown } | null | undefined)?.formerIds;

@@ -74,6 +74,7 @@ import type { IAdminAccessService } from '../admin/index.js';
 import type { IAccessControl } from '../access/index.js';
 import type { WorkspaceMutex } from '../kb-fs/index.js';
 import { LockingFilesystem } from '../kb-fs/index.js';
+import { withItsId } from '../node-projection/index.js';
 import type { IFsProbe, ITreeWalker } from '../../shared/fs.contract.js';
 import {
   isUntouchedStarterPage,
@@ -295,15 +296,18 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
   }
 
   /** Every file of the pack, at its SPACE path: `Sales/About us.md`, `Sales Skills and Tools/sales-starter/plugin.json`. */
-  private filesOf(pack: StarterPack): Promise<StarterPackFile[]> {
+  private async filesOf(pack: StarterPack): Promise<StarterPackFile[]> {
     const names = packSpaceNames(pack);
     // The pack's texts name its folders by placeholder; each is the space the folder became.
-    return starterPackFiles(this.deps.disk, pack, {
+    const files = await starterPackFiles(this.deps.disk, pack, {
       ...this.deps.kb.layout,
       knowledgeBaseDir: names.knowledge,
       pluginsDir: names.skills,
       skillsDir: names.skills,
     });
+    // Each page and skill arrives with its id (D87): written without one,
+    // every file of the pack would get a commit of its own right after.
+    return files.map((file) => (typeof file.content === 'string' ? { ...file, content: withItsId(insideSpace(file), file.content) } : file));
   }
 
   /** The recorded answer, read from the database so every replica agrees. */
