@@ -113,11 +113,11 @@ export function createPluginCreationRoutes(
   /** Null for no identity; a refusal (one sentence) for a credential that may not act, answered as it is. */
   resolveUser: (req: express.Request) => Promise<AuthUser | { refused: string } | null>,
   /**
-   * The caller's personal Knowledge space, made when they have none: its
-   * name, which is the first part of every path into it. Absent: the
-   * `my_knowledge_folder` tool's route is not mounted.
+   * The caller's personal space of an app, made when they have none: its
+   * name, which is the first part of every path into it. Absent: the routes
+   * of the `my_knowledge_folder` and `my_plugin` tools are not mounted.
    */
-  personalKnowledgeSpace?: (user: AuthUser) => Promise<{ name: string; created: boolean }>,
+  personalSpace?: (user: AuthUser, app: 'knowledge' | 'skills') => Promise<{ name: string; created: boolean }>,
 ): express.Router {
   const router = express.Router();
 
@@ -193,24 +193,30 @@ export function createPluginCreationRoutes(
   // The `my_knowledge_folder` tool: the caller's personal Knowledge space,
   // made on first use (D123). The answer's `path` is the space's name, which
   // is where the file tools address it.
-  if (personalKnowledgeSpace) {
-    router.post('/knowledge/personal-space', async (req, res) => {
-      const user = await callerOf(req, res);
-      if (!user) return;
-      if (await refuseOutsideConnectionScope(req, res, 'my_knowledge_folder')) return;
-      if (refuseMismatchedArguments(req, res)) return;
-      try {
-        const space = await personalKnowledgeSpace(user);
-        res.json({ path: space.name, created: space.created });
-      } catch (err) {
-        if (err instanceof VersionControlDomainError) {
-          res.status(err.status).json({ error: err.message });
-          return;
+  // And the `my_plugin` tool: the caller's personal Skills & Tools space
+  // (D121). Skills and `.tool` files go straight into it, so `skillsDir` is
+  // the space itself.
+  if (personalSpace) {
+    const mount = (route: string, tool: string, app: 'knowledge' | 'skills') =>
+      router.post(route, async (req, res) => {
+        const user = await callerOf(req, res);
+        if (!user) return;
+        if (await refuseOutsideConnectionScope(req, res, tool)) return;
+        if (refuseMismatchedArguments(req, res)) return;
+        try {
+          const space = await personalSpace(user, app);
+          res.json(app === 'skills' ? { path: space.name, skillsDir: space.name, created: space.created } : { path: space.name, created: space.created });
+        } catch (err) {
+          if (err instanceof VersionControlDomainError) {
+            res.status(err.status).json({ error: err.message });
+            return;
+          }
+          log.error('personal space ensure failed:', { err });
+          res.status(500).json({ error: 'Failed to prepare your personal space' });
         }
-        log.error('personal space ensure failed:', { err });
-        res.status(500).json({ error: 'Failed to prepare your personal space' });
-      }
-    });
+      });
+    mount('/knowledge/personal-space', 'my_knowledge_folder', 'knowledge');
+    mount('/plugins/personal-space', 'my_plugin', 'skills');
   }
 
   // The caller's private knowledge folder in the repository, ensured

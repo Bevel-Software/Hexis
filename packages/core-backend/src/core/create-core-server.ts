@@ -590,7 +590,7 @@ export async function createCoreServer(
   });
   // Definitions only: the endpoints they describe are the app's own plugin
   // creation routes, mounted below behind the key-or-session gate.
-  registerPluginsTools(core.toolRegistry, core.kb);
+  registerPluginsTools(core.toolRegistry);
   registerToolManualsTools(core.toolRegistry, toolsRouter, ta, th, core.toolManualService, {
     accessControl: core.accessControl,
     // The vault satisfies the module's local VariableStatusPort — `list_tool_setup`
@@ -727,9 +727,9 @@ export async function createCoreServer(
         return 'user' in acting ? acting.user : acting;
       }
       return req.userId ? ((await core.authService.getUserById(req.userId)) ?? null) : null;
-    }, async (user) => {
-      const had = await core.spaces.service.personalOf(user.id, 'knowledge');
-      const space = had ?? (await core.spaces.service.ensurePersonal({ userId: user.id, email: user.email, fullName: user.name ?? '' }, 'knowledge'));
+    }, async (user, app) => {
+      const had = await core.spaces.service.personalOf(user.id, app);
+      const space = had ?? (await core.spaces.service.ensurePersonal({ userId: user.id, email: user.email, fullName: user.name ?? '' }, app));
       return { name: space.name, created: had === null };
     }),
   );

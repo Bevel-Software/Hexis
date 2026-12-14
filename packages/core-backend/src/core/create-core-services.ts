@@ -145,6 +145,7 @@ import { DbRolesGroupsStore, GROUP_KIND, ROLE_KIND, RolesGroups, type IRolesGrou
 // types only, so nothing that imports an entry loads a service.
 import { SkillService } from '../modules/skills/skills.service.js';
 import { PersonalSkills } from '../modules/skills/personal-skills.js';
+import { PersonalTools } from '../modules/tool-manuals/personal-tools.js';
 import { PendingSkillsService } from '../modules/skills/pending-skills.service.js';
 import { ToolManualService } from '../modules/tool-manuals/tool-manuals.service.js';
 import { PendingToolsService } from '../modules/tool-manuals/pending-tools.service.js';
@@ -2040,7 +2041,16 @@ async function buildCoreServices(
     bin: spaceBin,
     projection: nodeProjection,
     nodes: nodeStore,
-    files: new SpaceFiles({ nodes: nodeStore, versions: nodeVersions, transact: (fn) => db.transaction((tx) => fn(tx)) }),
+    files: new SpaceFiles({
+      nodes: nodeStore,
+      versions: nodeVersions,
+      transact: (fn) => db.transaction((tx) => fn(tx)),
+      // The tool catalogue keeps what it read of the personal spaces' `.tool`
+      // files: a change to one, or to a folder that may hold one, drops it.
+      onChanged: (_spaceId, paths) => {
+        if (paths.some((path) => /\.tool$/i.test(path) || !/\.[^/.]+$/.test(path))) toolManualService.invalidate();
+      },
+    }),
     versions: nodeVersions,
     mayManage: (email) => managesSpaces(email),
     // The first spaces are the three apps everyone has always opened, and
@@ -2089,6 +2099,8 @@ async function buildCoreServices(
     }),
   );
   toolManualService.setSpaces(releasedPlaces);
+  // And the `.tool` files of the personal spaces, read into the same catalogue.
+  toolManualService.setPersonal(new PersonalTools({ spaces: () => spaceDirectory.spaces(), files: spaces.files, versions: nodeVersions }));
   pluginLinkIndex.setSpaces(releasedPlaces);
   pluginLinksService.setSpaces(releasedPlaces);
   pluginIndexService.setSpaces(releasedPlaces);

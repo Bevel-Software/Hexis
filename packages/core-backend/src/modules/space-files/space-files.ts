@@ -35,6 +35,12 @@ export interface SpaceFilesDeps {
   versions: INodeVersionStore;
   /** Run `fn` in one database transaction. */
   transact: <T>(fn: (tx: DbExecutor) => Promise<T>) => Promise<T>;
+  /**
+   * Told after a change has been saved: the space, and the paths written,
+   * moved or removed (a folder stands for everything in it). For whoever
+   * keeps something read from these files. Absent: nobody is told.
+   */
+  onChanged?: (spaceId: string, paths: readonly string[]) => void;
 }
 
 export interface SpaceFileWrite {
@@ -92,7 +98,7 @@ export class SpaceFiles {
     const size = Buffer.byteLength(content, 'utf-8');
     if (size > SPACE_FILE_MAX_BYTES) refuse(`"${path}" is larger than ${SPACE_FILE_MAX_BYTES / (1024 * 1024)} MiB.`, 'space-file-too-large', 413);
     if (content.includes('\0')) refuse(`"${path}" is not text: it holds a NUL character.`, 'space-file-not-text');
-    return this.deps.transact(async (tx) => {
+    const written = await this.deps.transact(async (tx) => {
       const before = await this.deps.nodes.byPath(spaceId, path, tx);
       if (before?.kind === FOLDER_NODE_KIND) refuse(`"${path}" is a folder.`, 'space-path-is-folder', 409);
       await this.ensureFolders(spaceId, path, by, tx);
@@ -112,6 +118,8 @@ export class SpaceFiles {
       if (before && result.contentChanged) await this.keepVersion(before, false, tx);
       return { created: result.created, changed: result.contentChanged };
     });
+    if (written.changed) this.deps.onChanged?.(spaceId, [path]);
+    return written;
   }
 
   /** Make the folder at `path`, and the folders it lies in. Does nothing when it is there. */
@@ -127,6 +135,12 @@ export class SpaceFiles {
    */
   async remove(spaceId: string, path: string): Promise<number> {
     assertNodePath(path);
+    const removed = await this.removeAt(spaceId, path);
+    if (removed > 0) this.deps.onChanged?.(spaceId, [path]);
+    return removed;
+  }
+
+  private removeAt(spaceId: string, path: string): Promise<number> {
     return this.deps.transact(async (tx) => {
       const node = await this.deps.nodes.byPath(spaceId, path, tx);
       if (!node) return 0;
@@ -164,6 +178,7 @@ export class SpaceFiles {
       // Its name says what kind of file it is: read again under the new one.
       await this.deps.nodes.upsertFile({ ...fileNodeInput(spaceId, toPath, node!.content), sizeBytes: node!.sizeBytes, updatedBy: by }, tx);
     });
+    this.deps.onChanged?.(spaceId, [fromPath, toPath]);
   }
 
   /** Give every folder `path` lies in its node. Refuses a file standing where a folder is needed. */

@@ -136,6 +136,22 @@ export function repositoryKeyOfWorkspaceId(workspaceId: string): string {
 }
 
 /**
+ * The workspace id of a space kept in the database only (a personal space).
+ * Such a space has no repository and no branch, so no working copy stands
+ * behind the id: it exists so that whatever is keyed by a workspace (an
+ * access question, above all) can name the space. `~~<space id>` is no
+ * branch reference: between its two `~` there is no repository key.
+ */
+export function databaseSpaceWorkspaceId(spaceId: string): string {
+  return `~~${spaceId}`;
+}
+
+/** The id of the space a {@link databaseSpaceWorkspaceId} names; null for any other workspace id. */
+export function databaseSpaceIdOf(workspaceId: string): string | null {
+  return workspaceId.startsWith('~~') && workspaceId.length > 2 ? workspaceId.slice(2) : null;
+}
+
+/**
  * Canonicalize a workspace id so every row keyed on one — a queued save, a
  * file lock — and every reader of those rows key on the SAME string.
  *
