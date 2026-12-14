@@ -99,12 +99,15 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles', () => {
     expect(await files.write(space, 'edge.txt', 'a'.repeat(SPACE_FILE_MAX_BYTES), null)).toMatchObject({ created: true });
   });
 
-  // PINNED (unsure, for the lead): a page of exactly 4 MiB as the caller sent it is refused
-  // with 'space-file-too-large' / '"edge.md" is larger than 4 MiB.', because the size is judged
-  // after the id is added. space-files.ts writeMany: withItsId(path, text), then the size check.
-  it.fails('keeps a page of exactly 4 MiB as sent, though the id it adds makes it longer', async () => {
+  // The limit is judged on the text the caller sent, before the id is added (bdcbc38d1).
+  it('keeps a page of exactly 4 MiB as sent, though the id it adds makes it longer; one byte more is refused', async () => {
     const space = await newSpace();
     expect(await files.write(space, 'edge.md', 'a'.repeat(SPACE_FILE_MAX_BYTES), null)).toMatchObject({ created: true });
+    const edge = (await files.at(space, 'edge.md'))!;
+    expect(Buffer.byteLength(edge.content ?? '', 'utf-8')).toBeGreaterThan(SPACE_FILE_MAX_BYTES);
+    expect(body(edge.content)).toBe('a'.repeat(SPACE_FILE_MAX_BYTES));
+    expect(await refusal(files.write(space, 'over.md', 'a'.repeat(SPACE_FILE_MAX_BYTES + 1), null))).toMatchObject({ status: 413, kind: 'space-file-too-large' });
+    expect(await files.at(space, 'over.md')).toBeNull();
   });
 
   it('keeps a last version marked deleted when it removes a file', async () => {

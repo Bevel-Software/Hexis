@@ -1,5 +1,5 @@
 import express from 'express';
-import { afterEach, describe, expect, it, afterAll } from 'vitest';
+import { describe, expect, it, afterAll } from 'vitest';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
@@ -71,8 +71,6 @@ async function listed(registry: ToolRegistry): Promise<Map<string, string>> {
   return new Map(tools.map((t) => [t.name, t.description ?? '']));
 }
 
-afterEach(() => kb.applyLayout({ ...DEFAULT_KB_LAYOUT }));
-
 describe('what tells an agent to read the guide first', () => {
 
   it('opens every entrypoint with the guide-first sentence, reads included', async () => {
@@ -85,27 +83,10 @@ describe('what tells an agent to read the guide first', () => {
   });
 
   it('lists the guide under no name as a platform file, and ignores a name a deployment saved for it', () => {
-    kb.applyLayout({ ...DEFAULT_KB_LAYOUT, agentsFile: 'HEXIS.md' });
+    const kb = testKbContext({ layout: { ...DEFAULT_KB_LAYOUT, agentsFile: 'HEXIS.md' } });
     const rules = sharedFileRulesSection(kb.layout, kb.defaultBranch);
     expect(rules).toContain('A platform file (`.bevelignore` in any folder) is never moved');
     expect(rules).not.toContain('HEXIS.md');
     expect(rules).toBe(sharedFileRulesSection(DEFAULT_KB_LAYOUT, kb.defaultBranch));
-  });
-
-  /**
-   * First-run setup on a fresh deployment: the tools are mounted at boot, under
-   * the defaults, and the save that COMPLETES setup applies the admin's names
-   * in that same request — without a restart. Nothing in the opening sentence
-   * moves with a name, so what the catalog said at boot is what it says after.
-   */
-  it('says the same thing after a layout is applied as it did at the mount', async () => {
-    const registry = new ToolRegistry();
-    const atMount = await descriptions(registry);
-    kb.applyLayout({ ...DEFAULT_KB_LAYOUT, knowledgeBaseDir: 'Docs' });
-    const now = await listed(registry);
-    for (const name of ['grep', 'file_stat', 'delete_file', 'move_file']) {
-      expect(now.get(name)!.startsWith(GUIDE_FIRST_SENTENCE), name).toBe(true);
-      expect(now.get(name), name).toBe(atMount.get(name));
-    }
   });
 });

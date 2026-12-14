@@ -154,13 +154,6 @@ describe('start_session names the default branch', () => {
     expect(await call(base)).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
   });
 
-  it('names the branch in effect when called, not the one in effect when the tool was registered', async () => {
-    const kb = testKbContext({ kbDirName: KB_DIR });
-    const { base } = await startSession(kb);
-    kb.applyBranchModel({ defaultBranch: 'company-state', protectedBranches: ['company-state'] });
-    expect(await call(base)).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'company-state', connectedAs: null });
-  });
-
   it('says so in its description and declares the field, required, in its output schema', async () => {
     const { registry } = await startSession(testKbContext({ kbDirName: KB_DIR }));
     const def = (await registry.listExternal()).find((t) => t.name === 'start_session')!;

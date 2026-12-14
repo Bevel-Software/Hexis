@@ -346,19 +346,20 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles.writeMany and id numbering', () => {
       expect(new Set(ids).size).toBe(4);
     });
 
-    it('numbering cannot carry a text past the size limit', async () => {
+    it('a text within the size limit as sent is kept, though its numbered id makes it longer (bdcbc38d1)', async () => {
       const id = `big-${hex()}`;
       await files.write(await newSpace(), 'a.md', `---\nid: ${id}\n---\n`, null);
       const head = `---\nid: ${id}\n---\n`;
       const text = head + 'a'.repeat(SPACE_FILE_MAX_BYTES - Buffer.byteLength(head));
       expect(Buffer.byteLength(text)).toBe(SPACE_FILE_MAX_BYTES);
       const space = await newSpace();
-      const outcome = await files.write(space, 'b.md', text, null).then(
-        () => 'written',
-        (err: { status?: number }) => `refused ${err.status}`,
-      );
-      if (outcome === 'written') expect((await files.at(space, 'b.md'))!.sizeBytes).toBeLessThanOrEqual(SPACE_FILE_MAX_BYTES);
-      else expect(outcome).toBe('refused 413');
+      await expect(files.write(space, 'b.md', text, null)).resolves.toMatchObject({ created: true });
+      const kept = (await files.at(space, 'b.md'))!;
+      // The limit is judged on what was sent; the id it was given is the next free number.
+      expect(kept.content).toBe(text.replace(`id: ${id}\n`, `id: ${id}2\n`));
+      expect(kept.sizeBytes).toBe(SPACE_FILE_MAX_BYTES + 1);
+      // One byte more than the limit, as sent, is still refused.
+      await expect(files.write(space, 'c.md', `${text}a`, null)).rejects.toMatchObject({ status: 413 });
     });
   });
 });
