@@ -2072,12 +2072,9 @@ async function buildCoreServices(
     }),
     versions: nodeVersions,
     mayManage: (email) => managesSpaces(email),
-    // The first spaces are the three apps everyone has always opened, and
-    // what a person reads inside is the access rules' to say. Any other
-    // space is listed for whoever may read its folder, and for whoever
+    // A space is listed for whoever may read its folder, and for whoever
     // manages spaces.
     maySee: async (email, space) => {
-      if (space.source === 'first') return true;
       // A space kept in the database only is listed for whoever may read its
       // top, and for nobody else: a personal space has no Admin floor, so
       // that is its owner (D118).

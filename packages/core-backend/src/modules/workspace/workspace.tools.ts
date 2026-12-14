@@ -2433,51 +2433,25 @@ export function registerWorkspaceTools(
   );
 
   /**
-   * The `firstRun` note (see `first-run.ts`) while the default branch's
-   * knowledge folder holds nothing but the starter guide, else null. Asked of
-   * a clone that is ALREADY there — never one this call would have to make, so
-   * the first call of a conversation does no clone — and never allowed to fail
-   * the call: minting the id is what `start_session` is for, and the note is a
-   * courtesy on top of it.
+   * The `firstRun` note (see `first-run.ts`) while a starter pack's
+   * Knowledge space holds nothing but the pages the pack wrote, else null.
+   * Asked of a clone that is ALREADY there, never one this call would have
+   * to make, so the first call of a conversation does no clone. Never
+   * allowed to fail the call: minting the id is what `start_session` is
+   * for, and the note is a courtesy on top of it.
    */
   const firstRunFor = async (ctx: ToolContext): Promise<string | null> => {
     try {
-      if (!disk || !kb.isBranchModelConfigured()) return null;
-      const workspaceId = kb.defaultWorkspaceId();
-      if (!(await ctx.workspaceService.hasBootstrappedWorkspace(workspaceId))) return null;
-      const knowledgeDir = kb.layout.knowledgeBaseDir;
-      // GATED LIKE A READ. The note says what the knowledge folder holds —
-      // nothing, or a pack's pages still as the pack wrote them — so it goes
-      // only to a caller who may read that folder, and judges the folder as
-      // THEY may see it: a page they may not read does not make it old for
-      // them (`mayRead` below), since reading the folder is no leave to learn
-      // what restricted pages sit in it.
-      const root = await ctx.workspaceService.getWorkspacePath(workspaceId);
-      // A deployment older than spaces has a knowledge folder in its first
-      // repository, and it must still be new. A new deployment has none
-      // (D114): then only a starter pack's space can be what is new.
-      const knowledgeThere = await ctx.workspaceService.kindAt(workspaceId, `${kbDirName}/${knowledgeDir}`).then(
-        (kind) => kind === 'dir',
-        () => false,
-      );
-      if (knowledgeThere) {
-        if (!(await accessControl.canRead(workspaceId, ctx.user.email, knowledgeDir))) return null;
-        const mayRead = async (rels: string[]) => {
-          const verdicts = await accessControl.canReadBatch(workspaceId, ctx.user.email, rels.map((rel) => `${knowledgeDir}/${rel}`));
-          return new Map(rels.map((rel) => [rel, verdicts.get(`${knowledgeDir}/${rel}`) === true]));
-        };
-        const repoDir = join(root, kbDirName);
-        if (!(await knowledgeFolderIsNew(ctx.workspaceService.defaultBranchFiles(workspaceId, repoDir) ?? disk, repoDir, knowledgeDir, undefined, mayRead))) return null;
-      }
+      if (!disk) return null;
       // A starter pack's pages are in the Knowledge space the pack made
       // (D126). Still as the pack wrote them, they are tasks to fill in
-      // rather than pages anyone wrote: they leave the note standing, and
-      // the note names the space and what the pack suggests drafting first.
-      // A pack page the caller may not read keeps the note away altogether:
+      // rather than pages anyone wrote, and the note names the space and
+      // what the pack suggests drafting first. GATED LIKE A READ: a pack
+      // page the caller may not read keeps the note away altogether, since
       // it names the pack and what it suggests drafting, which is about
       // pages this caller is not to know of.
       const starter = (await starterPacks?.firstRunStarter()) ?? null;
-      if (!starter) return knowledgeThere ? firstRunNote(knowledgeDir) : null;
+      if (!starter) return null;
       const starterWs = workspaceIdForBranch(starter.branch);
       if (!(await ctx.workspaceService.hasBootstrappedWorkspace(starterWs))) return null;
       const pages = await readableStarterPages(ctx, starterWs, starter.pages);
@@ -2486,7 +2460,7 @@ export function registerWorkspaceTools(
       const mayReadStarter = (rels: string[]) => accessControl.canReadBatch(starterWs, ctx.user.email, rels);
       const starterDir = join(starterRoot, kbDirName);
       if (!(await knowledgeFolderIsNew(ctx.workspaceService.defaultBranchFiles(starterWs, starterDir) ?? disk, starterDir, '', pages, mayReadStarter))) return null;
-      return firstRunNote(knowledgeDir, starter);
+      return firstRunNote(starter);
     } catch (err) {
       log.debug('start_session: could not tell whether the knowledge base is new', {
         error: err instanceof Error ? err.message : String(err),

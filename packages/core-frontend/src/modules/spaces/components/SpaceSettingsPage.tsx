@@ -324,8 +324,7 @@ function SettingsForm({
           id={appId}
           className={SPACE_SELECT}
           value={app}
-          // A space the deployment was set up with stays in its app: the server refuses the change.
-          disabled={busy !== null || space.source === 'first'}
+          disabled={busy !== null}
           onChange={(e) => {
             setApp(e.target.value as SpaceApp);
             edited();
@@ -490,24 +489,20 @@ function SettingsForm({
         </>
       )}
 
-      {space.source !== 'first' && (
-        <>
-          <h2 className={SECTION}>Remove</h2>
-          <div className="mt-3.5 flex items-center gap-3.5 rounded-lg border border-line px-3.5 py-3">
-            <p className="min-w-0 flex-1 text-detail text-ink-muted">
-              <span className="block text-ui font-semibold text-ink">
-                {mirror ? 'Disconnect this space' : 'Delete this space'}
-              </span>
-              {mirror
-                ? 'The space leaves Hexis. The repository and everything in it stay as they are.'
-                : 'The space and its content are deleted after 30 days in the bin.'}
-            </p>
-            <Button variant="danger" size="sm" disabled={busy !== null} onClick={() => void remove()}>
-              {mirror ? 'Disconnect' : 'Delete'}
-            </Button>
-          </div>
-        </>
-      )}
+      <h2 className={SECTION}>Remove</h2>
+      <div className="mt-3.5 flex items-center gap-3.5 rounded-lg border border-line px-3.5 py-3">
+        <p className="min-w-0 flex-1 text-detail text-ink-muted">
+          <span className="block text-ui font-semibold text-ink">
+            {mirror ? 'Disconnect this space' : 'Delete this space'}
+          </span>
+          {mirror
+            ? 'The space leaves Hexis. The repository and everything in it stay as they are.'
+            : 'The space and its content are deleted after 30 days in the bin.'}
+        </p>
+        <Button variant="danger" size="sm" disabled={busy !== null} onClick={() => void remove()}>
+          {mirror ? 'Disconnect' : 'Delete'}
+        </Button>
+      </div>
 
       {refusal && (
         <Banner role="alert" tone="danger" className="mt-6">

@@ -220,22 +220,11 @@ export async function isUntouchedStarterPage(
  * its own, for the agent that reads no further: what the state is, what to
  * offer, and that the person's own request comes first.
  */
-export function firstRunNote(
-  knowledgeFolder: string,
-  starter?: Pick<FirstRunStarter, 'name' | 'suggestedPages' | 'space'>,
-): string {
-  if (starter) {
-    const pages = starter.suggestedPages.length > 0 ? ` (${starter.suggestedPages.join(', ')})` : '';
-    return (
-      `This knowledge base is new: the space \`${starter.space}/\` holds the ${starter.name} starter pages, which are short placeholders to fill in. ` +
-      `Once in this conversation, offer to draft its first pages${pages} from the person's website, repository or a few sentences of theirs, for them to review. ` +
-      'If they asked for something else, answer that first and make the offer in one line. ' +
-      `The guide's \`${FIRST_RUN_SECTION_ID}\` section says how.`
-    );
-  }
+export function firstRunNote(starter: Pick<FirstRunStarter, 'name' | 'suggestedPages' | 'space'>): string {
+  const pages = starter.suggestedPages.length > 0 ? ` (${starter.suggestedPages.join(', ')})` : '';
   return (
-    `This knowledge base is new: \`${knowledgeFolder}/\` has no pages yet, the starter guide aside. ` +
-    "Once in this conversation, offer to draft its first pages (what the organisation does, its customers, its products, a glossary, how it works) from the person's website or a few sentences of theirs, for them to review. " +
+    `This knowledge base is new: the space \`${starter.space}/\` holds the ${starter.name} starter pages, which are short placeholders to fill in. ` +
+    `Once in this conversation, offer to draft its first pages${pages} from the person's website, repository or a few sentences of theirs, for them to review. ` +
     'If they asked for something else, answer that first and make the offer in one line. ' +
     `The guide's \`${FIRST_RUN_SECTION_ID}\` section says how.`
   );

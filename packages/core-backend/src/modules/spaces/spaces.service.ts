@@ -8,7 +8,7 @@ import type {
   RepositorySyncDirection,
   RepositorySyncErrorKind,
 } from '../repositories/index.js';
-import { gitUsernameForUrl, isFirstRepository } from '../repositories/index.js';
+import { gitUsernameForUrl } from '../repositories/index.js';
 import { PRIMARY_REPOSITORY_KEY, branchRefFor, isRepositoryKey } from '../../shared/workspace-id.js';
 import { logger } from '../../shared/logging.js';
 import { SpaceRefusedError, spaceNameProblem } from './space-names.js';
@@ -53,11 +53,10 @@ export interface SpaceSummary {
   readonly description: string;
   readonly kind: SpaceRecord['kind'];
   /**
-   * Where the content is kept. `first`: a folder of the repository the
-   * deployment was set up with. `hexis`: a repository Hexis keeps for this
-   * space. `mirror`: a git repository on a host. `database`: no repository.
+   * Where the content is kept. `hexis`: a repository Hexis keeps. `mirror`:
+   * a git repository on a host. `database`: no repository.
    */
-  readonly source: 'first' | 'hexis' | 'mirror' | 'database';
+  readonly source: 'hexis' | 'mirror' | 'database';
   /** The key of the repository, as branch references carry it; null for `database`. */
   readonly repositoryKey: string | null;
   /**
@@ -221,9 +220,11 @@ export function repositoryKeyFromName(name: string): string {
  * Making, changing and removing spaces, and the repositories behind them.
  *
  * A space is one of:
- *  - a folder of the first repository (the first spaces, made by {@link seedFirstSpaces});
- *  - the whole of a repository Hexis keeps for it ("Kept by Hexis");
- *  - a folder, or the whole, of a git repository on a host ("mirror").
+ *  - the whole, or a folder, of a repository Hexis keeps ("Kept by Hexis");
+ *  - a folder, or the whole, of a git repository on a host ("mirror");
+ *  - kept in the database only (a personal space).
+ * The spaces a deployment older than spaces is given for the folders it had
+ * ({@link seedFirstSpaces}) are spaces like any other.
  *
  * Every change ends by telling the repository registry and the space
  * directory, so every server-worker sees it.
@@ -441,8 +442,7 @@ export class SpacesService {
 
     // A second space of a repository this deployment already mirrors: another folder of the same repository.
     const existing = (await this.deps.repositories.list()).find(
-      // The first repository's folders are its first spaces: another space of it is not made this way yet.
-      (repository) => !isFirstRepository(repository) && repository.source === 'external' && repository.url !== null && normalizedRepositoryUrl(repository.url) === normalizedRepositoryUrl(url),
+      (repository) => repository.source === 'external' && repository.url !== null && normalizedRepositoryUrl(repository.url) === normalizedRepositoryUrl(url),
     );
     if (existing) {
       if (mirror.branch && mirror.branch !== existing.defaultBranch) {
@@ -494,16 +494,12 @@ export class SpacesService {
       }
       if (!this.deps.sourceChange) refuse('This deployment cannot change where a space keeps its content.', 'space-source-change-unavailable', 409);
     }
-    if (changesMirror && (repository?.source !== 'external' || isFirstRepository(repository))) {
+    if (changesMirror && repository?.source !== 'external') {
       refuse('Only a space that mirrors a git repository has a token and sync settings.', 'space-not-a-mirror');
     }
     if (request.name !== undefined && request.name !== record.name) await this.refuseNameOfFirstRepositoryEntry(request.name, record);
     if (request.description !== undefined && request.description.trim().length > MAX_DESCRIPTION) {
       refuse(`The description can be at most ${MAX_DESCRIPTION} characters.`, 'space-description-too-long');
-    }
-    if (request.app !== undefined && request.app !== record.app && repository && isFirstRepository(repository)) {
-      // Its folder is what that app reads on every deployment: the knowledge, skills or plugins folder.
-      refuse('This space is one the deployment was set up with. It stays in its app.', 'space-is-first', 409);
     }
     // After everything that can refuse the rest of the request: the content is copied once.
     if (request.source !== undefined) await this.deps.sourceChange!.change(record, repository, request.source, request.by ?? null);
@@ -542,10 +538,6 @@ export class SpacesService {
     const record = await this.deps.spaces.byId(id);
     if (!record || record.deletedAt) return false;
     const repository = record.repositoryId ? await this.deps.repositories.byId(record.repositoryId) : null;
-    // The first spaces are the folders the deployment itself reads its knowledge, skills and plugins from.
-    if (repository && isFirstRepository(repository)) {
-      refuse('This space is one the deployment was set up with and cannot be removed.', 'space-is-first', 409);
-    }
     const removed = await this.deps.spaces.softDelete(id);
     if (!removed) return false;
     await this.deps.directory.changed();
@@ -607,13 +599,7 @@ export function repositoryNameOf(url: string): string {
 }
 
 function summaryOf(record: SpaceRecord, repository: RepositoryRecord | null): SpaceSummary {
-  const source: SpaceSummary['source'] = !repository
-    ? 'database'
-    : isFirstRepository(repository)
-      ? 'first'
-      : repository.source === 'managed'
-        ? 'hexis'
-        : 'mirror';
+  const source: SpaceSummary['source'] = !repository ? 'database' : repository.source === 'managed' ? 'hexis' : 'mirror';
   return {
     id: record.id,
     app: record.app,
@@ -625,7 +611,7 @@ function summaryOf(record: SpaceRecord, repository: RepositoryRecord | null): Sp
     defaultBranch: repository ? branchRefFor(repository.key, repository.defaultBranch) : null,
     folder: record.folder,
     mirror:
-      repository && repository.source === 'external' && !isFirstRepository(repository)
+      repository && repository.source === 'external'
         ? {
             url: repository.url ?? '',
             branch: repository.defaultBranch,
