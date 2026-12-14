@@ -95,7 +95,8 @@ describe('GitService.listBranches', () => {
     expect(names).toEqual([primaryBranch('alice/draft-one'), primaryBranch('current-company-state'), primaryBranch('target-company-state')]);
 
     const protectedBranches = branches.filter((b) => b.isProtected).map((b) => b.name).sort();
-    expect(protectedBranches).toEqual([primaryBranch('current-company-state'), primaryBranch('target-company-state')]);
+    // Only the default branch is protected: `current-company-state` is an ordinary branch.
+    expect(protectedBranches).toEqual([primaryBranch('target-company-state')]);
     // Under the per-branch workspace model `BranchInfo` no longer carries an
     // `isCurrent` flag — the workspace's identity IS the current branch.
     // Consumers derive it as `branch.name === decodeURIComponent(workspaceId)`.
@@ -270,7 +271,8 @@ describe('GitService.listBranches', () => {
       primaryBranch('target-company-state'),
       ...drafts.map(primaryBranch),
     ]);
-    expect(branches[0]).toEqual({ name: primaryBranch('current-company-state'), isProtected: true, hasRemote: true });
+    expect(branches[0]).toEqual({ name: primaryBranch('current-company-state'), isProtected: false, hasRemote: true });
+    expect(branches[2]).toEqual({ name: primaryBranch('target-company-state'), isProtected: true, hasRemote: true });
     for (const b of branches) expect(Object.keys(b).sort()).toEqual(['hasRemote', 'isProtected', 'name']);
     expect(commands.filter((c) => c === 'rev-list')).toEqual([]);
     // Its fetch, and the two reads of what the repository holds — whatever
@@ -337,7 +339,7 @@ describe('GitService.branchCounts', () => {
     expect(commands.filter((c) => c === 'rev-list')).toHaveLength(1);
   });
 
-  it('falls back to the protected branch on origin it is fewest commits ahead of when it has no upstream', async () => {
+  it('falls back to the protected branch on origin when it has no upstream: the default branch alone', async () => {
     const { upstream, repo } = await seedDraft();
     await runGit(repo, ['branch', '--unset-upstream']);
     // `target-company-state` moves on by two commits; `current-company-state` stays.
@@ -348,10 +350,10 @@ describe('GitService.branchCounts', () => {
     await runGit(repo, ['fetch', '-q', 'origin']);
 
     const { runner, commands } = recordingRunner();
-    // Three ahead of both; ties keep the first protected branch, which is behind by nothing.
-    await expect(svcFor(runner).branchCounts(draftWs)).resolves.toEqual({ ahead: 3, behind: 0 });
-    // The upstream it tried, then each protected branch.
-    expect(commands.filter((c) => c === 'rev-list')).toHaveLength(3);
+    // Only the default branch is protected, so the draft is counted against it: three ahead, two behind.
+    await expect(svcFor(runner).branchCounts(draftWs)).resolves.toEqual({ ahead: 3, behind: 2 });
+    // The upstream it tried, then the one protected branch.
+    expect(commands.filter((c) => c === 'rev-list')).toHaveLength(2);
   });
 
   it('answers null for a branch never shared, with no protected base to count against', async () => {
