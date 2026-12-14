@@ -2441,6 +2441,11 @@ describe('start_session', () => {
             hasBootstrappedWorkspace: async () => true,
             getWorkspacePath: async (workspaceId: string) =>
               typeof defaultWorkspaceDir === 'function' ? defaultWorkspaceDir(workspaceId) : defaultWorkspaceDir,
+            // The first-run check asks what is at a path and reads a default branch
+            // from its nodes (a24436c34): here the checkout on disk is the branch.
+            kindAt: async (workspaceId: string, wsPath: string) =>
+              stat(join(typeof defaultWorkspaceDir === 'function' ? defaultWorkspaceDir(workspaceId) : defaultWorkspaceDir, wsPath)).then((found) => (found.isDirectory() ? 'dir' : 'file'), () => null),
+            defaultBranchFiles: () => null,
           }
         : {}) as never,
       versionControlService: {} as never,

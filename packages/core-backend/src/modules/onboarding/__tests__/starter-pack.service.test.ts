@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { AuthUser, IVersionControlService } from '@bevel-software/platform-shared';
+import type { AuthUser } from '@bevel-software/platform-shared';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { WorkspaceMutex } from '../../kb-fs/index.js';
@@ -13,7 +13,7 @@ import { CLAIM_TTL_MS, StarterPackError, StarterPackService, commitSubjectOf, pa
 
 /**
  * The starter-pack question end to end against real checkout folders, with
- * the lock/commit pipeline, the admin check and the spaces stubbed at their
+ * the write through the nodes, the admin check and the spaces stubbed at their
  * seams: who is asked and when, that a choice makes the pack's own spaces
  * (D126) and writes ONE commit of only what is absent into each, with the
  * plugin run by the admin who chose it, and that the question is not asked
@@ -57,7 +57,6 @@ const repoOf = (branch: string) => path.join(wsDir(workspaceIdForBranch(branch))
 const firstRepo = () => repoOf(testKbContext().defaultBranch);
 
 /** The lock every acquire here is granted, as the lock service words one. */
-const GRANTED = { holderName: 'x', acquiredAt: '2026-01-01T00:00:00.000Z', expiresAt: '2026-01-01T00:01:00.000Z' };
 
 type Commit = [string, AuthUser, string, string[]];
 
@@ -113,29 +112,32 @@ function harness({
     },
     pluginNamed: vi.fn(async (name: string) => otherPlugins.get(name.toLowerCase()) ?? null),
   };
-  /** The paths a commit holds, as `<workspace id>:<path>`: HEAD, as far as a reset cares. */
-  const committed = new Set<string>();
-  const versionControl = {
-    acquireLock: vi.fn(async () => ({ acquired: true, lock: GRANTED })),
-    // A batch's ownership check answers the lock the acquire granted: the
-    // same holder and the same `acquiredAt`, which is what makes it that lock.
-    heartbeatLock: vi.fn(async () => GRANTED),
-    releaseLock: vi.fn(async () => null),
-    // Resets a path to HEAD: a no-op for a path a commit holds, and for a file
-    // HEAD never had (every file a pack writes is new to its space), the
-    // reset takes it away, as `git checkout` of such a path does. This is
-    // how a batch's own failed writes are discarded.
-    releaseLockNoCommit: vi.fn(async (workspaceId: string, _branch: string, inputPath: string) => {
-      if (committed.has(`${workspaceId}:${inputPath}`)) return;
-      await fs.rm(path.join(wsDir(workspaceId), ...inputPath.split('/')), { force: true });
-    }),
-    releaseLockUntouched: vi.fn(async () => undefined),
-    commitChanges: vi.fn(async (workspaceId: string, _author: AuthUser, _subject: string, paths: string[]) => {
-      for (const p of paths) committed.add(`${workspaceId}:${p}`);
-      return { sha: 'abc' };
-    }),
+  /**
+   * A space's default branch is written through its nodes, one change per
+   * call, and git follows (3067537c2): `writeAbsent` is that seam. `start`
+   * runs as the write begins (a test makes something happen there), then the
+   * service's own check, then only what is absent is written. `commitChanges`
+   * records the one change; when it throws, nothing is written.
+   */
+  const writer = {
+    start: vi.fn(async (): Promise<unknown> => undefined),
+    commitChanges: vi.fn<(workspaceId: string, author: AuthUser, subject: string, paths: string[]) => Promise<unknown>>(async () => ({ sha: 'abc' })),
   };
-  const commits = () => versionControl.commitChanges.mock.calls as unknown as Commit[];
+  const exists = (abs: string) => fs.stat(abs).then(() => true, () => false);
+  const writeAbsent = vi.fn(
+    async (branch: string, files: ReadonlyArray<{ path: string; content: string }>, user: AuthUser, message: string, before: () => Promise<void>) => {
+      const workspaceId = workspaceIdForBranch(branch);
+      await writer.start();
+      await before();
+      const absent: { path: string; content: string }[] = [];
+      for (const file of files) if (!(await exists(path.join(wsDir(workspaceId), ...file.path.split('/'))))) absent.push(file);
+      if (absent.length === 0) return [];
+      await writer.commitChanges(workspaceId, user, message, absent.map((file) => file.path));
+      for (const file of absent) await put(wsDir(workspaceId), file.path, file.content);
+      return absent.map((file) => file.path);
+    },
+  );
+  const commits = () => writer.commitChanges.mock.calls as unknown as Commit[];
   const events = { emit: vi.fn() };
   /**
    * Who may read what: everything, unless a test narrows it by path — a
@@ -155,6 +157,8 @@ function harness({
     getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: workspaceIdForBranch(branch) })),
     getWorkspacePath: vi.fn(async (workspaceId: string) => wsDir(workspaceId)),
     hasBootstrappedWorkspace: vi.fn(async () => true),
+    // No nodes here: the checkout on disk is the branch.
+    defaultBranchFiles: vi.fn(() => null),
   };
   const svc = new StarterPackService({
     packsDir,
@@ -163,7 +167,7 @@ function harness({
     spaces: spaceService,
     pluginLocks,
     workspaceService,
-    versionControl: versionControl as unknown as IVersionControlService,
+    writeAbsent,
     adminAccess: { isAdmin: async (email) => admins.includes(email ?? '') },
     settings: settings as never,
     accessControl,
@@ -183,7 +187,7 @@ function harness({
     lockRequests,
     otherPlugins,
     pluginLocks,
-    versionControl,
+    writer,
     commits,
     events,
     accessControl,
@@ -309,7 +313,7 @@ describe('who is asked', () => {
 
 describe('choosing a pack', () => {
   it('makes the pack\'s two spaces, owned by the admin, and adds it in ONE commit to each; records the choice and refreshes the trees', async () => {
-    const { svc, store, settings, spaceService, versionControl, commits, events } = harness();
+    const { svc, store, settings, spaceService, writer, commits, events } = harness();
 
     const applied = await svc.choose(ADMIN, 'sales');
 
@@ -319,7 +323,7 @@ describe('choosing a pack', () => {
     expect(settings.recordIfAbsent.mock.invocationCallOrder[0]!).toBeLessThan(spaceService.create.mock.invocationCallOrder[0]!);
     // The answer is recorded after the commits, and only where none is.
     const answered = settings.recordIfAbsent.mock.calls.findIndex(([key]) => key === 'starterPack');
-    expect(settings.recordIfAbsent.mock.invocationCallOrder[answered]!).toBeGreaterThan(Math.max(...versionControl.commitChanges.mock.invocationCallOrder));
+    expect(settings.recordIfAbsent.mock.invocationCallOrder[answered]!).toBeGreaterThan(Math.max(...writer.commitChanges.mock.invocationCallOrder));
     expect(settings.record).not.toHaveBeenCalled();
     expect(store.starterPackClaim).toBeUndefined();
     expect(store.starterPack).toBe('sales');
@@ -388,7 +392,7 @@ describe('choosing a pack', () => {
   });
 
   it('runs the plugin by the admin who chose it, on top of the rules the pack ships', async () => {
-    const { svc, seedPluginRules, versionControl } = harness();
+    const { svc, seedPluginRules, writer } = harness();
     await svc.choose(ADMIN, 'sales');
 
     // The rules are asked for once, for the admin, in the Skills and Tools
@@ -396,7 +400,7 @@ describe('choosing a pack', () => {
     // pack ships for the folder, and before the files are committed. The
     // rules file itself is not written.
     expect(seedPluginRules.mock.calls).toEqual([[SALES_SKILLS_WS, ADMIN, 'sales-starter', 'sales-starter', SHIPPED_ACCESS]]);
-    expect(seedPluginRules.mock.invocationCallOrder[0]!).toBeLessThan(versionControl.commitChanges.mock.invocationCallOrder[1]!);
+    expect(seedPluginRules.mock.invocationCallOrder[0]!).toBeLessThan(writer.commitChanges.mock.invocationCallOrder[1]!);
     await expect(fs.stat(path.join(repoOf(SALES_SKILLS_BRANCH), 'sales-starter/access.md'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
@@ -413,11 +417,10 @@ describe('choosing a pack', () => {
   });
 
   it('writes only what is absent: a page made meanwhile is never replaced', async () => {
-    const { svc, versionControl, commits } = harness();
+    const { svc, writer, commits } = harness();
     // Between the space being made and the locks, someone writes About us.
-    versionControl.acquireLock.mockImplementationOnce(async () => {
+    writer.start.mockImplementationOnce(async () => {
       await put(repoOf(SALES_BRANCH), 'About us.md', '# Ours\n');
-      return { acquired: true, lock: GRANTED };
     });
 
     const applied = await svc.choose(ADMIN, 'sales');
@@ -457,16 +460,16 @@ describe('choosing a pack', () => {
   });
 
   it('skipping records "none" and makes and writes nothing', async () => {
-    const { svc, store, spaceService, versionControl } = harness();
+    const { svc, store, spaceService, writer } = harness();
 
     expect(await svc.choose(ADMIN, 'none')).toEqual({ id: 'none', name: null, pages: 0, skills: 0, summary: '', spaces: [] });
     expect(store.starterPack).toBe('none');
     expect(spaceService.create).not.toHaveBeenCalled();
-    expect(versionControl.commitChanges).not.toHaveBeenCalled();
+    expect(writer.commitChanges).not.toHaveBeenCalled();
   });
 
   it('is asked once: a second choice is 409, and so is one on an older knowledge base with pages', async () => {
-    const { svc, versionControl } = harness();
+    const { svc, writer } = harness();
     await svc.choose(ADMIN, 'none');
     await expect(svc.choose(ADMIN, 'sales')).rejects.toMatchObject({ status: 409 });
 
@@ -474,14 +477,14 @@ describe('choosing a pack', () => {
     await put(firstRepo(), 'KnowledgeBase/Ours.md', '# Ours\n');
     const fresh = harness({ spaces });
     await expect(fresh.svc.choose(ADMIN, 'sales')).rejects.toMatchObject({ status: 409 });
-    expect(versionControl.commitChanges).not.toHaveBeenCalled();
-    expect(fresh.versionControl.commitChanges).not.toHaveBeenCalled();
+    expect(writer.commitChanges).not.toHaveBeenCalled();
+    expect(fresh.writer.commitChanges).not.toHaveBeenCalled();
     expect(fresh.spaceService.create).not.toHaveBeenCalled();
   });
 
   it('judges the question under the claim: an answer recorded meanwhile is found, not written over', async () => {
     const store: Record<string, string> = {};
-    const { svc, settings, versionControl } = harness({ store });
+    const { svc, settings, writer } = harness({ store });
     // Another replica answered `none` and released while this call was on its way to its claim.
     settings.recordIfAbsent.mockImplementationOnce(async (key: string, value: string) => {
       store[key] = value;
@@ -492,7 +495,7 @@ describe('choosing a pack', () => {
     expect(settings.recordIfAbsent.mock.invocationCallOrder[0]!).toBeLessThan(
       settings.reload.mock.invocationCallOrder.find((_, i) => settings.reload.mock.calls[i]![0] === 'starterPack')!,
     );
-    expect(versionControl.commitChanges).not.toHaveBeenCalled();
+    expect(writer.commitChanges).not.toHaveBeenCalled();
     expect(store.starterPack).toBe('none');
     expect(store.starterPackClaim).toBeUndefined();
   });
@@ -536,7 +539,7 @@ describe('choosing a pack', () => {
   it('takes over an expired claim by replacing THAT claim, so two replicas cannot both take it', async () => {
     const stale = `u-other ${Date.now() - CLAIM_TTL_MS - 1}`;
     const store: Record<string, string> = { starterPackClaim: stale };
-    const { svc, settings, versionControl } = harness({ store });
+    const { svc, settings, writer } = harness({ store });
     // Another replica took the expired claim over between this one's read and its take-over.
     settings.reload.mockImplementation(async (key: string) => {
       const held = store[key] ?? '';
@@ -545,7 +548,7 @@ describe('choosing a pack', () => {
     });
     await expect(svc.choose(ADMIN, 'sales')).rejects.toThrow(/being added right now/);
     expect(settings.swapIfValue).toHaveBeenCalledWith('starterPackClaim', stale, expect.stringMatching(/^u-admin /), ADMIN.id);
-    expect(versionControl.commitChanges).not.toHaveBeenCalled();
+    expect(writer.commitChanges).not.toHaveBeenCalled();
     expect(store.starterPackClaim).toMatch(/^u-fast /);
   });
 
@@ -568,10 +571,10 @@ describe('choosing a pack', () => {
 
   it('releases only its own claim: one taken over after it expired is left to its new holder', async () => {
     const store: Record<string, string> = {};
-    const { svc, versionControl } = harness({ store });
+    const { svc, writer } = harness({ store });
     // While this write was failing — past the fence, in the commit — its
     // claim expired and another replica took it over.
-    versionControl.commitChanges.mockImplementationOnce(async () => {
+    writer.commitChanges.mockImplementationOnce(async () => {
       store.starterPackClaim = `u-other ${Date.now()}`;
       throw new Error('disk full');
     });
@@ -581,16 +584,15 @@ describe('choosing a pack', () => {
 
   it('checks its claim at the last moment: one taken over mid-write adds nothing, and leaves the answer the new holder gave', async () => {
     const store: Record<string, string> = {};
-    const { svc, settings, versionControl } = harness({ store });
+    const { svc, settings, writer } = harness({ store });
     // The clone took longer than the claim lives; another replica took the
     // claim over and answered `none` while this one was taking its locks.
-    versionControl.acquireLock.mockImplementationOnce(async () => {
+    writer.start.mockImplementationOnce(async () => {
       store.starterPackClaim = 'u-other 1';
       store.starterPack = 'none';
-      return { acquired: true, lock: GRANTED };
     });
     await expect(svc.choose(ADMIN, 'sales')).rejects.toMatchObject({ status: 409 });
-    expect(versionControl.commitChanges).not.toHaveBeenCalled();
+    expect(writer.commitChanges).not.toHaveBeenCalled();
     expect(store.starterPack).toBe('none');
     expect(store.starterPackClaim).toBe('u-other 1');
     // Asked the database with the locks held, not before them: the renewal
@@ -601,7 +603,7 @@ describe('choosing a pack', () => {
       .filter((c) => c.key === 'starterPackClaim' && c.next !== null);
     expect(renewals).toHaveLength(2);
     expect(renewals[1]!.expected).toMatch(/^u-admin /);
-    expect(renewals[1]!.at).toBeGreaterThan(versionControl.acquireLock.mock.invocationCallOrder[0]!);
+    expect(renewals[1]!.at).toBeGreaterThan(writer.start.mock.invocationCallOrder[0]!);
   });
 
   it('makes no space for a claim taken over before anything was made', async () => {
@@ -620,7 +622,7 @@ describe('choosing a pack', () => {
 
   it('renews its claim as it checks it, so the commit that follows has the whole lease to itself', async () => {
     const store: Record<string, string> = {};
-    const { svc, settings, versionControl } = harness({ store });
+    const { svc, settings, writer } = harness({ store });
     let claimed = '';
     settings.recordIfAbsent.mockImplementationOnce(async (key: string, value: string) => {
       store[key] = value;
@@ -628,12 +630,11 @@ describe('choosing a pack', () => {
       return true;
     });
     // The work before the commit takes a moment, so a renewal is dated later than the claim.
-    versionControl.acquireLock.mockImplementationOnce(async () => {
+    writer.start.mockImplementationOnce(async () => {
       await new Promise((r) => setTimeout(r, 5));
-      return { acquired: true, lock: GRANTED };
     });
     let claimAtCommit = '';
-    versionControl.commitChanges.mockImplementationOnce(async () => {
+    writer.commitChanges.mockImplementationOnce(async () => {
       claimAtCommit = store.starterPackClaim!;
       return { sha: 'abc' };
     });
@@ -647,14 +648,14 @@ describe('choosing a pack', () => {
 
   it('releases a renewal whose outcome it never learned: the row is not left closed until it expires', async () => {
     const store: Record<string, string> = {};
-    const { svc, settings, versionControl, spaceService } = harness({ store });
+    const { svc, settings, writer, spaceService } = harness({ store });
     // The renewal reached the database and landed, but its answer did not come back.
     settings.swapIfValue.mockImplementationOnce(async (key: string, expected: string, next: string | null) => {
       if (store[key] === expected && next !== null) store[key] = next;
       throw new Error('connection reset');
     });
     await expect(svc.choose(ADMIN, 'sales')).rejects.toThrow('connection reset');
-    expect(versionControl.commitChanges).not.toHaveBeenCalled();
+    expect(writer.commitChanges).not.toHaveBeenCalled();
     expect(spaceService.create).not.toHaveBeenCalled();
     expect(store.starterPackClaim).toBeUndefined();
     // Open again at once, not in ten minutes.
@@ -681,21 +682,21 @@ describe('choosing a pack', () => {
 
   it('never writes its answer over another: a pack added as another replica answered keeps that answer', async () => {
     const store: Record<string, string> = {};
-    const { svc, versionControl } = harness({ store });
+    const { svc, writer } = harness({ store });
     // The last commit landed; in the moment before the record, another replica answered.
-    versionControl.commitChanges.mockImplementation(async () => {
+    writer.commitChanges.mockImplementation(async () => {
       store.starterPack = 'none';
       return { sha: 'abc' };
     });
     // The fence at the second commit would find that answer: it lands after the last one.
-    versionControl.commitChanges.mockImplementationOnce(async () => ({ sha: 'abc' }));
+    writer.commitChanges.mockImplementationOnce(async () => ({ sha: 'abc' }));
     await expect(svc.choose(ADMIN, 'sales')).resolves.toMatchObject({ id: 'sales' });
     expect(store.starterPack).toBe('none');
     expect(store.starterPackClaim).toBeUndefined();
   });
 
   it('waits for a plugin creation of the same name, on the lock creations take', async () => {
-    const { svc, locks, lockRequests, versionControl } = harness();
+    const { svc, locks, lockRequests, writer } = harness();
     let released = false;
     let finishCreating!: () => void;
     const creating = locks.run(
@@ -709,7 +710,7 @@ describe('choosing a pack', () => {
         }),
     );
     const committed: string[] = [];
-    versionControl.commitChanges.mockImplementation(async (workspaceId: string) => {
+    writer.commitChanges.mockImplementation(async (workspaceId: string) => {
       if (workspaceId === SALES_SKILLS_WS) committed.push(released ? 'after the creation released the lock' : 'while the creation held the lock');
       return { sha: 'abc' };
     });
@@ -767,8 +768,8 @@ describe('choosing a pack', () => {
   });
 
   it('leaves the question open when the commit fails: the claim is taken back', async () => {
-    const { svc, store, settings, versionControl } = harness();
-    versionControl.commitChanges.mockRejectedValueOnce(new Error('disk full'));
+    const { svc, store, settings, writer } = harness();
+    writer.commitChanges.mockRejectedValueOnce(new Error('disk full'));
     await expect(svc.choose(ADMIN, 'sales')).rejects.toThrow('disk full');
     expect(settings.recordIfAbsent).toHaveBeenCalledTimes(1);
     expect(settings.swapIfValue).toHaveBeenCalledWith('starterPackClaim', expect.stringMatching(/^u-admin /), null, null);
@@ -777,8 +778,8 @@ describe('choosing a pack', () => {
   });
 
   it('uses again the space an interrupted try made, and asks the question again', async () => {
-    const { svc, spaces, spaceService, versionControl, commits } = harness();
-    versionControl.commitChanges.mockRejectedValueOnce(new Error('disk full'));
+    const { svc, spaces, spaceService, writer, commits } = harness();
+    writer.commitChanges.mockRejectedValueOnce(new Error('disk full'));
     await expect(svc.choose(ADMIN, 'sales')).rejects.toThrow('disk full');
     // The try made the Knowledge space before its commit failed.
     expect(spaces.map((s) => s.name)).toEqual(['Sales']);

@@ -45,13 +45,20 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles', () => {
     }
     throw new Error('expected a refusal');
   };
+  /**
+   * A Markdown file's text without the id the platform adds on its first save
+   * (D87, d9817426e). Ids are unique across spaces, so the id itself may be numbered.
+   */
+  const body = (text: string | null | undefined): string => (text ?? '').replace(/^---\nid: [^\n]+\n---\n/, '');
 
   it('makes the folder nodes above a file it writes', async () => {
     const space = await newSpace();
     expect(await files.write(space, 'a/b/c.md', '# C\n', null)).toEqual({ created: true, changed: true });
     expect(await files.at(space, 'a')).toMatchObject({ kind: 'folder', name: 'a', path: 'a' });
     expect(await files.at(space, 'a/b')).toMatchObject({ kind: 'folder', name: 'b', path: 'a/b' });
-    expect(await files.at(space, 'a/b/c.md')).toMatchObject({ kind: 'page', name: 'c.md', content: '# C\n', sizeBytes: 4 });
+    const c = (await files.at(space, 'a/b/c.md'))!;
+    expect(c).toMatchObject({ kind: 'page', name: 'c.md', sizeBytes: Buffer.byteLength(c.content ?? '', 'utf-8') });
+    expect(body(c.content)).toBe('# C\n');
     expect((await files.list(space, '')).map((n) => n.path)).toEqual(['a']);
     expect((await files.list(space, 'a')).map((n) => n.path)).toEqual(['a/b']);
   });
@@ -63,11 +70,13 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles', () => {
     expect(await files.write(space, 'note.md', 'two', null)).toEqual({ created: false, changed: true });
     const kept = await versions.list(node.id);
     expect(kept).toHaveLength(1);
-    expect(await versions.get(node.id, kept[0]!.version)).toMatchObject({ content: 'one', deleted: false });
+    const one = (await versions.get(node.id, kept[0]!.version))!;
+    expect(one).toMatchObject({ deleted: false });
+    expect(body(one.content)).toBe('one');
 
     expect(await files.write(space, 'note.md', 'two', null)).toEqual({ created: false, changed: false });
     expect(await versions.list(node.id)).toHaveLength(1);
-    expect((await files.at(space, 'note.md'))!.content).toBe('two');
+    expect(body((await files.at(space, 'note.md'))!.content)).toBe('two');
   });
 
   it('refuses to write over a folder, and under a file', async () => {
@@ -86,7 +95,15 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles', () => {
     expect(await refusal(files.write(space, 'big.md', big, null))).toMatchObject({ status: 413, kind: 'space-file-too-large' });
     expect(await refusal(files.write(space, 'nul.md', 'a\0b', null))).toMatchObject({ status: 400, kind: 'space-file-not-text' });
     expect(await files.list(space, '')).toEqual([]);
-    // Exactly 4 MiB is still text it keeps.
+    // Exactly 4 MiB is still text it keeps (a file that is no page: nothing is added to it).
+    expect(await files.write(space, 'edge.txt', 'a'.repeat(SPACE_FILE_MAX_BYTES), null)).toMatchObject({ created: true });
+  });
+
+  // PINNED (unsure, for the lead): a page of exactly 4 MiB as the caller sent it is refused
+  // with 'space-file-too-large' / '"edge.md" is larger than 4 MiB.', because the size is judged
+  // after the id is added. space-files.ts writeMany: withItsId(path, text), then the size check.
+  it.fails('keeps a page of exactly 4 MiB as sent, though the id it adds makes it longer', async () => {
+    const space = await newSpace();
     expect(await files.write(space, 'edge.md', 'a'.repeat(SPACE_FILE_MAX_BYTES), null)).toMatchObject({ created: true });
   });
 
@@ -99,7 +116,9 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles', () => {
     const kept = await versions.list(node.id);
     expect(kept).toHaveLength(1);
     expect(kept[0]).toMatchObject({ deleted: true });
-    expect(await versions.get(node.id, kept[0]!.version)).toMatchObject({ content: 'last words', deleted: true });
+    const last = (await versions.get(node.id, kept[0]!.version))!;
+    expect(last).toMatchObject({ deleted: true });
+    expect(body(last.content)).toBe('last words');
     // Nothing at a path removes nothing.
     expect(await files.remove(space, 'gone.md')).toBe(0);
   });
@@ -124,7 +143,8 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles', () => {
     expect(await files.at(space, 'from.md')).toBeNull();
     const after = (await files.at(space, 'deep/to.md'))!;
     expect(after.id).toBe(before.id);
-    expect(after).toMatchObject({ name: 'to.md', content: 'text' });
+    expect(after).toMatchObject({ name: 'to.md' });
+    expect(body(after.content)).toBe('text');
     expect((await files.at(space, 'deep'))!.kind).toBe('folder');
   });
 
@@ -136,7 +156,9 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles', () => {
     await files.move(space, 'old', 'new', null);
     expect(await files.at(space, 'old')).toBeNull();
     expect(await files.at(space, 'new')).toMatchObject({ id: folder.id, name: 'new', kind: 'folder' });
-    expect(await files.at(space, 'new/a.md')).toMatchObject({ id: file.id, content: 'a' });
+    const moved = (await files.at(space, 'new/a.md'))!;
+    expect(moved).toMatchObject({ id: file.id });
+    expect(body(moved.content)).toBe('a');
   });
 
   it('refuses a move to a place that is taken, a move into itself, and a move of nothing', async () => {
@@ -148,8 +170,8 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles', () => {
     expect(await refusal(files.move(space, 'dir', 'dir/sub', null))).toMatchObject({ status: 400, kind: 'space-move-into-itself' });
     expect(await refusal(files.move(space, 'dir', 'dir', null))).toMatchObject({ status: 400, kind: 'space-move-into-itself' });
     expect(await refusal(files.move(space, 'none.md', 'x.md', null))).toMatchObject({ status: 404, kind: 'space-path-missing' });
-    expect((await files.at(space, 'a.md'))!.content).toBe('a');
-    expect((await files.at(space, 'b.md'))!.content).toBe('b');
+    expect(body((await files.at(space, 'a.md'))!.content)).toBe('a');
+    expect(body((await files.at(space, 'b.md'))!.content)).toBe('b');
   });
 
   it('reads the kind again from the new name: a.md to a.txt is no longer a page', async () => {
@@ -157,10 +179,12 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles', () => {
     await files.write(space, 'a.md', '# A\n', null);
     expect((await files.at(space, 'a.md'))!.kind).toBe('page');
     await files.move(space, 'a.md', 'a.txt', null);
-    expect(await files.at(space, 'a.txt')).toMatchObject({ kind: 'file', name: 'a.txt', content: '# A\n' });
+    const txt = (await files.at(space, 'a.txt'))!;
+    expect(txt).toMatchObject({ kind: 'file', name: 'a.txt' });
+    expect(body(txt.content)).toBe('# A\n');
   });
 
-  it("makes a Markdown file's id its public id, and leaves a file whose id another node has without one", async () => {
+  it("makes a Markdown file's id its public id, and gives a file whose id another node has the next free number", async () => {
     const id = `mine-${randomBytes(4).toString('hex')}`;
     const space = await newSpace();
     await files.write(space, 'first.md', `---\nid: ${id}\n---\n# First\n`, null);
@@ -169,8 +193,8 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles', () => {
     const other = await newSpace();
     expect(await files.write(other, 'second.md', `---\nid: ${id}\n---\n# Second\n`, null)).toMatchObject({ created: true });
     const second = (await files.at(other, 'second.md'))!;
-    expect(second.publicId).toBeNull();
-    expect(second.meta).toMatchObject({ idTakenByAnotherNode: id });
+    expect(second.publicId).toBe(`${id}2`);
+    expect(second.content).toContain(`id: ${id}2\n`);
     expect(second.content).toContain('# Second');
     // The first keeps it.
     expect((await nodes.byPublicId(id))!.id).toBe((await files.at(space, 'first.md'))!.id);

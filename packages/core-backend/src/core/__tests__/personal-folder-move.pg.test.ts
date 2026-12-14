@@ -447,13 +447,8 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
     }, PG_TEST_TIMEOUT);
   });
 
-  // PINNED (fault): the removal is a change of the nodes, and git follows. When the commit is
-  // refused, the change runner tries ATTEMPTS (3) times at once, marks the entry 'failed' and
-  // never claims it again (claimNext takes 'waiting' only, and waits behind an older 'failed').
-  // Once commits are allowed again nothing more reaches git from that workspace: the nodes have
-  // the folder removed, git still has it, and the checkout keeps the removal uncommitted.
-  // modules/change-queue/change-runner.ts (drainNow), change-queue.store.ts (claimNext).
-  it.fails('a refused removal commit is committed once commits are allowed again: the space is made, the old folder goes, the tree is clean', async () => {
+  // Was pinned: a refused commit was marked 'failed' and never claimed again. Fixed in 8f6178d1f.
+  it('a refused removal commit is committed once commits are allowed again: the space is made, the old folder goes, the tree is clean', async () => {
     const jo = await p.person('jo@example.com', 'Jo Refused');
     const folder = await oldPlugin(jo, {
       'skills/jo-skill/SKILL.md': SKILL('jo-skill', 'Jo keeps it'),
