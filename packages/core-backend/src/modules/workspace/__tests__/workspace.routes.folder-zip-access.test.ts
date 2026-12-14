@@ -33,11 +33,7 @@ import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 const KB = 'knowledge-base';
 const WORKSPACE_ID = 'target-company-state';
 
-const stubCreatorAccess: ICreatorAccess = {
-  planForCreate: async () => null,
-  grantInExtractedFile: async () => null,
-  noteAccessFileWritten: () => {},
-};
+const stubCreatorAccess: ICreatorAccess = { grantForCreate: async () => {} };
 
 let caller = { id: 'user-1', email: 'ana@x.io', name: 'Ana' };
 

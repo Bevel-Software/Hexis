@@ -1,3 +1,4 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { cp, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
@@ -84,7 +85,7 @@ async function startPlatform(opts: { mirror?: boolean } = {}) {
     tenantId: 'bevel', externalApiKeyPrefix: 'bevel_', internalTokenPrefix: 'bevel-internal_',
     uploadTokenPrefix: 'bevel-upload_', mcpOAuthTokenPrefix: 'bevel-mcp_',
     workspacesRoot, backupsRoot: join(root, 'backups'),
-    spillRoot: join(root, 'spills'), agentUploadsRoot: join(root, 'uploads'), docExtractCacheRoot: join(root, 'extracts'),
+     agentUploadsRoot: join(root, 'uploads'), docExtractCacheRoot: join(root, 'extracts'),
     jwtSecret: 'app-saves-test-secret', adminEmail: 'admin@example.com', adminPassword: 'test-password',
     oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
     kbRepoUrl: repository, kbDirName: KB, gitUsername: '', gitToken: '',
@@ -135,7 +136,7 @@ async function startPlatform(opts: { mirror?: boolean } = {}) {
   /** Whether any checkout of `draft` is on disk. */
   const checkedOut = async (draft: string) => {
     const names = await readdir(workspacesRoot).catch(() => [] as string[]);
-    return names.some((name) => decodeURIComponent(name) === draft || name === encodeURIComponent(draft));
+    return names.some((name) => decodeURIComponent(name) === primaryBranch(draft) || name === primaryWorkspaceId(draft));
   };
   /** `path` on the published draft, or null when it is not there. */
   const published = (draft: string, path: string) =>
@@ -146,7 +147,7 @@ async function startPlatform(opts: { mirror?: boolean } = {}) {
     await run('git', ['add', '.'], { cwd: seed });
     await run('git', [...identity, 'commit', '-qm', 'News on main'], { cwd: seed });
     await run('git', ['push', '-q', repository, 'HEAD:main'], { cwd: seed });
-    await core.gitService.pull('main');
+    await core.gitService.pull(primaryWorkspaceId('main'));
     return (await run('git', ['rev-parse', 'HEAD'], { cwd: seed })).stdout.trim();
   };
   /** Someone pushes a commit to `branch` on the remote, past the server. */
@@ -171,7 +172,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       const p = await startPlatform();
       const draft = 'admin/app-saves';
       await p.tool('create_branch', { branch: 'main', name: draft });
-      const ws = encodeURIComponent(draft);
+      const ws = primaryWorkspaceId(draft);
       const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
       const read = async (path: string) => {
         const res = await p.call('GET', file(path));
@@ -219,7 +220,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       expect(await p.published(draft, 'KnowledgeBase/Guide.md')).toBe('# Guide\n\nAs committed.\n');
 
       // Opening a request bundles the saves: commits on the draft, authored by the person.
-      await p.ok('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'App saves' });
+      await p.ok('POST', '/workflow/change-requests', { sourceBranch: primaryBranch(draft), targetBranch: primaryBranch('main'), title: 'App saves' });
       expect(await p.published(draft, 'KnowledgeBase/New.md')).toBe('# New\n');
       expect(await p.published(draft, 'KnowledgeBase/Guide.md')).toBe('# Guide\n\nEdited.\n');
       expect(await p.published(draft, 'KnowledgeBase/Edited.md')).toBe('# Edited in the editor\n');
@@ -243,7 +244,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       const p = await startPlatform();
       const draft = 'admin/floating';
       await p.tool('create_branch', { branch: 'main', name: draft });
-      const ws = encodeURIComponent(draft);
+      const ws = primaryWorkspaceId(draft);
       const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
       const read = async (path: string) => {
         const res = await p.call('GET', file(path));
@@ -303,7 +304,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       const p = await startPlatform();
       const draft = 'admin/review';
       await p.tool('create_branch', { branch: 'main', name: draft });
-      const ws = encodeURIComponent(draft);
+      const ws = primaryWorkspaceId(draft);
       const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
       const pending = async () => {
         const { session } = (await p.ok('GET', `/workspace/${ws}/review`)) as { session: { changes: Array<{ path: string; kind: string }> } | null };
@@ -339,7 +340,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       expect(await p.checkedOut(draft)).toBe(false);
 
       // Opening a request makes no checkout, and what was left to review still is.
-      await p.ok('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'Review' });
+      await p.ok('POST', '/workflow/change-requests', { sourceBranch: primaryBranch(draft), targetBranch: primaryBranch('main'), title: 'Review' });
       expect(await p.checkedOut(draft)).toBe(false);
       expect(await pending()).toEqual([`added ${KB}/KnowledgeBase/Kept.md`]);
       // Whatever does make the draft's checkout (here, asked for outright): what was left to review still is, and nothing else became so.
@@ -356,14 +357,14 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       const p = await startPlatform();
       const draft = 'admin/proposed';
       await p.tool('create_branch', { branch: 'main', name: draft });
-      const ws = encodeURIComponent(draft);
+      const ws = primaryWorkspaceId(draft);
       const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
       await p.ok('PUT', file('KnowledgeBase/Guide.md'), { content: '# Guide\n\nBy the draft.\n' });
       await p.ok('PUT', file('KnowledgeBase/Mine.md'), { content: '# Mine\n' });
 
       // The target changes the same line of the guide: the two cannot be merged without a person.
       await p.mainMovesOn({ 'KnowledgeBase/Guide.md': '# Guide\n\nBy main.\n', 'KnowledgeBase/News.md': '# News\n' });
-      const refused = await p.call('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'Conflicts' });
+      const refused = await p.call('POST', '/workflow/change-requests', { sourceBranch: primaryBranch(draft), targetBranch: primaryBranch('main'), title: 'Conflicts' });
       expect(refused.status).toBe(409);
       expect(JSON.stringify(refused.body)).toContain('KnowledgeBase/Guide.md');
       // Asked, not merged: the draft holds its own commits and nothing of the target's, and has no checkout.
@@ -373,7 +374,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
 
       // The author takes the target's line (a save of theirs), and proposes again.
       await p.ok('PUT', file('KnowledgeBase/Guide.md'), { content: '# Guide\n\nBy main.\n' });
-      const opened = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'Mine' })) as { number: number };
+      const opened = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: primaryBranch(draft), targetBranch: primaryBranch('main'), title: 'Mine' })) as { number: number };
       expect(await p.checkedOut(draft)).toBe(false);
       expect((await run('git', ['rev-parse', draft], { cwd: p.repository })).stdout.trim()).not.toBe(tipAsked);
 
@@ -404,7 +405,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       const p = await startPlatform();
       const draft = 'admin/before-main-moved';
       await p.tool('create_branch', { branch: 'main', name: draft });
-      const ws = encodeURIComponent(draft);
+      const ws = primaryWorkspaceId(draft);
       const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
       // The person saves the guide as the draft has it. Only then does the default branch change the same line.
       await p.ok('PUT', file('KnowledgeBase/Guide.md'), { content: '# Guide\n\nBy the draft.\n' });
@@ -428,11 +429,11 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       const p = await startPlatform();
       const draft = 'admin/updated';
       await p.tool('create_branch', { branch: 'main', name: draft });
-      const ws = encodeURIComponent(draft);
+      const ws = primaryWorkspaceId(draft);
       const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
       const log = async (format: string, range: string) => (await run('git', ['log', `--format=${format}`, range], { cwd: p.repository })).stdout.trim().split('\n');
       await p.ok('PUT', file('KnowledgeBase/Mine.md'), { content: '# Mine\n' });
-      const opened = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'Mine' })) as { number: number };
+      const opened = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: primaryBranch(draft), targetBranch: primaryBranch('main'), title: 'Mine' })) as { number: number };
 
       // The target moves on, with nothing the draft touches.
       await p.mainMovesOn({ 'KnowledgeBase/News.md': '# News\n' });
@@ -492,12 +493,12 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       const p = await startPlatform();
       const draft = 'admin/declined';
       await p.tool('create_branch', { branch: 'main', name: draft });
-      const ws = encodeURIComponent(draft);
+      const ws = primaryWorkspaceId(draft);
       const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
       const git = async (...args: string[]) => (await run('git', args, { cwd: p.repository })).stdout.trim();
       await p.ok('PUT', file('KnowledgeBase/Guide.md'), { content: '# Guide\n\nBy the draft.\n' });
       await p.ok('PUT', file('KnowledgeBase/Keep.md'), { content: '# Keep\n' });
-      const opened = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'Two files' })) as { number: number };
+      const opened = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: primaryBranch(draft), targetBranch: primaryBranch('main'), title: 'Two files' })) as { number: number };
       const made = vi.spyOn(p.core.workspaceService, 'getOrCreateForBranch');
 
       // An approver declines one file: it is put back as the target has it, by a commit of theirs on the draft.
@@ -532,9 +533,9 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       const p = await startPlatform();
       const draft = 'admin/emptied';
       await p.tool('create_branch', { branch: 'main', name: draft });
-      const ws = encodeURIComponent(draft);
+      const ws = primaryWorkspaceId(draft);
       await p.ok('PUT', `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/KnowledgeBase/Guide.md`)}`, { content: '# Guide\n\nBy the draft.\n' });
-      const opened = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'One file' })) as { number: number };
+      const opened = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: primaryBranch(draft), targetBranch: primaryBranch('main'), title: 'One file' })) as { number: number };
       const made = vi.spyOn(p.core.workspaceService, 'getOrCreateForBranch');
 
       // The only file is declined: the request proposes nothing any more, which is asked of the published tips, and it closes.
@@ -649,14 +650,14 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       const p = await startPlatform();
       const draft = 'admin/folder-delete';
       await p.tool('create_branch', { branch: 'main', name: draft });
-      const ws = encodeURIComponent(draft);
+      const ws = primaryWorkspaceId(draft);
       const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
       await p.ok('PUT', file('KnowledgeBase/Team/Notes/a.md'), { content: 'a' });
       await p.ok('PUT', file('KnowledgeBase/Team/Notes/b.md'), { content: 'b' });
       await p.ok('DELETE', file('KnowledgeBase/Team/Notes'));
       expect((await p.call('GET', file('KnowledgeBase/Team/Notes/a.md'))).status).toBe(404);
       expect(await p.checkedOut(draft)).toBe(false);
-      await p.ok('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'Folder delete' });
+      await p.ok('POST', '/workflow/change-requests', { sourceBranch: primaryBranch(draft), targetBranch: primaryBranch('main'), title: 'Folder delete' });
       expect(await p.checkedOut(draft)).toBe(false);
       expect(await p.published(draft, 'KnowledgeBase/Team/Notes/a.md')).toBeNull();
       // The folder that held the deleted one was not asked to go.
@@ -671,7 +672,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       const p = await startPlatform();
       const draft = 'admin/more-writers';
       await p.tool('create_branch', { branch: 'main', name: draft });
-      const ws = encodeURIComponent(draft);
+      const ws = primaryWorkspaceId(draft);
       const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
       await p.ok('PUT', file('KnowledgeBase/Team/Page.md'), { content: '# Page\n' });
 
@@ -710,7 +711,7 @@ describe.skipIf(!PG_ADMIN_URL)('a draft with no checkout, mirrored to the remote
       const mirror = p.core.draftMirror!;
       expect(mirror).not.toBeNull();
       const draft = 'admin/mirrored';
-      const ws = encodeURIComponent(draft);
+      const ws = primaryWorkspaceId(draft);
       const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
       const onRemote = (ref: string) => remoteRef(p.repository, ref);
       /** The draft's tip as the server reads it. */
@@ -727,7 +728,7 @@ describe.skipIf(!PG_ADMIN_URL)('a draft with no checkout, mirrored to the remote
 
       // Saved to and proposed: the bundle lands here; nothing is pushed for it.
       await p.ok('PUT', file('KnowledgeBase/Mine.md'), { content: '# Mine\n' });
-      const opened = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'Mirrored' })) as { number: number };
+      const opened = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: primaryBranch(draft), targetBranch: primaryBranch('main'), title: 'Mirrored' })) as { number: number };
       expect(await onRemote(draft)).toBeNull();
       const detail = (await p.ok('GET', `/workflow/change-requests/${opened.number}`)) as { touchedNodePaths: string[] };
       expect(detail.touchedNodePaths.map((x) => x.replace(`${KB}/`, ''))).toEqual(['KnowledgeBase/Mine.md']);

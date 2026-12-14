@@ -54,7 +54,7 @@ const KB_DIR = 'knowledge-base';
 /** A draft branch — not one `testKbContext` protects. */
 const DRAFT = 'draft';
 /** A branch the test context protects, where the lock gate's write rules apply. */
-const PROTECTED = 'target-company-state';
+const PROTECTED = '~primary~target-company-state';
 const PUBLIC_BASE = 'https://kb.example.com';
 const ACCESS_FILE_SENTENCE =
   'access.md is written by Hexis from the access settings and is not edited; change access in the Share dialog.';

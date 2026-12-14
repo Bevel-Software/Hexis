@@ -158,11 +158,7 @@ const allowAll = {
   eligibleWritersAtRef: async () => [],
 } as unknown as IAccessControl;
 
-const stubCreatorAccess = {
-  planForCreate: async () => null,
-  grantInExtractedFile: async () => null,
-  noteAccessFileWritten: () => {},
-} as unknown as ICreatorAccess;
+const stubCreatorAccess = { grantForCreate: async () => {} } as unknown as ICreatorAccess;
 
 async function listen(app: express.Express): Promise<{ server: Server; baseUrl: string }> {
   const server = await new Promise<Server>((resolve) => {

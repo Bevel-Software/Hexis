@@ -38,12 +38,12 @@ const kb = testKbContext({ kbDirName: KB_DIR });
 /** Every workspace tool's description, keyed by name, under the layout in effect. */
 async function descriptions(registry: ToolRegistry = new ToolRegistry()): Promise<Map<string, string>> {
   const router = express.Router();
-  const auth = ((_req: unknown, _res: unknown, next: () => void) => next()) as unknown as ToolAuth;
+  const auth = ((_req: unknown, _res: unknown, next: () => void) => next()) as import('express').RequestHandler;
   registerWorkspaceTools(
     registry,
     router,
     auth,
-    createToolHandlerFactory(() => ({ userEmail: 'a@x.io' })) as never,
+    createToolHandlerFactory(async () => ({ userEmail: 'a@x.io' })) as never,
     new DocExtractService(join(tmpdir(), 'bevel-test-doc-extract'), new WorkerDocumentExtractor()),
     {} as unknown as IAccessControl,
     kb,

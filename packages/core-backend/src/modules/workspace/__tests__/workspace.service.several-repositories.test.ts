@@ -1,3 +1,5 @@
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -31,7 +33,7 @@ const execFileAsync = promisify(execFile);
 const asGit = (p: string): string => p.replace(/\\/g, '/');
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync('git', args, {
+  const { stdout } = await execFileAsync('git', gitArgsWithBranchNames('primary', args), {
     cwd,
     env: {
       ...process.env,
@@ -87,10 +89,10 @@ beforeEach(async () => {
   root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-several-repositories-')));
   workspacesRoot = path.join(root, 'workspaces');
   await fs.mkdir(workspacesRoot, { recursive: true });
-  firstRemote = await remoteWith('first', 'main', 'first.md', 'of the first repository');
+  firstRemote = await remoteWith('first', primaryBranch('main'), 'first.md', 'of the first repository');
   docsRemote = await remoteWith('docs', 'trunk', 'docs.md', 'of the docs repository');
   // A draft of the docs repository, made from its default branch and holding nothing of its own yet.
-  await git(docsRemote, ['branch', 'alice/x', 'trunk']);
+  await git(docsRemote, ['branch', primaryBranch('alice/x'), 'trunk']);
 
   // As the composition root wires them: the runner reads the repository from
   // the folder a command runs in, and each repository has a folder of its own.
@@ -137,9 +139,9 @@ describe('WorkspaceService over several repositories', () => {
   });
 
   it('a file written and committed there lands in the docs remote, and not in the first', async () => {
-    const firstMainBefore = await tipOf(firstRemote, 'main');
+    const firstMainBefore = await tipOf(firstRemote, primaryBranch('main'));
     const { id } = await svc.getOrCreateForBranch(DOCS_TRUNK);
-    await svc.getOrCreateForBranch('main');
+    await svc.getOrCreateForBranch(primaryBranch('main'));
 
     await svc.writeFile(id, `${KB}/Notes/Page.md`, '# A page of the docs\n');
     const checkout = checkoutOf(DOCS_TRUNK);
@@ -151,12 +153,12 @@ describe('WorkspaceService over several repositories', () => {
     expect(await git(docsRemote, ['show', 'trunk:Notes/Page.md'])).toBe('# A page of the docs\n');
     expect(await tipOf(docsRemote, 'trunk')).toBe((await git(checkout, ['rev-parse', 'HEAD'])).trim());
     // Nothing reached the first remote: its `main` is where it was, and it has no `trunk`.
-    expect(await tipOf(firstRemote, 'main')).toBe(firstMainBefore);
+    expect(await tipOf(firstRemote, primaryBranch('main'))).toBe(firstMainBefore);
     await expect(git(firstRemote, ['show', 'main:Notes/Page.md'])).rejects.toThrow();
     expect((await git(firstRemote, ['for-each-ref', '--format=%(refname)'])).trim()).toBe('refs/heads/main');
     // Nor the first repository's working copy of `main`.
-    await expect(fs.access(path.join(checkoutOf('main'), 'Notes', 'Page.md'))).rejects.toThrow();
-    expect((await git(checkoutOf('main'), ['status', '--porcelain'])).trim()).toBe('');
+    await expect(fs.access(path.join(checkoutOf(primaryBranch('main')), 'Notes', 'Page.md'))).rejects.toThrow();
+    expect((await git(checkoutOf(primaryBranch('main')), ['status', '--porcelain'])).trim()).toBe('');
   });
 
   it("a draft of another repository stands on that repository's default branch", async () => {
@@ -169,61 +171,61 @@ describe('WorkspaceService over several repositories', () => {
     // Forked from docs `trunk`: it starts at its commit and holds its files, none of the first repository's `main`.
     const docsTrunk = await tipOf(docsRemote, 'trunk');
     expect((await git(checkout, ['rev-parse', 'HEAD'])).trim()).toBe(docsTrunk);
-    expect(docsTrunk).not.toBe(await tipOf(firstRemote, 'main'));
+    expect(docsTrunk).not.toBe(await tipOf(firstRemote, primaryBranch('main')));
     expect(await svc.readFile(id, `${KB}/docs.md`)).toBe('of the docs repository');
     // The default branch the draft is read over is its own repository's, not the deployment's first.
     expect(await svc.defaultBranchHead(DOCS_DRAFT)).toBe(docsTrunk);
-    await svc.getOrCreateForBranch('main');
-    expect(await svc.defaultBranchHead()).toBe(await tipOf(firstRemote, 'main'));
+    await svc.getOrCreateForBranch(primaryBranch('main'));
+    expect(await svc.defaultBranchHead()).toBe(await tipOf(firstRemote, primaryBranch('main')));
   });
 
   it('lists the branches of both repositories as references', async () => {
-    await svc.getOrCreateForBranch('main');
+    await svc.getOrCreateForBranch(primaryBranch('main'));
     await svc.getOrCreateForBranch(DOCS_TRUNK);
     await svc.getOrCreateForBranch(DOCS_DRAFT);
 
     const byBranch = (a: { branch: string }, b: { branch: string }) => a.branch.localeCompare(b.branch);
     expect(svc.knownWorkspaces().sort(byBranch)).toEqual(
       [
-        { id: 'main', branch: 'main' },
+        { id: primaryBranch('main'), branch: primaryBranch('main') },
         { id: '~docs~alice%2Fx', branch: '~docs~alice/x' },
         { id: '~docs~trunk', branch: '~docs~trunk' },
       ].sort(byBranch),
     );
     // And what is on disk, for a server that has just started.
-    expect((await svc.listClonedWorkspaces()).map((w) => w.branch).sort()).toEqual(['main', '~docs~alice/x', '~docs~trunk'].sort());
+    expect((await svc.listClonedWorkspaces()).map((w) => w.branch).sort()).toEqual([primaryBranch('main'), '~docs~alice/x', '~docs~trunk'].sort());
     // A working copy that stands in for "any of the first repository's" is one of the first.
-    expect(await svc.findAnyWorkspaceId()).toBe('main');
+    expect(await svc.findAnyWorkspaceId()).toBe(primaryBranch('main'));
   });
 
   it("leaves the first repository's own branch as it was", async () => {
-    const firstMain = await tipOf(firstRemote, 'main');
-    await svc.getOrCreateForBranch('main');
+    const firstMain = await tipOf(firstRemote, primaryBranch('main'));
+    await svc.getOrCreateForBranch(primaryBranch('main'));
     await svc.getOrCreateForBranch(DOCS_TRUNK);
     await svc.getOrCreateForBranch(DOCS_DRAFT);
     await svc.deleteWorkspace(workspaceIdForBranch(DOCS_DRAFT));
 
-    const main = checkoutOf('main');
+    const main = checkoutOf(primaryBranch('main'));
     expect(asGit(await repositoryBehind(main))).toBe(asGit(firstRepository));
     expect((await git(main, ['rev-parse', 'HEAD'])).trim()).toBe(firstMain);
-    expect(await svc.readFile('main', `${KB}/first.md`)).toBe('of the first repository');
+    expect(await svc.readFile(primaryBranch('main'), `${KB}/first.md`)).toBe('of the first repository');
     await expect(fs.access(path.join(main, 'docs.md'))).rejects.toThrow();
     // The first repository knows its own branch and nothing of the other's.
     expect((await git(firstRepository, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes'])).trim().split('\n').sort()).toEqual([
       'refs/heads/main',
       'refs/remotes/origin/main',
     ]);
-    expect(await tipOf(firstRemote, 'main')).toBe(firstMain);
+    expect(await tipOf(firstRemote, primaryBranch('main'))).toBe(firstMain);
     // The docs draft's working copy went, from the docs repository; `trunk` and the first repository's `main` stayed.
     await expect(fs.access(checkoutOf(DOCS_DRAFT))).rejects.toThrow();
     expect((await git(docsRepository, ['for-each-ref', '--format=%(refname)', 'refs/heads'])).trim()).toBe('refs/heads/trunk');
-    expect(svc.knownWorkspaces().map((w) => w.branch).sort()).toEqual(['main', '~docs~trunk'].sort());
+    expect(svc.knownWorkspaces().map((w) => w.branch).sort()).toEqual([primaryBranch('main'), '~docs~trunk'].sort());
   });
 
   it('a start gives the default branch of every other repository a working copy, and one that cannot be made does not fail it', async () => {
     // `wiki` is at an address nothing answers at.
     otherKeys = ['docs', 'wiki'];
-    kb.applyRepositories(new Map([['docs', 'trunk'], ['wiki', 'main']]));
+    kb.applyRepositories(new Map([['docs', 'trunk'], ['wiki', primaryBranch('main')]]));
     const startup = newKbStartupRunner({
       gitRunner: runner,
       kbRepoUrl: () => firstRemote,
@@ -273,6 +275,6 @@ describe('WorkspaceService over several repositories', () => {
     // A branch the docs repository does not have is asked of the DOCS remote: `main` is the first's, not its.
     expect(await svc.isBranchMissing('~docs~main')).toBe(true);
     expect(await svc.isBranchMissing(DOCS_TRUNK)).toBe(false);
-    expect(await svc.isBranchMissing('main')).toBe(false);
+    expect(await svc.isBranchMissing(primaryBranch('main'))).toBe(false);
   });
 });

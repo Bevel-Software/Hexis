@@ -17,7 +17,7 @@ import { DocExtractService, EXTRACTION_SCHEMA } from '../doc-extract.service.js'
 import { WorkerDocumentExtractor } from '../extract-in-worker.js';
 import { DocExtractionCache, gitBlobSha } from '../extraction-cache.js';
 import { fileExtension } from '../doc-extract.types.js';
-import { MAX_ODF_NS_ALIASES, normalizeOdfPrefixes, odfParagraphBlocks } from '../odf-text.js';
+import { odfParagraphBlocks } from '../odf-text.js';
 import { decodeXmlEntities, xmlAttrValue, xmlAttrValueByLocalName } from '../ooxml-text.js';
 
 /**

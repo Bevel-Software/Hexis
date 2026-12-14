@@ -33,11 +33,7 @@ const WORKSPACE_ID = 'target-company-state';
 const FILE = `${KB}/Knowledge/Deal.md`;
 const BYTES = 'hello world';
 
-const stubCreatorAccess: ICreatorAccess = {
-  planForCreate: async () => null,
-  grantInExtractedFile: async () => null,
-  noteAccessFileWritten: () => {},
-};
+const stubCreatorAccess: ICreatorAccess = { grantForCreate: async () => {} };
 
 /** Who the stubbed auth layer says the caller is — set per test before the request. */
 let caller = { id: 'user-1', email: 'ana@x.io', name: 'Ana' };

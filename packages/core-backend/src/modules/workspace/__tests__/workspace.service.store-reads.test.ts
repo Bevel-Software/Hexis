@@ -1,3 +1,6 @@
+import { gitBranchOf } from '../../../shared/workspace-id.js';
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -22,12 +25,12 @@ import type { WorkspaceService } from '../workspace.service.js';
  */
 
 const execFileAsync = promisify(execFile);
-const KB = { kbDirName: 'knowledge-base', defaultBranch: 'main' };
-const DRAFT = 'ann/draft';
+const KB = { kbDirName: 'knowledge-base', defaultBranch: primaryBranch('main') };
+const DRAFT = primaryBranch('ann/draft');
 const WS = encodeURIComponent(DRAFT);
 
 async function git(cwd: string, args: string[], input?: string): Promise<string> {
-  const p = execFileAsync('git', args, {
+  const p = execFileAsync('git', gitArgsWithBranchNames('primary', args), {
     cwd,
     env: { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' },
   });
@@ -69,13 +72,13 @@ afterAll(() => {
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'ws-store-reads-'));
   upstream = path.join(root, 'upstream.git');
-  await git(root, ['init', '-q', '--bare', '-b', 'main', upstream]);
+  await git(root, ['init', '-q', '--bare', '-b', primaryBranch('main'), upstream]);
   const seed = path.join(root, 'seed');
   await fs.mkdir(seed);
-  await git(seed, ['init', '-q', '-b', 'main']);
+  await git(seed, ['init', '-q', '-b', primaryBranch('main')]);
   await fs.writeFile(path.join(seed, 'roles.yaml'), 'roles: {}\n');
   await git(seed, ['add', '-A']);
-  await git(seed, ['commit', '-qm', 'main']);
+  await git(seed, ['commit', '-qm', primaryBranch('main')]);
   await git(seed, ['checkout', '-q', '-b', DRAFT]);
   for (const [rel, content] of Object.entries(FILES)) {
     await fs.mkdir(path.dirname(path.join(seed, rel)), { recursive: true });
@@ -85,7 +88,7 @@ beforeEach(async () => {
   await git(seed, ['add', '-A']);
   await git(seed, ['commit', '-qm', 'draft']);
   await git(seed, ['remote', 'add', 'origin', upstream]);
-  await git(seed, ['push', '-q', 'origin', 'main', DRAFT]);
+  await git(seed, ['push', '-q', 'origin', primaryBranch('main'), DRAFT]);
 });
 
 afterEach(async () => {
@@ -296,10 +299,10 @@ describe('the workspace service reads a draft with no checkout from the reposito
     expect(await svc.holdsBranch(WS)).toBe(true);
     expect(await svc.holdsBranch(DRAFT)).toBe(true);
     // A name the remote has no branch of, and no name at all.
-    expect(await svc.holdsBranch(encodeURIComponent('ann/never-pushed'))).toBe(false);
+    expect(await svc.holdsBranch(encodeURIComponent(primaryBranch('ann/never-pushed')))).toBe(false);
     expect(await svc.holdsBranch('')).toBe(false);
     expect(await exists(checkoutDir())).toBe(false);
-    expect(await exists(path.join(root, 'workspaces', encodeURIComponent('ann/never-pushed')))).toBe(false);
+    expect(await exists(path.join(root, 'workspaces', encodeURIComponent(primaryBranch('ann/never-pushed'))))).toBe(false);
     // A service that reads no branch from the repository holds only what has a checkout.
     const diskOnly = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), new NodeGitRunner());
     expect(await diskOnly.holdsBranch(WS)).toBe(false);
@@ -484,7 +487,7 @@ describe('the workspace service reads a draft with no checkout from the reposito
     const svc = service();
     expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
     // Made again as a working copy of the repository.
-    expect((await git(checkoutDir(), ['rev-parse', '--abbrev-ref', 'HEAD'])).trim()).toBe(DRAFT);
+    expect((await git(checkoutDir(), ['rev-parse', '--abbrev-ref', 'HEAD'])).trim()).toBe(gitBranchOf(DRAFT));
   }, 120_000);
 
   it('takes a checkout that a write made while the refs were being read', async () => {
@@ -608,7 +611,7 @@ function writingService() {
   const table = savesTable();
   const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), new NodeGitRunner());
   svc.readCheckoutlessFromStore(realDisk(), storeObjects(), table);
-  svc.writeDraftsToStoreWith({ store: new GitDraftStore(new NodeGitRunner(), repositoryDir()), saves: table, pluginsDir: 'Plugins' });
+  svc.writeDraftsToStoreWith({ store: new GitDraftStore(new NodeGitRunner(), repositoryDir()), saves: table, });
   const saved = async () =>
     (await table.savesOf(WS)).map((r) => ({ path: r.path, removed: r.blobId === null, by: r.authorEmail })).sort((a, b) => (a.path < b.path ? -1 : 1));
   return { svc, table, saved };

@@ -1,3 +1,4 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -18,7 +19,7 @@ import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
  * check that before publishing anything.
  */
 
-const BRANCH = 'main';
+const BRANCH = primaryBranch('main');
 const WORKSPACE_ID = encodeURIComponent(BRANCH);
 
 let root: string;

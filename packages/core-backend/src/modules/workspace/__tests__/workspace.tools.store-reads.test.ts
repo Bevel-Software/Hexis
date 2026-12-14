@@ -1,3 +1,5 @@
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
 import type { Server as HttpServer } from 'node:http';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -39,7 +41,7 @@ const personalRules = (creator: { name: string; email: string }): string => {
 
 const execFileAsync = promisify(execFile);
 const KB_DIR = 'knowledge-base';
-const DRAFT = 'ann/draft';
+const DRAFT = primaryBranch('ann/draft');
 const WS = encodeURIComponent(DRAFT);
 const ME = { id: 'u1', email: 'mem@x.io', name: 'Mem' };
 /** Who the tools are called as: `ME` unless a test says otherwise. */
@@ -47,7 +49,7 @@ let caller = ME;
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
-  return (await execFileAsync('git', args, { cwd, env })).stdout.toString();
+  return (await execFileAsync('git', gitArgsWithBranchNames('primary', args), { cwd, env })).stdout.toString();
 }
 
 const MAIN: Record<string, string> = {
@@ -95,20 +97,20 @@ async function writeAll(dir: string, files: Record<string, string>): Promise<voi
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'tools-store-reads-'));
   upstream = path.join(root, 'upstream.git');
-  await git(root, ['init', '-q', '--bare', '-b', 'main', upstream]);
+  await git(root, ['init', '-q', '--bare', '-b', primaryBranch('main'), upstream]);
   const seed = path.join(root, 'seed');
   await fs.mkdir(seed);
-  await git(seed, ['init', '-q', '-b', 'main']);
+  await git(seed, ['init', '-q', '-b', primaryBranch('main')]);
   await writeAll(seed, MAIN);
   await git(seed, ['add', '-A']);
-  await git(seed, ['commit', '-qm', 'main']);
+  await git(seed, ['commit', '-qm', primaryBranch('main')]);
   await git(seed, ['checkout', '-q', '-b', DRAFT]);
   await writeAll(seed, DRAFT_FILES);
   await fs.writeFile(path.join(seed, 'KnowledgeBase/Team/blob.bin'), BINARY);
   await git(seed, ['add', '-A']);
   await git(seed, ['commit', '-qm', 'draft']);
   await git(seed, ['remote', 'add', 'origin', upstream]);
-  await git(seed, ['push', '-q', 'origin', 'main', DRAFT]);
+  await git(seed, ['push', '-q', 'origin', primaryBranch('main'), DRAFT]);
 });
 
 afterEach(async () => {
@@ -145,7 +147,7 @@ async function start(
                 store: new GitDraftStore(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')),
                 saves: write.saves,
                 read: place.read,
-                pluginsDir: 'Plugins',
+                
               })
             : null;
         },
@@ -179,7 +181,7 @@ async function start(
 }
 
 function workspaces(saves?: DraftSaveRows): WorkspaceService {
-  const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, realDisk(), new NodeGitRunner());
+  const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: primaryBranch('main') }, realDisk(), new NodeGitRunner());
   svc.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')), saves);
   return svc;
 }

@@ -42,9 +42,9 @@ import { AlwaysHeldLease } from '../../../__tests__/always-held-lease.js';
 
 const KB_DIR = 'knowledge-base';
 /** A draft: writes are not gated. */
-const DRAFT = 'main';
+const DRAFT = '~primary~main';
 /** A protected branch of the test branch model: writes are judged. */
-const PROTECTED = TEST_BRANCH_MODEL.defaultBranch;
+const PROTECTED = testKbContext().defaultBranch;
 /** The calling user, whose staged files the ref reaches. */
 const ME = 'u';
 /** Somebody else, whose staged files it does not. */

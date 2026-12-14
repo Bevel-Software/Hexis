@@ -1,3 +1,4 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, vi } from 'vitest';
 import { KbRepositories, onlyRepository } from '../kb-repositories.js';
 import type { IKbRepository } from '../kb-repository.contract.js';
@@ -16,8 +17,8 @@ describe('KbRepositories', () => {
 
   it('answers the repository a branch is in', () => {
     const { primary, repositories } = build(['docs']);
-    expect(repositories.ofBranch('main')).toBe(primary);
-    expect(repositories.ofBranch('alice/x')).toBe(primary);
+    expect(repositories.ofBranch(primaryBranch('main'))).toBe(primary);
+    expect(repositories.ofBranch(primaryBranch('alice/x'))).toBe(primary);
     expect(repositories.ofBranch('~docs~main').key).toBe('docs');
     expect(repositories.ofBranch('~docs~alice/x').key).toBe('docs');
   });
@@ -54,7 +55,7 @@ describe('KbRepositories', () => {
   it('onlyRepository knows the first repository and no other', () => {
     const primary = repository(PRIMARY_REPOSITORY_KEY);
     const repositories = onlyRepository(primary);
-    expect(repositories.ofBranch('main')).toBe(primary);
+    expect(repositories.ofBranch(primaryBranch('main'))).toBe(primary);
     expect(repositories.all()).toEqual([primary]);
     expect(() => repositories.ofBranch('~docs~main')).toThrow(BranchNotFoundError);
   });

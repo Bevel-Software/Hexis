@@ -41,11 +41,7 @@ const allowAll = {
     new Map(paths.map((p) => [p, true])),
 } as unknown as IAccessControl;
 
-const stubCreatorAccess: ICreatorAccess = {
-  planForCreate: async () => null,
-  grantInExtractedFile: async () => null,
-  noteAccessFileWritten: () => {},
-};
+const stubCreatorAccess: ICreatorAccess = { grantForCreate: async () => {} };
 
 async function runGit(cwd: string, args: string[]): Promise<void> {
   await execFileAsync('git', args, {
