@@ -2081,6 +2081,7 @@ async function buildCoreServices(
         ((entry.message ?? '').split('\n')[0] ?? '').trim().slice(0, 200) || 'Update',
         paths.map((repoPath) => `${kbDirName}/${repoPath}`),
       ),
+    bytes: (entry, blobId) => storeObjectsOf(entry.branch).blob(blobId),
     // The last commit of a burst: git holds what the nodes hold, so the
     // nodes' commit pointer moves to it (a read that finds nothing to change).
     committed: async (entry) => nodesFollow.repositoryMoved(repositoryKeyOfWorkspaceId(entry.workspaceId)),
@@ -2133,6 +2134,7 @@ async function buildCoreServices(
       },
       queue: changeQueue,
       queued: (workspaceId) => changeRunner.wake(workspaceId),
+      keepBytes: (at, bytes) => draftStoreOf(at.branch).putContent(bytes),
     }),
     versions: nodeVersions,
     mayManage: (email) => managesSpaces(email),
@@ -2267,7 +2269,24 @@ async function buildCoreServices(
             return (await spaces.files.list(space.id, inside)).map((node) => ({ name: node.name, folder: node.kind === FOLDER_NODE_KIND }));
           },
           text: async (inside) => (await spaces.files.at(space.id, inside))?.content ?? null,
+          bytes: async (inside) => {
+            const blobId = (await spaces.files.at(space.id, inside))?.blobId ?? null;
+            return blobId === null ? null : storeObjectsOf(branch).blob(blobId);
+          },
         }));
+    },
+    bytes: async (place) => {
+      const node = place.path === '' ? null : await spaces.files.at(place.spaceId, place.path);
+      if (!node || node.kind === FOLDER_NODE_KIND) return 'absent';
+      if (node.content !== null) return Buffer.from(node.content, 'utf-8');
+      const key = spaceDirectory.byId(place.spaceId)?.repositoryKey ?? null;
+      return node.blobId === null || key === null ? null : storeObjectsOf(kb.defaultBranchOfRepository(key)).blob(node.blobId);
+    },
+    writeBytes: async (place, bytes, author) => {
+      await spaces.files.writeBytes(place.spaceId, place.path, bytes, null, {
+        author: { name: author.name, email: author.email },
+        ...(author.madeBy ? { madeBy: author.madeBy } : {}),
+      });
     },
     read: async (place) => {
       const node = place.path === '' ? null : await spaces.files.at(place.spaceId, place.path);

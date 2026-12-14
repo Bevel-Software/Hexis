@@ -30,6 +30,11 @@ export interface ChangeRunnerDeps {
    * commit, or null when the working tree held nothing new.
    */
   commit: (entry: ChangeQueueEntry, paths: string[]) => Promise<string | null>;
+  /**
+   * The bytes an entry's file names by blob id: a file that is not text has
+   * them in the repository's objects, not in the entry (D29).
+   */
+  bytes: (entry: ChangeQueueEntry, blobId: string) => Promise<Buffer>;
   /** Told after an entry's commit: what follows the branch (the nodes' commit pointer) moves with it. */
   committed?: (entry: ChangeQueueEntry, commit: string) => Promise<void>;
 }
@@ -110,7 +115,7 @@ export class ChangeRunner {
     const at = (repoPath: string): string => path.join(dir, ...repoPath.split('/'));
     const touched: string[] = [];
     for (const item of await this.deps.queue.itemsOf(entry.id)) {
-      await this.put(item, at);
+      await this.put(entry, item, at);
       touched.push(item.path, ...(item.newPath ? [item.newPath] : []));
     }
     if (touched.length === 0) return null;
@@ -120,10 +125,12 @@ export class ChangeRunner {
     return this.deps.commit(entry, touched);
   }
 
-  private async put(item: ChangeQueueItem, at: (repoPath: string) => string): Promise<void> {
+  private async put(entry: ChangeQueueEntry, item: ChangeQueueItem, at: (repoPath: string) => string): Promise<void> {
     if (item.operation === 'write') {
       await fs.mkdir(path.dirname(at(item.path)), { recursive: true });
-      await fs.writeFile(at(item.path), item.content ?? '', 'utf-8');
+      // The text rides in the entry; a file that is not text is named by its blob.
+      const bytes = item.content == null && item.blobId ? await this.deps.bytes(entry, item.blobId) : Buffer.from(item.content ?? '', 'utf-8');
+      await fs.writeFile(at(item.path), bytes);
       return;
     }
     if (item.operation === 'delete') {

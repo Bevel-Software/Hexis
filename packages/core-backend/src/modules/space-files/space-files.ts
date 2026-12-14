@@ -27,8 +27,11 @@ import {
  * follows; nothing here waits for it. A draft is a git branch and is not
  * described here (D20).
  *
- * Text only. A binary file needs object storage, which a deployment may not
- * have (D52): the caller refuses it before it gets here.
+ * A node keeps a file's text. A file that is not text (a document, an image)
+ * stays in git when it is not too large (D29, D51): its bytes go into the
+ * repository's objects, the node names them (`blobId`), and the queue's
+ * entry carries that name (`writeBytes`). A space kept in the database has
+ * no repository to put them in, and refuses such a file (D52).
  *
  * Who may read or change a space is the caller's to have asked: this is the
  * storage, and it trusts its caller.
@@ -36,6 +39,21 @@ import {
 
 /** Text above this is refused: the same limit a node keeps of a repository file. */
 export const SPACE_FILE_MAX_BYTES = 4 * 1024 * 1024;
+
+/** A file that is not text is refused above this (D51): the upload ceiling. */
+export const SPACE_BINARY_MAX_BYTES = 50 * 1024 * 1024;
+
+/** The text the bytes are, when a node can keep them as text: valid UTF-8 with no NUL, within the text limit. */
+function asText(bytes: Uint8Array): string | null {
+  if (bytes.byteLength > SPACE_FILE_MAX_BYTES || bytes.includes(0)) return null;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    // Only when the text gives the same bytes back: git must not see a change the person did not make.
+    return Buffer.from(text, 'utf-8').equals(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)) ? text : null;
+  } catch {
+    return null;
+  }
+}
 
 const PAGE = 500;
 
@@ -62,6 +80,12 @@ export interface SpaceFilesDeps {
   queue?: Pick<IChangeQueue, 'enqueue'>;
   /** Told after a change was queued for this workspace, so the runner takes it now. */
   queued?: (workspaceId: string) => void;
+  /**
+   * Put bytes into the objects of the space's repository; answers their git
+   * blob id, the same for the same bytes. Needed with `repositoryOf` for a
+   * file that is not text.
+   */
+  keepBytes?: (at: SpaceRepository, bytes: Buffer) => Promise<string>;
 }
 
 /** Where a space's default branch is kept in git. */
@@ -242,6 +266,51 @@ export class SpaceFiles {
     });
     const changed = texts.filter((_, i) => written[i]!.changed).map((file) => file.path);
     if (changed.length > 0) this.told(spaceId, kept, changed);
+    return written;
+  }
+
+  /**
+   * Make the file at `path` hold `bytes`, whatever they are. Bytes that are
+   * text are written as text (`write`), so the node keeps them and a Markdown
+   * file gets its id. Anything else stays in git (D29): the bytes go into the
+   * repository's objects and the node names them. Refused in a space kept in
+   * the database (D52), and above the size limit (D51).
+   */
+  async writeBytes(spaceId: string, path: string, bytes: Uint8Array, by: string | null, as?: ChangeBy): Promise<SpaceFileWrite> {
+    const text = asText(bytes);
+    if (text !== null) return this.write(spaceId, path, text, by, as);
+    assertNodePath(path);
+    const kept = this.keptIn(spaceId, as);
+    if (kept === null) {
+      refuse('File storage must be set up to add documents to a personal space.', 'space-needs-file-storage');
+    }
+    if (bytes.byteLength > SPACE_BINARY_MAX_BYTES) {
+      refuse(
+        `"${path}" is larger than ${SPACE_BINARY_MAX_BYTES / (1024 * 1024)} MB. File storage must be set up to keep a file that large.`,
+        'space-file-too-large',
+        413,
+      );
+    }
+    if (!this.deps.keepBytes) throw new Error(`a file that is not text is kept in the repository of the space ${spaceId}, and needs its objects`);
+    // Before the transaction: the bytes are in the repository before anything names them.
+    const blobId = await this.deps.keepBytes(kept!.at, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+    const written = await this.deps.transact(async (tx) => {
+      await this.inOrder(kept, tx);
+      const before = await this.deps.nodes.byPath(spaceId, path, tx);
+      if (before?.kind === FOLDER_NODE_KIND) refuse(`"${path}" is a folder.`, 'space-path-is-folder', 409);
+      await this.ensureFolders(spaceId, path, by, tx);
+      const changed = before === null || before.content !== null || before.blobId !== blobId;
+      if (!changed) return { created: false, changed };
+      // What a text file held is kept as a version; a file that was not text has its earlier bytes in git's history.
+      if (before && before.content !== null) await this.keepVersion(before, false, tx);
+      const result = await this.deps.nodes.upsertFile(
+        { ...fileNodeInput(spaceId, path, null), blobId, sizeBytes: bytes.byteLength, updatedBy: by },
+        tx,
+      );
+      await this.queue(kept, [{ operation: 'write', path, blobId, nodeId: result.node.id }], `${result.created ? 'Add' : 'Update'} ${path}`, tx);
+      return { created: result.created, changed };
+    });
+    if (written.changed) this.told(spaceId, kept, [path]);
     return written;
   }
 
