@@ -210,8 +210,7 @@ describe('PluginProvisionService.createPlugin', () => {
     expect((await h.svc.createPlugin(USER, 'Root', '')).folder).toBe('Plugins/Root');
   });
 
-  // Fault: a space whose folder holds nothing yet (git keeps no empty folder) refuses a plugin at its top: "There is no folder".
-  it.fails('makes a plugin at the top of a space whose folder is not on disk yet', async () => {
+  it('makes a plugin at the top of a space whose folder is not on disk yet', async () => {
     await fs.rm(path.join(h.dir, KB, 'Plugins'), { recursive: true, force: true });
     await expect(h.svc.createPlugin(USER, 'GTM')).resolves.toMatchObject({ folder: 'Plugins/GTM', created: true });
   });

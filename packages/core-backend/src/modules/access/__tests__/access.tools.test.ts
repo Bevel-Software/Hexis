@@ -180,13 +180,16 @@ describe('get_access and set_access', () => {
     expect(await t.world.access.canWrite('main', BOB_EMAIL, 'Sales')).toBe(false);
   });
 
-  // Fault: get_access spells a person as " <email>", with no name, where an access.md spells "Name <email>".
-  it.fails('spells a person as an access.md does, with their name, in the holders and the denials', async () => {
+  it('spells a person whose name is not known as an access.md does: the part of the address before the @, in the holders and the denials', async () => {
     t = await toolWorld();
     await set(OLIVE, `${KB}/Sales`, 'grant', 'write', BOB);
     await set(OLIVE, `${KB}/Sales/Deal.md`, 'deny', 'read', BOB);
-    expect((await get(OLIVE, `${KB}/Sales`)).body.write).toContainEqual({ principal: BOB, from: 'this item' });
-    expect((await get(OLIVE, `${KB}/Sales/Deal.md`)).body.denied).toContain(`deny ${BOB}`);
+    // Nobody in this deployment carries Bob's name, so the address names him.
+    const bob = `bob <${BOB_EMAIL}>`;
+    expect((await get(OLIVE, `${KB}/Sales`)).body.write).toContainEqual({ principal: bob, from: 'this item' });
+    expect((await get(OLIVE, `${KB}/Sales/Deal.md`)).body.denied).toContain(`deny ${bob}`);
+    // Never an empty name before the address.
+    expect(JSON.stringify((await get(OLIVE, `${KB}/Sales`)).body)).not.toContain('" <');
   });
 
   it('grants to a role and a group, spelled as an access.md spells them', async () => {

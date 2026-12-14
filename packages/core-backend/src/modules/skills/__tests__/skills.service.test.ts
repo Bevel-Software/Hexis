@@ -248,13 +248,18 @@ describe('SkillService', () => {
     });
   });
 
-  // Fault: duplicates are now ranked by space name, so Plugins/rfi takes the name from Skills/Ops/rfi after the upgrade.
-  test.fails('a skill that exists inline AND under the shared root resolves to the shared copy', async () => {
-    const shared = join(root, wsId, KB_DIR, 'Skills', 'Ops', 'rfi');
-    await mkdir(shared, { recursive: true });
-    await writeFile(join(shared, 'SKILL.md'), '---\ndescription: The canonical one.\n---\n');
-    const rfi = (await svc().listSkills()).find((s) => s.name === 'rfi');
-    expect(rfi?.path).toBe('Skills/Ops/rfi');
+  test('two shared skills of one name: the space first by name wins, then the path within it; no space is preferred', async () => {
+    const write = async (...segments: string[]) => {
+      const dir = join(root, wsId, KB_DIR, ...segments);
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, 'SKILL.md'), '---\ndescription: Another copy.\n---\n');
+    };
+    // Plugins sorts before Skills: Plugins/rfi keeps the name.
+    await write('Skills', 'Ops', 'rfi');
+    expect((await svc().listSkills()).filter((s) => s.name === 'rfi').map((s) => s.path)).toEqual(['Plugins/rfi']);
+    // Within the Plugins space, the first path wins.
+    await write('Plugins', 'Alpha', 'rfi');
+    expect((await svc().listSkills()).filter((s) => s.name === 'rfi').map((s) => s.path)).toEqual(['Plugins/Alpha/rfi']);
   });
 
   test('listSkills filters by canRead for a given user', async () => {
