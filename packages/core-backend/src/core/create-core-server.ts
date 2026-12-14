@@ -24,6 +24,7 @@ import {
 } from '../modules/version-control/index.js';
 import { createAccessRoutes } from '../modules/access/access.routes.js';
 import { createNodeIdRoutes, createSpacesRoutes } from '../modules/spaces/index.js';
+import { createSpaceFilesRoutes } from '../modules/space-files/index.js';
 import { createAccessTools, type AppRole } from '../modules/access/index.js';
 import { createAccessRequestRoutes } from '../modules/access/access-requests.routes.js';
 import { createMcpRoutes } from '../modules/mcp/mcp.routes.js';
@@ -821,6 +822,12 @@ export async function createCoreServer(
     owns: async (email, space) =>
       space.kind === 'personal' ||
       (space.defaultBranch !== null && core.accessControl.canOwner(workspaceIdForBranch(space.defaultBranch), email, space.folder)),
+  }));
+  // The files of a personal space, for its owner: the same storage the file tools reach.
+  app.use('/api/spaces', core.authMiddleware, createSpaceFilesRoutes({
+    files: core.spaces.files,
+    versions: core.spaces.versions,
+    spaces: () => core.spaces.directory.spaces(),
   }));
   // The file an id names and the id a file declares: what makes a link by id, and an address by id, work.
   app.use('/api', core.authMiddleware, createNodeIdRoutes({
