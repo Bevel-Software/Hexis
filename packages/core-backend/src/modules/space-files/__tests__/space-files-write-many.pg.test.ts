@@ -147,7 +147,7 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles.writeMany and id numbering', () => {
       const repo = await newRepository();
       const space = await newSpace(repo, 'f');
       await files.write(space, 'keep.txt', 'keep', null, AS);
-      await files.makeFolder(space, 'docs', null);
+      await files.makeFolder(space, 'docs', null, AS);
       const before = await entriesOf(repo.workspaceId);
       woken.length = 0;
       // Refused inside the transaction, after two files were written in it.

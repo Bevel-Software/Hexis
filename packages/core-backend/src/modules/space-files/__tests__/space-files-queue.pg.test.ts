@@ -176,13 +176,18 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles: the write path to the change queue',
       expect(woken).toEqual(entries.map(() => repo.workspaceId));
     });
 
-    it('queues nothing for a folder made, a remove of nothing, and a remove of an empty folder', async () => {
+    // Since `54944219e` a folder made in a repository space is kept by its
+    // placeholder, queued like any change; a removed empty folder queues its delete.
+    it('queues the placeholder for a folder made, nothing for a remove of nothing, and the delete of an empty folder', async () => {
       const repo = await newRepository();
       const space = await newSpace(repo, 'f');
-      await files.makeFolder(space, 'empty/deeper', null);
+      await files.makeFolder(space, 'empty/deeper', null, AS);
       expect(await files.remove(space, 'nothing.txt', AS)).toBe(0);
       expect(await files.remove(space, 'empty', AS)).toBe(0);
-      expect(await entriesOf(repo.workspaceId)).toEqual([]);
+      expect((await entriesOf(repo.workspaceId)).map(items)).toEqual([
+        [['write', 'f/empty/deeper/.gitkeep', null, '']],
+        [['delete', 'f/empty', null, null]],
+      ]);
     });
   });
 
@@ -238,7 +243,7 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles: the write path to the change queue',
   it('queues nothing, and leaves no half state, for a write it refuses', async () => {
     const repo = await newRepository();
     const space = await newSpace(repo, 'f');
-    await files.makeFolder(space, 'docs', null);
+    await files.makeFolder(space, 'docs', null, AS);
     await files.write(space, 'plain.txt', 'p', null, AS);
     const before = await entriesOf(repo.workspaceId);
     woken.length = 0;
