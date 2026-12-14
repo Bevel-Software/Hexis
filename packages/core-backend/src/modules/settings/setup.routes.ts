@@ -13,7 +13,6 @@ import {
   type OidcCheck,
   type OidcConfiguration,
 } from './oidc-check.js';
-import type { KbContext } from '../../shared/kb-context.js';
 import { failureOf, type GitFailure } from '../../shared/git-failure.js';
 import '../auth/index.js'; // Express Request augmentation
 
@@ -315,12 +314,4 @@ export function createSetupRoutes(
   });
 
   return router;
-}
-
-/**
- * Whether the deployment can serve. It can from its first start: it keeps a
- * repository itself, so nothing has to be answered first (D114, D127).
- */
-export function isComplete(kb: Pick<KbContext, 'isBranchModelConfigured'>): boolean {
-  return kb.isBranchModelConfigured();
 }

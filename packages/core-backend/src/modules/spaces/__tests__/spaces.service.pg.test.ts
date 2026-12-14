@@ -185,6 +185,7 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       expect(row).toMatchObject({ source: 'external', url: FIRST_URL, defaultBranch: 'main' });
       firstDefaultBranch = 'trunk';
       await service.seedFirstSpaces();
+      // The row is the first repository's from then on: what the settings say later is not read into it.
       expect(await repositories.byKey('primary')).toMatchObject({ id: row.id, defaultBranch: 'main' });
       expect((await repositories.list()).filter((r) => r.key === 'primary')).toHaveLength(1);
       // The spaces were made once.

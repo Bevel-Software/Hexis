@@ -122,10 +122,11 @@ export function sharedFileRules(layout: KbLayout, defaultBranch = ''): readonly 
       // `workspace/workspace-tmp.ts`) — four tools take the ref, so it is a
       // shared rule rather than a sentence in each description.
       id: 'workspace-tmp',
-      heading: "Files staged in the workspace's tmp folder",
+      heading: 'Files you staged',
       body:
-        "`__tmp__/<path>` names ONE file YOU staged in the branch workspace's `tmp/` folder, or the default branch's (chat attachments and saved tool results land " +
-        'there; nobody else\'s staged files are reachable). read_file, file_stat, grep (`path`) and copy_file (`src`) ' +
+        '`__tmp__/<path>` names ONE file YOU staged (chat attachments and saved tool results are staged for you; ' +
+        "nobody else's staged files are reachable). It belongs to you and to no branch: the same ref reads it " +
+        'whichever branch the call names. read_file, file_stat, grep (`path`) and copy_file (`src`) ' +
         'read it as a repository file; it is read-only and never listed — copy_file it to a repository path to keep ' +
         'it. An entry stays up to seven days.',
     },

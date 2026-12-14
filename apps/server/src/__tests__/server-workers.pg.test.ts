@@ -19,8 +19,8 @@ import pg from 'pg';
  * workers did not agree: a write through one worker read back through the
  * others, concurrent writes all kept, the queue drained by exactly one, a
  * worker that dies replaced without a failed request, a stop that leaves
- * nothing running, and a first-time setup finished through one worker that
- * opens all of them.
+ * nothing running, and a new deployment open on every worker from its
+ * first start.
  *
  * Needs a Postgres it may create a database on (`TEST_DATABASE_URL`, as the
  * other `*.pg.test.ts` suites) and POSIX signals, so it is skipped elsewhere.
@@ -515,13 +515,12 @@ describe.skipIf(skipped)('several server-workers, as real processes', { timeout:
 });
 
 /**
- * A deployment that was never set up: nothing says where the knowledge base
- * is. Every worker keeps the app shut. The admin finishes setup on the setup
- * screen, which is one request, served by one worker. The others were not
- * asked, and must open all the same: whether setup is finished is the
- * deployment's, not the worker's that happened to serve the save.
+ * A new deployment keeps its knowledge base itself, on `main`, from its first
+ * start: nobody is asked where it lives, and there is no setup screen to save
+ * (dbb02f371, 4b36db4f2). Every worker must say so, not only the one that
+ * happened to make the repository.
  */
-describe.skipIf(skipped)('first-time setup with several server-workers', { timeout: 180_000 }, () => {
+describe.skipIf(skipped)('a new deployment with several server-workers', { timeout: 180_000 }, () => {
   const d = deployment({});
   const { request, tool, askedOfEveryWorker } = d;
   const status = () => request('GET', '/api/setup/status', { auth: d.token() });
@@ -529,39 +528,13 @@ describe.skipIf(skipped)('first-time setup with several server-workers', { timeo
   beforeAll(() => d.start(), 320_000);
   afterAll(() => d.stop(), 60_000);
 
-  it('is shut on every worker before setup', async () => {
+  it('is open on every worker from its first start, with nothing to set up', async () => {
     const answers = await askedOfEveryWorker(status);
     expect([...new Set(answers.map((a) => a.status))]).toEqual([200]);
-    expect(answers.filter((a) => a.json.complete !== false).map((a) => a.worker)).toEqual([]);
+    expect(answers.filter((a) => a.json.complete !== true).map((a) => a.worker)).toEqual([]);
   });
 
-  it('opens on every worker once the setup screen is saved through one of them', async () => {
-    const saved = await request('POST', '/api/setup/settings', {
-      auth: d.token(),
-      body: { settings: { gitMode: 'managed', defaultBranch: 'main', protectedBranches: 'main' } },
-    });
-    expect(saved.status, saved.text).toBe(200);
-    expect(saved.json.complete).toBe(true);
-
-    // The others hear of it; none of them was asked to do anything.
-    let answers: Answer[] = [];
-    await d
-      .until(
-        async () => {
-          answers = await askedOfEveryWorker(status);
-          return answers.every((a) => a.json.complete === true);
-        },
-        15_000,
-        'some server-worker still says setup is not finished',
-      )
-      .catch((err: Error) => {
-        const stale = answers.filter((a) => a.json.complete !== true).map((a) => `worker ${a.worker}: ${a.text.slice(0, 600)}`);
-        throw new Error(`${err.message.split('\n')[0]}\n${[...new Set(stale)].join('\n')}`);
-      });
-    expect(answers.filter((a) => a.json.kbInit !== undefined).map((a) => a.worker)).toEqual([]);
-  });
-
-  it('and the knowledge base that one worker set up is read and written through all of them', async () => {
+  it('and the knowledge base it keeps itself is read and written through every worker', async () => {
     await d.connect();
     const written = await tool('write_file', { branch: 'main', path: 'KnowledgeBase/after-setup.md', content: '# After setup\n' });
     expect(written.status, written.text).toBe(200);
@@ -569,11 +542,11 @@ describe.skipIf(skipped)('first-time setup with several server-workers', { timeo
     expect([...new Set(reads.map((r) => r.status))]).toEqual([200]);
     expect(reads.every((r) => r.text.includes('After setup'))).toBe(true);
     // And it is committed, whichever worker holds the queue: each of them
-    // knows where the repository is, not only the one that served the save.
+    // knows where the repository is, not only the one that made it.
     await d.queueDrained();
     const ready = await askedOfEveryWorker(() => request('GET', '/api/ready', { auth: d.token() }));
     expect([...new Set(ready.map((r) => r.json?.status))]).toEqual(['ok']);
-    // One run of the phase, on the worker that served the save.
+    // One run of the phase, on one worker.
     const ran = d.logLines().filter((l) => l.module === 'kb-startup' && /phase (complete|finished)|maintained/i.test(String(l.msg)));
     expect(new Set(ran.map((l) => l.worker)).size).toBeLessThanOrEqual(1);
   });

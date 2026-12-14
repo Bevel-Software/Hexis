@@ -762,22 +762,11 @@ async function buildCoreServices(
   /**
    * The knowledge base's context — the checkout folder, the branch model and
    * the layout — built before any service, and handed to each one that reads
-   * a name from it (see `shared/kb-context.ts`). The values come through the
-   * settings store like the rest of the deployment's configuration
-   * (environment first, as always).
-   *
-   * The branch model: UNCONFIGURED IS ALLOWED, and that is the point. A fresh
-   * deployment has no branch model, and refusing to boot would take away the
-   * setup screen where one gets entered. What reads it before then is the
-   * setup path itself, which does not need it — the bootstrap admin is
-   * recognised without a workspace. `isComplete` keeps the rest of the app
-   * behind the gate until it is set, and the save that completes setup applies
-   * it to this very object, which every service reads at use rather than
-   * capturing at construction.
-   *
-   * The layout — the three renameable roots and the agent guide's file name —
-   * always resolves (every name has a default), so an invalid value is a real
-   * misconfiguration and stops the boot.
+   * a name from it (see `shared/kb-context.ts`). The default branch is the
+   * first repository's row's; the layout comes through the settings store
+   * (environment first, as always) and always resolves, since every name
+   * has a default: an invalid value is a real misconfiguration and stops
+   * the boot.
    */
   // A token is kept sealed in a repository's row, and opened with the deployment's key.
   const repositoryTokens = new TokenCrypto(config.secretsEncKey);
@@ -837,13 +826,11 @@ async function buildCoreServices(
   // folder names take a restart. Nothing in this package reads them; a host
   // serving several knowledge bases turns this off.
   if (ports.mirrorSharedBindings !== false) {
-    if (kb.isBranchModelConfigured()) {
-      // Git names, not branch references.
-      configureBranchModel({
-        defaultBranch: kb.branchModel.defaultBranch,
-        protectedBranches: [...kb.branchModel.protectedBranches],
-      });
-    }
+    // Git names, not branch references.
+    configureBranchModel({
+      defaultBranch: kb.branchModel.defaultBranch,
+      protectedBranches: [...kb.branchModel.protectedBranches],
+    });
     configureKbLayout(kb.layout);
   }
   // The disk: one walk, one probe, for every reader below.
@@ -1077,6 +1064,8 @@ async function buildCoreServices(
     kbRepositories,
     // What it keeps beyond a request, shared with the other server-workers.
     { locks: state.locks, signal: state.signal },
+    // Staged files: on the backups volume, which outlives a redeploy.
+    path.join(config.backupsRoot, 'staged-files'),
   );
   // A draft with no checkout (one the boot never made, one removed with
   // KB_REMOVE_DRAFT_CHECKOUTS) is read from the repository: reading it no
@@ -1247,14 +1236,19 @@ async function buildCoreServices(
   repositoryRegistry.onLoaded(() => {
     void kbStartupRunner.prepareOtherRepositories({ onlyNew: true });
   });
-  // A tool result too large to answer is saved as a staged file: in the
-  // caller's own folder of the default branch workspace's `tmp/`, read back
+  // A tool result too large to answer is saved as a staged file of the
+  // caller's own, read back
   // via `read_file`.
-  const parkedResults = parkedResultsIn(workspaceService, () => kb.defaultBranch);
-  // (What the chat, the SharePoint reader and tool calls stage in a
-  // workspace's `tmp/` folder lives seven days past its last change; the
-  // sweep that removes it is a job the workspace service declares, registered
-  // with the others at the end of this function.)
+  const parkedResults = parkedResultsIn(workspaceService);
+  // (What the chat, the SharePoint reader and tool calls stage lives seven
+  // days past its last change; the sweep that removes it is a job the
+  // workspace service declares, registered with the others at the end of
+  // this function.)
+  // Staged files were kept inside each branch's workspace directory: those
+  // folders go, once. Not waited for: nothing reads them.
+  void workspaceService.removeFormerTmpFolders().catch((err: unknown) => {
+    logger('workspace').warn('the former tmp folders could not be removed:', { err });
+  });
   // The upload route an agent lands files by, so their content never passes
   // through the model. Bytes live BESIDE the workspaces root (never inside
   // one) until the apply commits them or the token expires — checked here

@@ -79,6 +79,7 @@ import {
   sweepTmpFolder,
   TMP_MAX_AGE_MS,
   TMP_SWEEP_INTERVAL_MS,
+  WORKSPACE_TMP_DIR,
   type TmpFileStat,
 } from './workspace-tmp.js';
 import type { FetchOptions, IKbRepository } from './kb-repository.contract.js';
@@ -674,6 +675,13 @@ export class WorkspaceService implements IWorkspaceService {
      * own and reaches no other worker.
      */
     state: WorkspaceState = {},
+    /**
+     * Where the files people stage are kept (`workspace-tmp.ts`): one folder
+     * per person, outside every working copy. The composition root passes a
+     * folder on a volume that outlives a redeploy; the default, for a
+     * directly constructed service, is beside the workspaces root.
+     */
+    private readonly stagedFilesRoot: string = path.resolve(workspacesRoot, '..', 'staged-files'),
   ) {
     this.kbRepoUrl = typeof kbRepoUrl === 'function' ? kbRepoUrl : () => kbRepoUrl;
     this.checkoutSetup = new WorkspaceMutex(LOCKS.checkoutSetup, state.locks);
@@ -1133,11 +1141,11 @@ export class WorkspaceService implements IWorkspaceService {
    * The work this service wants done on a timer, for the server-worker to
    * run (see `contracts/state/job.contract.ts`).
    *
-   * The sweep of every workspace's `tmp/` folder, hourly and at start, so
-   * what a previous process left past its age goes without waiting: ONCE
-   * across the deployment, since the folders are on the disk every
-   * server-worker shares and several sweeps would only race each other to
-   * delete the same entries.
+   * The sweep of the staged files, hourly and at start, so what a previous
+   * process left past its age goes without waiting: ONCE across the
+   * deployment, since the folder is on the disk every server-worker shares
+   * and several sweeps would only race each other to delete the same
+   * entries.
    */
   jobs(): JobDeclaration[] {
     return [
@@ -3018,129 +3026,65 @@ export class WorkspaceService implements IWorkspaceService {
 
   /**
    * The bytes of the one file a tmp ref (`__tmp__/<path>`, see
-   * `workspace-tmp.ts`) names in `ownerId`'s own folder of this workspace's
-   * `tmp/` (or, when it is not there, of the default branch's: see
-   * {@link inTmpOf}), under the ref's rules: one file, nothing outside that folder, and
-   * a missing file — what somebody else staged included — a
-   * `PathNotFoundError` naming the ref. This is how a distribution's own tool
-   * reads a staged file without a reader of its own; the file tools read the
-   * folder through the same resolver, as the calling user.
+   * `workspace-tmp.ts`) names among the files `ownerId` staged, under the
+   * ref's rules: one file, nothing outside the owner's folder, and a missing
+   * file (what somebody else staged included) a `PathNotFoundError` naming
+   * the ref. This is how a distribution's own tool reads a staged file
+   * without a reader of its own; the file tools read through the same
+   * resolver, as the calling user.
    */
-  async readTmpFile(workspaceId: string, ownerId: string, ref: string): Promise<Buffer> {
-    return this.inTmpOf(workspaceId, (workspaceDir) => readTmpRef(workspaceDir, ownerId, ref));
+  async readTmpFile(ownerId: string, ref: string): Promise<Buffer> {
+    return readTmpRef(this.stagedFilesRoot, ownerId, ref);
+  }
+
+  /** What `file_stat` reports for a tmp ref: the stat of the one file it names, resolved exactly as {@link readTmpFile} resolves it. */
+  async statTmpFile(ownerId: string, ref: string): Promise<TmpFileStat> {
+    return statTmpRef(this.stagedFilesRoot, ownerId, ref);
   }
 
   /**
-   * A look at `workspaceId`'s `tmp/` and, when the file is not there, at the
-   * default branch's: what was staged where no branch was named (a tool
-   * result too large to answer, see `parked-results.ts`) lands on the default
-   * branch, and its owner reads it back whichever branch their call names.
-   * The owner's own folder in both, so nobody else's file is reached this way.
+   * Stage `bytes` for `ownerId` at `relativePath`, and answer the ref
+   * (`__tmp__/<relativePath>`) the owner reads it back with. The one way in:
+   * a stager (the chat's attachments, a reader of an external document, a
+   * tool result too large to answer) calls this and never composes the path,
+   * so where an owner's files live is decided here once. A staged file
+   * belongs to a person and to no branch.
    */
-  private async inTmpOf<T>(workspaceId: string, look: (workspaceDir: string) => Promise<T>): Promise<T> {
-    const named = this.workspaceDirForTmp(workspaceId);
-    try {
-      return await look(named);
-    } catch (err) {
-      const onDefault = this.workspaceDirForTmp(workspaceIdForBranch(this.kb.defaultBranch));
-      if (!(err instanceof PathNotFoundError) || onDefault === named) throw err;
-      return look(onDefault);
-    }
+  async stageTmpFile(ownerId: string, relativePath: string, bytes: Uint8Array): Promise<string> {
+    return stageTmpRef(this.stagedFilesRoot, ownerId, relativePath, bytes);
   }
 
   /**
-   * What `file_stat` reports for a tmp ref: the stat of the one file it names
-   * in `ownerId`'s folder of this workspace's `tmp/`, resolved exactly as
-   * {@link readTmpFile} resolves it.
+   * Remove each staged file last modified more than `olderThanMs` ago: the
+   * platform's periodic cleanup (see {@link jobs}). Judged on the entry's own
+   * `lstat`, never through a link. Returns how many entries went. An aborted
+   * `signal` ends the sweep at the next entry.
    */
-  async statTmpFile(workspaceId: string, ownerId: string, ref: string): Promise<TmpFileStat> {
-    return this.inTmpOf(workspaceId, (workspaceDir) => statTmpRef(workspaceDir, ownerId, ref));
+  async sweepTmp(olderThanMs: number = TMP_MAX_AGE_MS, now: number = Date.now(), signal?: AbortSignal): Promise<{ removed: number }> {
+    return { removed: (await sweepTmpFolder(this.disk, this.stagedFilesRoot, olderThanMs, now, signal)).length };
   }
 
   /**
-   * Stage `bytes` in `ownerId`'s folder of this workspace's `tmp/`, at
-   * `relativePath` inside it, and answer the ref (`__tmp__/<relativePath>`)
-   * the owner reads it back with. The one way into the folder the ref
-   * reaches — a stager (the chat's attachments, a reader of an external
-   * document) calls this rather than composing the path, so where an owner's
-   * files live is decided here once. Needs no bootstrap: a staged file
-   * belongs beside the checkout, whether or not the branch is cloned yet.
+   * Staged files used to be kept in a `tmp/` folder inside each branch's
+   * workspace directory. They live seven days at most, so they are not
+   * carried over: the folders are removed, once, at the start. One that
+   * cannot be removed is said in the log and left.
    */
-  async stageTmpFile(workspaceId: string, ownerId: string, relativePath: string, bytes: Uint8Array): Promise<string> {
-    return stageTmpRef(this.workspaceDirForTmp(workspaceId), ownerId, relativePath, bytes);
-  }
-
-  /**
-   * Remove, in every workspace directory under the root, each entry of its
-   * `tmp/` folder last modified more than `olderThanMs` ago — the platform's
-   * periodic cleanup (see {@link jobs}). Judged on the entry's own `lstat`,
-   * never through a link. Returns how many entries went, per workspace.
-   * An aborted `signal` ends the sweep at the next entry: it removes nothing
-   * more, though one stuck inside a filesystem call (a hung mount) ends only
-   * when that call returns.
-   */
-  async sweepTmp(
-    olderThanMs: number = TMP_MAX_AGE_MS,
-    now: number = Date.now(),
-    signal?: AbortSignal,
-  ): Promise<{ removed: Record<string, number> }> {
+  async removeFormerTmpFolders(): Promise<void> {
     let entries: Array<{ name: string; isDirectory: () => boolean }>;
     try {
       entries = await fs.readdir(this.workspacesRoot, { withFileTypes: true });
     } catch (err) {
-      if (isAbsence(err)) return { removed: {} };
+      if (isAbsence(err)) return;
       throw err;
     }
-    const removed: Record<string, number> = {};
     for (const entry of entries) {
-      if (signal?.aborted) break;
       if (!entry.isDirectory()) continue;
-      try {
-        const gone = await sweepTmpFolder(this.disk, path.join(this.workspacesRoot, entry.name), olderThanMs, now, signal);
-        if (gone.length > 0) removed[entry.name] = gone.length;
-      } catch (err) {
-        // One unreadable workspace spoils its own sweep, not the others'.
-        log.warn(`tmp sweep failed for ${entry.name}:`, { err });
-      }
+      const former = path.join(this.workspacesRoot, entry.name, WORKSPACE_TMP_DIR);
+      await fs.rm(former, { recursive: true, force: true }).catch((err: unknown) => {
+        log.warn(`the former tmp folder of "${entry.name}" could not be removed:`, { err });
+      });
     }
-    return { removed };
-  }
-
-  /**
-   * The workspace directory a tmp ref resolves against, computed without
-   * bootstrapping (a branch never cloned has nothing staged): the root's own
-   * containment rule ({@link workspaceDirWithinRoot}), and not the root
-   * itself, which that rule allows — `<root>/tmp` is no workspace's folder.
-   */
-  private workspaceDirForTmp(workspaceId: string): string {
-    // The branch's own folder, whichever spelling of its id arrived (a route's
-    // decoded `alice/feature`, a tool's `alice%2Ffeature`): the one its
-    // checkout is made in and the repository's reads look beside.
-    const dir = this.workspaceDirWithinRoot(canonicalWorkspaceId(workspaceId));
-    if (dir === path.resolve(this.workspacesRoot)) {
-      throw new Error(`Invalid workspace ID "${workspaceId}": a tmp ref resolves inside one workspace directory.`);
-    }
-    return dir;
-  }
-
-  /**
-   * Remove the workspace's `tmp/` directory — transient run artifacts (code-mode
-   * tool-chain spills, staged SharePoint docs) that live at the workspace root,
-   * outside the KB git repo, and are never committed. Computes the path directly
-   * from `workspacesRoot` (no bootstrapping) and force-removes, so it's safe to
-   * call after a run even if the workspace was already torn down — a missing
-   * directory is ignored. Everyone's staged files go with it, which is why the
-   * ref's promise is "up to seven days" (see `workspace-tmp.ts`).
-   */
-  async clearTmp(workspaceId: string): Promise<void> {
-    // Guard against a malicious/odd workspaceId (e.g. "..") escaping the root
-    // and force-removing an unintended directory.
-    const root = path.resolve(this.workspacesRoot);
-    const tmpDir = path.resolve(root, canonicalWorkspaceId(workspaceId), 'tmp');
-    if (!tmpDir.startsWith(root + path.sep)) {
-      throw new Error(`clearTmp: refusing to remove a path outside the workspaces root (workspaceId="${workspaceId}").`);
-    }
-    await fs.rm(tmpDir, { recursive: true, force: true });
   }
 
   /**
@@ -4445,7 +4389,7 @@ export class WorkspaceService implements IWorkspaceService {
    * Resolve `<workspacesRoot>/<workspaceId>` and assert it stays under the
    * root. `workspaceId` is expected to be `encodeURIComponent(branch)`, but a
    * malformed caller value (e.g. `..`) could otherwise escape the root before
-   * the `.git` probe runs. Mirrors `clearTmp`'s containment guard.
+   * the `.git` probe runs.
    */
   private workspaceDirWithinRoot(workspaceId: string): string {
     const root = path.resolve(this.workspacesRoot);
