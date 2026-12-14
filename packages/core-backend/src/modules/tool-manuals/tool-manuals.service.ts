@@ -37,6 +37,7 @@ import { printable } from '../../shared/printable.js';
 import { RESERVED_VARIABLE_NAMES, findReservedVariableRef } from '../../shared/variable-refs.js';
 import { extractFrontmatter, resolveDeclaredId, isValidId, dedupeById } from '../../shared/frontmatter-id.js';
 import type { ITreeWalker } from '../../shared/fs.contract.js';
+import type { PersonalToolFile, PersonalTools } from './personal-tools.js';
 import { TtlCache } from '../../shared/ttl-cache.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import type { ISignal } from '../../contracts/state/index.js';
@@ -367,6 +368,19 @@ export class ToolManualService implements IToolManualService {
 
   setHistory(history: ToolManualHistorySource): void {
     this.history = history;
+  }
+
+  /** The `.tool` files of the personal Skills & Tools spaces. Until told: there are none. */
+  private personal: PersonalTools | null = null;
+
+  /** Attach the reader of the personal spaces' `.tool` files, which no repository holds. */
+  setPersonal(personal: PersonalTools): void {
+    this.personal = personal;
+  }
+
+  /** Whose a manual is, by its catalogue path: a personal plugin's owner, a personal space's, or nobody's (shared). */
+  private ownerOf(m: { path: string }): string | null {
+    return personalPluginFolderOf(m.path, this.kb.layout) ?? this.personal?.ownerOf(m.path) ?? null;
   }
 
   /** Drop the catalog, on this server-worker and on every other. For the code that made it stale. */
@@ -1119,6 +1133,7 @@ export class ToolManualService implements IToolManualService {
       const spaces = await discoverInSpaces({ source: this.source, workspace: this.workspaceService, places: this.places });
       incomplete = !spaces.complete;
       for (const { space, tree, discovery } of spaces.found) await read(space, tree.repoDir, tree.store, discovery.plugins);
+      await this.readPersonalManuals({ parsed, refused, invalid }, layout);
     } else {
       for (const space of this.places.skillsSpaces(repositoryKeyOfBranch(branch))) {
         const discovery = await this.source.discover(kbRoot, { folder: space.space.folder });
@@ -1153,6 +1168,49 @@ export class ToolManualService implements IToolManualService {
     // served catalog — it would also flap the log every time an agent saves.
     if (branch === this.kb.defaultBranch) this.logInvalidOnChange(invalid);
     return { manuals, invalid, refused, ...(incomplete ? { incomplete: true as const } : {}) };
+  }
+
+  /**
+   * The `.tool` files of the personal spaces, parsed into `into` after the
+   * repositories' own: the same parse, with the files handed over as text. A
+   * read of them that fails leaves them out of this scan and is said in the
+   * log; the shared catalogue is still served.
+   */
+  private async readPersonalManuals(
+    into: { parsed: ToolManualDescriptor[]; refused: RefusedManual[]; invalid: InvalidToolManual[] },
+    layout: KbLayout,
+  ): Promise<void> {
+    if (!this.personal) return;
+    let files: PersonalToolFile[];
+    try {
+      files = await this.personal.files();
+    } catch (err) {
+      log.warn(`the tools of the personal spaces could not be read and are left out: ${printable((err as Error)?.message ?? String(err))}`);
+      return;
+    }
+    const bySpace = new Map<string, PersonalToolFile[]>();
+    for (const file of files) bySpace.set(file.space.name, [...(bySpace.get(file.space.name) ?? []), file]);
+    for (const [name, own] of bySpace) {
+      const text = new Map(own.map((file) => [file.inside, file.content]));
+      // `readManualsOf` asks for the files of a folder and reads each by its
+      // place below it: here the folder is the space, and a place is a key.
+      const inside = (abs: string): string => abs.split(path.sep).join('/');
+      await this.readManualsOf(
+        {
+          dir: '',
+          listed: name,
+          walker: { walkFiles: async () => [...text.keys()] } as unknown as ITreeWalker,
+          read: async (abs) => {
+            const content = text.get(inside(abs));
+            if (content === undefined) throw new Error('the file is not there');
+            return content;
+          },
+          plugins: [],
+          layout,
+        },
+        into,
+      );
+    }
   }
 
   /**
@@ -1284,7 +1342,7 @@ export class ToolManualService implements IToolManualService {
     refused: RefusedManual[],
     invalid: InvalidToolManual[],
   ): Promise<ToolManualDescriptor[]> {
-    const ownerOf = (m: { path: string }) => personalPluginFolderOf(m.path, this.kb.layout);
+    const ownerOf = (m: { path: string }) => this.ownerOf(m);
     const heldByRefusedShared = new Set(
       refused.filter((r) => ownerOf(r) === null).map((r) => utcpNamespacePrefix(r.slug)),
     );
@@ -1315,18 +1373,25 @@ export class ToolManualService implements IToolManualService {
       let landed: (number | null)[];
       try {
         const history = this.history;
-        if (!history) throw new Error('no history source is wired');
         landed = await Promise.all(
-          members.map((m) =>
-            history.heldSince(
+          members.map((m) => {
+            const holds = (content: string) => namespacesDeclaredBy(m.path, content).includes(namespace);
+            // A manual of a personal space is dated from the versions the
+            // space keeps of its file: a time. One of a repository is dated
+            // by its place in that repository's history: a small number,
+            // which sorts before any time, so a personal plugin that is still
+            // in a repository keeps a name against a personal space.
+            if (this.personal?.ownerOf(m.path)) return this.personal.heldSince(m.path, holds);
+            if (!history) throw new Error('no history source is wired');
+            return history.heldSince(
               wsId,
               m.path,
-              (content) => namespacesDeclaredBy(m.path, content).includes(namespace),
+              holds,
               // The start-up move of personal plugins to their folder of today
               // changes a path, not who declared the namespace first.
               formerPersonalPluginPaths(m.path, this.kb.layout),
-            ),
-          ),
+            );
+          }),
         );
       } catch (err) {
         log.warn(`a personal tool namespace clash could not be settled: ${printable((err as Error)?.message ?? String(err))}`);

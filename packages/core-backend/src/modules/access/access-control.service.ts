@@ -1,7 +1,7 @@
 import { isPersonalPluginFolder } from '@bevel-software/platform-shared';
 import { hashEmail } from '../../shared/email-identity.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
-import { repositoryKeyOfWorkspaceId } from '../../shared/workspace-id.js';
+import { databaseSpaceIdOf, repositoryKeyOfWorkspaceId } from '../../shared/workspace-id.js';
 import type { ISignal } from '../../contracts/state/index.js';
 import type { IBotAddresses } from '../bots/index.js';
 import { KIND_NODE_KIND, SPACE_KIND, type IAccessRules, type RuleNode } from '../access-index/index.js';
@@ -81,6 +81,18 @@ export interface AccessControlDeps {
   readonly signal?: ISignal;
   /** Which addresses are bots'. Without it every bot reads as a person. */
   readonly bots?: IBotAddresses;
+}
+
+/** What marks, where a repository key is expected, a space kept in the database: no repository key starts with it. */
+const DATABASE_SPACE = '~';
+
+/**
+ * Where the paths of a workspace are judged: its repository, by key, or the
+ * space itself for a space kept in the database (`databaseSpaceWorkspaceId`).
+ */
+function homeOf(workspaceId: string): string {
+  const spaceId = databaseSpaceIdOf(workspaceId);
+  return spaceId === null ? repositoryKeyOfWorkspaceId(workspaceId) : `${DATABASE_SPACE}${spaceId}`;
 }
 
 /** Where a path of a repository is judged. */
@@ -175,6 +187,16 @@ export class AccessControlService implements IAccessControl {
   }
 
   private placeOf(rules: RulesModel, repositoryKey: string, relativePath: string): Place {
+    if (repositoryKey.startsWith(DATABASE_SPACE)) {
+      // A space kept in the database: the path is a path of the space, judged
+      // by the space's own rules. One that is not there is nobody's to read:
+      // the question fails, and every caller's failure is the closed answer.
+      const id = repositoryKey.slice(DATABASE_SPACE.length);
+      const kept = this.deps.spaces().find((candidate) => candidate.id === id && candidate.repositoryKey === null);
+      if (!kept) throw new Error('there is no such space');
+      const held = rules.bySpace.get(kept.id) ?? rules.base;
+      return { space: kept, model: kept.kind === 'personal' ? this.withoutFloor(held) : held, path: relativePath, outward: (p) => p };
+    }
     const space = spaceHolding(this.deps.spaces(), repositoryKey, relativePath);
     if (!space) return { space: null, model: rules.base, path: relativePath, outward: (p) => p };
     const path =
@@ -190,7 +212,7 @@ export class AccessControlService implements IAccessControl {
 
   private async place(workspaceId: string, relativePath: string): Promise<{ rules: RulesModel; at: Place }> {
     const rules = await this.rules();
-    return { rules, at: this.placeOf(rules, repositoryKeyOfWorkspaceId(workspaceId), relativePath) };
+    return { rules, at: this.placeOf(rules, homeOf(workspaceId), relativePath) };
   }
 
   private ownOf(at: Place): OwnEntries | null {
@@ -237,12 +259,12 @@ export class AccessControlService implements IAccessControl {
   }
 
   private async one(workspaceId: string, userEmail: string, verb: Verb, relativePath: string): Promise<boolean> {
-    return this.allowed(await this.rules(), repositoryKeyOfWorkspaceId(workspaceId), userEmail, verb, relativePath);
+    return this.allowed(await this.rules(), homeOf(workspaceId), userEmail, verb, relativePath);
   }
 
   private async batch(workspaceId: string, userEmail: string, verb: Verb, relativePaths: string[]): Promise<Map<string, boolean>> {
     const rules = await this.rules();
-    const repositoryKey = repositoryKeyOfWorkspaceId(workspaceId);
+    const repositoryKey = homeOf(workspaceId);
     const result = new Map<string, boolean>();
     for (const p of relativePaths) result.set(p, this.allowed(rules, repositoryKey, userEmail, verb, p));
     return result;
@@ -284,7 +306,7 @@ export class AccessControlService implements IAccessControl {
     const rules = await this.rules();
     const keys = principalKeysOfGroup(rules.base, group);
     if (keys === null) return null;
-    const repositoryKey = repositoryKeyOfWorkspaceId(workspaceId);
+    const repositoryKey = homeOf(workspaceId);
     const result = new Map<string, boolean>();
     for (const p of relativePaths) result.set(p, this.allowedForKeys(rules, repositoryKey, keys, p));
     return result;
@@ -292,7 +314,7 @@ export class AccessControlService implements IAccessControl {
 
   async canReadAsEveryoneBatch(workspaceId: string, relativePaths: string[]): Promise<Map<string, boolean>> {
     const rules = await this.rules();
-    const repositoryKey = repositoryKeyOfWorkspaceId(workspaceId);
+    const repositoryKey = homeOf(workspaceId);
     const result = new Map<string, boolean>();
     // No keys at all: the walk falls through to what each scope says of everyone.
     for (const p of relativePaths) result.set(p, this.allowedForKeys(rules, repositoryKey, NO_KEYS, p));
@@ -370,7 +392,7 @@ export class AccessControlService implements IAccessControl {
    */
   private async moveSides(workspaceId: string, fromPath: string, toPath: string): Promise<{ here: MoveSide; there: MoveSide }> {
     const rules = await this.rules();
-    const repositoryKey = repositoryKeyOfWorkspaceId(workspaceId);
+    const repositoryKey = homeOf(workspaceId);
     const from = this.placeOf(rules, repositoryKey, fromPath);
     const to = this.placeOf(rules, repositoryKey, toPath);
     const here: MoveSide = { model: from.model, path: from.path, own: this.ownOf(from) };
@@ -410,7 +432,7 @@ export class AccessControlService implements IAccessControl {
     opts?: { sourceRemains?: boolean },
   ): Promise<PathVerbs> {
     const rules = await this.rules();
-    const repositoryKey = repositoryKeyOfWorkspaceId(workspaceId);
+    const repositoryKey = homeOf(workspaceId);
     const to = this.placeOf(rules, repositoryKey, toPath);
     if (!to.space) {
       const verdict = (verb: Verb): boolean => this.allowed(rules, repositoryKey, userEmail, verb, toPath);
@@ -459,7 +481,7 @@ export class AccessControlService implements IAccessControl {
     verb: 'write' | 'owner',
   ): Promise<Map<string, EligibleHoldersOfPath>> {
     const rules = await this.rules();
-    const repositoryKey = repositoryKeyOfWorkspaceId(workspaceId);
+    const repositoryKey = homeOf(workspaceId);
     const result = new Map<string, EligibleHoldersOfPath>();
     for (const p of relativePaths) {
       const at = this.placeOf(rules, repositoryKey, p);
@@ -574,7 +596,7 @@ export class AccessControlService implements IAccessControl {
     const { rules, at } = await this.place(workspaceId, relativePath);
     const out = {} as Record<Verb, AccessDecision>;
     if (!at.space) {
-      const repositoryKey = repositoryKeyOfWorkspaceId(workspaceId);
+      const repositoryKey = homeOf(workspaceId);
       const admin = isAdminEmail(rules.base, canonicalEmail(userEmail));
       for (const verb of KNOWN_VERBS) {
         const allowed = this.allowed(rules, repositoryKey, userEmail, verb, relativePath);
@@ -639,7 +661,7 @@ export class AccessControlService implements IAccessControl {
     people: { name: string; email: string }[];
   }> {
     const rules = await this.rules();
-    const repositoryKey = repositoryKeyOfWorkspaceId(workspaceId);
+    const repositoryKey = homeOf(workspaceId);
     const { roles, groups, people } = await this.principals();
     // The plugins of this repository. A personal plugin is nobody's to grant to.
     const spaces = new Map(this.deps.spaces().map((space) => [space.id, space] as const));
