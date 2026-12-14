@@ -236,7 +236,6 @@ import { isUuid } from '../modules/audit/audit.contract.js';
 import { readAgentPreamble, type AgentPreambleReader } from '../modules/agent-instructions/index.js';
 import {
   agentGuideSections,
-  guideStartText,
   joinGuideSections,
   type AgentGuideReader,
   type AgentGuideSectionsReader,
@@ -391,16 +390,10 @@ export interface CoreServices {
   readAgentPreamble: AgentPreambleReader;
   /**
    * Composes the platform's agent guide for the layout in effect, through
-   * the distribution's hook when it passed one: what `get_agent_guide` and a
-   * `read_file` of the guide's name answer. See modules/agent-guide.
+   * the distribution's hook when it passed one: what `get_agent_guide`
+   * answers. See modules/agent-guide.
    */
   agentGuide: AgentGuideReader;
-  /**
-   * The start of that guide and the list of its sections: what a `read_file`
-   * of the guide's name answers, the same as `get_agent_guide` with no
-   * `section`. See `guideStartText`.
-   */
-  agentGuideStart: AgentGuideReader;
   /** The same guide as its sections, each with its title — what `get_agent_guide` lists and serves one of. */
   agentGuideSections: AgentGuideSectionsReader;
   mcpServerEditService: McpServerEditService;
@@ -2346,7 +2339,6 @@ async function buildCoreServices(
   const agentGuideSectionsReader: AgentGuideSectionsReader = () =>
     agentGuideSections(kb.layout, ports.agentGuide, { kbDirName, defaultBranch: kb.branchModel.defaultBranch });
   const agentGuide: AgentGuideReader = async () => joinGuideSections(await agentGuideSectionsReader());
-  const agentGuideStart: AgentGuideReader = async () => guideStartText(await agentGuideSectionsReader());
   // The Audit log. Records through the proxy below (every call an external
   // agent makes), reads keys through the key service so their shape is
   // defined once, and prunes past the retention setting — read per sweep, so
@@ -3059,7 +3051,6 @@ async function buildCoreServices(
     pendingToolsService,
     readAgentPreamble: readPreamble,
     agentGuide,
-    agentGuideStart,
     agentGuideSections: agentGuideSectionsReader,
     pluginIndexService,
     pluginProvisionService,

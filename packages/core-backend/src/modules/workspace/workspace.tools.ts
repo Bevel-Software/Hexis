@@ -62,13 +62,6 @@ import {
   type ExistingEntryKind,
 } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../shared/kb-context.js';
-import {
-  AGENT_GUIDE_FILE,
-  isAgentGuidePath,
-  isManagedGuide,
-  withPlatformGuideAppended,
-  type AgentGuideReader,
-} from '../agent-guide/index.js';
 import { removeEmptyDirs } from './empty-dirs.js';
 import {
   compareSearchPaths,
@@ -982,8 +975,6 @@ async function grepTree(
   gate: ReadGate,
   notifyRead: (path: string) => Promise<void>,
   docs: DocGrepState,
-  /** A file the search leaves to its caller: never answered, never counted against `max`. */
-  skip: (path: string) => boolean = () => false,
 ): Promise<GrepMatch[]> {
   const scope = await look.scope(root);
   // A folder named with a trailing slash answers the paths it is spelled
@@ -993,7 +984,7 @@ async function grepTree(
   const at = (p: string): string => (base === '' ? p : `${base}/${p}`);
   // ripgrep already stays out of `.git`; the folder's every other spelling,
   // and the folder placeholder, are left out as everywhere else.
-  const shown = (p: string): boolean => !hasGitInternalsSegment(p) && !isFolderPlaceholder(p) && !skip(p);
+  const shown = (p: string): boolean => !hasGitInternalsSegment(p) && !isFolderPlaceholder(p);
   // Which reader owns an extension is the registry's answer, asked of a name
   // carrying it; a TextReader greps the bytes themselves, which is ripgrep's
   // pass. Extensions any other reader owns are left out of it.
@@ -1363,15 +1354,6 @@ export function registerWorkspaceTools(
    * two tools are not mounted at all rather than mounted and broken.
    */
   uploads?: AgentUploadStore,
-  /**
-   * The start of the platform's agent guide and the list of its sections
-   * (`guideStartText` in `modules/agent-guide`), which `read_file` and
-   * `file_stat` answer at the guide's name in the repository root — after
-   * the knowledge base's own file of that name, when it has one. Optional for
-   * the harnesses that are about the file primitives; without it the two
-   * tools read the disk and nothing else.
-   */
-  agentGuide?: AgentGuideReader,
   /**
    * The download-link store behind `request_file_download` — the way an agent
    * takes files OUT without their content passing through the model. Optional
@@ -2490,7 +2472,16 @@ export function registerWorkspaceTools(
    * hook, the extraction and the not-found message all have to match, and a
    * copy drifts on the first change to any of them.
    */
-  const readForTool: ReadForTool = async (branch, p, ctx) => (await readServed(branch, p, ctx)).result;
+  const readForTool: ReadForTool = async (branch, p, ctx) => {
+    await notifyAgentRead(agentAccessGate, ctx, branch, p);
+    await assertCanRead(readGateFor(branch, ctx), p);
+    const fs = await readFilesystem(ctx, branch);
+    // Reading (extraction, image and binary handling included) happens AFTER
+    // the access gate and the read hook above — a document read is still a
+    // KB read. ONE registry dispatch picks the reader by extension.
+    const bytes = await orNotFound(p, async () => asBytes(await fs.readFile(p)));
+    return readers.readerFor(p).read(bytes, p, { workspaceId: workspaceIdForBranch(branch) });
+  };
 
   /**
    * What a tmp ref (see `workspace-tmp.ts`) reads as: the bytes of the one
@@ -2549,57 +2540,6 @@ export function registerWorkspaceTools(
     return out;
   };
 
-  /**
-   * {@link readForTool}, also saying, at the guide's name, whether a file of
-   * the knowledge base's own answered first on THIS branch (`guide`: `own`)
-   * or the platform's guide answered alone (`alone`); `null` for any other
-   * path. `read_file` needs it to judge `canWrite` there (see its handler).
-   */
-  const readServed = async (
-    branch: string,
-    p: string,
-    ctx: ToolContext,
-  ): Promise<{ result: ReadResult; guide: 'own' | 'alone' | null }> => {
-    // The guide's name at the repository root answers with the platform's
-    // guide, which is text the code owns and every agent may read: no gate
-    // and no read hook for it. A file the knowledge base keeps under that
-    // name is ITS OWN conventions page and is read as any file is — gated,
-    // noted — and comes first, with the guide after it. A copy of the
-    // guide an earlier release wrote to disk (still on a draft, say) is
-    // recognised by its header and not served a second time.
-    if (agentGuide && isAgentGuidePath(toKbRelative(p, kbDirName) ?? '')) {
-      const { text, own } = await guideServed(branch, ctx, p);
-      return { result: { kind: 'text', text }, guide: own ? 'own' : 'alone' };
-    }
-    await notifyAgentRead(agentAccessGate, ctx, branch, p);
-    await assertCanRead(readGateFor(branch, ctx), p);
-    const fs = await readFilesystem(ctx, branch);
-    // Reading (extraction, image and binary handling included) happens AFTER
-    // the access gate and the read hook above — a document read is still a
-    // KB read. ONE registry dispatch picks the reader by extension.
-    const bytes = await orNotFound(p, async () => asBytes(await fs.readFile(p)));
-    return { result: await readers.readerFor(p).read(bytes, p, { workspaceId: workspaceIdForBranch(branch) }), guide: null };
-  };
-
-  /**
-   * Whether the DEFAULT branch has a file of the knowledge base's own at the
-   * guide's name that this caller may read — not a copy of the platform's
-   * guide an earlier release wrote. Telling the two apart reads the file, so
-   * that branch's read hook is asked first, as {@link ownGuideFile} does —
-   * after the gate, before the bytes. A refusal, like any failure, is
-   * `false`, so `canWrite` fails closed.
-   */
-  const ownGuideOnDefault = async (ctx: ToolContext, p: string): Promise<boolean> => {
-    try {
-      const fs = await readFilesystem(ctx, kb.defaultBranch);
-      if (!(await ownGuideReadable(fs, kb.defaultBranch, ctx, p))) return false;
-      await notifyAgentRead(agentAccessGate, ctx, kb.defaultBranch, p);
-      return await isOwnEntryStill(fs, p);
-    } catch {
-      return false;
-    }
-  };
-
   mount({
     name: 'read_file',
     gated: true,
@@ -2646,20 +2586,10 @@ export function registerWorkspaceTools(
       const branch = a.branch as string;
       // A tmp ref is no repository path, so the `canWrite` below is false for
       // it by the same rule as for any path outside the repository.
-      const { result, guide } = isTmpRef(p)
-        ? { result: await readTmp(branch, p, ctx), guide: null }
-        : await readServed(branch, p, ctx);
+      const result = isTmpRef(p) ? await readTmp(branch, p, ctx) : await readForTool(branch, p, ctx);
       // Judged after the read, so a path the caller may not read is refused
-      // before anything is said about writing it. At the guide's name this
-      // answers for the knowledge base's own file there, as `file_stat` does:
-      // where the platform's guide stands alone there is nothing to change —
-      // `false`, whether nothing is there or a file the caller may not read.
-      // Like every verdict here, that is decided on the DEFAULT branch, not
-      // the one read: a draft that deleted or added the file must not move
-      // the answer about what can land directly.
-      const ownOnDefault =
-        guide === null || (branch === kb.defaultBranch ? guide === 'own' : await ownGuideOnDefault(ctx, p));
-      const canWrite = ownOnDefault && (await canWriteAt(ctx, [p], branch)).get(p) === true;
+      // before anything is said about writing it.
+      const canWrite = (await canWriteAt(ctx, [p], branch)).get(p) === true;
       // Images return the picture itself as an MCP image content block, so a
       // multimodal model SEES it. The handler returns the `McpImageResult`
       // sentinel; the MCP result shaping (`toCallToolResult` in
@@ -2684,105 +2614,6 @@ export function registerWorkspaceTools(
       return { path: p, content: slice(content), canWrite };
     },
   });
-
-  /**
-   * The knowledge base's OWN file at the guide's path, read as any file is —
-   * through the read hook and the access gate — or null when there is none,
-   * when the caller MAY NOT READ IT, or when what is there is a copy of the
-   * platform's guide an earlier release wrote (recognised by its header),
-   * which the guide served beside it would only repeat. A file that is not
-   * text (a binary squatting the name) is read for what it is: its honest
-   * textual answer.
-   *
-   * A file the caller may not read answers EXACTLY as no file does: the guide
-   * alone, with nothing said. A refusal here would tell a caller the root
-   * denies that a conventions file exists, which is the one thing the
-   * platform never tells about a file someone may not read — a restricted
-   * node is indistinguishable from an absent one on every other read.
-   */
-  /** What a read of the guide's path answers: the guide, after the knowledge base's own readable file when it has one. */
-  const guideAt = async (branch: string, ctx: ToolContext, p: string): Promise<string> =>
-    (await guideServed(branch, ctx, p)).text;
-
-  /** {@link guideAt}, also saying whether a file of the knowledge base's own came first. */
-  const guideServed = async (branch: string, ctx: ToolContext, p: string): Promise<{ text: string; own: boolean }> => {
-    const guide = await agentGuide!();
-    const own = await ownGuideFile(branch, ctx, p);
-    return own === null ? { text: guide, own: false } : { text: withPlatformGuideAppended(own, guide), own: true };
-  };
-
-  const ownGuideFile = async (branch: string, ctx: ToolContext, p: string): Promise<string | null> => {
-    const fs = await readFilesystem(ctx, branch);
-    // Existence first, then the gate, then the hook and the bytes — nothing of
-    // theirs is read, or noted as read, before they are allowed to read it.
-    if (!(await ownGuideReadable(fs, branch, ctx, p))) return null;
-    await notifyAgentRead(agentAccessGate, ctx, branch, p);
-    // Gone between the probe and the read — a concurrent delete — is the
-    // absent case: the guide alone, as a read a moment later would answer.
-    const bytes = await fs.readFile(p).then(asBytes, (err: unknown) => {
-      if (isAbsence(err)) return null;
-      throw err;
-    });
-    if (bytes === null) return null;
-    const result = await readers.readerFor(p).read(bytes, p);
-    const text = result.kind === 'text' ? result.text : result.kind === 'image' ? result.note : result.message;
-    return isManagedGuide(text) ? null : text;
-  };
-
-  /**
-   * Whether there is a file of the knowledge base's own at the guide's path
-   * that THIS caller may read. False for nothing there and for a file the
-   * access rules close to them, on purpose and without distinction (see
-   * {@link ownGuideFile}).
-   */
-  const ownGuideReadable = async (fs: LocalFilesystem, branch: string, ctx: ToolContext, p: string): Promise<boolean> => {
-    // The permission verdict BEFORE the filesystem is asked anything, as on
-    // every other read: a caller the rules close the path to learns nothing
-    // from it — not that something is there, and not what the filesystem
-    // says about an entry it cannot stat.
-    const gate = readGateFor(branch, ctx);
-    const rel = toKbRelative(p, gate.kbDirName);
-    if (rel !== null && !(await gate.accessControl.canRead(gate.workspaceId, gate.userEmail, rel))) return false;
-    return existsAt(fs, p);
-  };
-
-  /** Whether something is at `p` on `fs` — absence is false, any other failure is thrown. */
-  const existsAt = async (fs: LocalFilesystem, p: string): Promise<boolean> =>
-    fs.stat(p).then(
-      () => true,
-      (err: unknown) => {
-        if (isAbsence(err)) return false;
-        throw err;
-      },
-    );
-
-  /**
-   * Whether what is at `p` is an entry of the knowledge base's own for the
-   * ordinary stat to describe: anything there except a plain file that is a
-   * copy of the guide an earlier release wrote (recognised by its header).
-   * A folder at the guide's name is theirs and is never read — reading a
-   * folder is an error, not an absence. Nothing there, at the stat or at the
-   * read a moment later (a concurrent delete), is the absent case, which the
-   * caller answers with the guide.
-   */
-  const isOwnEntryStill = async (fs: LocalFilesystem, p: string): Promise<boolean> => {
-    const type = await fs.stat(p).then(
-      (st) => st.type,
-      (err: unknown) => {
-        if (isAbsence(err)) return undefined;
-        throw err;
-      },
-    );
-    if (type === undefined) return false;
-    if (type !== 'file') return true;
-    const bytes = await fs.readFile(p).then(asBytes, (err: unknown) => {
-      if (isAbsence(err)) return null;
-      throw err;
-    });
-    if (bytes === null) return false;
-    const result = await readers.readerFor(p).read(bytes, p);
-    return !(result.kind === 'text' && isManagedGuide(result.text));
-  };
 
   mount({
     name: 'list_files',
@@ -3036,11 +2867,6 @@ export function registerWorkspaceTools(
         textEditable: { type: 'boolean', description: 'Files only: whether write_file/write_files/edit_file accept this file as it is now.' },
         unreadable: str('Documents only, and only when its text could not be extracted: the one-line notice read_file answers for it.'),
         mimeNote: str('Present when `mimeSource` is `fallback`: says the MIME type is a fallback, not a detected type.'),
-        platformGuide: {
-          type: 'boolean',
-          description:
-            "True at the agent guide's name in the repository root when the knowledge base has no file of its own there: what read_file answers is the platform's guide, which is not on disk and cannot be written, moved or deleted.",
-        },
       },
       required: ['managed', 'movable', 'deletable', 'access'],
       additionalProperties: true,
@@ -3050,48 +2876,7 @@ export function registerWorkspaceTools(
       const p = a.path as string;
       const branch = a.branch as string;
       if (isTmpRef(p)) return statTmp(branch, p, ctx);
-      // The guide's name with no file of the knowledge base's own under it —
-      // or one the caller may not read, or a copy of the guide an earlier
-      // release wrote, none of which `read_file` serves: what a read answers
-      // there is the platform's guide, so stat says a text file is there to
-      // read — ungated, like the read — and that nothing can be moved,
-      // deleted or written at it through these tools. The three cases get
-      // ONE answer on purpose: a different one for the file the caller may
-      // not read would tell them it exists. A file of the knowledge base's
-      // own that the caller may read is a file like any other, and the
-      // ordinary answer below describes it.
-      let noted = false;
-      if (agentGuide && isAgentGuidePath(toKbRelative(p, kbDirName) ?? '')) {
-        const fs = await readFilesystem(ctx, branch);
-        const readable = await ownGuideReadable(fs, branch, ctx, p);
-        // Telling the organisation's own file from a stale copy READS it, so
-        // the read hook hears of it as it hears of a read_file there — after
-        // the gate, never before, and once (the ordinary stat below is told).
-        if (readable) {
-          await notifyAgentRead(agentAccessGate, ctx, branch, p);
-          noted = true;
-        }
-        const own = readable && (await isOwnEntryStill(fs, p));
-        if (!own) {
-          const guide = await agentGuide();
-          return {
-            name: p.slice(p.lastIndexOf('/') + 1),
-            type: 'file',
-            size: Buffer.byteLength(guide, 'utf8'),
-            managed: true,
-            movable: false,
-            deletable: false,
-            access: { read: true, write: false, download: false, owner: false },
-            contentMode: 'text',
-            kind: 'text',
-            mime: 'text/markdown',
-            mimeSource: 'extension',
-            textEditable: false,
-            platformGuide: true,
-          };
-        }
-      }
-      if (!noted) await notifyAgentRead(agentAccessGate, ctx, branch, p);
+      await notifyAgentRead(agentAccessGate, ctx, branch, p);
       await assertCanRead(readGateFor(branch, ctx), p);
       // Nothing there is a 404, and the placeholder — never content — gets
       // exactly that answer: the one every file tool gives (see not-found.ts).
@@ -3303,43 +3088,15 @@ export function registerWorkspaceTools(
               : await searchRootKind(fs, searchRoot);
         /** Why a single-file search found nothing, when "no matches" would be a lie. */
         let fileNote: string | undefined;
-        // The guide is searched where it is read: a search of the repository
-        // root covers it, and a search of its own path is a search of what
-        // `read_file` answers there. The composed text is what is searched —
-        // the knowledge base's own readable file first, then the platform's
-        // guide — under the guide's path and with the line numbers a read of
-        // it gives. The walk leaves that one file to this: a match the walk
-        // made there would be the same line again, and one it COUNTED against
-        // `max_results` would be a file later in the tree never searched while
-        // the answer says nothing was cut. A file the caller may not read is
-        // absent from it, as it is from the read.
-        const guidePath = `${kbDirName}/${AGENT_GUIDE_FILE}`;
-        const rel = toKbRelative(searchRoot, kbDirName);
-        const coversGuide =
-          agentGuide !== undefined && (kind === 'directory' ? rel === null : isAgentGuidePath(rel ?? ''));
-        // The search root goes to the read hook — once, and only when it is
-        // repository content: a folder, or a file of the knowledge base's own.
-        // The guide's own path is not told here, because `guideAt` tells the
-        // hook of the organisation's file there exactly as `read_file` does
-        // (after the gate), and the platform's guide alone is nobody's file to
-        // note. Each file the search opens goes to the hook per file below,
-        // before it is opened and whether or not a line of it is answered
-        // (`grepTree`'s admission), so a hook sees every file a grep reads
-        // rather than only its root, and may refuse one as it refuses a
-        // read_file. A tmp ref is no repository content, so there is nothing
-        // to tell.
-        if (!tmp && !(coversGuide && kind !== 'directory')) {
-          await notifyAgentRead(agentAccessGate, ctx, a.branch as string, searchRoot);
-        }
+        // The search root goes to the read hook, once. Each file the search
+        // opens goes to the hook per file below, before it is opened and
+        // whether or not a line of it is answered (`grepTree`'s admission),
+        // so a hook sees every file a grep reads rather than only its root,
+        // and may refuse one as it refuses a read_file. A tmp ref is no
+        // repository content, so there is nothing to tell.
+        if (!tmp) await notifyAgentRead(agentAccessGate, ctx, a.branch as string, searchRoot);
         const notifyRead = (p: string): Promise<void> => notifyAgentRead(agentAccessGate, ctx, a.branch as string, p);
-        if (coversGuide) {
-          if (kind === 'directory') {
-            out.push(...(await grepTree(fs, look, searchRoot, search, max, gate, notifyRead, docs, (p) => p === guidePath)));
-          }
-          const guide = await guideAt(a.branch as string, ctx, guidePath);
-          const [hits] = await search.matchingLines([guide]);
-          pushMatches(out, guidePath, guide, hits!);
-        } else if (kind === 'directory') {
+        if (kind === 'directory') {
           out.push(...(await grepTree(fs, look, searchRoot, search, max, gate, notifyRead, docs)));
         } else {
           // Not a directory: the permission verdict comes BEFORE every other
