@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Surface, TextField } from '../../../shared/components';
 import { useAuth } from '../../auth';
+import { useSpaces } from '../../spaces';
 import { urlForWorkspaceFile } from '../routes/library-paths';
 import { createEmptySkill } from '../services/library.api';
 import { useLibraryReload } from '../state/library-context';
@@ -14,9 +15,9 @@ import { useLibraryToast } from '../state/toast.context';
  *     on it. `canWrite: null` (verdict not in yet) is treated as "not a
  *     writer", same rule the surrounding dialogs use: the cautious path —
  *     a change request — is correct either way, the confident one is not.
- *   - PERSONAL means the caller's own folder, which `createEmptySkill`
- *     ensures via the provisioning endpoint before writing. Always direct:
- *     the ensured folder is theirs by construction.
+ *   - PERSONAL means the caller's personal Skills & Tools space, which
+ *     `createEmptySkill` makes when they have none. Always direct: the
+ *     space is theirs alone.
  *
  * A plugin's folder is named as the catalogue names it (`<Space>/<folder>`).
  */
@@ -63,6 +64,7 @@ export function NewSkillPanel({
 }: NewSkillPanelProps) {
   const { user } = useAuth();
   const reloadLibrary = useLibraryReload();
+  const { refresh: refreshSpaces } = useSpaces();
   const navigate = useNavigate();
   const toast = useLibraryToast();
   const [name, setName] = useState('');
@@ -116,7 +118,9 @@ export function NewSkillPanel({
         // Straight into the new skill's page, editor open: an empty SKILL.md
         // is an invitation to write, not a page to admire.
         toast(`Created ${trimmed}: opening it.`, 'ok');
-        navigate(urlForWorkspaceFile(created.workspacePath, created.branch), { state: { startEditing: true } });
+        // A personal skill has the personal space's address; the space may have been made just now, so the list is read again.
+        if (created.address) void refreshSpaces();
+        navigate(created.address ?? urlForWorkspaceFile(created.workspacePath, created.branch), { state: { startEditing: true } });
       } else {
         // A proposal has no page yet — the skill exists only on the author's
         // branch. It appears right here as an "In review" card (the pending

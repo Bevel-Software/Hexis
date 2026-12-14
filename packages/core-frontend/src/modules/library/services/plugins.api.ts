@@ -178,20 +178,6 @@ export async function deletePlugin(name: string): Promise<void> {
 }
 
 /**
- * Ensure the caller's personal folder (`Plugins/personal/<email part>-<id>/`) exists.
- * Idempotent; the server answers only once the folder and its private access
- * rules exist, so a write into the folder may follow immediately.
- */
-export async function ensurePersonalPlugin(): Promise<{ folder: string; created: boolean }> {
-  const res = await authFetch('/api/plugins/personal', { method: 'POST' });
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error ?? "Couldn't prepare your personal folder.");
-  }
-  return (await res.json()) as { folder: string; created: boolean };
-}
-
-/**
  * Thrown when linking is refused because the caller may edit the plugin but
  * not the skill's access rules — the link would share nothing. The UI turns
  * this into "request write access".

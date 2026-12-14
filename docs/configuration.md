@@ -21,7 +21,7 @@ are entered in the app and nowhere else; see the *retired* rows below.
 | `SECRETS_ENC_KEY` | yes | 32-byte key (base64/hex) encrypting vault secrets + MCP OAuth tokens |
 | `DATABASE_URL` | see note | Postgres connection string. Unset under compose, the app builds it from the `POSTGRES_*` values the bundled db was created with |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | no | Credentials for the bundled database (applied only when its volume is first created) |
-| `GIT_MODE` | setup screen | Where the knowledge-base repo is: `managed` (the deployment keeps it), `github-app` (on GitHub, through a GitHub App) or `token` (any git host, by address and token). See [repository.md](repository.md). Unset, a deployment with `KB_REPO_URL` or `GIT_TOKEN` is on `token` |
+| `GIT_MODE` | setup screen | Where the knowledge-base repo is: `managed` (the deployment keeps it), `github-app` (on GitHub, through a GitHub App) or `token` (any git host, by address and token). See [repository.md](repository.md). Unset, a deployment with `KB_REPO_URL` or `GIT_TOKEN` is on `token`, and one with neither is on `managed`: it starts with no question about a repository |
 | `KB_REPO_URL` | setup screen | With `token`: https clone/push URL of the knowledge-base repo, on any git host |
 | `GIT_TOKEN` / `GIT_USERNAME` | setup screen | With `token`: Git credential (HTTP Basic password / host-specific username; see `.env.example` for per-host usernames) |
 | `GITHUB_APP_REPOSITORY` | setup screen | With `github-app`: the repository, as `owner/name` |

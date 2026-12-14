@@ -1,5 +1,5 @@
 import { DEFAULT_GIT_USERNAME, type GitCredentials } from '../../shared/git.contract.js';
-import type { ManagedRepository } from './managed-repository.js';
+import { MANAGED_DEFAULT_BRANCH, type ManagedRepository } from './managed-repository.js';
 
 /**
  * The ways a deployment can be given the repository its knowledge base
@@ -19,6 +19,28 @@ export function isGitMode(value: unknown): value is GitMode {
 
 /** Reads one setting as it is in effect, or as it would be after a save. */
 export type SettingReader = (key: string) => string;
+
+/**
+ * The mode the settings say. A deployment that names no repository keeps
+ * one itself (D127): nobody is asked where the first one lives, and a
+ * repository on a host is brought in as a space that mirrors it.
+ * `environmentToken` is a token the environment supplies outside the
+ * settings catalogue (the legacy spellings of the variable).
+ */
+export function gitModeIn(read: SettingReader, environmentToken = ''): GitMode {
+  const named = read('gitMode').trim();
+  if (isGitMode(named)) return named;
+  return read('kbRepoUrl') || read('gitToken') || environmentToken ? 'token' : 'managed';
+}
+
+/**
+ * The first repository's default branch as the settings say it. One the
+ * deployment keeps itself has no branches for anyone to look up, so it is
+ * on `main` until somebody names another.
+ */
+export function defaultBranchIn(read: SettingReader, environmentToken = ''): string {
+  return read('defaultBranch') || (gitModeIn(read, environmentToken) === 'managed' ? MANAGED_DEFAULT_BRANCH : '');
+}
 
 /**
  * A repository reached through a GitHub App: which one, and the short-lived
@@ -110,17 +132,21 @@ export class RepositorySource {
   /**
    * Without a reader, the mode IN EFFECT. With one, the mode a save of that
    * reader's values would CHOOSE: the answer validation wants, about values
-   * that are not stored yet. Null: nothing is configured.
+   * that are not stored yet. Null only on a server-worker told that
+   * another put no mode in effect.
    */
   mode(read?: SettingReader): GitMode | null {
     return read ? this.chosen(read) : this.inEffect;
   }
 
-  /** The mode the settings say, which a restart would put in effect. */
-  chosen(read: SettingReader = this.opts.read): GitMode | null {
-    const named = read('gitMode').trim();
-    if (isGitMode(named)) return named;
-    return read('kbRepoUrl') || this.tokenIn(read) ? 'token' : null;
+  /** The mode the settings say ({@link gitModeIn}), which a restart would put in effect. */
+  chosen(read: SettingReader = this.opts.read): GitMode {
+    return gitModeIn(read, this.opts.fallback?.token);
+  }
+
+  /** The first repository's default branch as the settings say it ({@link defaultBranchIn}). */
+  defaultBranch(read: SettingReader = this.opts.read): string {
+    return defaultBranchIn(read, this.opts.fallback?.token);
   }
 
   /**

@@ -2999,15 +2999,16 @@ export function FileExplorer({
           elsewhere ? spaceList : null
         ) : sections ? (
           <>
-            {sections.personal && (
-              // Reserved: the platform's folder, never renamed, moved or
-              // deleted from here. Absent until the first item added under it.
+            {sections.personal?.exists && (
+              // The personal folder of the first repository, for a person who
+              // has one from before personal spaces (D119): reserved, never
+              // renamed, moved or deleted from here. A person without one is
+              // not offered it: their personal space is in the list below.
               <PersonalFolderContext.Provider value={personalFolder}>
                 <FileTreeNode
                   entry={sections.personal.entry}
                   depth={0}
                   reserved
-                  absent={!sections.personal.exists}
                   privateMark
                   initiallyExpanded={false}
                 />

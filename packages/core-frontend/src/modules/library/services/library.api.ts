@@ -10,8 +10,16 @@ import {
 import { openChangeRequest, updateChangeRequest } from '../../pr';
 import { branchSegment } from '../../change-requests';
 import type { AccessRequestRow } from '../../access';
-import { cataloguePlaceOf, siblingBranch } from '../../spaces';
-import { ensurePersonalPlugin } from './plugins.api';
+import {
+  cataloguePlaceOf,
+  ensurePersonalSpace,
+  personalCataloguePlaceOf,
+  personalSpaceAddress,
+  readPersonalFile,
+  removePersonalEntry,
+  savePersonalFile,
+  siblingBranch,
+} from '../../spaces';
 
 /**
  * Library data access. Skills come from the browser skill routes
@@ -293,25 +301,40 @@ export type CreateSkillInput = {
     }
   | {
       /**
-       * The skill is the caller's own: it lands in their personal folder, at
-       * the path the provisioning endpoint answers after it has ensured and
-       * committed the folder. Always a direct write: the ensured folder's
-       * rules name the caller as owner, so the write gate passes on its
-       * own, with no permission special-case anywhere.
+       * The skill is the caller's own: it lands in their personal Skills &
+       * Tools space (D121), which is made when they have none. Always a
+       * direct write: the space is theirs alone.
        */
       personal: true;
     }
 );
 
 export interface CreatedSkill {
-  /** Repo-root-relative path of the new `SKILL.md`. */
+  /** Repo-root-relative path of the new `SKILL.md`; for a personal skill, its path inside the personal space. */
   repoRelativePath: string;
-  /** Workspace-relative path — what the file route wants. */
+  /** Workspace-relative path — what the file route wants. Empty for a personal skill, which is in no workspace. */
   workspacePath: string;
-  /** Where it landed: the default branch, or the author's suggestion branch. */
+  /** Where it landed: the default branch, or the author's suggestion branch. Empty for a personal skill, which is on no branch. */
   branch: string;
   /** True when it went in directly; false when it arrived as a change request. */
   direct: boolean;
+  /** For a personal skill: the address of its page. Every other skill is opened by its workspace path and branch. */
+  address?: string;
+}
+
+/** The person's own skill, written into their personal Skills & Tools space. */
+async function createPersonalSkill(name: string): Promise<CreatedSkill> {
+  const space = await ensurePersonalSpace('skills');
+  const path = `${name}/SKILL.md`;
+  // The panel's collision check runs against a list that can be stale, and a
+  // save replaces what is there: asked first, so a skill of that name is not emptied.
+  const taken = await readPersonalFile(space.id, path).then(
+    () => true,
+    () => false,
+  );
+  if (taken) throw new Error(`You already have a skill named ${name}.`);
+  await savePersonalFile(space.id, path, newSkillMarkdown(name));
+  return { repoRelativePath: path, workspacePath: '', branch: '', direct: true, address: personalSpaceAddress('skills', path) };
 }
 
 /**
@@ -328,14 +351,15 @@ export interface CreatedSkill {
  * back so they can say which of the two happened rather than guess.
  */
 export async function createEmptySkill(input: CreateSkillInput): Promise<CreatedSkill> {
-  const parentPath = 'personal' in input ? (await ensurePersonalPlugin()).folder : input.parentPath;
+  if ('personal' in input) return createPersonalSkill(input.name);
+  const parentPath = input.parentPath;
   // Kept where its folder's space is: that space's default branch, at the path from its repository's root.
   const place = cataloguePlaceOf(parentPath);
   if (!place) throw new Error(`${parentPath} is in no space.`);
   const repoRelativePath = `${place.path}/${input.name}/SKILL.md`;
   const content = newSkillMarkdown(input.name);
 
-  if (!('personal' in input) && !input.canWrite) {
+  if (!input.canWrite) {
     const { branch, kbDirName } = await proposeChange({
       skillName: input.name,
       repoRelativePath,
@@ -371,6 +395,9 @@ export async function createEmptySkill(input: CreateSkillInput): Promise<Created
  * by the same rule that governs editing it.
  */
 export async function removeLibraryItem(cataloguePath: string): Promise<void> {
+  // An item of the person's own space is removed there: it is on no branch.
+  const own = personalCataloguePlaceOf(cataloguePath);
+  if (own) return removePersonalEntry(own.spaceId, own.inside);
   const place = cataloguePlaceOf(cataloguePath);
   if (!place) throw new Error(`${cataloguePath} is in no space.`);
   const { workspace } = await getOrCreateWorkspace(place.branch);

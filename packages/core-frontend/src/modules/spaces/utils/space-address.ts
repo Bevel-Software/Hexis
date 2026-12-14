@@ -1,6 +1,9 @@
 import { branchLabel, inSameRepository, siblingBranch } from './branch-label';
 import { pathBelowKbDir, spaceHolding, type ReachableSpace } from './space-location';
-import type { SpaceApp } from '../services/spaces.api';
+import type { SpaceApp, SpaceSummary } from '../services/spaces.api';
+
+/** A personal space, as far as an address needs it. */
+export type PersonalSpace = Pick<SpaceSummary, 'id' | 'app' | 'name'>;
 
 /**
  * The address of a file in the browser. It names the file's space:
@@ -60,6 +63,8 @@ const SKILLS_OWN_SEGMENTS = new Set(['teams', 'welcome', 'owned', 'yours', 'plug
 export interface SpaceAddresses {
   /** The spaces a person may open. */
   spaces: readonly ReachableSpace[];
+  /** The person's own personal spaces. They are on no branch and have an address of their own (`personal-space-address.ts`). */
+  personal: readonly PersonalSpace[];
   /** The folder of a workspace that holds the repository: the first segment of a workspace path. */
   kbDirName: string;
 }
@@ -69,14 +74,15 @@ export interface SpaceAddresses {
  * configuration before anything draws. The spaces arrive once a person is
  * signed in, and the shell draws no route before their first answer.
  */
-let current: SpaceAddresses = { spaces: [], kbDirName: 'knowledge-base' };
+let current: SpaceAddresses = { spaces: [], personal: [], kbDirName: 'knowledge-base' };
 
 /** Say what is known now. Builders are called while drawing, so they read this and take no list. */
 export function configureSpaceAddresses(next: Partial<SpaceAddresses>): void {
   const kbDirName = next.kbDirName || current.kbDirName;
   const spaces = next.spaces ?? current.spaces;
-  if (kbDirName === current.kbDirName && spaces === current.spaces) return;
-  current = { spaces, kbDirName };
+  const personal = next.personal ?? current.personal;
+  if (kbDirName === current.kbDirName && spaces === current.spaces && personal === current.personal) return;
+  current = { spaces, personal, kbDirName };
 }
 
 export function currentSpaceAddresses(): SpaceAddresses {

@@ -85,7 +85,7 @@ import type { IFsProbe, ITreeWalker } from '../shared/fs.contract.js';
 import type { IGitRunner } from '../shared/git.contract.js';
 import { VersionControlDomainError } from '../shared/domain-errors.js';
 import { ManagedRepository, MANAGED_DEFAULT_BRANCH } from '../modules/settings/managed-repository.js';
-import { RepositorySource, type GitMode } from '../modules/settings/repository-source.js';
+import { RepositorySource, defaultBranchIn, type GitMode } from '../modules/settings/repository-source.js';
 import { AppliedEverywhere } from './applied-everywhere.js';
 import { GitHubAppConnection, githubRepositoryNameOf } from '../modules/github-app/index.js';
 import { ChangeRequestMirror, DbChangeRequestMirrorStore, DbChangeRequestReader } from '../modules/change-request-mirror/index.js';
@@ -817,7 +817,8 @@ async function buildCoreServices(
    */
   const kb = new KbContext(
     kbDirName,
-    KbContext.branchModelOrUnconfigured(KbContext.modelOf(settings.resolve('defaultBranch'))),
+    // A deployment that names no repository keeps one itself, on `main` (D127): it is configured from its first boot.
+    KbContext.branchModelOrUnconfigured(KbContext.modelOf(defaultBranchIn((key) => settings.resolve(key), config.gitToken))),
     settings.resolveKbLayout(),
   );
   // The shared package's process-wide live bindings, kept in step with `kb`
