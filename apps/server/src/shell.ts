@@ -15,7 +15,6 @@ export type ShellGraph = Pick<ShutdownDeps, 'commitWorker' | 'db'> &
   Partial<
     Pick<
       ShutdownDeps,
-      | 'pluginJoinRequestJobs'
       | 'patternMatcher'
       | 'documentExtractor'
       | 'versionControlService'

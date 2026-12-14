@@ -24,10 +24,6 @@ function fakeCore(): ShellGraph & { order: string[] } {
     order,
     commitWorker: { stop: async () => void order.push('commitWorker.stop') },
     db: { $client: { end: async () => void order.push('db.end') } } as unknown as ShellGraph['db'],
-    pluginJoinRequestJobs: {
-      stopSweeping: () => void order.push('jobs.stopSweeping'),
-      drain: async () => void order.push('jobs.drain'),
-    },
     // The server-worker's state services: the declared jobs (the sweeps
     // among them) and the connection its locks are held through.
     state: {
@@ -45,9 +41,7 @@ function fakeCore(): ShellGraph & { order: string[] } {
 
 /** The stop sequence's order for `fakeCore`, after the server (when one listens). */
 const RELEASE_ORDER = [
-  'jobs.stopSweeping',
   'versionControl.stopTidying',
-  'jobs.drain',
   'state.jobs.stop',
   'versionControl.drainTidy',
   'matcher.close',
