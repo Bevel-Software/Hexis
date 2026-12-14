@@ -312,9 +312,11 @@ The volumes, and what each holds:
   recreated from the shared repository (which fetches from your git remote);
   knowledge-base edits not yet committed (a write reaches disk before the
   commit worker commits it) and scratch files live only in this volume.
-- **backups** — the change-review backup ledger, and the knowledge base's
-  one git repository (`.kb-repository/`) that every branch's working copy is
-  a worktree of. It holds commits that have not been pushed yet, so keep
+- **backups** — the change-review backup ledger, and the git repositories
+  (`.kb-repositories/<key>/`, one per repository) that every branch's working
+  copy is a worktree of. A repository kept in `.kb-repository/` by an earlier
+  release is moved to `.kb-repositories/primary/` at the first start. It
+  holds commits that have not been pushed yet, so keep
   this volume with the workspaces volume: a redeploy that loses it while
   keeping the workspaces recreates the working copies from the remote.
 

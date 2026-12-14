@@ -12,6 +12,7 @@ import type { IKeyedLock, ISharedState, ISharedStore, ISignal, StoreDeclaration 
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import { LOCKS } from '../../contracts/locks.js';
 import { PRIMARY_REPOSITORY_KEY, branchForWorkspaceId, gitBranchOf, workspaceIdForBranch } from '../../shared/workspace-id.js';
+import { OTHER_REPOSITORIES_DIR } from '../../shared/repository-dirs.js';
 import {
   cloneCredentialConfigArgs,
   cloneTrackingConfigArgs,
@@ -95,6 +96,18 @@ const BOT_EMAIL = 'bevel-workflow@bevel.software';
  */
 export function repositoryDirFor(workspacesRoot: string, kbDirName: string, override?: string): string {
   const root = override ?? `${path.resolve(workspacesRoot)}.repository`;
+  // The rule every repository's folder follows (`repositoryDirOf`): by its key.
+  return path.join(root, OTHER_REPOSITORIES_DIR, PRIMARY_REPOSITORY_KEY, `${kbDirName}.git`);
+}
+
+/**
+ * Where the first repository was before every repository's folder followed
+ * one rule: `<root>/.kb-repository/<kb folder>.git` under an `override`,
+ * else `<workspaces root>.repository/<kb folder>.git`. The start-up phase
+ * moves it from here (`KbStartupRunner`).
+ */
+export function formerRepositoryDirFor(workspacesRoot: string, kbDirName: string, override?: string): string {
+  const root = override ? path.join(override, '.kb-repository') : `${path.resolve(workspacesRoot)}.repository`;
   return path.join(root, `${kbDirName}.git`);
 }
 

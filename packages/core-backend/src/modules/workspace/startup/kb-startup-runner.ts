@@ -24,7 +24,7 @@ import {
   type GitFailureKind,
 } from '../../../shared/git-failure.js';
 import { redactSecret, urlQuerySecrets } from '../../../shared/redact-secret.js';
-import { normalizeRepositoryAddress, sameRepository, assertValidBranchName } from '../../kb-fs/index.js';
+import { normalizeRepositoryAddress, sameRepository, assertValidBranchName, readGitfile } from '../../kb-fs/index.js';
 import { setAsideClone, setAsideRepository, setAsideRootFor, setAsideStamp } from '../set-aside-clone.js';
 import { workingCopyShape, type WorkingCopyShape } from '../kb-repository.js';
 import type { FetchOptions, IKbRepository } from '../kb-repository.contract.js';
@@ -85,6 +85,13 @@ export interface KbStartupRunnerOptions {
    */
   checkouts?: { run<T>(key: string, fn: () => Promise<T>): Promise<T> };
   workspacesRoot: string;
+  /**
+   * Where this repository's folder was in a release before every repository
+   * followed one folder rule (`formerRepositoryDirFor`). A folder still
+   * there is moved to where the repository is now, at the start of the
+   * phase. Absent: nothing is moved.
+   */
+  formerRepositoryDir?: string;
   /**
    * Where a working copy of a repository that is no longer the configured one
    * is moved to, under a folder named for the moment it happened — see
@@ -642,6 +649,8 @@ export class KbStartupRunner {
       this.listedAt = fetchInstant();
       // Before the remote is asked: it needs none, and a server that starts
       // with the remote down must still find its checkouts where it looks.
+      // The repository's own folder first: everything after asks it.
+      await this.moveRepositoryFolder();
       await this.qualifyCheckoutFolders();
       const heads = await this.ensureRemote();
       // AFTER the remote answered: the configured address is known to be a
@@ -1187,6 +1196,51 @@ export class KbStartupRunner {
    * in place (its tip was imported before it moved, and the worktree was not
    * used yet: the rename of step 5 comes first), and put back when it is not.
    */
+  /**
+   * The repository's folder follows the rule every repository's does
+   * (`repositoryDirOf`): a folder still where a release before that kept it
+   * is moved, and each checkout that names the old place is told the new one
+   * (`git worktree repair`).
+   *
+   * Safe to run again, and after a crash between the two halves: the move is
+   * made only while the old folder is there and the new one is not, and the
+   * repair is asked for every checkout that still names the old place,
+   * whichever start moved the folder. With both folders there nothing is
+   * touched: said in the log, for a person to look at.
+   */
+  private async moveRepositoryFolder(): Promise<void> {
+    const from = this.opts.formerRepositoryDir;
+    const to = this.repository.dir;
+    if (!from || path.resolve(from) === path.resolve(to)) return;
+    const there = (dir: string): Promise<boolean> => fs.stat(dir).then(() => true, () => false);
+    if (await there(from)) {
+      if (await there(to)) {
+        startupLog.warn(`the repository folder "${from}" was not moved: "${to}" is already there.`);
+        return;
+      }
+      await fs.mkdir(path.dirname(to), { recursive: true });
+      await fs.rename(from, to);
+      // The folder it was alone in, when it is empty now.
+      await fs.rmdir(path.dirname(from)).catch(() => undefined);
+      startupLog.info(`moved the repository folder to "${to}".`);
+    }
+    if (!(await there(to))) return;
+    const inOldPlace = (dir: string): boolean => {
+      const rel = path.relative(path.resolve(from), dir);
+      return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+    };
+    const checkouts: string[] = [];
+    for (const entry of await fs.readdir(this.opts.workspacesRoot, { withFileTypes: true }).catch(() => [])) {
+      if (!entry.isDirectory()) continue;
+      const checkout = path.join(this.opts.workspacesRoot, entry.name, this.opts.kbDirName);
+      const named = await readGitfile(path.join(checkout, '.git')).catch(() => null);
+      if (named !== null && inOldPlace(named)) checkouts.push(checkout);
+    }
+    if (checkouts.length === 0) return;
+    await git(this.opts.gitRunner, to, ['worktree', 'repair', ...checkouts]);
+    startupLog.info(`told ${checkouts.length} checkout(s) where the repository is now.`);
+  }
+
   /**
    * The disk half of migration `0036_qualified_branch_refs`: a checkout
    * folder is named by its workspace id, and an id written before every

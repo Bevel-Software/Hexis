@@ -19,7 +19,7 @@ import { getDb, type Database } from '../modules/database/connection.js';
 import { runCoreMigrations } from '../modules/database/migrate.js';
 import { coreMigrationsDir } from '../assets.js';
 import { WorkspaceService } from '../modules/workspace/workspace.service.js';
-import { KbRepository, repositoryDirFor } from '../modules/workspace/kb-repository.js';
+import { KbRepository, formerRepositoryDirFor, repositoryDirFor } from '../modules/workspace/kb-repository.js';
 import type { IKbRepository } from '../modules/workspace/kb-repository.contract.js';
 import { KbRepositories } from '../modules/workspace/kb-repositories.js';
 import { perRepository } from '../modules/workspace/per-repository.js';
@@ -1035,7 +1035,7 @@ async function buildCoreServices(
    * repository per tenant.
    */
   const kbRepository: IKbRepository = new KbRepository({
-    dir: repositoryDirFor(config.workspacesRoot, kbDirName, path.join(config.backupsRoot, '.kb-repository')),
+    dir: repositoryDirFor(config.workspacesRoot, kbDirName, config.backupsRoot),
     kbRepoUrl: () => repositorySource.url(),
     gitRunner,
     locks: state.locks,
@@ -1252,6 +1252,8 @@ async function buildCoreServices(
     // The one repository every branch workspace is a worktree of — the same
     // instance the workspace service holds (see `kbRepository` above).
     repository: kbRepository,
+    // Where a release before the one folder rule kept it: moved at the start of the phase.
+    formerRepositoryDir: formerRepositoryDirFor(config.workspacesRoot, kbDirName, config.backupsRoot),
     // The repositories beside it are made, and their default branches given
     // a working copy, after the phase (see `prepareOtherRepositories`).
     repositories: kbRepositories,

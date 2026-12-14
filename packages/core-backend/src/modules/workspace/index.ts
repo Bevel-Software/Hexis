@@ -19,6 +19,7 @@ export { OCTET_STREAM, rawExtensionOf, rawMimeFor } from './file-readers/raw-mim
  */
 export {
   KbRepository,
+  formerRepositoryDirFor,
   repositoryDirFor,
   workingCopyShape,
   type WorkingCopyShape,
