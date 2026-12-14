@@ -4,6 +4,7 @@ import { pgErrorCode, repositories } from '../database/index.js';
 import { PRIMARY_REPOSITORY_KEY } from '../../shared/workspace-id.js';
 import type {
   CreateRepositoryInput,
+  FirstRepositoryFacts,
   IRepositoryStore,
   RepositoryCrMirror,
   RepositoryPatch,
@@ -26,7 +27,7 @@ export class DbRepositoryStore implements IRepositoryStore {
     const rows = await this.db
       .select()
       .from(repositories)
-      .orderBy(sql`(${repositories.source} = 'primary') desc`, asc(repositories.key));
+      .orderBy(sql`(${repositories.key} = ${PRIMARY_REPOSITORY_KEY}) desc`, asc(repositories.key));
     return rows.map(toRecord);
   }
 
@@ -40,22 +41,21 @@ export class DbRepositoryStore implements IRepositoryStore {
     return row ? toRecord(row) : null;
   }
 
-  async ensurePrimary(defaultBranch: string, tx?: DbExecutor): Promise<RepositoryRecord> {
-    const q = tx ?? this.db;
-    // The unique key decides between two callers: one inserts, the other's
-    // insert does nothing, and both read the one row.
-    await q
+  async ensureFirst(facts: FirstRepositoryFacts, tx?: DbExecutor): Promise<RepositoryRecord> {
+    // The unique key decides between two callers: one inserts, the other
+    // writes the same facts over the row, and both are answered the one row.
+    const [row] = await (tx ?? this.db)
       .insert(repositories)
-      .values({ key: PRIMARY_REPOSITORY_KEY, source: 'primary', defaultBranch })
-      .onConflictDoNothing({ target: repositories.key });
-    const [row] = await q.select().from(repositories).where(eq(repositories.key, PRIMARY_REPOSITORY_KEY)).limit(1);
+      .values({ key: PRIMARY_REPOSITORY_KEY, ...facts })
+      .onConflictDoUpdate({ target: repositories.key, set: { ...facts } })
+      .returning();
     if (!row) throw new Error('the first repository has no row after it was ensured');
     return toRecord(row);
   }
 
   async create(input: CreateRepositoryInput, tx?: DbExecutor): Promise<RepositoryRecord> {
     assertRepositoryKey(input.key);
-    if (input.key === PRIMARY_REPOSITORY_KEY || input.source === 'primary') {
+    if (input.key === PRIMARY_REPOSITORY_KEY) {
       throw new RepositoryRefusedError('The first repository is made by the deployment itself.', 400, 'repository-primary-reserved');
     }
     if (input.source === 'external' && !input.url) {
@@ -117,7 +117,7 @@ export class DbRepositoryStore implements IRepositoryStore {
     try {
       const removed = await (tx ?? this.db)
         .delete(repositories)
-        .where(sql`${repositories.id} = ${id} and ${repositories.source} <> 'primary'`)
+        .where(sql`${repositories.id} = ${id} and ${repositories.key} <> ${PRIMARY_REPOSITORY_KEY}`)
         .returning({ id: repositories.id });
       if (removed.length > 0) return true;
     } catch (err) {

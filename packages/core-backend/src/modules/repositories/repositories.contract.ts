@@ -1,7 +1,15 @@
 import type { DbExecutor } from '../database/index.js';
 
-/** Where a repository's commits live: the deployment's first one, one Hexis keeps itself, or one on a host. */
-export type RepositorySource = 'primary' | 'managed' | 'external';
+/** Where a repository's commits live: Hexis keeps it itself, or it is on a host. */
+export type RepositorySource = 'managed' | 'external';
+
+/** What the deployment's settings say of the repository it was set up with. */
+export interface FirstRepositoryFacts {
+  readonly source: RepositorySource;
+  /** Its address on a host; null for one Hexis keeps. */
+  readonly url: string | null;
+  readonly defaultBranch: string;
+}
 
 /** `hexis`: changes are made in Hexis and pushed. `both`: commits made on the host are taken in too. */
 export type RepositorySyncDirection = 'hexis' | 'both';
@@ -31,7 +39,7 @@ export interface RepositoryRecord {
 
 export interface CreateRepositoryInput {
   readonly key: string;
-  /** `managed` or `external`. The first repository is made by `ensurePrimary` only. */
+  /** The first repository is made by `ensureFirst` only. */
   readonly source: RepositorySource;
   readonly url?: string | null;
   readonly credentialSealed?: string | null;
@@ -79,12 +87,13 @@ export interface IRepositoryStore {
   byId(id: string): Promise<RepositoryRecord | null>;
   byKey(key: string): Promise<RepositoryRecord | null>;
   /**
-   * The row of the deployment's first repository, made on the first call.
+   * The row of the deployment's first repository, made on the first call and
+   * brought in step with `facts` on every call: the settings are still where
+   * its address and default branch are changed.
    * Safe to call from several server-workers at once: one row comes of it.
-   * A row that exists is answered as it is; `defaultBranch` is for the first call.
    */
-  ensurePrimary(defaultBranch: string, tx?: DbExecutor): Promise<RepositoryRecord>;
-  /** Add a repository. Refuses a malformed key, a key in use, and the first repository's own key and source. */
+  ensureFirst(facts: FirstRepositoryFacts, tx?: DbExecutor): Promise<RepositoryRecord>;
+  /** Add a repository. Refuses a malformed key, a key in use, and the first repository's own key. */
   create(input: CreateRepositoryInput, tx?: DbExecutor): Promise<RepositoryRecord>;
   /** Change a repository's settings. Answers the row afterwards, or null when there is none. */
   update(id: string, patch: RepositoryPatch, tx?: DbExecutor): Promise<RepositoryRecord | null>;

@@ -5,6 +5,7 @@
  */
 export type {
   CreateRepositoryInput,
+  FirstRepositoryFacts,
   IRepositoryStore,
   RepositoryCrMirror,
   RepositoryPatch,
@@ -14,7 +15,7 @@ export type {
   RepositorySyncErrorKind,
   RepositorySyncOutcome,
 } from './repositories.contract.js';
-export { RepositoryRefusedError, assertRepositoryKey } from './repository-key.js';
+export { RepositoryRefusedError, assertRepositoryKey, isFirstRepository } from './repository-key.js';
 export { DbRepositoryStore } from './repository.store.js';
 // The repositories beside the first, as a running server reads them: without waiting, the same on every server-worker.
 export {

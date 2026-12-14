@@ -1851,8 +1851,12 @@ async function buildCoreServices(
     },
     connectedRepositoryInside: (fullName, branch) => githubApp.insideOf(fullName, branch),
     first: {
-      // Git's own name: it is stored in the repository's row.
-      defaultBranch: () => kb.branchModel.defaultBranch,
+      // What the settings say, written to its row at every start. The
+      // default branch is git's own name, as a row stores it.
+      facts: () =>
+        repositorySource.mode() === 'managed'
+          ? { source: 'managed', url: null, defaultBranch: kb.branchModel.defaultBranch }
+          : { source: 'external', url: repositorySource.url() || null, defaultBranch: kb.branchModel.defaultBranch },
       folders: () => ({
         knowledge: kb.layout.knowledgeBaseDir,
         skills: kb.layout.skillsDir,
