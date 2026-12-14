@@ -58,7 +58,7 @@ export function WorkspaceItemRoute() {
   const addressed = useAddressedFile({ correct: true });
   const [searchParams] = useSearchParams();
   const location = useLocation();
-  const { kbDirName, fileTree } = useWorkspace();
+  const { kbDirName, fileTree, workspaceId } = useWorkspace();
   // The path from the repository's root: what the catalog and the two roots speak.
   const repositoryPath = pathBelowKbDir(addressed.path, kbDirName) ?? '';
   // What this address is, for the state below: a new address is a fresh visit.
@@ -164,8 +164,10 @@ export function WorkspaceItemRoute() {
   const tail = catalogue.slice(below.length + 1).split('/');
   const last = tail[tail.length - 1]!;
   // The workspace tree, asked with a catalogue path.
+  // Only a tree of the space's own branch can witness: another repository's tree says nothing of it.
+  const ownTree = workspaceId === encodeURIComponent(here.space.defaultBranch) ? fileTree : null;
   const witness = (folder: string) =>
-    folderHasSkillMd(fileTree, kbDirName ? `${kbDirName}/${[here.space.folder, folder.slice(here.space.name.length + 1)].filter(Boolean).join('/')}` : null);
+    folderHasSkillMd(ownTree, kbDirName ? `${kbDirName}/${[here.space.folder, folder.slice(here.space.name.length + 1)].filter(Boolean).join('/')}` : null);
 
   // A `.tool` is a tool page wherever it sits: manuals are found at any depth.
   if (last.toLowerCase().endsWith('.tool')) {

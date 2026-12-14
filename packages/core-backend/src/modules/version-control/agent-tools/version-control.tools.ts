@@ -20,11 +20,20 @@ import { CHANGE_REQUEST_PATH_LIMIT } from '../change-request-ownership.js';
 import { APPLY_FAILURE_REASON_WITHHELD, fileIsReadable, pathsOf } from './change-request-read-shape.js';
 import { VersionControlDomainError } from '../../../shared/domain-errors.js';
 
+/**
+ * The answer keys under which these tools name a path from the repository's
+ * root, with no repository folder in front. Never `from` or `to`, which a
+ * history answer uses for branches and commits.
+ */
+const HISTORY_PATH_KEYS: ReadonlySet<string> = new Set(['path', 'paths', 'previousPath', 'changedPaths', 'uncommittedPaths']);
+/** The other answer keys that name a workspace path, always with the repository folder in front. Apart from the above, so no path is turned twice. */
+const OTHER_PATH_KEYS: ReadonlySet<string> = new Set([...ANSWERED_PATH_KEYS].filter((k) => !HISTORY_PATH_KEYS.has(k)));
+
 /** The `space` input of a tool that takes a branch and no path (D112). */
 const SPACE_INPUT: JsonSchema = {
   type: 'string',
   minLength: 1,
-  description: 'The space the branches are in: their names are read in its repository. Needed for a space kept in a repository of its own.',
+  description: 'The space whose repository the branches are in.',
 };
 
 /** `knowledge-base/KnowledgeBase/x.md` → `KnowledgeBase/x.md`; anything else unchanged. */
@@ -285,7 +294,12 @@ export function registerVersionControlTools(
           // space the call names, and each path in the repository of its space.
           const placed = toWorkspaceArgs(spaces, kbDirName, withBranchesInSpace(spaces, normalized));
           const answer = await spec.handler(placed.args, ctx);
-          return placed.same ? answer : withOutwardPaths(answer, ANSWERED_PATH_KEYS, placed.outward);
+          if (placed.same) return answer;
+          // These tools answer paths with or without the repository folder in
+          // front; either is turned back into the space path the caller passes.
+          const outward = (p: string): string =>
+            p.startsWith(`${kbDirName}/`) ? placed.outward(p) : stripKbDir(placed.outward(`${kbDirName}/${p}`), kbDirName);
+          return withOutwardPaths(withOutwardPaths(answer, OTHER_PATH_KEYS, placed.outward), HISTORY_PATH_KEYS, outward);
         },
         { write: spec.write },
       ),

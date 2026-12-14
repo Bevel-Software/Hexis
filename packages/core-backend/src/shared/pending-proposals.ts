@@ -1,7 +1,7 @@
 import type { ChangeRequest, IVersionControlService } from '@bevel-software/platform-shared';
 import type { WorkspaceService } from '../modules/workspace/workspace.service.js';
 import type { KbContext } from './kb-context.js';
-import { workspaceIdForBranch } from './workspace-id.js';
+import { gitBranchOf, workspaceIdForBranch } from './workspace-id.js';
 import type { IAccessControl } from '../modules/access/access-control.interface.js';
 import { canonicalEmail, hashEmail } from './email-identity.js';
 import { printable } from './printable.js';
@@ -145,7 +145,8 @@ export async function readAt(
   repoRelPath: string,
 ): Promise<string | null> {
   try {
-    return await workspaceService.readFileAtRef(wsId, `origin/${branch}`, repoRelPath);
+    // Git's own name for the branch: a reference of another repository carries a `~` git cannot read.
+    return await workspaceService.readFileAtRef(wsId, `origin/${gitBranchOf(branch)}`, repoRelPath);
   } catch (err) {
     // Every interpolated value is attacker-shaped: the path and the branch come
     // off a change request somebody else opened, and the reason comes off git.

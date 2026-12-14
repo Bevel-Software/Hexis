@@ -86,7 +86,7 @@ export interface ToolBranchPort {
 const BRANCH_INPUTS = ['branch', 'sourceBranch', 'targetBranch', 'from', 'base', 'head'] as const;
 
 /** The answer keys whose string value is a branch: turned into plain names before an answer leaves. */
-const BRANCH_OUTPUTS: ReadonlySet<string> = new Set(['branch', 'sourceBranch', 'targetBranch', 'base', 'from', 'into', 'baseBranch', 'headBranch']);
+const BRANCH_OUTPUTS: ReadonlySet<string> = new Set(['branch', 'sourceBranch', 'targetBranch', 'base', 'forkBase', 'from', 'into', 'baseBranch', 'headBranch']);
 
 /** `args` with every branch it names as the storage layer names it. */
 async function inwardBranches(args: Record<string, unknown>, branches: ToolBranchPort | undefined): Promise<Record<string, unknown>> {

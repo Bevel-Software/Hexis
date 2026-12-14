@@ -429,12 +429,13 @@ export async function fetchLocalOnlyManuals(config: HexisMcpConfig): Promise<Map
     const given = (t as { slug?: unknown })?.slug;
     if (typeof name !== 'string' || name.length === 0) continue;
     // An older deployment sends no slug: the manual is named by the tool's
-    // name. It sends no plugin either, but the manual's path
-    // (`Plugins/<folder>/…`), whose folder its archive route takes.
+    // name. It sends no `plugin` field either, but the manual's path
+    // (`Plugins/<folder>/…`), whose folder its archive route takes. A
+    // current one says `plugin: null` for a tool in no plugin.
     const slug = typeof given === 'string' && given.length > 0 ? given : name;
     const path = (t as { path?: unknown })?.path;
-    const olderFolder = typeof path === 'string' ? (path.split('/')[1] ?? '') : '';
-    manuals.set(name, { slug, plugin: typeof plugin === 'string' && plugin.length > 0 ? plugin : olderFolder || null });
+    const olderFolder = !('plugin' in (t as object)) && typeof path === 'string' && path.split('/').length > 2 ? path.split('/')[1]! : null;
+    manuals.set(name, { slug, plugin: typeof plugin === 'string' && plugin.length > 0 ? plugin : olderFolder });
   }
   return manuals;
 }

@@ -393,7 +393,11 @@ export class PluginProvisionService {
         // ENSURE semantics even under a race the lock cannot see (another
         // process, a checkout that appeared between check and write): the
         // folder existing is this method's success case, never its error.
-        if (err instanceof PluginProvisionError && err.status === 409) return alreadyThere();
+        // Only when it is there: a 409 for another reason (the identity is
+        // held by another folder, such as an old `personal-<id>`) is said.
+        if (err instanceof PluginProvisionError && err.status === 409 && (await this.findPersonalFolder(root, user)) !== null) {
+          return alreadyThere();
+        }
         throw err;
       }
       return provisioned(target.listed, pluginManifestName(identity), identity, true);

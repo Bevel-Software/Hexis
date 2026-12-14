@@ -239,7 +239,7 @@ export function registerChangeRequestReadTools(
         state: { type: 'string', enum: ['open', 'closed', 'all'], description: 'Default `open`. `closed` covers applied and declined alike; the answer says which.' },
         head: { type: 'string', description: 'Source branch — list only requests coming FROM it.' },
         base: { type: 'string', description: 'Target branch — list only requests going INTO it.' },
-        space: { type: 'string', minLength: 1, description: 'The space `head` and `base` are in: their names are read in its repository.' },
+        space: { type: 'string', minLength: 1, description: 'The space whose repository `head` and `base` are in.' },
         author: { type: 'string', description: "The author's email, or their `author.login`." },
         ...pagingInputs,
       },
