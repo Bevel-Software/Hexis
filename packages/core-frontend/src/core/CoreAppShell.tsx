@@ -51,6 +51,8 @@ import { GetStartedColumn } from '../modules/onboarding/components/GetStartedCol
 import { InviteDialogProvider } from '../modules/onboarding/state/invite-dialog';
 import { OpenChangeRequestDialog } from '../modules/pr/components/OpenChangeRequestDialog';
 import { ChangeRequestLink } from '../modules/change-requests/components/ChangeRequestLink';
+import { PersonalSpacePage } from '../modules/spaces/components/PersonalSpacePage';
+import { PERSONAL_SPACE_ROUTE } from '../modules/spaces';
 import { useMediaQuery } from '../modules/layout/hooks/useMediaQuery';
 import { NARROW_QUERY } from '../modules/layout/breakpoints';
 import { setSidebarCollapsed } from '../modules/layout';
@@ -564,6 +566,9 @@ export function ShellRoutes({ apps, settingsPages = [] }: { apps: AppDef[]; sett
           OUTSIDE the settings layout and the apps, like the `/connect`
           redirect: a landing target, not a destination with a nav row. */}
       <Route path={SHELL_PATHS.changeRequest} element={<ChangeRequestLink />} />
+      {/* A person's own space of an app. It is kept in the database and has
+          no branch, so it is a page of its own and not a place in an app's tree. */}
+      <Route path={PERSONAL_SPACE_ROUTE} element={<PersonalSpacePage />} />
       <Route path={SHELL_PATHS.oldFileLink} element={<OldFileLinkRedirect />} />
       <Route path="*" element={<Navigate to={KNOWLEDGE_HOME} replace />} />
     </Routes>
