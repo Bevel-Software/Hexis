@@ -270,7 +270,7 @@ describe('what the guide tells an agent', () => {
    * private has a home of its own, their personal space, and the agent puts
    * it there without a question.
    */
-  it('says what is private goes in the personal space without a question, and a personal plugin holds only skills and tools', async () => {
+  it('says what is private goes in the personal space without a question, and the personal Skills and Tools space holds only skills and tools', async () => {
     const guide = await composeAgentGuide({ knowledgeBaseDir: 'Docs', skillsDir: 'Abilities', pluginsDir: 'Extensions' });
     const placement = section(guide, '## Where a new file goes').replace(/\s+/g, ' ');
     expect(placement).toContain('What the person calls private goes in their personal space, without a question.');
@@ -280,8 +280,10 @@ describe('what the guide tells an agent', () => {
     // The folder in the repository is no longer where private knowledge goes.
     expect(placement).not.toContain('Docs/personal/<email part>-<id>/');
     expect(placement).not.toContain('personal knowledge folder');
-    expect(placement).toContain("A personal plugin holds only its owner's skills and tools");
-    expect(placement).toContain('Extensions/personal/<email part>-<id>/');
+    expect(placement).toContain("**A personal space for skills and tools holds only its owner's skills and tools** (`<Name>'s Skills and Tools`, from `my_plugin`)");
+    expect(placement).toContain("A person's private skill goes in their personal space for skills and tools (`my_plugin`).");
+    // The personal plugin folder in the repository is no longer where they go.
+    expect(placement).not.toContain('Extensions/personal/<email part>-<id>/');
     // A skill's own bundled files are part of the skill and stay welcome, so the
     // rule does not deter an agent from writing a COMPLETE skill.
     expect(placement).toContain("each skill's own files");
@@ -309,30 +311,27 @@ describe('what the guide tells an agent', () => {
   });
 
   /**
-   * Every agent-facing mention of the folder calls it the "personal plugin" —
-   * the name the app itself shows. The three phrases the guide used instead are
-   * what an agent matched "keep this private" against, so they are pinned out
-   * of the WHOLE guide rather than out of one section. And every rendered
-   * section names the shared layout, never the retired `personal-<id>`.
+   * A person's own things are two personal spaces now: one for knowledge
+   * (`my_knowledge_folder`) and one for skills and tools (`my_plugin`). No
+   * rendered section still sends them to a folder under the plugins or the
+   * knowledge root, nor uses the retired names.
    */
-  it('calls the folder the "personal plugin" everywhere, names the new paths, and never calls the plugin a "space"', async () => {
+  it('names the two personal spaces, and no personal folder under a root', async () => {
     for (const layout of [DEFAULT_KB_LAYOUT, { knowledgeBaseDir: 'Docs', skillsDir: 'Abilities', pluginsDir: 'Extensions' }]) {
       const guide = await composeAgentGuide(layout);
       for (const retired of ['private space', 'personal knowledge folder', 'personal-<id>']) {
         expect(guide, retired).not.toContain(retired);
-      }
-      // "Personal space" names the person's Knowledge space now, and only that.
-      for (const line of guide.split('\n').filter((l) => /personal space|own space/.test(l))) {
-        expect(line, line).not.toMatch(/plugin/i);
       }
       const plugins = 'pluginsDir' in layout ? layout.pluginsDir : DEFAULT_KB_LAYOUT.pluginsDir;
       const knowledge = 'knowledgeBaseDir' in layout ? layout.knowledgeBaseDir : DEFAULT_KB_LAYOUT.knowledgeBaseDir;
       // The places that introduce it: the `my_plugin` bullet, the sentence
       // on moving a skill, the placement rule, and the `everyone` note.
       const prose = guide.replace(/\s+/g, ' ');
-      expect(prose).toContain(`\`my_plugin\`: the user's personal plugin, \`${plugins}/personal/<email part>-<id>/\`, created on first use.`);
-      expect(prose).toContain('A skill moves from a personal plugin to a shared one by moving its folder.');
-      expect(prose).toContain("A person's private skill goes in their personal plugin");
+      expect(prose).toContain("`my_plugin`: the user's personal space for skills and tools (`<Name>'s Skills and Tools`), created on first use.");
+      expect(prose).toContain('It is no plugin: their own skills go straight in it, each in a folder with a `SKILL.md`, and their own tools as `.tool` files.');
+      expect(prose).toContain('It has no drafts and no MCP servers.');
+      expect(prose).toContain("A person's own skills and tools go in their personal space (`my_plugin`), which is no plugin.");
+      expect(prose).not.toContain(`${plugins}/personal/<email part>-<id>/`);
       expect(prose).toContain(
         "A person's personal folders grant their owner access and deny `everyone` outright, Admin included, so opening a parent folder never opens them.",
       );
