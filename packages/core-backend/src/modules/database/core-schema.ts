@@ -1299,6 +1299,14 @@ export const changeQueueItems = pgTable('change_queue_items', {
   content: text('content'),
   blobId: text('blob_id'),
   mode: text('mode'),
+  /**
+   * For a change to a draft: what the file held when it was changed, as a
+   * content id (the version the person, or the agent, was looking at). Null
+   * when no file was there, and for a change to a default branch. What tells
+   * an edit made over the default branch's newer version of a file from one
+   * made before the default branch changed it.
+   */
+  baseBlobId: text('base_blob_id'),
 }, (t) => ({
   pk: primaryKey({ columns: [t.queueId, t.seq] }),
   operationCheck: check('change_queue_items_operation', sql`${t.operation} IN ('write', 'delete', 'move')`),

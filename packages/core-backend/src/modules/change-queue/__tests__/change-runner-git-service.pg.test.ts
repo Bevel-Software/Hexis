@@ -80,6 +80,8 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner with GitService.commitQueuedChange'
     const runner = new ChangeRunner({
       queue,
       checkoutDir: async () => repo,
+      // A file that is not text: its bytes, by blob id, from the objects of the checkout (3cbd4729c).
+      bytes: async (_entry, blobId) => execFileSync('git', ['cat-file', 'blob', blobId], { cwd: repo }),
       commit: async (entry, paths) =>
         (
           await gitService.commitQueuedChange(

@@ -70,6 +70,7 @@ export class DbChangeQueue implements IChangeQueue {
             content: item.content ?? null,
             blobId: item.blobId ?? null,
             mode: item.mode ?? null,
+            baseBlobId: item.baseBlobId ?? null,
           })),
         );
       }
@@ -131,6 +132,7 @@ export class DbChangeQueue implements IChangeQueue {
       content: row.content,
       blobId: row.blobId,
       mode: row.mode,
+      baseBlobId: row.baseBlobId,
     }));
   }
 

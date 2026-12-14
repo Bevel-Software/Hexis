@@ -1,188 +1,214 @@
 # Test report: the file tools over nodes (`test/tools-over-nodes`)
 
-Feature under test: `f47a75533` (the nine file tools read and change a default branch through nodes), `d9817426e`
-(`write_files` and `copy_file` over nodes, a folder change reaches git, id numbering) and `169deb625` (the workspace
-service, so the app's file routes, over nodes). `origin/feat/spaces-and-nodes` is merged in up to `40bf61b0b`
-(with `test/personal-folder-move`, `test/write-path`, `test/repository-folder`, `test/branch-form` and `3067537c2`).
-The conflict in `src/core/__tests__/personal-platform.ts` is resolved keeping both sets of changes (`existing`,
-`repository` from `test/personal-folder-move`; `seeded`, `backupsRoot`, `workspacesRoot` from here).
+Feature under test: a default branch is read and changed through nodes. The commits covered:
+`f47a75533`, `d9817426e`, `169deb625`, `326581e44`, `42df7f773`, `e39c0ad50`, `727b89cc2`, `14d19544a`,
+`27947093a`, `3cbd4729c`, `54944219e`, `d1318cc96`.
 
-Everything runs through the whole server on Postgres 16 (port 55432) with real git, at most 2 vitest workers.
+`origin/feat/spaces-and-nodes` is merged in up to `d1318cc96`. Everything runs through the whole server on
+Postgres 16 (port 55432) with real git, at most 2 vitest workers.
 
-Head of the branch: the commit that adds this version of the report, on top of `96a005608`.
+Head of the branch: the commit that adds this version of the report, on top of `49078a7d8`.
 
-## Suites run (last run of each, on this branch after the last merge)
+## Suites run (last run of each, on this branch at `d1318cc96`)
 
 | Suite | Passed | Pinned (`it.fails`) | Failed |
 |---|---|---|---|
-| `src/core/__tests__/tools-over-nodes.pg.test.ts` (new) | 128 | 6 (3 cases, in each of the 2 spaces) | 0 |
+| `src/core/__tests__/tools-over-nodes.pg.test.ts` (mine) | 213 | 2 (1 case, in each of the 2 spaces) | 1, intermittent (fault 2) |
 | `src/core/__tests__/spaces-whole-server.pg.test.ts` | 16 | 0 | 0 |
 | `src/core/__tests__/personal-space-tools.pg.test.ts` | 18 | 0 | 0 |
 | `src/core/__tests__/personal-space-routes.pg.test.ts` | 9 | 0 | 0 |
-| `src/modules/skills/__tests__/personal-skills.pg.test.ts` | 5 | 1 | 0 |
-| `src/modules/spaces/__tests__/tool-space-paths.test.ts` | 10 | 0 | 0 |
+| `src/modules/skills/__tests__/personal-skills.pg.test.ts` | 6 | 0 | 0 |
 | `src/modules/workspace/__tests__/app-saves-without-checkout.pg.test.ts` | 14 | 0 | 0 |
 | `src/modules/version-control/__tests__/version-control.several-repositories.pg.test.ts` | 2 | 0 | 0 |
 | `src/core/__tests__/personal-space-catalogue.pg.test.ts` | 10 | 0 | 0 |
 | `src/core/__tests__/only-default-protected.pg.test.ts` | 4 | 0 | 0 |
 | `src/modules/tool-manuals/__tests__/personal-tools.pg.test.ts` | 14 | 0 | 0 |
-| `src/core/__tests__/personal-folder-move.pg.test.ts` (not mine; run because it shares the helper) | 5 | 0 | **6** |
+| `src/modules/spaces/__tests__/tool-space-paths.test.ts` | 10 | 0 | 0 |
+| `src/modules/change-queue/__tests__/change-runner-git-service.pg.test.ts` (not mine; see below) | 4 | 0 | 0 |
+| `src/modules/change-queue/__tests__/change-runner.pg.test.ts` (not mine; see below) | 14 | 0 | **2** |
 
-`personal-folder-move` fails on the merged branch: see "Faults found", 8. I did not change that suite.
+- **`change-runner.pg.test.ts`:** two tests fail with and without my edit to that file, so they fail on the
+  feature branch itself. They are "drainAll takes back what a stopped process left applying > at its first call
+  ..." (got `[]`, expected `['Left half-taken', 'Behind it']`) and "... while a live runner is applying an entry
+  ..." (one entry where two were expected). That suite is `test/write-path`'s.
+- **Runner suites edited:** I only gave the hand-built `ChangeRunner`s the new required `bytes` member
+  (`3cbd4729c`). In `change-runner-git-service.pg.test.ts` and the main runner of `change-runner.pg.test.ts` it
+  reads the blob from the checkout. Every other hand-built runner gets one that refuses (`noBytes`), since those
+  tests queue no file that is not text.
 
-## What the new suite covers
+## What `tools-over-nodes.pg.test.ts` covers
 
-Every case runs for two spaces: one kept by Hexis in a repository of its own ("Hand Book"), and `KnowledgeBase`, a
-folder of the first repository of an existing deployment (`seedExistingDeployment`). A personal space has its own
-block. Members: Wes (write grants), Rita (read grants, a deny on one file), Nora (no rule).
+Every case below runs for two spaces: one kept by Hexis in a repository of its own ("Hand Book"), and
+`KnowledgeBase`, a folder of the first repository of an existing deployment. The catalogue cases run in the first
+repository's `Skills` space and in a skills space kept by Hexis ("Field Skills"). The personal space has its own
+block.
 
-1. Each of the nine tools on the default branch: the answer, the node after it, the commit in git by the caller
-   (author and subject). Three writes in a row: three commits in order (the text of each), by the caller. Three
-   writes at once to three files: all arrive. After each block every node equals git (`nodesAgainstGit`, which waits
-   out the moment the nodes take to follow a commit made in git). A folder `delete_folder` and a folder `move_file`:
-   one commit each, and `git status` of the server's checkout is clean.
-2. Read-your-write: `write_file`, then at once `read_file`, `list_files` and `grep` (also from the top of the space).
-3. Access, for no rule, read only and write, on a folder and on a file, for each tool, including `grep` from the KB
-   root and from a folder above. Nobody learns of a file they may not read through `list_files` or `grep`.
-4. A draft: the tools on a draft branch are the handlers'; the default branch's node does not change and nothing is
-   queued; after `merge_change_request` the node has the merged text.
-5. A document and an image: the node keeps no text; `read_file` answers the extracted text and the picture;
-   `file_stat` answers as the handler does; `edit_file` and a text `write_file` over them are refused; a move keeps
-   the bytes.
-6. `write_files` over nodes: answer, nodes at once, one queue entry and one commit by the caller, a refused path is
-   its own outcome, `access.md` and text over a document refused, a batch with a draft path goes whole to the
-   handler, last writer wins in node and git. `copy_file` over nodes: file, folder, `exists` (409), read on every
-   source and write on the destination, into another space, a document source and a dry run (to the handler). Id
-   numbering: a copy, and a `write_file` of a page whose id is taken, get the next number (`one2`, `shared-id2`) in
-   text, node and git, and no later commit changes it. An upload, a zip upload and `unzip` (of a zip pushed through
-   git): node equals git.
-7. The app's routes (`169deb625`): `PUT` a new page (GET and `read_file` answer it at once with its `id:` line, git
-   has one commit touching it by the caller, the route answers after the commit); `ifAbsent` over a file and a stale
-   `ifMatch` are 409 and change nothing; the right `ifMatch` (the text GET answered, with its `id:` line) saves; two
-   `PUT`s at once with the same `ifMatch` give one 200 and one 409; `PUT` refused without write and for `access.md`;
-   `DELETE` of a file (one commit) and of a folder (gone from GET, `list_files` and git); the three routes on a draft
-   change no node and queue nothing; app saves and `edit_file` in turn give one history in git, in order; `PUT` with
-   the `ifMatch` an `edit_file` just wrote saves.
+1. **The nine tools on the default branch:** the answer, the node, and the commit by the caller with its subject.
+   - Three writes in a row give three commits, in order.
+   - `mkdir` now reaches git as the caller (`Add <folder>`, a `.gitkeep`); since `54944219e` it is no longer
+     a node only.
+   - A folder delete or move gives one commit each, and the checkout is clean.
+   - After each block, every node equals git.
+2. **Read-your-write:** a write is seen at once by `read_file`, `list_files` and `grep`.
+3. **Access:** no rule, read only, and write; on a file and on a folder; for each tool. Nobody learns of a file
+   they may not read.
+4. **A draft** is answered by the handlers and leaves the default branch alone; a merge brings its text to the node.
+5. **A document and an image:** extracted text and the picture are read; `file_stat` answers; text over them is
+   refused.
+6. **`write_files`, `copy_file` and id numbering over nodes.** Upload, zip upload and `unzip` also run here.
+7. **The app's file routes (`169deb625`, `727b89cc2`, `27947093a`):**
+   - `PUT` / `GET` / `DELETE`, `ifAbsent`, `ifMatch`, and two concurrent `PUT`s; a draft; app saves alternating with
+     `edit_file`.
+   - `PUT`, `PUT`, `DELETE` give exactly three queue entries (`Add <path>`, `Update <path>`, `Delete <path>`,
+     with the path inside the space), three commits with those subjects, each entry's `commit_sha` equal to its
+     commit, and no `pending_commits` row at any point.
+   - Ten app saves give ten commits whose subjects are their queue entries' messages, in both spaces.
+   - A `write_file` emits `fs-tree-changed` for the default branch's workspace on the event bus.
+8. **The tree (`42df7f773`):**
+   - A `write_file` is in the tree at once and gone at once after `delete_file`; a new folder appears with its
+     folders.
+   - The read filter hides a file a member may not read and counts it in `withheld`.
+   - A `.bevelignore` in a space still hides what it names.
+   - The order is the same as the working copy's (compared with a draft of the same commit; names `b.txt`, `B.md`,
+     `a.txt`, `_under.md`, `10.txt`, `9.txt`, `Z/`, `y/`, `ä.txt`).
+   - A draft's tree is unchanged.
+   - `roles.yaml` and a root folder in no space (`Archive/`) are still listed beside the spaces.
+9. **Single-path reads (`326581e44`):** after `delete_file`, `GET /file` is 404 at once (5 rounds). A `PUT` with
+   `ifMatch` holding the previous `PUT`'s text succeeds at once (5 chains of three). The node never goes back to
+   older text after a write and an `edit_file` (10 rounds).
+10. **No wait for git (`727b89cc2`):** right after a `PUT`, the latest queue entry was `waiting` or `applying` (seen:
+    `waiting`, then `applying` ×4). `GET /file`, the tree and the skill catalogue already show the change, then git
+    gets it.
+11. **The catalogues (`e39c0ad50`):**
+    - A skill written with `write_file` is listed at once by `GET /skills` and `list_skills` and served by
+      `get_skill`. It is gone at once when its folder is deleted (`get_skill` then answers 200
+      `{ ok: false, error: 'not_found' }`).
+    - A `.tool` file is listed at once by `GET /tools`.
+    - A plugin made with `POST /plugins` should be listed at once by `GET /plugins` (see fault 2).
+    - A skill on a draft is not in the released catalogue.
+    - A member denied the plugin's folder sees none of it (skills, `list_skills`, tools, plugins, `get_skill`).
+    - A skill saved with `PUT /file` is listed at once.
+12. **Uploads through nodes (`3cbd4729c`):**
+    - An image is read back by `GET /file/raw` at once, byte for byte, and is in the tree at once. A second upload
+      with other bytes works too.
+    - Each upload gives one commit by the caller (`Add` / `Update`), git holds the bytes exactly, and the checkout
+      is clean.
+    - The same bytes again give no queue entry and no commit. A Markdown upload reads back with its `id:`.
+    - Byte for byte, at once and from git: a NUL byte, invalid UTF-8, CRLF, a BOM, a lone CR.
+    - A folder at the path gives 409 `space-path-is-folder`; more than 50 MB gives 413; an upload on a draft is
+      unchanged.
+13. **Tools on the default-branch filesystem (`d1318cc96`):**
+    - `unzip`: the files are listed, grepped and read at once, then committed as the caller; the checkout is
+      clean.
+    - `copy_file` and `move_file` of a binary inside a space work: read and listed at once, git holds the bytes,
+      the checkout is clean.
+    - Between two spaces of one repository, `copy_file` works and `move_file` answers 400 `cross_space_move`.
+    - `copy_file` onto a file that is there answers 409; `move_file` onto one answers 409 `space-path-taken`.
+    - `file_stat` answers for a text file, a binary and a folder.
+    - `read_file` of a `.docx` uploaded a moment ago answers its text.
+    - A `copy_file` onto a path another person holds the editor lock of answers 409 `path-held`, and nothing is
+      written or queued.
+    - A path in no space keeps the old behaviour: no queue entry, and the old commit (`Update Outside/note.txt`).
 
-## Faults found
+## Faults found (open)
 
-1. **`access.md` could be written, edited, deleted and moved** on a default branch through the nodes (the lock
-   refused it before). Shown by `spaces-whole-server` "commits a generated access.md after a grant through
-   set_access, ..." (a 200). Fixed in `aa26244fd`.
-2. **Text could be written over a `.docx` or `.png`** on a default branch, and would have replaced the document in
-   git. Fixed in `aa26244fd`.
-3. **Node and git ended different** after a folder `copy_file` of a folder holding a generated `access.md`: the node
-   got `SharedCopy/access.md`, git never did. Fixed in `aa26244fd`.
-4. **A folder `delete_folder` / `move_file` gave no commit** at `f47a75533`. Fixed by the lead in `d9817426e`;
-   covered, passing.
-5. **A missing path lost its lead** in `delete_file`, `delete_folder`, `move_file` (so a hidden personal space
-   answered differently from a missing place). Shown by `personal-space-tools`. Fixed in `aa26244fd`.
-6. **`unzip` named its `extracted` files by the repository's paths**, not the space's, in a space kept by Hexis
-   (`knowledge-base/Unzip/out/c.md`, a path in the first repository). Fixed in `731f7b0ce`.
-7. **The node goes back to older text for a moment** (pinned, see below): after a write and an `edit_file` right
-   behind it, the node reads `two`, `one`, `two`. While it reads `one`, `read_file` and GET answer the older text,
-   and a conditional write is judged against it. Seen in about 2 rounds in 5, in both spaces.
-8. **`personal-folder-move` (6 tests) fails on the merged branch**: the moved file gets `id: ana-notes2` (also
-   `dan-old2`, `eve-plan2`, `fay-page2`, `jo-skill2`) where the suite expects the id kept. The id numbering of
-   `d9817426e` (`SpaceFiles.writeMany`: an id another node has gets the next number) runs while the old folder's
-   node still holds the id, because the move writes the new file before the old one is removed. Not my suite; for
-   the lead and `test/personal-folder-move`.
-9. **A folder `move_file` deadlocked once** (500, nothing moved, rolled back): Postgres "deadlock detected" between
-   `SpaceFiles.move` (`update nodes set path ...` for the folder) and an `upsertFile ... for update`, most likely
-   the projection that follows a commit (`NodesFollow`), which does not take the queue's advisory lock. Seen once in
-   about 8 runs of that case (first repository, the folder-change test); not reproduced since.
-10. **Seen once each, not reproduced:**
-    - An upload right after a `write_file` of the same path answered 500 `git commit failed: ... -m Apply upload of
-      1 file(s)` (space kept by Hexis). Node and git still ended equal.
-    - In one full run, after two concurrent `PUT`s with the same `ifMatch`, the node held the winner (`from a`) but
-      git still held `base` once the queue was drained (first repository). Not seen in 8 isolated runs or the next
-      full run. The test now prints the queue rows and the file's log if it happens again (`RACE`).
+1. **The node handlers ignore another person's editor lock** (pinned in both spaces).
+   - With Wes holding the lock on `Held2/held.png` and `Held2/held.txt`, the admin's `move_file` and
+     `write_file` both answer 200, and the nodes change under him.
+   - Before `f47a75533` the lock refused a tool change of a file someone else was editing. The node handlers in
+     `database-space-tools.ts` (`write_file`, `edit_file`, `delete_file`, `move_file`, `delete_folder`,
+     `write_files`, `copy_file` of text) never ask for it.
+   - Tools on the new filesystem do respect it: `copy_file` of a binary onto a held path answers 409 `path-held`.
+2. **A plugin made in the first repository is not listed at once by `GET /plugins`.**
+   - Seen in about half of the runs, always in the first repository's `Skills` space, never in the space kept by
+     Hexis. `POST /plugins` answers 201 and `GET /plugins` answers `{"plugins":[]}`; the plugin is listed about
+     1.7 s later.
+   - The plugin catalogue of the first repository seems to follow git there, not the nodes.
+   - Not pinnable with `it.fails` since it is intermittent. The test stays as a behaviour test and prints
+     `PLUGINS not listed at once` with the delay when it happens.
+3. **Two refusals of `SpaceFiles.writeBytes` cannot be reached through a public entry point:**
+   - Over 50 MB: the upload route refuses first, with its own 413 and no `kind`.
+   - `space-needs-file-storage`: no workspace route or tool sends bytes to a personal space. The tools answer
+     `database_space` there.
 
-No reordered commit, no read or listing that showed a file to someone who may not read it, and no draft write that
-reached the default branch were seen.
+   I tested what the routes do and could not test those two kinds.
+
+## Fixed since the last report (rechecked)
+
+- **The node going back to older text:** fixed in `326581e44`. Unpinned; 10 rounds, both spaces, pass.
+- **The deadlock on a folder move:** gone. 20 runs of the folder case (40 cases) had no deadlock in the Postgres
+  log. Five of those runs failed differently: right after a start, the first repository's checkout briefly held an
+  untracked `KnowledgeBase/access.md` (once also staged files) while the access mirror wrote and committed it. The
+  clean-checkout check now waits up to 20 s for it.
+- **The subject of a one-file batch:** fixed. Unpinned; passes.
+- **The top-level `SKILL.md` named "skill":** fixed. Unpinned in `personal-skills.pg.test.ts`; passes.
+- **Numbered ids after a personal folder move:** fixed by the lead (`personal-folder-move` not rerun here, as asked).
+- **A folder `DELETE` through the app** is now one commit (`Delete AppRoutes/Del2`), and the folder's node goes
+  with it. Both pins are removed; both pass. Before `54944219e` it gave one commit per file and left an empty folder
+  node in `list_files` and the tree.
+- **`RACE` (two concurrent `PUT`s, git behind the node):** not seen again in any run. The upload-after-write 500
+  ("git commit failed") was not seen again either.
 
 ## Pinned
 
-- `tools-over-nodes.pg.test.ts`, "after a write and an edit_file, the node never goes back to the older text (10
-  rounds)" (both spaces). Produced: rounds whose node reads `["two\n", "one\n", "two\n"]`. Where: when the runner's
-  commit of `one` lands, `NodesFollow` (`node-projection/nodes-follow.ts`, `projectRepository`) reads the default
-  branch into the nodes and writes the older text over the newer one still in the queue (fault 7).
-- `tools-over-nodes.pg.test.ts`, "DELETE a folder reaches git in one commit" (both spaces). Produced: two commits,
-  `Delete AppRoutes/Del2/b.txt` and `Delete AppRoutes/Del2/a.txt`. Where: the route (`workspace.routes.ts`,
-  `DELETE /workspace/:id/file`) still deletes a folder file by file, each through `workspaceService.deleteFile`,
-  which over nodes removes and drains. The folder is gone from nodes and git; only the "one commit" is missing.
-- `tools-over-nodes.pg.test.ts`, "a batch in which one file changed is committed under that file's path" (both
-  spaces). Produced: subject `Update 2 files` with one file changed in git. Where: `SpaceFiles.writeMany` counts a
-  file whose text did not change as changed (its node went from version 2 to 3 with the same text), so two items
-  are queued.
-- `personal-skills.pg.test.ts`, "reads a space whose top holds SKILL.md as one skill named after the space".
-  Produced: `name: 'skill'`, expected `'Solo-Skill'`. Where: `SpaceFiles.write` (`withItsId`) gives a top-level
-  `SKILL.md` `id: skill`, and `PersonalSkills` (`resolveDeclaredId`) takes that id before the space's name.
+- `tools-over-nodes.pg.test.ts`, "write_file and move_file of a file another person holds the editor lock of are
+  refused, and the nodes stay" (both spaces). Produced: both answer 200 and the nodes change. Where:
+  `database-space-tools.ts` never asks the lock (fault 1).
 
 ## Production fixes for the lead to review
 
-- `aa26244fd` "fix: the file tools over nodes keep the refusals the lock gave a default-branch write"
-  (`database-space-tools.ts`, `workspace.tools.ts`): faults 1, 2, 3, 5, for spaces in a repository; personal spaces
-  unchanged. It also makes `edit_file` ask for read. Correction to its message: the test it cites for that ("a member
-  who may write a file but not read it is refused its edit") passed before the fix too, because `canWrite` is already
-  false when read is denied. The read check is not shown by a test; drop it if you prefer.
-- `731f7b0ce` "fix: unzip names what it extracted by the caller's paths ..." (`tool-space-paths.ts`: `extracted`
-  added to `ANSWERED_PATH_KEYS`): fault 6.
+None new in this round. The earlier two (`aa26244fd`, `731f7b0ce`) are taken.
 
-One change tried and NOT kept: making `WorkspaceService.assertContentMatches` read the node (as `readFile` does).
-The test written for it passed without it, so it is not on the branch.
+## What the tools and routes on the old handler, or the new filesystem, do now
 
-## Item 6: what the tools still on the old handler do on a default branch
+- **`unzip`** (now through `DefaultBranchLockingFilesystem`):
+  - Answers `{ destination, extracted, skipped }`, and `extracted` names the space's paths.
+  - The files are in the nodes at once.
+  - One commit per extracted file, by the caller (`Add Unz/out/pic.png`, `Add Unz/out/inner/a.txt`,
+    `Add Unz/out/b.md`). Not pinned, as asked.
+- **`copy_file` / `move_file` of a binary:** through the new filesystem inside a space (node at once, queued, the
+  caller's commit). A move to another space is refused like any move.
+- **`file_stat`** of a space path: `createdAt` and `modifiedAt` are both "now" (`default-branch-locking-filesystem.ts`
+  sets them). Nothing in the platform reads them: no backend module, no frontend code, no guide text. They only
+  reach an agent through `file_stat`'s answer, where "now" is misleading. The node's `updated_at` could be used.
+- **Upload (`POST /workspace/:id/upload`):** through nodes (see 12). An upload of a zip with `apply_file_upload`
+  lands as its entries, and node equals git.
+- **The review / diff revert on a default branch:**
+  - In the space kept by Hexis, `GET /review` and `POST /review/reject` answer `{ session: null }`.
+  - In the first repository they answer a session with `baselineRef: ''`, `createdAt` 1970-01-01, and every file
+    of the repository listed as `added` (`Archive/old.md`, `KnowledgeBase/Guide.md`, ...).
+  - In both, a reject of a space path changed neither the node nor git.
+  - That review session on a default branch looks meaningless (no baseline). Nothing harmful was seen, but a
+    reject without `path` was not tried.
+- **A read-scope connection:** cannot be made. `tool-auth.middleware.ts` gives every credential `scope: 'write'`
+  ("the read path is dormant"). `ReadOnlyFilesystem` is not reachable from a public entry point, so it is not
+  tested.
+- **A path in no space:** the old pipeline. There is no queue entry; the commit's subject is
+  `Update Outside/note.txt`.
 
-- Upload (`request_file_upload` + `apply_file_upload`): answers `{ destination, count, total, files }`. Puts nothing
-  in `change_queue`. The node holds the new text when the call returns; git gets the commit shortly after, not before
-  the answer. A Markdown upload gets its `id:` in both node and git. An image upload's node follows. A `.zip` upload
-  lands as its entries. Node equals git afterwards.
-- `unzip`: the handler. Answers `{ destination, extracted, skipped }`. Puts nothing in `change_queue`. The node has
-  the text at once; git a moment later. A Markdown entry reached node and git with an `id:` in the space kept by
-  Hexis, and without one in `KnowledgeBase`; in both, node equals git.
-- `file_stat`: the handler for repository spaces, as before (`.docx`: `contentMode: 'document', textEditable: false`;
-  `.png`: `contentMode: 'binary'`; a folder: `type: 'directory'`). The node answers for a personal space.
-- Binary writes: `write_file`/`write_files` of text over a document or an image are refused with
-  `binary_not_writable` (415 for `write_file`), with `aa26244fd`. `edit_file` of a document: 400, kind
-  `binary_not_writable`, from the node path; the handler's refusal was 415.
-- `copy_file` of a source holding a document, and `copy_file` with `dryRun`, in a repository space: the handler
-  (answered `{ src, dest, copied: true }`; the dry run's answer carries `access.before/after`). Node equals git
-  afterwards.
-- `write_files` with any path on a draft or in no space: the handler, whole.
-- The app's `PUT /file` on a default branch still takes and releases the editor lock. The release queues a row in
-  `pending_commits` that drains on its own within seconds and makes no second commit.
+## Tests of replaced behaviour (this round)
 
-## Tests of replaced behaviour
-
-None of the suites run asserted pending commits or locks taken by a default-branch write through the nine tools, or
-a default-branch app save through the old lock-and-commit pipeline. `app-saves-without-checkout` saves on drafts and
-passes unchanged; the route and service unit tests do not wire `useDefaultBranchContent` and are unaffected. Changed:
-- `personal-space-tools.pg.test.ts` "refuses any other file tool with code database_space": `copy_file` and
-  `write_files` now work in a personal space. Rewritten as "copy_file and write_files change it at once"; the refusal
-  is now tested with `unzip`.
-- `spaces-whole-server.pg.test.ts` (access.md case): its comment says "refused at the lock"; the node path now
-  refuses it with the same 409. The assertion is unchanged; the comment is left.
-
-## Stale tests updated
-
-A Markdown file now carries its `id:` from its first save: `personal-space-tools` (write, read and grep line numbers,
-edit, hidden-place cases), `personal-space-routes` (three tests: sizes and contents), `spaces-whole-server` (the
-skill read back with `id: site-visit`).
+- `tools-over-nodes.pg.test.ts`, "mkdir: ... git has no empty folder to commit": it asserted that nothing was
+  queued. Since `54944219e` a folder is committed. Rewritten as "mkdir: answers created, makes a folder node, and
+  git gets the folder by the caller".
+- The app-route tests that read git straight after a `PUT` (a `PUT` answered after its commit) are rewritten to
+  wait for git (`727b89cc2`).
+- The comparison of nodes with git now skips `.gitkeep`: since `54944219e` a folder is its own node and the
+  `.gitkeep` has none.
 
 ## Wording that may change (asserted as it is now)
 
-In `tools-over-nodes.pg.test.ts`: the answers of `write_file`, `edit_file`, `delete_file`, `mkdir` with no `note`;
-"Moved. Links that name its old path are not rewritten."; "Deleted the folder and 2 file(s)."; the 403 sentences
-"You don't have permission to read/write ..." and "..., which is in ..."; commit subjects `Add ...`, `Update ...`,
-`Update 2 files`, `Move ... to ...`, `Delete ...`; the missing-path sentences with their leads; 409
-`access-file-not-edited`; 415 `binary_not_writable`; `write_files`'s `{ count, files }` with `error: 'exists'` and
-the 403 message per path; `copy_file`'s `{ src, dest, copied: true }` and 409 `code: 'exists'`. In
-`personal-space-tools`: the `note` ("no drafts", "applies at once") and the copy with `id: other2`.
+As listed in earlier rounds, plus:
+- commit subjects `Add <folder>` for `mkdir`, `Delete <folder>` for a route `DELETE` of a folder, and the queue
+  messages naming the path inside the space;
+- 409 `space-path-taken` (move onto a file), 409 `path-held` (copy onto a held path), 409 `space-path-is-folder`
+  (upload onto a folder);
+- `get_skill`'s `{ ok: false, error: 'not_found' }`.
 
 ## Not run
 
-- `read-only-hint.pg.test.ts`, `approval-survives-head-move.pg.test.ts`: they call the file tools only on drafts or
-  at the KB root.
-- `space-files*.pg.test.ts`, `change-runner*.pg.test.ts`, `write-path-whole-server.pg.test.ts`: `test/write-path`'s.
-- The starter-pack suite (`3067537c2`): `test/branch-form`'s.
+- `personal-folder-move.pg.test.ts`: its agent reruns it.
+- The starter-pack suite (`test/branch-form`'s).
+- `space-files*.pg.test.ts` and `write-path-whole-server.pg.test.ts` (`test/write-path`'s).
+- A read-scope connection (see above).
+- The `SpaceFiles` refusals that no public entry point reaches (fault 3).

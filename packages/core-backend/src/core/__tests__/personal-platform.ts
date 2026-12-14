@@ -49,6 +49,8 @@ export interface Person {
   toolAt(url: string, body: unknown): Promise<Answer>;
   /** Any route under `/api`, with this person's connection key. */
   withKey(method: string, url: string, body?: unknown): Promise<Answer>;
+  /** An app route under `/api` with this person's session, sending and answering raw bytes. */
+  raw(method: string, url: string, body?: Buffer): Promise<{ status: number; bytes: Buffer }>;
 }
 
 const answerOf = async (res: Response): Promise<Answer> => {
@@ -147,6 +149,14 @@ export async function startPersonalPlatform(opts: {
             ...(body === undefined ? {} : { body: JSON.stringify(body) }),
           }),
         ),
+      raw: async (method, url, body) => {
+        const res = await fetch(`${baseUrl}/api${url}`, {
+          method,
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream' },
+          ...(body === undefined ? {} : { body: new Uint8Array(body) }),
+        });
+        return { status: res.status, bytes: Buffer.from(await res.arrayBuffer()) };
+      },
       withKey: async (method, url, body) =>
         answerOf(
           await fetch(`${baseUrl}/api${url}`, {

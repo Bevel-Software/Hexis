@@ -33,6 +33,8 @@ export interface ChangeQueueItem {
   /** The new content's object id, when it is already in the repository. */
   readonly blobId?: string | null;
   readonly mode?: string | null;
+  /** For a change to a draft: the content id of what the file held when it was changed; null when no file was there. */
+  readonly baseBlobId?: string | null;
 }
 
 export interface EnqueueChangeInput {
