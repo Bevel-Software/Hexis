@@ -55,14 +55,23 @@ function harness(opts: {
   branchFiles?: Record<string, string>;
   /** Emails allowed to write each path. Absent path ⇒ nobody. */
   writers?: Record<string, string[]>;
+  kb?: ReturnType<typeof testKbContext>;
+  /** Files by workspace: `<wsId>|<git branch name>:<path>`; when given, refs are read as git reads them. */
+  gitFiles?: Record<string, string>;
 }) {
   const branchFiles = opts.branchFiles ?? {
     'agent/weekly-newsletter:Plugins/Engineering/weekly-newsletter/SKILL.md': SKILL_MD,
   };
   const workspaceService = {
     ensureRemotesFetched: async () => undefined,
-    readFileAtRef: async (_ws: string, ref: string, rel: string) =>
-      branchFiles[`${ref.replace(/^origin\//, '')}:${rel}`] ?? null,
+    readFileAtRef: async (ws: string, ref: string, rel: string) => {
+      if (!opts.gitFiles) return branchFiles[`${ref.replace(/^origin\//, '')}:${rel}`] ?? null;
+      // As git reads a revision: `origin/<git branch name>`. A `~` is ancestry
+      // to git, never part of a branch name, so `origin/~key~x` names nothing.
+      const name = ref.replace(/^origin\//, '');
+      if (name.includes('~')) return null;
+      return opts.gitFiles[`${ws}|${name}:${rel}`] ?? null;
+    },
   } as unknown as WorkspaceService;
 
   const accessControl = {
@@ -78,7 +87,7 @@ function harness(opts: {
     listChangeRequests: async () => opts.crs,
   } as unknown as IVersionControlService;
 
-  return new PendingSkillsService(workspaceService, accessControl, skillService, versionControl, testKbContext());
+  return new PendingSkillsService(workspaceService, accessControl, skillService, versionControl, opts.kb ?? testKbContext());
 }
 
 const ADMIN_WRITES = {
@@ -102,6 +111,44 @@ describe('PendingSkillsService', () => {
         isAuthor: true,
       },
     ]);
+  });
+
+  test('surfaces a proposal into the first repository read from its clone at the git name, as git reads it', async () => {
+    const pending = await harness({
+      crs: [cr()],
+      writers: ADMIN_WRITES,
+      gitFiles: { [`${encodeURIComponent(DEFAULT_BRANCH)}|agent/weekly-newsletter:Plugins/Engineering/weekly-newsletter/SKILL.md`]: SKILL_MD },
+    }).listPendingSkills(AUTHOR);
+    expect(pending.map((p) => p.name)).toEqual(['weekly-newsletter']);
+  });
+
+  // Fault: a proposal into another repository is read at `origin/~key~<draft>` (the reference, not the git name), which git cannot read, so it is dropped.
+  test.fails('surfaces a skill proposed into the default branch of a second repository, read in that repository', async () => {
+    const kb = testKbContext();
+    kb.applyRepositories(new Map([['second', 'main']]));
+    const SECOND = '~second~main';
+    const pending = await harness({
+      kb,
+      crs: [cr({ branch: '~second~agent/weekly-newsletter', base: SECOND, touchedNodePaths: ['Plugins/Kit/weekly-newsletter/SKILL.md'] })],
+      writers: { 'Plugins/Kit/weekly-newsletter/SKILL.md': [ADMIN] },
+      gitFiles: { [`${encodeURIComponent(SECOND)}|agent/weekly-newsletter:Plugins/Kit/weekly-newsletter/SKILL.md`]: SKILL_MD },
+    }).listPendingSkills(AUTHOR);
+    expect(pending.map((p) => p.name)).toEqual(['weekly-newsletter']);
+  });
+
+  test('takes a change request into the default branch of a second repository as a proposal, and one into a draft as none', async () => {
+    const kb = testKbContext();
+    kb.applyRepositories(new Map([['second', 'main']]));
+    // Read as the fake of the suite reads (any ref spelling), to judge only which change requests count.
+    const files = { '~second~agent/weekly-newsletter:Plugins/Kit/weekly-newsletter/SKILL.md': SKILL_MD };
+    const into = (base: string) =>
+      harness({
+        kb,
+        crs: [cr({ branch: '~second~agent/weekly-newsletter', base, touchedNodePaths: ['Plugins/Kit/weekly-newsletter/SKILL.md'] })],
+        branchFiles: files,
+      }).listPendingSkills(AUTHOR);
+    expect((await into('~second~main')).map((p) => p.name)).toEqual(['weekly-newsletter']);
+    expect(await into('~second~ali/draft')).toEqual([]);
   });
 
   test('surfaces it to whoever could approve it, marked as not theirs', async () => {

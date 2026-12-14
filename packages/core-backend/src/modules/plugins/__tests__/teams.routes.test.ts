@@ -84,7 +84,8 @@ async function harness(opts: HarnessOpts = {}) {
   const tableVerdict = (allowed: string[] | undefined, paths: string[]) =>
     new Map(paths.map((p) => [p, (allowed ?? []).includes(p)]));
   const accessControl = {
-    kbPrincipals: vi.fn(async () => ({ roles: [], groups: opts.groups ?? ['Sales Team'], plugins: [], people: [] })),
+    // The deployment's principals: the same in every repository, asked of no workspace.
+    principals: vi.fn(async () => ({ roles: [], groups: opts.groups ?? ['Sales Team'], people: [] })),
     canReadBatch: vi.fn(async (_w: string, _email: string, paths: string[]) => tableVerdict(opts.caller, paths)),
     canReadAsGroupBatch: vi.fn(async (_w: string, group: string, paths: string[]) =>
       opts.team && group in opts.team ? tableVerdict(opts.team[group], paths) : null,

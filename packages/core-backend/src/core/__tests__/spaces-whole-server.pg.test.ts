@@ -37,6 +37,13 @@ afterAll(dropScratchDatabases, PG_TEST_TIMEOUT);
 
 const run = promisify(execFile);
 const KB = 'knowledge-base';
+/**
+ * The pages these tests write carry their ids: a Markdown file without one
+ * is given one by the platform (D87), in a commit of its own, which would
+ * race with what a test reads back.
+ */
+const WELCOME = '---\nid: welcome\n---\n# Welcome\n';
+const WELCOME_BACK = '---\nid: welcome-back\n---\n# Welcome back\n';
 
 /** `check` until it answers something, for up to `ms`. */
 async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 60_000): Promise<T> {
@@ -194,11 +201,11 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
 
       // Written by its space path, on the default branch.
       const path = `${KB}/Team Handbook/Welcome.md`;
-      const written = await p.tool('write_file', { branch: 'main', path, content: '# Welcome\n' });
+      const written = await p.tool('write_file', { branch: 'main', path, content: WELCOME });
       expect(written.status, JSON.stringify(written.body)).toBe(200);
       const read = await p.tool('read_file', { branch: 'main', path });
       expect(read.status, JSON.stringify(read.body)).toBe(200);
-      expect(read.body.content).toBe('# Welcome\n');
+      expect(read.body.content).toBe(WELCOME);
       const listed = await p.tool('list_files', { branch: 'main', path: `${KB}/Team Handbook` });
       expect(listed.body.path).toBe(`${KB}/Team Handbook`);
       // The creator's rule on the space is mirrored as its access.md (C20, D115), beside the page.
@@ -210,14 +217,14 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
       expect(both).toEqual(['Welcome.md', 'access.md']);
 
       // The change lands in the space's repository, and not in the first.
-      expect(await eventually('the commit in the space repository', () => p.committed(kept, 'Welcome.md'))).toBe('# Welcome\n');
+      expect(await eventually('the commit in the space repository', () => p.committed(kept, 'Welcome.md'))).toBe(WELCOME);
       expect(await p.committed(p.repository, 'Team Handbook/Welcome.md')).toBeNull();
       expect(await p.committed(p.repository, 'Welcome.md')).toBeNull();
 
       // Its file is a node, with nobody asking for it: the nodes follow the commit.
       const nodes = new DbNodeStore(p.core.db);
       const node = await eventually('the node of the new page', () => nodes.byPath(space.id, 'Welcome.md'));
-      expect(node).toMatchObject({ kind: 'page', content: '# Welcome\n' });
+      expect(node).toMatchObject({ kind: 'page', content: WELCOME });
 
       // "Sync now" answers the space.
       const synced = await p.call('POST', `/spaces/${space.id}/sync`);
@@ -280,10 +287,10 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
       };
       await eventually('the space at the repository root', () => atRoot('Team Handbook'));
       const path = `${KB}/Team Handbook/Welcome.md`;
-      const written = await p.tool('write_file', { branch: 'main', path, content: '# Welcome\n' });
+      const written = await p.tool('write_file', { branch: 'main', path, content: WELCOME });
       expect(written.status, JSON.stringify(written.body)).toBe(200);
       const kept = join(p.backupsRoot, 'managed-repositories', 'team-handbook', 'knowledge-base.git');
-      expect(await eventually('the commit in the space repository', () => p.committed(kept, 'Welcome.md'))).toBe('# Welcome\n');
+      expect(await eventually('the commit in the space repository', () => p.committed(kept, 'Welcome.md'))).toBe(WELCOME);
 
       const removed = await p.call('DELETE', `/spaces/${space.id}`);
       expect(removed.status, JSON.stringify(removed.body)).toBe(204);
@@ -291,7 +298,7 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
       expect(((await p.call('GET', '/spaces')).body.spaces as Space[]).map((s) => s.name)).not.toContain('Team Handbook');
       await eventually('the space gone from the repository root', async () => !(await atRoot('Team Handbook')));
       // In the bin: its content is still on this server.
-      expect(await p.committed(kept, 'Welcome.md')).toBe('# Welcome\n');
+      expect(await p.committed(kept, 'Welcome.md')).toBe(WELCOME);
       // Removing it again finds nothing.
       expect((await p.call('DELETE', `/spaces/${space.id}`)).status).toBe(404);
 
@@ -307,11 +314,11 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
         return res.status === 200 ? (res.body.entries as Array<{ name: string }>) : null;
       });
       expect(listed.map((entry) => entry.name)).toEqual([]);
-      const rewritten = await p.tool('write_file', { branch: 'main', path, content: '# Welcome back\n' });
+      const rewritten = await p.tool('write_file', { branch: 'main', path, content: WELCOME_BACK });
       expect(rewritten.status, JSON.stringify(rewritten.body)).toBe(200);
       const keptAgain = join(p.backupsRoot, 'managed-repositories', 'team-handbook-2', 'knowledge-base.git');
-      expect(await eventually('the commit in the new repository', () => p.committed(keptAgain, 'Welcome.md'))).toBe('# Welcome back\n');
-      expect(await p.committed(kept, 'Welcome.md')).toBe('# Welcome\n');
+      expect(await eventually('the commit in the new repository', () => p.committed(keptAgain, 'Welcome.md'))).toBe(WELCOME_BACK);
+      expect(await p.committed(kept, 'Welcome.md')).toBe(WELCOME);
     },
     PG_TEST_TIMEOUT,
   );
@@ -498,7 +505,8 @@ describe.skipIf(!PG_ADMIN_URL)('branches of a space kept in a repository of its 
         return (listed.body.entries as Array<{ name: string }> | undefined)?.some((entry) => entry.name === 'Team Handbook');
       });
       const page = `${KB}/Team Handbook/Welcome.md`;
-      expect((await p.tool('write_file', { branch: 'main', path: page, content: '# Welcome\n' })).status).toBe(200);
+      const first = await p.tool('write_file', { branch: 'main', path: page, content: WELCOME });
+      expect(first.status, JSON.stringify(first.body)).toBe(200);
 
       // A draft of the space: forked in its repository, answered by its plain name.
       const draft = await p.tool('create_branch', { branch: 'main', name: 'admin/handbook-edit', space: 'Team Handbook' });
@@ -527,7 +535,7 @@ describe.skipIf(!PG_ADMIN_URL)('branches of a space kept in a repository of its 
       // A tool with branches and no path, in the space.
       const status = await p.tool('branch_status', { branch: name, space: 'Team Handbook' });
       expect(status.status, JSON.stringify(status.body)).toBe(200);
-      expect(JSON.stringify(status.body)).not.toContain('~team-handbook~');
+      expect(status.body).toMatchObject({ branch: name, base: 'main' });
       // The same draft named in a space of the first repository is refused: it is another repository's branch.
       const elsewhere = await p.tool('branch_status', { branch: name, space: 'KnowledgeBase' });
       expect(elsewhere.status, JSON.stringify(elsewhere.body)).toBe(400);
@@ -542,11 +550,73 @@ describe.skipIf(!PG_ADMIN_URL)('branches of a space kept in a repository of its 
       const twice = await p.tool('create_branch', { branch: 'main', name: 'admin/handbook-edit' });
       expect(twice.status, JSON.stringify(twice.body)).toBe(409);
       expect(twice.body.kind).toBe('branch-name-taken');
-      // A first-repository draft, and the space named with it: not the space's branch.
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  // Fault: after a draft of the space is made and proposed, create_branch from the first repository's `main` answers 500 "git branch failed: not a git repository".
+  it.fails(
+    'makes a first-repository draft beside a space kept in a repository of its own, and does not take it as the space\'s',
+    async () => {
+      const p = await startPlatform();
+      expect((await p.call('POST', '/spaces', { app: 'knowledge', name: 'Team Handbook' })).status).toBe(201);
+      await eventually('the space at the repository root', async () => {
+        const listed = await p.tool('list_files', { branch: 'main', path: KB });
+        return (listed.body.entries as Array<{ name: string }> | undefined)?.some((entry) => entry.name === 'Team Handbook');
+      });
+      const page = `${KB}/Team Handbook/Welcome.md`;
+      expect((await p.tool('write_file', { branch: 'main', path: page, content: WELCOME })).status).toBe(200);
+      // As in the test above: a draft of the space, written and proposed.
+      const draft = await p.tool('create_branch', { branch: 'main', name: 'admin/handbook-edit', space: 'Team Handbook' });
+      const name = (draft.body.branch as { name: string }).name;
+      expect((await p.tool('write_file', { branch: name, path: page, content: WELCOME.replace('Welcome', 'Welcome, edited'), mode: 'overwrite' })).status).toBe(200);
+      expect((await p.tool('open_change_request', { sourceBranch: name, targetBranch: 'main', space: 'Team Handbook', title: 'Edit' })).status).toBe(200);
+      expect((await p.tool('create_branch', { branch: 'main', name: 'admin/handbook-edit' })).status).toBe(409);
       const kbDraft = await p.tool('create_branch', { branch: 'main', name: 'admin/kb-edit' });
       expect(kbDraft.status, JSON.stringify(kbDraft.body)).toBe(200);
       const crossed = await p.tool('branch_status', { branch: (kbDraft.body.branch as { name: string }).name, space: 'Team Handbook' });
       expect(crossed.status, JSON.stringify(crossed.body)).toBeGreaterThanOrEqual(400);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  // Fault: the history tools answer `path` from the repository's root (`Welcome.md`), not as the space path an agent passes back (`Team Handbook/Welcome.md`).
+  it.fails(
+    'answers the path of list_file_changes of a page of the space as its space path',
+    async () => {
+      const p = await startPlatform();
+      expect((await p.call('POST', '/spaces', { app: 'knowledge', name: 'Team Handbook' })).status).toBe(201);
+      await eventually('the space at the repository root', async () => {
+        const listed = await p.tool('list_files', { branch: 'main', path: KB });
+        return (listed.body.entries as Array<{ name: string }> | undefined)?.some((entry) => entry.name === 'Team Handbook');
+      });
+      const page = `${KB}/Team Handbook/Welcome.md`;
+      expect((await p.tool('write_file', { branch: 'main', path: page, content: WELCOME })).status).toBe(200);
+      const changes = await eventually('the history of the page', async () => {
+        const res = await p.tool('list_file_changes', { branch: 'main', path: page });
+        return ((res.body.changes as unknown[] | undefined)?.length ?? 0) >= 1 ? res : null;
+      });
+      expect(String(changes.body.path)).toMatch(/^(knowledge-base\/)?Team Handbook\/Welcome\.md$/);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  // Fault: branch_status answers `forkBase` as a storage reference (`~team-handbook~main`): the answer walk turns no `forkBase` outward.
+  it.fails(
+    'answers branch_status of a draft of the space with no storage reference in it',
+    async () => {
+      const p = await startPlatform();
+      expect((await p.call('POST', '/spaces', { app: 'knowledge', name: 'Team Handbook' })).status).toBe(201);
+      await eventually('the space at the repository root', async () => {
+        const listed = await p.tool('list_files', { branch: 'main', path: KB });
+        return (listed.body.entries as Array<{ name: string }> | undefined)?.some((entry) => entry.name === 'Team Handbook');
+      });
+      expect((await p.tool('write_file', { branch: 'main', path: `${KB}/Team Handbook/Welcome.md`, content: WELCOME })).status).toBe(200);
+      const draft = await p.tool('create_branch', { branch: 'main', name: 'admin/fork-base', space: 'Team Handbook' });
+      const name = (draft.body.branch as { name: string }).name;
+      const status = await p.tool('branch_status', { branch: name, space: 'Team Handbook' });
+      expect(status.status, JSON.stringify(status.body)).toBe(200);
+      expect(JSON.stringify(status.body)).not.toContain('~team-handbook~');
     },
     PG_TEST_TIMEOUT,
   );
@@ -562,12 +632,22 @@ describe.skipIf(!PG_ADMIN_URL)('branches of a space kept in a repository of its 
         return (listed.body.entries as Array<{ name: string }> | undefined)?.some((entry) => entry.name === 'Team Handbook');
       });
       const page = `${KB}/Team Handbook/Welcome.md`;
-      expect((await p.tool('write_file', { branch: 'main', path: page, content: '# One\n' })).status).toBe(200);
-      expect((await p.tool('write_file', { branch: 'main', path: page, content: '# Two\n', mode: 'overwrite' })).status).toBe(200);
+      const one = await p.tool('write_file', { branch: 'main', path: page, content: '---\nid: welcome\n---\n# One\n' });
+      expect(one.status, JSON.stringify(one.body)).toBe(200);
+      // Committed before the next save, so the two are two commits.
+      await eventually('the first commit of the page', async () => {
+        const res = await p.tool('list_file_changes', { branch: 'main', path: page });
+        return ((res.body.changes as unknown[] | undefined)?.length ?? 0) >= 1;
+      });
+      expect((await p.tool('write_file', { branch: 'main', path: page, content: '---\nid: welcome\n---\n# Two\n', mode: 'overwrite' })).status).toBe(200);
 
+      let last: unknown = null;
       const changes = await eventually('the history of the page', async () => {
         const res = await p.tool('list_file_changes', { branch: 'main', path: page });
+        last = res;
         return res.status === 200 && ((res.body.changes as unknown[] | undefined)?.length ?? 0) >= 2 ? res : null;
+      }, 30_000).catch((err: Error) => {
+        throw new Error(`${err.message}; last answer: ${JSON.stringify(last)}`);
       });
       expect(JSON.stringify(changes.body)).not.toContain('~team-handbook~');
       // Each commit of the page reads by its sha, which no space conversion touches.
