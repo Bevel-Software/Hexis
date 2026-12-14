@@ -184,6 +184,13 @@ export interface SpacesServiceDeps {
     folders: () => { knowledge: string; skills: string; plugins: string; dashboards: string };
     /** The names of the files and folders at the root of the first repository's default branch. */
     rootNames: () => Promise<readonly string[]>;
+    /**
+     * Whether the first spaces were made already, kept by the deployment: they
+     * are made ONCE, so a deployment whose every space was removed since is
+     * not given them again at its next start. Absent: judged by whether any
+     * space was ever made.
+     */
+    seeded?: { was: () => Promise<boolean>; mark: () => Promise<void> };
   };
 }
 
@@ -365,7 +372,13 @@ export class SpacesService {
     const facts = this.deps.first.facts();
     if (!facts.defaultBranch) return;
     const primary = await this.deps.repositories.ensureFirst(facts);
-    if ((await this.deps.spaces.list({ includeDeleted: true })).length > 0) return;
+    const seeded = this.deps.first.seeded;
+    if (await seeded?.was()) return;
+    if ((await this.deps.spaces.list({ includeDeleted: true })).length > 0) {
+      // Made by an earlier start, or a space was made by hand: either way there is nothing to seed, now or later.
+      await seeded?.mark();
+      return;
+    }
     const folders = this.deps.first.folders();
     const rootNames = new Set(await this.deps.first.rootNames());
     const wanted = (
@@ -376,7 +389,11 @@ export class SpacesService {
         { app: 'knowledge', folder: folders.dashboards },
       ] satisfies Array<{ app: SpaceApp; folder: string }>
     ).filter(({ folder }) => rootNames.has(folder));
-    if (wanted.length === 0) return;
+    if (wanted.length === 0) {
+      // A new deployment: it has none of the folders, and is never given spaces for them.
+      await seeded?.mark();
+      return;
+    }
     try {
       await this.deps.transact(async (tx) => {
         for (const { app, folder } of wanted) {
@@ -388,6 +405,7 @@ export class SpacesService {
       if (err instanceof SpaceRefusedError && (await this.deps.spaces.list()).length > 0) return;
       throw err;
     }
+    await seeded?.mark();
     log.info(`made the first spaces: ${wanted.map((space) => space.folder).join(', ')}`);
     await this.deps.directory.changed();
   }

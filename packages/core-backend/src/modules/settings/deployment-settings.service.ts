@@ -505,6 +505,17 @@ export const CORE_SETTINGS: SettingDef[] = [
     section: 'knowledge-base',
     internal: true,
   },
+  {
+    /**
+     * Set once a deployment older than spaces has been given the spaces of
+     * the folders it had (`SpacesService.seedFirstSpaces`), or was found to
+     * have none of them: they are made once, and a deployment whose every
+     * space was removed since is not given them again.
+     */
+    key: 'firstSpacesSeeded',
+    section: 'knowledge-base',
+    internal: true,
+  },
 
   {
     /**

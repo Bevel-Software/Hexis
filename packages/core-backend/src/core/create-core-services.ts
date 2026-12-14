@@ -1791,6 +1791,13 @@ async function buildCoreServices(
         const { stdout } = await gitRunner.run(kbRepository.dir, ['ls-tree', '--name-only', '-z', kb.defaultBranch]);
         return stdout.split('\0').filter(Boolean);
       },
+      // Made once: the deployment remembers it, so spaces all removed since do not come back.
+      seeded: {
+        was: async () => settings.resolve('firstSpacesSeeded') === 'true',
+        mark: async () => {
+          await settings.recordIfAbsent('firstSpacesSeeded', 'true', null);
+        },
+      },
     },
   });
   const nodeProjection = new NodeProjection({
