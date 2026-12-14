@@ -995,7 +995,6 @@ export class VersionControlService implements IVersionControlService {
    * the deployment does not have does not exist.
    */
   private defaultBranchFor(branch: string): string {
-    if (repositoryKeyOfBranch(branch) === PRIMARY_REPOSITORY_KEY) return this.kb.defaultBranch;
     const own = this.kb.defaultBranchOf(branch);
     if (!own) throw new BranchNotFoundError(branch);
     return own;
@@ -4419,8 +4418,7 @@ export class VersionControlService implements IVersionControlService {
       live = new Set();
       // Every repository's branches, each listed from its own default branch.
       // One that cannot be listed closes nothing anywhere, as before.
-      const others = this.kb.defaultBranches().filter((ref) => ref !== this.kb.defaultBranch);
-      for (const defaultBranch of [this.kb.defaultBranch, ...others]) {
+      for (const defaultBranch of this.kb.defaultBranches()) {
         const branches = await this.git.listBranches(workspaceIdForBranch(defaultBranch), {
           freshFetch: true,
           // The list is used to PROVE absence, and the listing's normal
