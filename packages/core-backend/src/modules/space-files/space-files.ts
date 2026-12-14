@@ -180,7 +180,10 @@ export class SpaceFiles {
           // The id is another node's (a copy carries its source's): this file
           // takes the id with the next free number, written into its text (D79).
           const taken = input.publicId;
-          let free: string | null = null;
+          // The file's own numbered id first: saved again without it, it keeps it.
+          const mine = before?.publicId ?? null;
+          const own = mine !== null && mine.startsWith(taken) && /^\d+$/.test(mine.slice(taken.length)) ? mine : null;
+          let free: string | null = own;
           for (let n = 2; n <= MAX_ID_NUMBER && free === null; n++) {
             if ((await this.deps.nodes.byPublicId(`${taken}${n}`, tx)) === null) free = `${taken}${n}`;
           }
