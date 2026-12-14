@@ -15,11 +15,27 @@ vi.mock('../../workspace/services/workspace.api', () => ({
 }));
 vi.mock('../../pr/services/pr-open.api', () => ({ openChangeRequest: vi.fn() }));
 vi.mock('../../pr/services/pr-edit.api', () => ({ updateChangeRequest: vi.fn() }));
-vi.mock('../services/plugins.api', () => ({ ensurePersonalPlugin: vi.fn() }));
+// A person's own space is on no branch: its calls are the spaces module's,
+// mocked here, while the rest of that module (where a catalogue path is kept)
+// runs as it is.
+vi.mock('../../spaces', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../spaces')>()),
+  ensurePersonalSpace: vi.fn(),
+  readPersonalFile: vi.fn(),
+  savePersonalFile: vi.fn(),
+  removePersonalEntry: vi.fn(),
+}));
 
 import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { createEmptySkill, proposeChange, removeLibraryItem } from '../services/library.api';
-import { ensurePersonalPlugin } from '../services/plugins.api';
+import {
+  configureSpaceAddresses,
+  ensurePersonalSpace,
+  readPersonalFile,
+  removePersonalEntry,
+  savePersonalFile,
+  type SpaceSummary,
+} from '../../spaces';
 import { createBranch } from '../../git/services/git.api';
 import { deleteFile, getOrCreateWorkspace, writeFile } from '../../workspace/services/workspace.api';
 import { configureSpaces, firstSpaces, spaceFixture } from '../../../__tests__/space-addresses';
@@ -138,10 +154,34 @@ describe('a skill made and removed in its own space', () => {
     expect(openChangeRequest).toHaveBeenCalledWith(expect.objectContaining({ targetBranch: SECOND }));
   });
 
-  it('lands a personal skill where the endpoint says the personal folder is', async () => {
-    vi.mocked(ensurePersonalPlugin).mockResolvedValue({ folder: 'Kit/personal/alice-u1', created: false });
-    const made = await createEmptySkill({ name: 'notes', personal: true, ...who } as Parameters<typeof createEmptySkill>[0]);
-    expect(made).toMatchObject({ repoRelativePath: 'Kit/personal/alice-u1/notes/SKILL.md', branch: SECOND });
+  /** Alice's own Skills and Tools space (D121). */
+  const OWN = { id: 'ps-alice', app: 'skills', name: "Alice's Skills and Tools" } as SpaceSummary;
+
+  it('lands a personal skill in the person\'s own space, on no branch, opened at its /personal address', async () => {
+    vi.mocked(ensurePersonalSpace).mockResolvedValue(OWN);
+    vi.mocked(readPersonalFile).mockRejectedValue(new Error('not found'));
+    vi.mocked(savePersonalFile).mockResolvedValue();
+    const made = await createEmptySkill({ name: 'notes', personal: true, ...who });
+    expect(made).toEqual({
+      repoRelativePath: 'notes/SKILL.md',
+      workspacePath: '',
+      branch: '',
+      direct: true,
+      address: '/personal/skills/notes/SKILL.md',
+    });
+    expect(ensurePersonalSpace).toHaveBeenCalledWith('skills');
+    expect(savePersonalFile).toHaveBeenCalledWith('ps-alice', 'notes/SKILL.md', expect.stringContaining('notes'));
+    // Nothing goes through a workspace or a change request.
+    expect(getOrCreateWorkspace).not.toHaveBeenCalled();
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(openChangeRequest).not.toHaveBeenCalled();
+  });
+
+  it('refuses a personal skill of a name the person already has, and writes nothing', async () => {
+    vi.mocked(ensurePersonalSpace).mockResolvedValue(OWN);
+    vi.mocked(readPersonalFile).mockResolvedValue({ content: '# notes\n', version: 1 });
+    await expect(createEmptySkill({ name: 'notes', personal: true, ...who })).rejects.toThrow('You already have a skill named notes.');
+    expect(savePersonalFile).not.toHaveBeenCalled();
   });
 
   it('refuses a folder that no space holds, writing nothing', async () => {
@@ -155,5 +195,18 @@ describe('a skill made and removed in its own space', () => {
     await removeLibraryItem('Team Skills/ops/deploy');
     expect(deleteFile).toHaveBeenLastCalledWith(`ws:${DEFAULT_BRANCH}`, 'kb/Skills/ops/deploy');
     await expect(removeLibraryItem('Nowhere/x')).rejects.toThrow('in no space');
+  });
+
+  it('removes an item of the person\'s own space there, by its path inside it, with no workspace', async () => {
+    configureSpaceAddresses({ personal: [OWN] });
+    try {
+      vi.mocked(removePersonalEntry).mockResolvedValue();
+      await removeLibraryItem("Alice's Skills and Tools/notes");
+      expect(removePersonalEntry).toHaveBeenCalledWith('ps-alice', 'notes');
+      expect(getOrCreateWorkspace).not.toHaveBeenCalled();
+      expect(deleteFile).not.toHaveBeenCalled();
+    } finally {
+      configureSpaceAddresses({ personal: [] });
+    }
   });
 });

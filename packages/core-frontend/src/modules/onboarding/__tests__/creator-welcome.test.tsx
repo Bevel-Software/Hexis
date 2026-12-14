@@ -101,7 +101,7 @@ function providers(
       })}
     >
       <AdminContext.Provider value={admin(options.admin)}>
-        <SpacesContext.Provider value={{ spaces: firstSpaces(), personal: [], mayManage: true, loading: false, refresh: async () => {}, put: () => {} }}>
+        <SpacesContext.Provider value={{ spaces: firstSpaces(), personal: [], mayManage: true, loading: false, known: true, refresh: async () => {}, put: () => {} }}>
         <WorkspaceContext.Provider value={makeWorkspaceFixture()}>
           <LibraryContext.Provider value={library(options.library)}>
             <LibraryToastProvider>{children}</LibraryToastProvider>

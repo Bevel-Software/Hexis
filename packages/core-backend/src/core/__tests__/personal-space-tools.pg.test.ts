@@ -182,19 +182,36 @@ describe.skipIf(!PG_ADMIN_URL)('the file tools over a personal space', () => {
       };
     };
 
-    /** The one answer for a path with nothing at it. */
-    const NOT_FOUND = {
-      status: 404,
-      body: { error: 'There is no file or directory at "<path>" in this workspace. Check the path with list_files.', kind: 'not_found', path: '<path>' },
+    /**
+     * Each tool's own answer for a path with nothing at it: the plain
+     * sentence, or the tool's lead before it for the tools that name which
+     * of their paths was missing.
+     */
+    const LEAD: Record<string, string> = {
+      list_files: 'Nothing to list',
+      grep: 'Nothing to search',
+      move_file: 'Nothing to move',
+      delete_file: 'Nothing to delete',
+      delete_folder: 'Nothing to delete',
     };
+    const notFound = (tool: string) => ({
+      status: 404,
+      body: {
+        error: LEAD[tool] === undefined
+          ? 'There is no file or directory at "<path>" in this workspace. Check the path with list_files.'
+          : `${LEAD[tool]}: there is no file or directory at "<path>" in this workspace. Check the path with list_files.`,
+        kind: 'not_found',
+        path: '<path>',
+      },
+    });
 
-    it.each(['bob', 'admin'])('answers %s on every tool with the not-found of a path with nothing at it, and changes nothing', async (who) => {
+    it.each(['bob', 'admin'])('answers %s on every tool with the not-found that tool gives a path with nothing at it, and changes nothing', async (who) => {
       ok(await write('private/secret.md', 'the secret\n'));
       const caller = who === 'admin' ? p.admin : bob;
       for (const [tool, args] of calls) {
         const { at } = places(tool);
         const there = await caller.tool(tool, { branch: 'main', ...args(at) });
-        expect(shape(there, at), tool).toEqual(NOT_FOUND);
+        expect(shape(there, at), tool).toEqual(notFound(tool));
       }
       expect((await nodeAt('private/secret.md'))!.content).toBe('the secret\n');
       expect(await nodeAt('private/new-folder')).toBeNull();
@@ -210,20 +227,7 @@ describe.skipIf(!PG_ADMIN_URL)('the file tools over a personal space', () => {
       expect(shape(there, at)).toEqual(shape(absent, nowhere));
     };
 
-    it.each(['read_file', 'file_stat', 'edit_file'])(
-      '%s answers a hidden place exactly as a missing place, for an Admin who may read the first space',
-      sameAsMissing,
-      PG_TEST_TIMEOUT,
-    );
-
-    // Production fault: a path into somebody else's personal space answers
-    // these tools with the plain not-found sentence, but a missing place in a
-    // repository answers them otherwise: list_files, grep, move_file and
-    // delete_file start with "Nothing to list:", "Nothing to search:",
-    // "Nothing to move:" and "Nothing to delete:", and delete_folder says
-    // only '"<path>" does not exist.' with no kind. So the answer tells a
-    // caller a personal space is there. It should be the same as for a missing place.
-    it.fails.each(['list_files', 'grep', 'delete_folder', 'move_file', 'delete_file'])(
+    it.each(['read_file', 'file_stat', 'edit_file', 'list_files', 'grep', 'delete_folder', 'move_file', 'delete_file'])(
       '%s answers a hidden place exactly as a missing place, for an Admin who may read the first space',
       sameAsMissing,
       PG_TEST_TIMEOUT,

@@ -134,13 +134,9 @@ describe('the exchange between a repository and its host', () => {
     expect(job).toMatchObject({ runs: 'once', everyMs: 5 * 60_000 });
   });
 
-  // Production fault: checkAll (space-sync.ts) skips a repository that is not
-  // external or not synced both ways, but never asks isFirstRepository. The
-  // first repository's row is external with its address now (D113, migration
-  // 0038), and a row synced both ways before keeps that. The check then
-  // exchanges the first repository with its host every five minutes. It
-  // should skip it, as space-bin.ts and the mirror request do.
-  it.fails('skips the first repository in the five-minute check, however its row is synced', async () => {
+  // The first repository is exchanged with its host by the deployment's own
+  // sync (D113): the five-minute check leaves it alone, however its row is synced.
+  it('skips the first repository in the five-minute check, however its row is synced', async () => {
     const table = [
       repository({ key: 'primary', source: 'external', url: 'https://git.example.com/acme/kb', syncDirection: 'both' }),
       repository({ key: 'shared', syncDirection: 'both' }),

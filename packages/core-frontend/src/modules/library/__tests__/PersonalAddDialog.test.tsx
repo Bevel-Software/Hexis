@@ -1,4 +1,3 @@
-import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -16,12 +15,11 @@ import { withAuth, TEST_PERSONAL_GROUP } from './auth-harness';
  * It carried one door until now — copy a prompt — because its first half used
  * to be a LINK into the destination folder and this page is defined as the
  * items in no folder. Writing needs no such destination: an ungrouped skill
- * lives in the caller's own `Plugins/personal-<id>/` folder, so the door is back.
+ * lives in the caller's personal Skills and Tools space (D121), so the door is back.
  *
  * The load-bearing assertion is that it creates DIRECTLY. A skill you make
- * here is yours — the new folder's `access.md` is seeded naming you as owner
- * as part of the same creation — so nothing about this door may quietly become
- * a change request.
+ * here is yours — the personal space is theirs alone — so nothing about this
+ * door may quietly become a change request.
  */
 
 const apiMock = vi.hoisted(() => ({ createEmptySkill: vi.fn() }));
@@ -92,11 +90,14 @@ function renderDialog(existingSkills: string[] = [], isAdmin = true) {
 describe('PersonalAddDialog', () => {
   beforeEach(() => {
     apiMock.createEmptySkill.mockReset();
+    // What `createEmptySkill` answers for a personal skill: its path inside
+    // the personal space, on no branch and in no workspace, and its address.
     apiMock.createEmptySkill.mockResolvedValue({
-      repoRelativePath: 'Plugins/scratch/SKILL.md',
-      workspacePath: 'knowledge-base/Plugins/scratch/SKILL.md',
-      branch: primaryBranch('target-company-state'),
+      repoRelativePath: 'scratch/SKILL.md',
+      workspacePath: '',
+      branch: '',
       direct: true,
+      address: '/personal/skills/scratch/SKILL.md',
     });
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText: vi.fn().mockResolvedValue(undefined) },
@@ -118,9 +119,9 @@ describe('PersonalAddDialog', () => {
   });
 
   it('creates the skill as PERSONAL. Destination resolution belongs to the api layer', async () => {
-    // The dialog does not know (or guess) the personal folder's name: it
-    // says `personal: true`, and `createEmptySkill` ensures the folder via
-    // the provisioning endpoint before the write.
+    // The dialog does not know (or guess) the personal space: it says
+    // `personal: true`, and `createEmptySkill` makes the space when there is
+    // none before the write.
     const { field, create, onClose, href } = renderDialog();
     fireEvent.change(field(), { target: { value: 'scratch' } });
     fireEvent.click(create());
@@ -130,18 +131,17 @@ describe('PersonalAddDialog', () => {
         expect.objectContaining({ personal: true, name: 'scratch' }),
       ),
     );
-    // The skill's own library page, editor invited open — not the Knowledge app.
-    // The canonical address: the new SKILL.md's own workspace URL.
+    // The skill's own page, editor invited open — not the Knowledge app.
+    // A personal skill is on no branch: it opens at the personal space's address.
     await waitFor(() =>
-      expect(href()).toBe('/skills-and-tools/Plugins/scratch/SKILL.md'),
+      expect(href()).toBe('/personal/skills/scratch/SKILL.md'),
     );
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('creates it directly: a skill of your own is never sent for review', async () => {
-    // The whole point of the personal list: the ensured personal folder's
-    // access.md names the creator as owner, so there is nobody to review it
-    // and nothing to wait for.
+    // The whole point of the personal list: the personal space is the
+    // creator's alone, so there is nobody to review it and nothing to wait for.
     const { field, create } = renderDialog();
     fireEvent.change(field(), { target: { value: 'scratch' } });
     fireEvent.click(create());

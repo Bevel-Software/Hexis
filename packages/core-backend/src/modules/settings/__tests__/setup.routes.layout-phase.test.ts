@@ -142,7 +142,9 @@ function boot() {
 }
 
 describe('the completing save runs the real phase under the admin\'s folder names', () => {
-  it('scaffolds Docs/ and keeps skills/, with no KnowledgeBase/ or Skills/ beside them', async () => {
+  // The phase makes no knowledge, skills or plugins folder of its own (D114):
+  // the repository keeps the folder it had, under the name the admin gave it.
+  it('keeps skills/ and makes no folder of its own: no Docs/, KnowledgeBase/, Skills/ or Plugins/', async () => {
     await seedUpstream({ 'skills/demo/SKILL.md': '# demo\n' });
     const base = boot();
 
@@ -164,9 +166,9 @@ describe('the completing save runs the real phase under the admin\'s folder name
     expect(body.restartRequired).toBe(false);
 
     const tree = await git(root, ['--git-dir', upstream, 'ls-tree', '-d', '--name-only', BRANCH]);
-    expect(tree.split('\n').filter(Boolean).sort()).toEqual(['Docs', 'Plugins', 'skills']);
+    expect(tree.split('\n').filter(Boolean).sort()).toEqual(['skills']);
     const pushed = await git(root, ['--git-dir', upstream, 'ls-tree', '-r', '--name-only', BRANCH]);
-    expect(pushed).toContain('Docs/.gitkeep');
+    expect(pushed).not.toContain('Docs/.gitkeep');
     expect(pushed).toContain('skills/demo/SKILL.md');
     expect(pushed).not.toContain('skills/.gitkeep');
   });

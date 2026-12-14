@@ -381,12 +381,9 @@ describe('Save sends its own row', () => {
     expect(screen.getByLabelText('Access token')).toHaveValue('typed-token');
   });
 
-  // Production fault: since the protected-branches field went (D124), this row
-  // holds one field besides the tabs, so the Save bar uses the one-field
-  // wording and says "Not saved, still main", naming the main branch, which
-  // nobody edited. The edit is the way of having a repository: the bar should
-  // say 'Not saved: "Hexis takes care of it"'.
-  it.fails('counts a first way of having a repository, picked on a deployment that has none, as an edit Save sends', async () => {
+  // The edit is the way of having a repository, which is no field: the Save
+  // bar names the choice, not the one field beside the tabs that nobody edited.
+  it('counts a first way of having a repository, picked on a deployment that has none, as an edit Save sends', async () => {
     // A deployment with no repository: no address, no token, no way chosen.
     const none = settingsWith({ repoUrl: '' });
     api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: none });

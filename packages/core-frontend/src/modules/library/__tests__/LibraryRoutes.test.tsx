@@ -836,7 +836,7 @@ describe('LibraryRoutes: spaces', () => {
   const OF_KNOWLEDGE = firstSpace({ id: 'sp-kb', app: 'knowledge', name: 'KnowledgeBase', folder: 'KnowledgeBase' });
 
   function renderWithSpaces(path: string, spaces: ReachableSpace[], mayManage = false, fileTree?: FileTreeEntry) {
-    const state: SpacesState = { spaces, personal: [], mayManage, loading: false, refresh: async () => {}, put: () => {} };
+    const state: SpacesState = { spaces, personal: [], mayManage, loading: false, known: true, refresh: async () => {}, put: () => {} };
     // As the spaces provider does with each list: these are the spaces an address can name.
     configureSpaces(spaces);
     return render(

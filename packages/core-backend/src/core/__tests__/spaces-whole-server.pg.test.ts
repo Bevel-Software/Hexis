@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
@@ -18,6 +18,7 @@ import {
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
 import { DbNodeStore } from '../../modules/nodes/index.js';
 import { DbPrincipalStore } from '../../modules/access-index/index.js';
+import { seedExistingDeployment } from '../../__tests__/existing-deployment.js';
 
 /**
  * Spaces through the whole server: HTTP, the agent tools, real git and a
@@ -65,7 +66,7 @@ async function startPlatform(seeded: Record<string, string> = {}) {
   const root = await mkdtemp(join(tmpdir(), 'spaces-whole-'));
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const seed = join(root, 'seed');
-  await cp(defaultKbTemplateDir(), seed, { recursive: true });
+  await seedExistingDeployment(seed);
   await writeFile(join(seed, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
   await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '---\nid: guide\n---\n# Guide\n');
   for (const [file, text] of Object.entries(seeded)) {
