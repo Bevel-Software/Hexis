@@ -1956,7 +1956,10 @@ async function buildCoreServices(
     return { branch, wsId: workspace.id, wsPath: `${kbDirName}/${space.folder === '' ? path : `${space.folder}/${path}`}` };
   };
   const idRepair = new IdRepair({
-    taken: async (id) => (await nodeStore.byPublicId(id)) !== null,
+    taken: async (id, file) => {
+      const holder = await nodeStore.byPublicId(id);
+      return holder !== null && !(holder.spaceId === file.spaceId && holder.path === file.path);
+    },
     read: async (spaceId, path) => {
       const at = await inRepository(spaceId, path);
       return at ? workspaceService.readFile(at.wsId, at.wsPath).catch(() => null) : null;

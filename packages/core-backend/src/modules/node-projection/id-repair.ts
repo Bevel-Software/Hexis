@@ -9,15 +9,21 @@ export interface TakenId {
   readonly spaceId: string;
   /** The file's path inside the space. */
   readonly path: string;
-  /** The id the file declares; for a file with none, the id formed from its name. */
+  /**
+   * The id the file declares. For a file with none: the id its node had
+   * last, else the id formed from its name.
+   */
   readonly id: string;
   /** The file has no id yet: it gets `id` itself when that is free. */
   readonly missing?: true;
 }
 
 export interface IdRepairDeps {
-  /** Whether a node already has this id. */
-  taken(id: string): Promise<boolean>;
+  /**
+   * Whether another node has this id. The node of the file itself does not
+   * count: an id it had before is its own to get back.
+   */
+  taken(id: string, file: { readonly spaceId: string; readonly path: string }): Promise<boolean>;
   /** The file's text on its space's default branch; null when it is gone. */
   read(spaceId: string, path: string): Promise<string | null>;
   /**
@@ -66,7 +72,7 @@ export class IdRepair {
     if (text === null || extractFrontmatterId(text) !== (file.missing ? null : file.id)) return;
     for (let n = file.missing ? 1 : 2; n <= MAX_SUFFIX; n++) {
       const candidate = n === 1 ? file.id : `${file.id}${n}`;
-      if (given.has(candidate) || (await this.deps.taken(candidate))) continue;
+      if (given.has(candidate) || (await this.deps.taken(candidate, file))) continue;
       given.add(candidate);
       await this.deps.write(file.spaceId, file.path, setFrontmatterField(text, 'id', candidate), push);
       log.info(file.missing ? `${file.path}: given the id "${candidate}"` : `${file.path}: the id "${file.id}" was taken, so it is now "${candidate}"`);

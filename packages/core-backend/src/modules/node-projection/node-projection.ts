@@ -369,7 +369,11 @@ export class NodeProjection {
     // A Markdown file carries its id (D78, D81): one with none gets one formed
     // from its name (D87). A generated `access.md` is the platform's own file.
     if (!input.publicId && input.content !== null && input.kind !== ACCESS_FILE_NODE_KIND && input.path.toLowerCase().endsWith('.md')) {
-      taken.push({ spaceId: input.spaceId, path: input.path, id: idOfFile(input), missing: true });
+      // A file that lost its id gets back the one its node had last (D87).
+      const node = await this.deps.nodes.byPath(input.spaceId, input.path, tx);
+      const former = (node?.meta as { formerIds?: unknown } | null | undefined)?.formerIds;
+      const last = Array.isArray(former) ? former[former.length - 1] : undefined;
+      taken.push({ spaceId: input.spaceId, path: input.path, id: typeof last === 'string' ? last : idOfFile(input), missing: true });
     }
   }
 
