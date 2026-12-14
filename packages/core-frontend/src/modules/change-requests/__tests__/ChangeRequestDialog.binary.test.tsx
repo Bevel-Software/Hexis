@@ -134,8 +134,14 @@ function detailWith(files: { path: string; status: PrFileStatus; previousPath?: 
   };
 }
 
-/** Every raw-file fetch the viewers made, in order. */
-const rawUrls = () => apiMock.authFetch.mock.calls.map((c) => String(c[0]));
+/**
+ * Every raw-file fetch the viewers made, in order. The dialog's own read of
+ * the change request (for its host mirror link) is not a file's bytes.
+ */
+const rawUrls = () =>
+  apiMock.authFetch.mock.calls
+    .map((c) => String(c[0]))
+    .filter((u) => !/^\/api\/workflow\/change-requests\/\d+$/.test(u));
 
 beforeEach(() => {
   // The files under review lie in a space of their own, read on the target
