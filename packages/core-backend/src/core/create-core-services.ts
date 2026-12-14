@@ -38,7 +38,7 @@ import {
   type SpaceSummary,
   type SpaceView,
 } from '../modules/spaces/index.js';
-import { AddressableKinds, DbNodeStore, DbNodeVersionStore, type INodeStore, type INodeVersionStore } from '../modules/nodes/index.js';
+import { AddressableKinds, DbNodeStore, DbNodeVersionStore, NodeRefusedError, type INodeStore, type INodeVersionStore } from '../modules/nodes/index.js';
 import { SpaceFiles } from '../modules/space-files/index.js';
 import { ChangeRunner, DbChangeQueue } from '../modules/change-queue/index.js';
 import { DbAccessRequestStore, DbAccessRules, DbPrincipalStore, FOLDER_KIND, SPACE_KIND, type IAccessRules } from '../modules/access-index/index.js';
@@ -2218,6 +2218,56 @@ async function buildCoreServices(
     disk,
     state.locks,
   );
+  // A space's default branch, as the workspace service reads and changes it:
+  // its nodes (build note 22). Whoever goes through the service (the app's
+  // routes, plugin creation, starter packs) is on the one write path with
+  // the tools. A caller here acts on what it then reads from the working
+  // copy (the tree, a commit of its own), so a change answers once the
+  // runner has given it to git.
+  workspaceService.useDefaultBranchContent({
+    place: (workspaceId, wsPath) => {
+      if (!wsPath.startsWith(`${kbDirName}/`)) return null;
+      const branch = branchForWorkspaceId(workspaceId);
+      if (!kb.isDefaultBranch(branch)) return null;
+      const repoPath = wsPath.slice(kbDirName.length + 1).replace(/\/+$/, '');
+      const space = spaceDirectory.spaceHolding(repositoryKeyOfBranch(branch), repoPath);
+      if (!space) return null;
+      return { spaceId: space.id, path: space.folder === '' ? repoPath : repoPath === space.folder ? '' : repoPath.slice(space.folder.length + 1) };
+    },
+    read: async (place) => {
+      const node = place.path === '' ? null : await spaces.files.at(place.spaceId, place.path);
+      if (!node) return 'absent';
+      return node.content === null ? 'not-text' : { text: node.content };
+    },
+    write: async (place, content, author, expect) => {
+      const space = spaceDirectory.byId(place.spaceId)!;
+      try {
+        await spaces.files.write(
+          place.spaceId,
+          place.path,
+          content,
+          null,
+          { author: { name: author.name, email: author.email }, ...(author.madeBy ? { madeBy: author.madeBy } : {}) },
+          { ...(expect.failIfExists ? { absent: true } : {}), ...(expect.expectedContent !== undefined ? { content: expect.expectedContent } : {}) },
+        );
+      } catch (err) {
+        const kind = err instanceof NodeRefusedError ? err.payload?.kind : undefined;
+        if (kind === 'space-file-exists') return 'exists';
+        if (kind === 'space-file-stale') return 'stale';
+        throw err;
+      }
+      await changeRunner.drain(workspaceIdForBranch(kb.defaultBranchOfRepository(space.repositoryKey!)));
+      return 'written';
+    },
+    remove: async (place, author) => {
+      const space = spaceDirectory.byId(place.spaceId)!;
+      await spaces.files.remove(place.spaceId, place.path, {
+        author: { name: author.name, email: author.email },
+        ...(author.madeBy ? { madeBy: author.madeBy } : {}),
+      });
+      await changeRunner.drain(workspaceIdForBranch(kb.defaultBranchOfRepository(space.repositoryKey!)));
+    },
+  });
   moveOldPersonalFolderInto = async (space, person) => {
     const moved = await pluginProvisionService.moveOldPersonalFolder(
       { id: person.userId, email: person.email, name: person.fullName },
