@@ -443,7 +443,9 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
       const verdicts = await accessControl.canReadBatch(ws.id, userEmail, rels.map((rel) => `${knowledgeDir}/${rel}`));
       return new Map(rels.map((rel) => [rel, verdicts.get(`${knowledgeDir}/${rel}`) === true]));
     };
-    return knowledgeFolderIsNew(disk, path.join(root, kb.kbDirName), knowledgeDir, undefined, mayRead);
+    // The branch as it is now: its spaces' nodes, so a page written a moment ago counts before git has it.
+    const repoDir = path.join(root, kb.kbDirName);
+    return knowledgeFolderIsNew(workspaceService.defaultBranchFiles(ws.id, repoDir) ?? disk, repoDir, knowledgeDir, undefined, mayRead);
   }
 
   /** The pack's pages: its text files for the Knowledge space, each by its path inside that space. Access rules are not pages. */
@@ -479,11 +481,14 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
       );
       const mine = pages.filter((page) => readable.get(page.rel) === true);
       const starterPages: string[] = [];
+      // The branch as it is now: its spaces' nodes, before git has what was just written.
+      const files = workspaceService.defaultBranchFiles(workspaceId, repoDir);
+      const read = files ? (file: string) => files.readTextFile(file) : undefined;
       for (const page of mine) {
-        if (await isUntouchedStarterPage(path.join(repoDir, ...page.rel.split('/')), page.content)) starterPages.push(`${space.name}/${page.rel}`);
+        if (await isUntouchedStarterPage(path.join(repoDir, ...page.rel.split('/')), page.content, read)) starterPages.push(`${space.name}/${page.rel}`);
       }
       const mayRead: MayRead = (rels) => accessControl.canReadBatch(workspaceId, userEmail, rels);
-      const untouched = await knowledgeFolderIsNew(disk, repoDir, '', new Map(mine.map((page) => [page.rel, page.content])), mayRead);
+      const untouched = await knowledgeFolderIsNew(files ?? disk, repoDir, '', new Map(mine.map((page) => [page.rel, page.content])), mayRead);
       return { space: space.name, starterPages, written: !untouched };
     } catch (err) {
       // A courtesy for the first-page step: a space that cannot be read

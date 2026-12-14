@@ -122,7 +122,8 @@ export type MayRead = (relPaths: string[]) => Promise<ReadonlyMap<string, boolea
  * folders end it too: that many and no page is not a new knowledge base.
  */
 export async function knowledgeFolderIsNew(
-  disk: ITreeWalker,
+  /** What lists the folder and, when it can, reads its files: a default branch as it is now (its spaces' nodes), or the disk. */
+  disk: ITreeWalker & { readTextFile?: (abs: string) => Promise<string> },
   repoRoot: string,
   knowledgeDir: string,
   starterPages?: ReadonlyMap<string, string>,
@@ -157,7 +158,8 @@ export async function knowledgeFolderIsNew(
               if (!entry.isFile() || NOT_CONTENT.has(entry.name)) continue;
               if (rel === '' && entry.name === STARTER_GUIDE_FILE) continue;
               const childRel = rel ? `${rel}/${entry.name}` : entry.name;
-              if (await isUntouchedStarterPage(join(folder.abs, entry.name), starterPages?.get(childRel))) continue;
+              const read = disk.readTextFile ? (file: string) => disk.readTextFile!(file) : undefined;
+              if (await isUntouchedStarterPage(join(folder.abs, entry.name), starterPages?.get(childRel), read)) continue;
               // A page, with nobody to ask: something someone put there.
               if (!mayRead) {
                 established = true;
@@ -194,11 +196,16 @@ const JUDGE_CHUNK = 200;
  * page with no `id` gets one written into its frontmatter by the platform,
  * which is nobody's writing. No `written` means no pack wrote it.
  */
-export async function isUntouchedStarterPage(file: string, written: string | undefined): Promise<boolean> {
+export async function isUntouchedStarterPage(
+  file: string,
+  written: string | undefined,
+  /** How the file is read: left out, from the disk. */
+  read?: (file: string) => Promise<string>,
+): Promise<boolean> {
   if (written === undefined) return false;
   const norm = (text: string) => text.replace(/\r\n?/g, '\n');
   try {
-    const now = norm(await nodeFs.readFile(file, 'utf8'));
+    const now = norm(await (read ? read(file) : nodeFs.readFile(file, 'utf8')));
     const then = norm(written);
     if (now === then) return true;
     const id = extractFrontmatterId(now);

@@ -2463,8 +2463,8 @@ export function registerWorkspaceTools(
       // A deployment older than spaces has a knowledge folder in its first
       // repository, and it must still be new. A new deployment has none
       // (D114): then only a starter pack's space can be what is new.
-      const knowledgeThere = await nodeFs.stat(join(root, kbDirName, knowledgeDir)).then(
-        (found) => found.isDirectory(),
+      const knowledgeThere = await ctx.workspaceService.kindAt(workspaceId, `${kbDirName}/${knowledgeDir}`).then(
+        (kind) => kind === 'dir',
         () => false,
       );
       if (knowledgeThere) {
@@ -2473,7 +2473,8 @@ export function registerWorkspaceTools(
           const verdicts = await accessControl.canReadBatch(workspaceId, ctx.user.email, rels.map((rel) => `${knowledgeDir}/${rel}`));
           return new Map(rels.map((rel) => [rel, verdicts.get(`${knowledgeDir}/${rel}`) === true]));
         };
-        if (!(await knowledgeFolderIsNew(disk, join(root, kbDirName), knowledgeDir, undefined, mayRead))) return null;
+        const repoDir = join(root, kbDirName);
+        if (!(await knowledgeFolderIsNew(ctx.workspaceService.defaultBranchFiles(workspaceId, repoDir) ?? disk, repoDir, knowledgeDir, undefined, mayRead))) return null;
       }
       // A starter pack's pages are in the Knowledge space the pack made
       // (D126). Still as the pack wrote them, they are tasks to fill in
@@ -2490,7 +2491,8 @@ export function registerWorkspaceTools(
       if (pages.size < starter.pages.size) return null;
       const starterRoot = await ctx.workspaceService.getWorkspacePath(starterWs);
       const mayReadStarter = (rels: string[]) => accessControl.canReadBatch(starterWs, ctx.user.email, rels);
-      if (!(await knowledgeFolderIsNew(disk, join(starterRoot, kbDirName), '', pages, mayReadStarter))) return null;
+      const starterDir = join(starterRoot, kbDirName);
+      if (!(await knowledgeFolderIsNew(ctx.workspaceService.defaultBranchFiles(starterWs, starterDir) ?? disk, starterDir, '', pages, mayReadStarter))) return null;
       return firstRunNote(knowledgeDir, starter);
     } catch (err) {
       log.debug('start_session: could not tell whether the knowledge base is new', {

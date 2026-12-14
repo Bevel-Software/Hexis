@@ -2467,8 +2467,7 @@ async function buildCoreServices(
       for (const [spaceId, group] of bySpace) {
         await spaces.files.writeMany(spaceId, group, user.id, { author: { name: user.name, email: user.email }, message });
       }
-      // Answered once git holds it: whoever chose the pack opens its pages next.
-      await changeRunner.drain(workspaceId);
+      // Nothing waits for git: the pages are in the nodes, where they are read from.
       return [...bySpace.values()].flat().map((file) => file.wsPath);
     },
     adminAccess,

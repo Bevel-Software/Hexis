@@ -5,6 +5,7 @@
  */
 
 import type { AuthUser } from '@bevel-software/platform-shared';
+import type { ITreeWalker } from '../../shared/fs.contract.js';
 import type { StarterPackSummary } from './starter-packs.js';
 
 /** `GET /api/onboarding/starter-packs`. */
@@ -72,6 +73,11 @@ export interface StarterPackWorkspaces {
   getOrCreateForBranch(branch: string): Promise<{ id: string }>;
   getWorkspacePath(workspaceId: string): Promise<string>;
   hasBootstrappedWorkspace(workspaceId: string): Promise<boolean>;
+  /**
+   * A default branch's files as they are now (the nodes of its spaces over
+   * the working copy), to list and read; null for a branch that has none.
+   */
+  defaultBranchFiles(workspaceId: string, repoDir: string): (ITreeWalker & { readTextFile(abs: string): Promise<string> }) | null;
 }
 
 /**
