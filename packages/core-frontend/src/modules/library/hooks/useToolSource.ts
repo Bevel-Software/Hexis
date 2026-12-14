@@ -35,8 +35,12 @@ const IDLE: ToolSourceState = { status: 'idle', content: null };
 const LOADING: ToolSourceState = { status: 'loading', content: null };
 const FAILED: ToolSourceState = { status: 'error', content: null };
 
+/** A path in no space has nowhere to be read from: said at once, with no request. */
+function stateForKey(key: string | null): ToolSourceState {
+  return key === null ? IDLE : cataloguePlaceOf(key) ? LOADING : FAILED;
+}
+
 export function useToolSource(path: string | null, open: boolean): ToolSourceState {
-  const [state, setState] = useState<ToolSourceState>(IDLE);
   const requestRef = useRef(0);
 
   /**
@@ -50,11 +54,13 @@ export function useToolSource(path: string | null, open: boolean): ToolSourceSta
    * what `react-hooks/set-state-in-effect` flags.
    */
   const key = open && path ? path : null;
+  // The first render decides from the key as well: a hook mounted open on a
+  // path in no space owes its error at once, as a key change does.
+  const [state, setState] = useState<ToolSourceState>(() => stateForKey(key));
   const [seenKey, setSeenKey] = useState(key);
   if (key !== seenKey) {
     setSeenKey(key);
-    // A path in no space has nowhere to be read from: said at once, with no request.
-    setState(key === null ? IDLE : cataloguePlaceOf(key) ? LOADING : FAILED);
+    setState(stateForKey(key));
   }
 
   useEffect(() => {

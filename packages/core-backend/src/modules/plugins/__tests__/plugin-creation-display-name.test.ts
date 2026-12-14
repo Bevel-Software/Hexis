@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH, pluginDisplayNameOf, pluginIdentityOf, type AuthUser } from '@bevel-software/platform-shared';
 const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 import { releasedPlacesOf, withWorkingCopyReads } from '../../../__tests__/released-places.js';
