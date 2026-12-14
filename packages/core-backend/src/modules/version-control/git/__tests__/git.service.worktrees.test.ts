@@ -60,7 +60,7 @@ beforeEach(async () => {
   await git(seed, ['commit', '-m', 'init']);
   for (const draft of [primaryBranch('alice/a'), primaryBranch('bob/b')]) {
     await git(seed, ['checkout', '-q', '-b', draft, TARGET]);
-    await fs.writeFile(path.join(seed, `${draft.split('/')[0]}.md`), `${draft}\n`);
+    await fs.writeFile(path.join(seed, `${draft.replace(/^~primary~/, '').split('/')[0]}.md`), `${draft.replace(/^~primary~/, '')}\n`);
     await git(seed, ['add', '-A']);
     await git(seed, ['commit', '-m', `on ${draft}`]);
   }

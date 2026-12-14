@@ -95,7 +95,7 @@ function savesTable() {
       return [...out.values()];
     },
   };
-  const record = (p: string, blobId: string | null, who: { authorName: string; authorEmail: string }, mode: '100644' | '100755' = '100644', at = new Date(Date.now() + n), base: string | null = null) => {
+  const record = (p: string, blobId: string | null, who: { authorName: string; authorEmail: string; madeBy?: { name: string; email: string } }, mode: '100644' | '100755' = '100644', at = new Date(Date.now() + n), base: string | null = null) => {
     // `base`: what the file held when it was saved (its content id), null for a file that was not there.
     // Kept from the first save of a path, as `DraftSavesService.record` keeps it.
     const key = `${WS} ${p}`;
@@ -264,7 +264,7 @@ describe('DraftBundler', () => {
     expect(rows.size).toBe(0);
 
     const gone = savesTable();
-    gone.rows.set('x', { workspaceId: 'zed%2Fgone', branch: 'zed/gone', path: 'A.md', blobId: await store.putContent(Buffer.from('a')), mode: '100644', ...ANN, savedAt: new Date(), saveId: 's' });
+    gone.rows.set('x', { workspaceId: 'zed%2Fgone', branch: 'zed/gone', path: 'A.md', blobId: await store.putContent(Buffer.from('a')), mode: '100644', baseBlobId: null, ...ANN, savedAt: new Date(), saveId: 's' });
     expect(await new DraftBundler({ saves: gone.saves, runner: new NodeGitRunner(), repoDir: repo }).bundle('zed%2Fgone', 'zed/gone')).toEqual({ kind: 'no-branch' });
     expect(gone.rows.size).toBe(1);
   });
@@ -277,7 +277,8 @@ describe('DraftBundler', () => {
     await bundler.bundleDue(60_000);
     expect(rows.size).toBe(1);
     // A minute later by the table's clock, which is the one that judges a save's age.
-    rows.values().next().value!.savedAt = new Date(Date.now() - 61_000);
+    const held = rows.entries().next().value!;
+    rows.set(held[0], { ...held[1], savedAt: new Date(Date.now() - 61_000) });
     await bundler.bundleDue(60_000);
     expect(rows.size).toBe(0);
   });
@@ -580,7 +581,7 @@ describe('a bundle that fails, and the next that lands', () => {
     // Nothing to bundle, and a draft the remote does not have: neither a failure nor a landing.
     await bundler.bundle(WS, DRAFT);
     const gone = savesTable();
-    gone.rows.set('x', { workspaceId: 'zed%2Fgone', branch: 'zed/gone', path: 'A.md', blobId: await store.putContent(Buffer.from('a')), mode: '100644', ...ANN, savedAt: new Date(), saveId: 's' });
+    gone.rows.set('x', { workspaceId: 'zed%2Fgone', branch: 'zed/gone', path: 'A.md', blobId: await store.putContent(Buffer.from('a')), mode: '100644', baseBlobId: null, ...ANN, savedAt: new Date(), saveId: 's' });
     await new DraftBundler({ saves: gone.saves, runner: real, repoDir: repo, failed: () => told.push('failed'), published: () => told.push('published') }).bundle('zed%2Fgone', 'zed/gone');
     await settled();
     expect(told).toHaveLength(2);

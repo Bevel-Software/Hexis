@@ -219,7 +219,7 @@ describe('the history tools on a draft with no checkout', () => {
     expect(JSON.stringify(fromStore.notesAtOwnBranch.body)).toContain('# notes v3');
     expect(JSON.stringify(fromStore.notesMainToDraft.body)).toContain('+# notes v3');
     expect(JSON.stringify(fromStore.mainToDraft.body)).toContain('+# v3');
-    expect(fromStore.status.body).toMatchObject({ branch: DRAFT, uncommittedPaths: [], forkBase: primaryBranch('main') });
+    expect(fromStore.status.body).toMatchObject({ branch: DRAFT.replace(/^~primary~/, ''), uncommittedPaths: [], forkBase: 'main' });
     expect(fromStore.statusAgainstMain.body).toMatchObject({ base: primaryBranch('main') });
     expect((fromStore.statusAgainstMain.body as { changedPaths: string[] }).changedPaths.sort()).toEqual(['New.md', 'Notes.md', 'Page.md']);
 

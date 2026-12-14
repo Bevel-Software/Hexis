@@ -327,7 +327,7 @@ describe('a merge into a draft with no checkout', () => {
     expect(await clean.remoteTip()).toBe(clean.ours);
     expect(await clean.gitService.mergeFromOrigin(WS, DRAFT, primaryBranch('main'), ANN)).toEqual({ kind: 'clean', alreadyUpToDate: false });
     expect(await clean.published('other.md')).toBe('other, changed on main\n');
-    expect((await git(clean.upstream, ['log', '-1', '--format=%s', DRAFT])).trim()).toBe(`Refresh ${DRAFT} from main`);
+    expect((await git(clean.upstream, ['log', '-1', '--format=%s', DRAFT])).trim()).toBe(`Refresh ${DRAFT.replace(/^~primary~/, '')} from main`);
     // Merged already: nothing to ask, nothing to make.
     expect(await clean.gitService.conflictsOfMergeInStore(WS, primaryBranch('main'))).toEqual([]);
     expect(await clean.gitService.mergeFromOrigin(WS, DRAFT, primaryBranch('main'), ANN)).toEqual({ kind: 'clean', alreadyUpToDate: true });

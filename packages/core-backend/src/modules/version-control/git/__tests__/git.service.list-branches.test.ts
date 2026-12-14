@@ -268,7 +268,7 @@ describe('GitService.listBranches', () => {
       primaryBranch('current-company-state'),
       primaryBranch('alice/draft-one'),
       primaryBranch('target-company-state'),
-      ...drafts,
+      ...drafts.map(primaryBranch),
     ]);
     expect(branches[0]).toEqual({ name: primaryBranch('current-company-state'), isProtected: true, hasRemote: true });
     for (const b of branches) expect(Object.keys(b).sort()).toEqual(['hasRemote', 'isProtected', 'name']);

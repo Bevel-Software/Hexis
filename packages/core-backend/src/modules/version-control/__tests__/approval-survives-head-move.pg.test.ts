@@ -91,7 +91,7 @@ async function startPlatform() {
     secretsEncKey: randomBytes(32).toString('base64'), internalTokenSecret: 'approval-move-internal-secret',
     embedSharedSecret: '', trustProxy: '', gitTimeoutMs: 30_000,
     publicBackendUrl: baseUrl, publicFrontendUrl: baseUrl, configuredPublicFrontendUrl: baseUrl,
-    settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: primaryBranch('main'), PROTECTED_BRANCHES: primaryBranch('main') },
+    settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main', PROTECTED_BRANCHES: 'main' },
   };
   const core = await createCoreServices(config, { mirrorSharedBindings: false });
   stops.push(() => stopCore(core));
@@ -140,7 +140,7 @@ async function startPlatform() {
     // or the request would be read and approved against a draft that does not
     // hold them yet.
     const opened = await send<{ number: number }>(token, 'POST', '/workflow/change-requests', {
-      sourceBranch: draft, targetBranch: primaryBranch('main'), title: `Request on ${draft}`,
+      sourceBranch: primaryBranch(draft), targetBranch: primaryBranch('main'), title: `Request on ${draft}`,
     });
     const published = async (path: string) =>
       run('git', gitArgsWithBranchNames('primary', ['show', `${draft}:${path}`]), { cwd: repository }).then((r) => r.stdout, () => null);

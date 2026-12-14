@@ -163,7 +163,7 @@ describe('GitService.diffFileBetweenBranches', () => {
       defaultTimeoutMs: inner.defaultTimeoutMs,
       credentials: inner.credentials,
       run: async (cwd: string, args: string[], opts?: object) => {
-        if (failure && args[0] === 'rev-parse' && args.includes('refs/remotes/origin/alice/edit-foo')) throw failure;
+        if (failure && args[0] === 'rev-parse' && args.includes('refs/remotes/origin/~primary~alice/edit-foo')) throw failure;
         return inner.run(cwd, args, opts as never);
       },
     } as unknown as IGitRunner;

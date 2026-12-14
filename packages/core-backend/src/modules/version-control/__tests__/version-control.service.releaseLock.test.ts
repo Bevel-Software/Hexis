@@ -928,8 +928,9 @@ describe('VersionControlService.updateFromRemote — the tree-change announcemen
     const emitSpy = vi.spyOn(events, 'emit');
     const { git, pullSettled } = makePullingGit({ treeChanged: true });
     let settledAtEmit: boolean | undefined;
-    emitSpy.mockImplementation(async () => {
+    emitSpy.mockImplementation((payload) => {
       settledAtEmit = pullSettled();
+      return { ...payload, id: 1, at: new Date().toISOString() } as ReturnType<VersionControlEventBus['emit']>;
     });
     const svc = makeFacade(git, makeFileLocks(USER.id), makePending(), events);
 

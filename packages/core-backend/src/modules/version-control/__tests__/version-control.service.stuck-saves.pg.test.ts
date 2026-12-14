@@ -114,7 +114,7 @@ async function makeWorld(): Promise<World> {
 
   const gitCalls: World['gitCalls'] = [];
   const inner = new NodeGitRunner();
-  const runner: IGitRunner = {
+  const runner: IGitRunner = { defaultTimeoutMs: inner.defaultTimeoutMs, credentials: inner.credentials,
     run: ((cwd: string, args: string[], opts?: unknown) => {
       gitCalls.push({ cwd, args });
       return (inner.run as (c: string, a: string[], o?: unknown) => unknown)(cwd, args, opts);

@@ -57,14 +57,14 @@ beforeEach(async () => {
   await fs.writeFile(path.join(seed, 'roles.yaml'), 'roles: {}\n');
   await git(seed, ['add', '-A']);
   await git(seed, ['commit', '-qm', primaryBranch('main')]);
-  for (const branch of [DRAFT, primaryBranch('bob/other'), 'zed/last']) {
+  for (const branch of [DRAFT, primaryBranch('bob/other'), primaryBranch('zed/last')]) {
     await git(seed, ['checkout', '-q', '-b', branch, primaryBranch('main')]);
     await fs.writeFile(path.join(seed, `${branch.replace('/', '-')}.md`), `# ${branch}\n`);
     await git(seed, ['add', '-A']);
     await git(seed, ['commit', '-qm', branch]);
   }
   await git(seed, ['remote', 'add', 'origin', upstream]);
-  await git(seed, ['push', '-q', 'origin', primaryBranch('main'), DRAFT, primaryBranch('bob/other'), 'zed/last']);
+  await git(seed, ['push', '-q', 'origin', primaryBranch('main'), DRAFT, primaryBranch('bob/other'), primaryBranch('zed/last')]);
 });
 
 afterEach(async () => {
@@ -178,7 +178,7 @@ describe('branch status and branch list of a draft with no checkout', () => {
     expect(await exists(checkoutDir())).toBe(false);
     expect(fromStore.status).toEqual({ branch: DRAFT, hasUpstream: true, unmergedFromUpstream: false });
     expect(fromStore.counts).toEqual({ ahead: 0, behind: 0 });
-    expect(fromStore.branches.map((b) => b.name)).toEqual(expect.arrayContaining([primaryBranch('main'), DRAFT, primaryBranch('bob/other'), 'zed/last']));
+    expect(fromStore.branches.map((b) => b.name)).toEqual(expect.arrayContaining([primaryBranch('main'), DRAFT, primaryBranch('bob/other'), primaryBranch('zed/last')]));
 
     await ws.getOrCreateForBranch(DRAFT);
     expect(await exists(checkoutDir())).toBe(true);

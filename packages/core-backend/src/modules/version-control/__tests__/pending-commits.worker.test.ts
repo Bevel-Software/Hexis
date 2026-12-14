@@ -44,6 +44,8 @@ function makeRow(overrides: Partial<PendingCommit> = {}): PendingCommit {
     path: overrides.path ?? 'Foo.md',
     authorEmail: overrides.authorEmail ?? 'alice@example.com',
     authorName: overrides.authorName ?? 'Alice',
+    madeByEmail: overrides.madeByEmail ?? null,
+    madeByName: overrides.madeByName ?? null,
     queuedAt: overrides.queuedAt ?? new Date('2026-01-01T00:00:00Z'),
     status: overrides.status ?? 'running',
     attempts: overrides.attempts ?? 0,

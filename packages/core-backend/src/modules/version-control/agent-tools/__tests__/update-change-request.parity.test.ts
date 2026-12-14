@@ -103,6 +103,8 @@ async function start(): Promise<string> {
   } as never);
   registerVersionControlTools(registry, toolRouter, toolAuth, createToolHandlerFactory(resolve), testKbContext(), async (_ctx, number) =>
     maySee(number),
+    {} as Parameters<typeof registerVersionControlTools>[6],
+    {} as Parameters<typeof registerVersionControlTools>[7],
   );
 
   app.use('/api', toolRouter);

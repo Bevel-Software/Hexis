@@ -101,7 +101,7 @@ function summary(over: Partial<ChangeRequest> = {}): ChangeRequest {
 function detail(over: Partial<ChangeRequestDetail> = {}): ChangeRequestDetail {
   const files = over.files ?? [file('Knowledge/A.md')];
   return {
-    ...summary(over),
+    ...summary(over), viewerCanEdit: false,
     // `getPrDetail` pairs the summary off its real file list, so a detail used
     // as a list row carries the same files its own file tool would answer.
     touchedNodeFiles: files.map((f) => ({
@@ -477,7 +477,7 @@ describe('list_change_requests', () => {
 
   it('tells why the last Apply failed, in its own words only when every file is readable', async () => {
     const base = await start();
-    const failure = { reason: 'Conflicts in Payroll/Rates.md', conflicts: true, at: '2026-09-29T09:00:00.000Z' };
+    const failure = { reason: 'Conflicts in Payroll/Rates.md', byName: 'Test', conflicts: true, at: '2026-09-29T09:00:00.000Z' };
     readable = ['Knowledge/A.md'];
     summaries = [summary({ touchedNodePaths: ['Knowledge/A.md', 'Payroll/Rates.md'], lastApplyFailure: failure })];
     const withheld = await call(base, 'list_change_requests', {});
@@ -499,8 +499,8 @@ describe('list_change_requests', () => {
     expect(JSON.stringify(detailWithheld)).not.toContain('Payroll');
     readable = ['Knowledge/A.md', 'Payroll/Rates.md'];
     const shown = await call(base, 'list_change_requests', {});
-    expect(shown.json.changeRequests[0]).toMatchObject({ lastApplyFailure: failure });
-    expect((await call(base, 'get_change_request', { number: 12 })).json).toMatchObject({ lastApplyFailure: failure });
+    expect(shown.json.changeRequests[0]).toMatchObject({ lastApplyFailure: { reason: failure.reason, conflicts: failure.conflicts, at: failure.at } });
+    expect((await call(base, 'get_change_request', { number: 12 })).json).toMatchObject({ lastApplyFailure: { reason: failure.reason, conflicts: failure.conflicts, at: failure.at } });
   });
 
   it('pages after the access filter, so a page length says nothing about what was withheld', async () => {

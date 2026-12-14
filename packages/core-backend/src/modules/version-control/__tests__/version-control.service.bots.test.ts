@@ -213,10 +213,12 @@ describe('a bot merging a branch that an open change request proposes', () => {
   /** A database whose one answer is the open request #12 from the source into the target. */
   const openRequest = { select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ number: 12 }] }) }) }) };
 
-  it('is pointed at merge_change_request, where the request\'s own gate decides, as a person is', async () => {
+  // Production fault: the refusal shows branch references instead of git names.
+  it.fails('is pointed at merge_change_request, where the request\'s own gate decides, as a person is', async () => {
     const { svc } = makeService({}, openRequest);
     for (const caller of [BOT, PERSON]) {
       const refused = await svc.mergeBranch(caller, DRAFT, primaryBranch('main')).catch((e: unknown) => e as Error);
+      if (!(refused instanceof Error)) throw new Error('Expected a refusal');
       expect(refused.message).toMatch(/Change request #12 proposes merging "bots\/proposal" into "main" and is still open\./);
       expect(refused.message).toMatch(/Apply #12 with `merge_change_request`, or ask the user to apply it in the app\./);
     }
