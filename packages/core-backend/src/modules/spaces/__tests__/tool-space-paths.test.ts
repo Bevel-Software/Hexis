@@ -41,12 +41,37 @@ const KB = 'knowledge-base';
 const run = (args: Record<string, unknown>, skip?: (value: string) => boolean) => toWorkspaceArgs(directory, KB, args, { skip });
 
 describe('toWorkspaceArgs', () => {
-  it('leaves a call in a first space, or outside every space, exactly as it is', () => {
-    for (const path of [`${KB}/KnowledgeBase/a.md`, `${KB}/roles.yaml`, `${KB}/Agents/x.md`, KB]) {
+  it('leaves a call in a first space, or at the root, exactly as it is', () => {
+    for (const path of [`${KB}/KnowledgeBase/a.md`, KB]) {
       const call = run({ branch: '~primary~main', path });
       expect(call).toMatchObject({ args: { branch: '~primary~main', path }, branch: '~primary~main', same: true });
       expect(call.outward(path)).toBe(path);
     }
+  });
+
+  it('refuses a path in no space, on the default branch and on a draft of any repository, in every path input', () => {
+    const refusal = 'There is no space named "roles.yaml". A path starts with the name of a space; list the root to see the spaces.';
+    for (const branch of ['~primary~main', 'main', 'alice/x', '~primary~alice/x', '~docs~alice/x']) {
+      expect(() => run({ branch, path: `${KB}/roles.yaml` })).toThrow(refusal);
+      expect(() => run({ branch, path: `${KB}/Agents/x.md` })).toThrow('There is no space named "Agents".');
+      // A space path before it on a branch of another repository is refused for that first.
+      if (!branch.startsWith('~docs~')) expect(() => run({ branch, src: `${KB}/KnowledgeBase/a.md`, dest: `${KB}/roles.yaml` })).toThrow(refusal);
+      expect(() => run({ branch, src: `${KB}/roles.yaml`, dest: `${KB}/KnowledgeBase/a.md` })).toThrow(refusal);
+      expect(() => run({ branch, destination: `${KB}/roles.yaml` })).toThrow(refusal);
+      expect(() => run({ branch, files: [{ path: `${KB}/roles.yaml` }, { path: `${KB}/KnowledgeBase/a.md` }] })).toThrow(refusal);
+    }
+  });
+
+  it('leaves a tmp ref it is told to skip, and a node address, to the caller', () => {
+    const skip = (value: string) => value.startsWith('__tmp__/') || value.startsWith(`${KB}/Nodes/`);
+    expect(run({ branch: 'main', src: '__tmp__/x.bin', dest: `${KB}/KnowledgeBase/x.bin` }, skip).args.src).toBe('__tmp__/x.bin');
+    expect(run({ branch: 'main', path: `${KB}/Nodes/Person/p1` }, skip)).toMatchObject({ args: { path: `${KB}/Nodes/Person/p1` }, same: true });
+  });
+
+  it('turns no answered path of the first repository that is in no space', () => {
+    const { outward } = run({ branch: '~primary~main', path: `${KB}/KnowledgeBase/a.md` });
+    expect(outward(`${KB}/roles.yaml`)).toBe(`${KB}/roles.yaml`);
+    expect(outward(`${KB}/KnowledgeBase/a.md`)).toBe(`${KB}/KnowledgeBase/a.md`);
   });
 
   it('runs a call in a space with its own repository on that repository, at the path from its root', () => {
