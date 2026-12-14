@@ -37,10 +37,11 @@ import { NEW_KNOWLEDGE_BASE_SECTION_ID } from '../agent-guide/index.js';
 import { BevelIgnoreStack } from '../kb-fs/index.js';
 
 /**
- * The starter guide the template seeds at the top of the knowledge folder
- * (`kb-template/KnowledgeBase/How to get started.md`). The one page that does
- * not make a knowledge base established. A test holds this to the template, so
- * renaming one without the other fails there.
+ * The starter guide at the top of the knowledge folder
+ * of a deployment made before spaces existed (the template of that time had
+ * `KnowledgeBase/How to get started.md`; a new deployment gets no knowledge
+ * folder, D114). The one page that does not make such a knowledge base
+ * established.
  */
 export const STARTER_GUIDE_FILE = 'How to get started.md';
 

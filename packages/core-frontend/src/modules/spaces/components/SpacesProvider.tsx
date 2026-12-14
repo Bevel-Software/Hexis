@@ -27,6 +27,7 @@ const isPersonal = (space: SpaceSummary): boolean => space.kind === 'personal' &
 export function SpacesProvider({ children }: { children: ReactNode }) {
   const [loaded, setLoaded] = useState<Loaded>(NOTHING);
   const [loading, setLoading] = useState(true);
+  const [known, setKnown] = useState(false);
   // The newest request wins: an older answer that lands late is dropped.
   const latest = useRef(0);
 
@@ -37,6 +38,7 @@ export function SpacesProvider({ children }: { children: ReactNode }) {
         if (mine !== latest.current) return;
         const all = list.spaces ?? [];
         setLoaded({ spaces: all.filter(isReachable), personal: all.filter(isPersonal), mayManage: list.mayManage === true });
+        setKnown(true);
       })
       .catch(() => {
         // Keep what is on screen. Before the first answer that is nothing.
@@ -83,8 +85,8 @@ export function SpacesProvider({ children }: { children: ReactNode }) {
   }, [loaded.spaces, loaded.personal]);
 
   const value = useMemo<SpacesState>(
-    () => ({ spaces: loaded.spaces, personal: loaded.personal, mayManage: loaded.mayManage, loading, refresh, put }),
-    [loaded, loading, refresh, put],
+    () => ({ spaces: loaded.spaces, personal: loaded.personal, mayManage: loaded.mayManage, loading, known, refresh, put }),
+    [loaded, loading, known, refresh, put],
   );
   return <SpacesContext.Provider value={value}>{children}</SpacesContext.Provider>;
 }

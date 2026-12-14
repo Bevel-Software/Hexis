@@ -11,6 +11,13 @@ export interface SpacesState {
   mayManage: boolean;
   /** True until the first answer, or the first failure. */
   loading: boolean;
+  /**
+   * The list was read. An empty list then means the deployment has no space
+   * yet (D114), and the surfaces draw the list of spaces with nothing in it.
+   * False while loading and when it could not be read: they then draw what
+   * they drew before spaces existed.
+   */
+  known: boolean;
   /** Read the list again. Call it after anything that changes a space. */
   refresh(): Promise<void>;
   /** Put a space the server just answered into the list, without another request. */
@@ -26,6 +33,7 @@ const NO_SPACES: SpacesState = {
   personal: [],
   mayManage: false,
   loading: false,
+  known: false,
   refresh: async () => {},
   put: () => {},
 };

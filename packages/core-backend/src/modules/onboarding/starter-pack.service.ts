@@ -4,8 +4,10 @@
  * the answer adds.
  *
  * WHEN IT IS ASKED. Only of an admin, only until somebody has answered, and
- * only while the knowledge folder is still new (`knowledgeFolderIsNew`, the
- * same check the agent's first-run note makes): a knowledge base that already
+ * only while the deployment is still new (`stillNew`): nobody has made a
+ * space for the team, or the only spaces are those of a deployment older
+ * than spaces and its knowledge folder holds no page (`knowledgeFolderIsNew`,
+ * the same check the agent's first-run note makes). A knowledge base that
  * has pages has outgrown starter pages, whoever wrote them. The answer —
  * a pack's id, or `none` for "I'll start from scratch" — is recorded as the
  * deployment setting `starterPack`, and its presence retires the question for
@@ -178,7 +180,7 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
       this.deps.adminAccess.isAdmin(user.email),
       loadStarterPacks(this.deps.disk, this.deps.packsDir),
     ]);
-    const offered = isAdmin && chosen === null && packs.length > 0 && (await this.knowledgeIsNew(false, user.email));
+    const offered = isAdmin && chosen === null && packs.length > 0 && (await this.stillNew(false, user.email));
     const pack = chosen && chosen !== NO_STARTER_PACK ? packs.find((p) => p.id === chosen) : undefined;
     return {
       offered,
@@ -214,7 +216,7 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
         // released between this call's start and its claim — a `none`, say
         // — is found here rather than written over with a pack.
         if ((await this.recordedChoice()) !== null) throw alreadyChosen();
-        if (!(await this.knowledgeIsNew(true, user.email))) {
+        if (!(await this.stillNew(true, user.email))) {
           throw new StarterPackError('This knowledge base already has pages, so starter pages are no longer offered.', 409);
         }
         pack = id === NO_STARTER_PACK ? null : ((await loadStarterPacks(this.deps.disk, this.deps.packsDir)).find((p) => p.id === id) ?? null);
@@ -380,6 +382,21 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
       });
       if (released) return;
     }
+  }
+
+  /**
+   * Whether the deployment is still new, which is what the question is asked
+   * of: nobody has made a space for the team yet (D114: a new deployment has
+   * none), or the only ones are the first spaces of a deployment older than
+   * spaces and its knowledge folder holds nothing. A personal space is
+   * nobody's but its owner's and does not count.
+   */
+  private async stillNew(clone: boolean, userEmail: string): Promise<boolean> {
+    if (!this.deps.kb.isBranchModelConfigured()) return false;
+    const team = (await this.deps.spaces.list()).filter((space) => space.source !== 'database');
+    if (team.length === 0) return true;
+    if (team.some((space) => space.source !== 'first')) return false;
+    return this.knowledgeIsNew(clone, userEmail);
   }
 
   /**

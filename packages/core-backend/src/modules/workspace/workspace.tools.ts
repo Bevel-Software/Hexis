@@ -2451,13 +2451,22 @@ export function registerWorkspaceTools(
       // THEY may see it: a page they may not read does not make it old for
       // them (`mayRead` below), since reading the folder is no leave to learn
       // what restricted pages sit in it.
-      if (!(await accessControl.canRead(workspaceId, ctx.user.email, knowledgeDir))) return null;
       const root = await ctx.workspaceService.getWorkspacePath(workspaceId);
-      const mayRead = async (rels: string[]) => {
-        const verdicts = await accessControl.canReadBatch(workspaceId, ctx.user.email, rels.map((rel) => `${knowledgeDir}/${rel}`));
-        return new Map(rels.map((rel) => [rel, verdicts.get(`${knowledgeDir}/${rel}`) === true]));
-      };
-      if (!(await knowledgeFolderIsNew(disk, join(root, kbDirName), knowledgeDir, undefined, mayRead))) return null;
+      // A deployment older than spaces has a knowledge folder in its first
+      // repository, and it must still be new. A new deployment has none
+      // (D114): then only a starter pack's space can be what is new.
+      const knowledgeThere = await nodeFs.stat(join(root, kbDirName, knowledgeDir)).then(
+        (found) => found.isDirectory(),
+        () => false,
+      );
+      if (knowledgeThere) {
+        if (!(await accessControl.canRead(workspaceId, ctx.user.email, knowledgeDir))) return null;
+        const mayRead = async (rels: string[]) => {
+          const verdicts = await accessControl.canReadBatch(workspaceId, ctx.user.email, rels.map((rel) => `${knowledgeDir}/${rel}`));
+          return new Map(rels.map((rel) => [rel, verdicts.get(`${knowledgeDir}/${rel}`) === true]));
+        };
+        if (!(await knowledgeFolderIsNew(disk, join(root, kbDirName), knowledgeDir, undefined, mayRead))) return null;
+      }
       // A starter pack's pages are in the Knowledge space the pack made
       // (D126). Still as the pack wrote them, they are tasks to fill in
       // rather than pages anyone wrote: they leave the note standing, and
@@ -2466,7 +2475,7 @@ export function registerWorkspaceTools(
       // it names the pack and what it suggests drafting, which is about
       // pages this caller is not to know of.
       const starter = (await starterPacks?.firstRunStarter()) ?? null;
-      if (!starter) return firstRunNote(knowledgeDir);
+      if (!starter) return knowledgeThere ? firstRunNote(knowledgeDir) : null;
       const starterWs = workspaceIdForBranch(starter.branch);
       if (!(await ctx.workspaceService.hasBootstrappedWorkspace(starterWs))) return null;
       const pages = await readableStarterPages(ctx, starterWs, starter.pages);

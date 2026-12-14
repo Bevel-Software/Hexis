@@ -121,7 +121,7 @@ export function LibraryLayout() {
 
   // The spaces of Skills & Tools. With none (the list is empty, or could not
   // be read) the nav keeps its Groups / Advanced switch, as before spaces.
-  const { spaces: allSpaces, personal: personalSpaces, mayManage: mayManageSpaces } = useSpaces();
+  const { spaces: allSpaces, personal: personalSpaces, mayManage: mayManageSpaces, known: spacesKnown } = useSpaces();
   const skillSpaces = useMemo(() => spacesOfApp(allSpaces, 'skills'), [allSpaces]);
   const spaceSettings = useSpaceSettingsLink();
   const [makingSpace, setMakingSpace] = useState(false);
@@ -209,7 +209,8 @@ export function LibraryLayout() {
           skillsTree={<SkillsTree />}
           pluginsTree={<PluginsTree />}
           spaces={
-            skillSpaces.length > 0 ? (
+            // Also with none yet (D114): the list is where the first one is made.
+            skillSpaces.length > 0 || spacesKnown ? (
               <SpaceList
                 spaces={skillSpaces}
                 openId={openSpaceId}
