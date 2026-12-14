@@ -2710,23 +2710,15 @@ describe('start_session', () => {
       return (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { sessionId: string; connectedAs: unknown; firstRun?: string };
     };
 
-    // The note names the knowledge folder by its space path, as the guide tells agents to (90d60151f).
-    it('is there while the knowledge folder holds only the starter guide', async () => {
-      // Folder placeholders and access rules are not pages either.
+    // A deployment older than spaces is not new, however empty its knowledge folder: no pack chosen, no note.
+    it('sends no note on an older deployment whose knowledge folder holds only the starter guide', async () => {
       await mkdir(join(knowledge(), 'Empty'), { recursive: true });
       await writeFile(join(knowledge(), 'Empty', '.gitkeep'), '');
       await writeFile(join(knowledge(), 'access.md'), '# Access\n');
 
       const res = await startSession();
 
-      expect(res.sessionId).toBe('thread-xyz');
-      expect(res.firstRun).toBe(firstRunNote('KnowledgeBase'));
-      // The space path, with no checkout prefix.
-      expect(res.firstRun).toContain('`KnowledgeBase/` has no pages yet');
-      expect(res.firstRun).not.toContain(`${KB_DIR}/`);
-      // The note rides beside the connection, not instead of it.
-      expect(res.connectedAs).toBeNull();
-      expect(res.firstRun).toContain(`\`${FIRST_RUN_SECTION_ID}\``);
+      expect(res).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
     });
 
     it('is gone once another page exists beside the starter guide', async () => {
@@ -2768,8 +2760,9 @@ describe('start_session', () => {
       await writeFile(join(salesPages(), 'Customers.md'), '# Customers\n');
       const base = await startSessionApp('external', undefined, dirs, salesStarter());
       const first = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
-      expect(first.firstRun).toBe(firstRunNote('KnowledgeBase', { name: 'Sales', suggestedPages: ['Customers', 'Pricing'], space: 'Sales' }));
+      expect(first.firstRun).toBe(firstRunNote({ name: 'Sales', suggestedPages: ['Customers', 'Pricing'], space: 'Sales' }));
       expect(first.firstRun).toContain('the space `Sales/` holds the Sales starter pages');
+      expect(first.firstRun).toContain(`\`${FIRST_RUN_SECTION_ID}\``);
 
       await writeFile(join(salesPages(), 'Customers.md'), '# Customers\n\nAcme.\n');
       const second = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
@@ -2808,7 +2801,7 @@ describe('start_session', () => {
         await writeFile(join(salesPages(), 'Customers.md'), '# Customers\n');
         const base = await startSessionApp('external', undefined, dirs, salesStarter(['Customers']));
         const res = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
-        expect(res.firstRun).toBe(firstRunNote('KnowledgeBase', { name: 'Sales', suggestedPages: ['Customers'], space: 'Sales' }));
+        expect(res.firstRun).toBe(firstRunNote({ name: 'Sales', suggestedPages: ['Customers'], space: 'Sales' }));
       });
     });
 
@@ -2827,8 +2820,8 @@ describe('start_session', () => {
       expect(res).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
     });
 
-    // The note names the knowledge folder by its space path, as the guide tells agents to (90d60151f).
-    it('judges the folder as the caller may see it: a page they may not read leaves the note standing', async () => {
+    // The knowledge folder of the first repository is not read any more: what the caller may read there brings no note.
+    it('sends no note for an older knowledge folder, whatever the caller may read in it', async () => {
       await mkdir(join(knowledge(), 'Leadership'), { recursive: true });
       await writeFile(join(knowledge(), 'Leadership', 'Plan.md'), '# Plan\n');
       const planClosed = {
@@ -2838,7 +2831,7 @@ describe('start_session', () => {
       } as unknown as IAccessControl;
       const base = await startSessionApp('external', undefined, wsDir, undefined, planClosed);
       const res = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
-      expect(res.firstRun).toBe(firstRunNote('KnowledgeBase'));
+      expect(res).not.toHaveProperty('firstRun');
     });
 
     // Production fault: start_session answers its default branch as a reference.
