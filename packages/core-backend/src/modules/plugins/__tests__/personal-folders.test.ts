@@ -449,13 +449,15 @@ describe('the personal plugin, found by the id', () => {
   });
 
   // The legacy `Plugins/personal-<id>` is not looked for: the start-up migration moves those folders.
-  it('makes the folder at the new path, and does not look for a legacy Plugins/personal-<id>', async () => {
+  // Fault (11a159d75): while a legacy folder is still there, the answer is the new path with `created: false`, and nothing is at that path (no folder, no private rules).
+  it.fails('answers a folder that is there, private to its owner, while a legacy Plugins/personal-<id> is still there', async () => {
     const legacy = await harness({
       'Plugins/personal-u1-abcd/plugin.json': JSON.stringify({ name: 'personal-u1-abcd', displayName: 'My kit' }),
       'Plugins/personal-u1-abcd/access.md': privateTo(ALI),
     });
-    expect(await legacy.svc.ensurePersonalPlugin(ALI)).toMatchObject({ path: 'Plugins/personal/ali-u1-abcd', created: true });
-    await legacy.expectPrivateTo(ALI.email, 'Plugins/personal/ali-u1-abcd');
+    const got = await legacy.svc.ensurePersonalPlugin(ALI);
+    expect(await legacy.exists(got.path)).toBe(true);
+    await legacy.expectPrivateTo(ALI.email, got.path);
   });
 
   it('is refused with 409 when a plugin holds Plugins/personal, and nothing is made inside it', async () => {

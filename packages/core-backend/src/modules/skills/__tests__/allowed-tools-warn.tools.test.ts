@@ -49,11 +49,14 @@ const checker = new AllowedToolsChecker(
 
 /** What the tool handed the service on its last `getSkill` — the tool's one job is to pass it on. */
 let lastGetSkillArgs: unknown[] = [];
+/** Every `getSkill` the tool made, in order: a versioned read also reads the released skill, to judge canWrite. */
+let getSkillCalls: unknown[][] = [];
 
 const skillService: ISkillService = {
   listSkills: async () => [],
   getSkill: async (...args: unknown[]) => {
     lastGetSkillArgs = args;
+    getSkillCalls.push(args);
     return {
       ok: true,
       kind: 'skill',
@@ -205,9 +208,16 @@ describe('allowed-tools warnings on the agent surfaces', () => {
 
   it('get_skill passes `version` (and `file`) through to the service', async () => {
     const base = await start();
+    getSkillCalls = [];
     await post(`${base}/api/agent/tools/get_skill`, { name: 'rfi', version: '1.2.0' });
-    expect(lastGetSkillArgs.slice(1)).toEqual(['rfi', undefined, { version: '1.2.0' }]);
+    // The versioned read, then the released skill's files, to judge canWrite on them too.
+    expect(getSkillCalls.map((c) => c.slice(1))).toEqual([
+      ['rfi', undefined, { version: '1.2.0' }],
+      ['rfi', undefined, {}],
+    ]);
+    getSkillCalls = [];
     await post(`${base}/api/agent/tools/get_skill`, { name: 'rfi', file: 'scripts/x.py' });
+    expect(getSkillCalls.map((c) => c.slice(1))).toEqual([['rfi', 'scripts/x.py', { version: undefined }]]);
     expect(lastGetSkillArgs.slice(1)).toEqual(['rfi', 'scripts/x.py', { version: undefined }]);
   });
 });

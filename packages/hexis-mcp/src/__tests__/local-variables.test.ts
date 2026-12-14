@@ -51,7 +51,16 @@ describe('the local runtime can run shell tools', () => {
 });
 
 describe('fetchLocalOnlyManuals', () => {
-  it('carries the slug the variable route is keyed by', async () => {
+  it('carries the slug the variable route is keyed by, and the plugin the deployment names', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ tools: [{ slug: 'git', name: 'git', path: 'Plugins/E/git.tool', plugin: 'eng' }] }), { status: 200 })),
+    );
+    expect(await fetchLocalOnlyManuals(config)).toEqual(local({ git: { slug: 'git', plugin: 'eng' } }));
+  });
+
+  // Fault (11a159d75): a tool a current deployment says is in no plugin (`plugin: null`) gets the path's second segment as its plugin, here the file name `jq.tool`; the fallback is meant for an older deployment that sends no `plugin` field.
+  it.fails('gives a tool in no plugin no plugin', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(
