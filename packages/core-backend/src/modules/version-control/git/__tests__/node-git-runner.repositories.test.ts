@@ -86,9 +86,9 @@ describe('NodeGitRunner with several repositories', () => {
     expect((failure as GitRunError).message).not.toContain('token-of-docs');
   });
 
-  it('behaves as before without the other repositories: the first repository\'s credential, the arguments as given', async () => {
+  it('reads qualified branches without a repository registry too', async () => {
     await commitOn(docsDir, 'main', 'b.md');
     const plain = new NodeGitRunner(undefined, gitCredentials('x-access-token', 'token-of-primary'));
-    await expect(plain.run(docsDir, ['rev-parse', '--verify', branchRefFor('docs', 'main')])).rejects.toBeInstanceOf(GitRunError);
+    expect((await plain.run(docsDir, ['rev-parse', '--verify', branchRefFor('docs', 'main')])).stdout.trim()).toBe((await plain.run(docsDir, ['rev-parse', 'main'])).stdout.trim());
   });
 });

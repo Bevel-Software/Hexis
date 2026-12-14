@@ -187,7 +187,7 @@ describe('GitService.mergeChangeRequest', () => {
     function listening(baseWsId: string, baseRepo: string, runner?: IGitRunner) {
       const hooks = new VersionControlHooks();
       const landed: FilesChange[] = [];
-      hooks.onCommitLanded((change) => landed.push(change));
+      hooks.onCommitLanded((change) => void landed.push(change));
       const git = new GitService(stubWorkspaceService(baseWsId, baseRepo), hooks, testKbContext(), undefined, null, runner);
       return { git, landed };
     }

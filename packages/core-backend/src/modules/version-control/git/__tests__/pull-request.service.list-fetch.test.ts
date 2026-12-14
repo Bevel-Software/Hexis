@@ -50,12 +50,12 @@ function harness(rows = [row(1, 'suggestions/a/knowledge'), row(2, 'suggestions/
   } as unknown as Database;
   // The summary builder asks for the flat paths AND the rename-aware pairs in
   // one call, so this is the method the per-request cost now lands on.
-  const changedPathsForPr = vi.fn(async () => ({
+  const changedPathsForPr = vi.fn(async (..._args: unknown[]) => ({
     paths: ['Shared/one.pdf'],
     pairs: [{ path: 'Shared/one.pdf' }],
   }));
   const git = { changedPathsAndPairsForPr: changedPathsForPr } as unknown as GitService;
-  const ensureRemotesFetched = vi.fn(async () => undefined);
+  const ensureRemotesFetched = vi.fn(async (..._args: unknown[]) => undefined);
   const workspace = {
     findAnyWorkspaceId: async () => 'ws-main',
     ensureRemotesFetched,
@@ -152,7 +152,7 @@ describe('the list of applied requests reads each merge commit once', () => {
       pairs: [{ path: `Shared/${ref.number}.md` }],
     }));
     const git = { changedPathsAndPairsOfAppliedChange: ofAppliedChange } as unknown as GitService;
-    const ensureRemotesFetched = vi.fn(async () => undefined);
+    const ensureRemotesFetched = vi.fn(async (..._args: unknown[]) => undefined);
     const workspace = {
       findAnyWorkspaceId: async () => 'ws-main',
       ensureRemotesFetched,

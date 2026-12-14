@@ -1,3 +1,5 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../../shared/git-branch-args.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -41,7 +43,7 @@ describe('GitService reports every commit it lands through onCommitLanded', () =
     const workspaceDir = path.join(root, WS);
     repo = path.join(workspaceDir, KB);
     await fs.mkdir(repo, { recursive: true });
-    await runGit(repo, ['init', '-b', 'main']);
+    await runGit(repo, ['init', '-b', primaryBranch('main')]);
     await runGit(repo, ['config', 'user.email', 'test@bevel.local']);
     await runGit(repo, ['config', 'user.name', 'Test Runner']);
     await write('Old.md', 'old\n');
@@ -51,7 +53,7 @@ describe('GitService reports every commit it lands through onCommitLanded', () =
     const hooks = new VersionControlHooks();
     hooks.onCommitValidation(vi.fn(async () => ({ ok: true, mustFix: [], warnings: [], rawOutput: '' })));
     landed = [];
-    hooks.onCommitLanded((change) => landed.push(change));
+    hooks.onCommitLanded((change) => void landed.push(change));
     git = new GitService(stubWorkspaceService({ [WS]: workspaceDir }), hooks, testKbContext({ kbDirName: KB }));
   });
 
@@ -62,7 +64,7 @@ describe('GitService reports every commit it lands through onCommitLanded', () =
   it('commit: the one file the change touched', async () => {
     await write('A.md', 'a\n');
     await git.commit(WS, USER, { summary: 'add A' });
-    expect(heard()).toEqual([{ workspaceId: WS, branch: 'main', paths: [`${KB}/A.md`], byUser: USER }]);
+    expect(heard()).toEqual([{ workspaceId: WS, branch: primaryBranch('main'), paths: [`${KB}/A.md`], byUser: USER }]);
   });
 
   it('commit: every file of a new folder, and both ends of a rename — the commit, not the status listing, names them', async () => {
@@ -103,7 +105,7 @@ describe('GitService reports every commit it lands through onCommitLanded', () =
     const hooks = new VersionControlHooks();
     hooks.onCommitValidation(vi.fn(async () => ({ ok: true, mustFix: [], warnings: [], rawOutput: '' })));
     const heardHere: FilesChange[] = [];
-    hooks.onCommitLanded((change) => heardHere.push(change));
+    hooks.onCommitLanded((change) => void heardHere.push(change));
     const fragile = new GitService(stubWorkspaceService({ [WS]: path.join(root, WS) }), hooks, testKbContext({ kbDirName: KB }), undefined, null, diffTreeFails);
 
     await write('L.md', 'l\n');
@@ -123,7 +125,7 @@ describe('GitService reports every commit it lands through onCommitLanded', () =
     await write('D.md', 'd\n');
     await write('E.md', 'e\n');
     await git.commitChanges(WS, USER, 'batch', [`${KB}/C.md`, `${KB}/D.md`]);
-    expect(heard()).toEqual([{ workspaceId: WS, branch: 'main', paths: [`${KB}/C.md`, `${KB}/D.md`], byUser: USER }]);
+    expect(heard()).toEqual([{ workspaceId: WS, branch: primaryBranch('main'), paths: [`${KB}/C.md`, `${KB}/D.md`], byUser: USER }]);
     // E is still the caller's uncommitted business.
     expect(await gitOut(repo, ['status', '--porcelain'])).toContain('E.md');
   });
@@ -139,7 +141,7 @@ describe('GitService reports every commit it lands through onCommitLanded', () =
     await write('Old.md', 'old, edited on topic\n');
     await runGit(repo, ['add', '-A']);
     await runGit(repo, ['commit', '-m', 'topic work']);
-    await runGit(repo, ['checkout', 'main']);
+    await runGit(repo, ['checkout', primaryBranch('main')]);
     // Main moves too, so the merge is a real merge commit, not a fast-forward.
     await write('G.md', 'g\n');
     await runGit(repo, ['add', '-A']);
@@ -147,9 +149,9 @@ describe('GitService reports every commit it lands through onCommitLanded', () =
     // The merge reads the other side as `origin/<branch>`: this repository is its own remote.
     await runGit(repo, ['remote', 'add', 'origin', repo]);
 
-    const outcome = await git.mergeIntoBranch(WS, 'main', 'topic', USER, { subject: 'Merge topic', body: '' });
+    const outcome = await git.mergeIntoBranch(WS, primaryBranch('main'), 'topic', USER, { subject: 'Merge topic', body: '' });
     expect(outcome.kind).toBe('merged');
-    expect(heard()).toEqual([{ workspaceId: WS, branch: 'main', paths: [`${KB}/F.md`, `${KB}/Old.md`], byUser: USER }]);
+    expect(heard()).toEqual([{ workspaceId: WS, branch: primaryBranch('main'), paths: [`${KB}/F.md`, `${KB}/Old.md`], byUser: USER }]);
   });
 
   it('a commit is reported even when the attribution read after it fails — the commit exists, so the reactors hear of it', async () => {
@@ -165,7 +167,7 @@ describe('GitService reports every commit it lands through onCommitLanded', () =
     const hooks = new VersionControlHooks();
     hooks.onCommitValidation(vi.fn(async () => ({ ok: true, mustFix: [], warnings: [], rawOutput: '' })));
     const heardHere: FilesChange[] = [];
-    hooks.onCommitLanded((change) => heardHere.push(change));
+    hooks.onCommitLanded((change) => void heardHere.push(change));
     const fragile = new GitService(stubWorkspaceService({ [WS]: path.join(root, WS) }), hooks, testKbContext({ kbDirName: KB }), undefined, null, logFails);
     const before = Number(await gitOut(repo, ['rev-list', '--count', 'HEAD']));
 
@@ -187,7 +189,7 @@ describe('GitService reports every commit it lands through onCommitLanded', () =
       throw new Error('reactor exploded');
     });
     hooks.onCommitLanded(async () => Promise.reject(new Error('reactor exploded later')));
-    hooks.onCommitLanded((change) => others.push(change));
+    hooks.onCommitLanded((change) => void others.push(change));
     const loud = new GitService(stubWorkspaceService({ [WS]: path.join(root, WS) }), hooks, testKbContext({ kbDirName: KB }));
 
     await write('H.md', 'h\n');
