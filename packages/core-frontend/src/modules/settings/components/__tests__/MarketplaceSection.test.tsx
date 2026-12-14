@@ -43,10 +43,10 @@ beforeEach(() => {
   api.setMarketplaceRegistration.mockReset().mockImplementation(async (next: boolean) => next);
 });
 
-function mount(variant: 'setup' | 'settings') {
+function mount() {
   return render(
     <MemoryRouter>
-      <MarketplaceSection variant={variant} />
+      <MarketplaceSection />
     </MemoryRouter>,
   );
 }
@@ -83,7 +83,7 @@ describe('MarketplaceSection', () => {
    */
   it('walks the registration steps as a carousel, one screenshot at a time', async () => {
     const user = userEvent.setup();
-    mount('settings');
+    mount();
     const section = await screen.findByTestId('marketplace-deployment-section');
     expect(screen.getByRole('group', { name: 'Marketplace' })).toBe(section);
     const strip = await openDrawer(user);
@@ -125,8 +125,6 @@ describe('MarketplaceSection', () => {
     await user.click(within(strip).getByRole('button', { name: 'Go to step 4: Instance' }));
     expect(strip).toHaveTextContent('kb.acme.com');
 
-    // Optional is a first-run word.
-    expect(within(section).queryByText('Optional')).toBeNull();
   });
 
   /**
@@ -136,7 +134,7 @@ describe('MarketplaceSection', () => {
    */
   it('ends the admin carousel on the shared connector step', async () => {
     const user = userEvent.setup();
-    mount('settings');
+    mount();
     await screen.findByTestId('marketplace-deployment-section');
     const strip = await openDrawer(user);
 
@@ -169,7 +167,7 @@ describe('MarketplaceSection', () => {
    */
   it('moves through the admin carousel with the arrow keys, Home and End', async () => {
     const user = userEvent.setup();
-    mount('settings');
+    mount();
     await screen.findByTestId('marketplace-deployment-section');
     const strip = await openDrawer(user);
     expect(slideName(strip)).toBe('Step 1 of 5: Register this deployment with your Claude organization');
@@ -211,7 +209,7 @@ describe('MarketplaceSection', () => {
    */
   it('restarts the admin carousel at step 1 from Review again', async () => {
     const user = userEvent.setup();
-    mount('settings');
+    mount();
     await screen.findByTestId('marketplace-deployment-section');
     const strip = await openDrawer(user);
 
@@ -241,7 +239,7 @@ describe('MarketplaceSection', () => {
    */
   it('fetches the credentials only on the Add-configuration slide of an open drawer', async () => {
     const user = userEvent.setup();
-    mount('settings');
+    mount();
     await screen.findByRole('button', { name: 'Mark as registered' });
     expect(drawer().open).toBe(false);
     expect(api.fetchGitHubFacade).not.toHaveBeenCalled();
@@ -279,32 +277,31 @@ describe('MarketplaceSection', () => {
   });
 
   /**
-   * First run marks the section Optional and offers no way to decline it: an
-   * admin who does not want a marketplace walks past it, exactly as they walk
-   * past single sign-on by leaving it blank. Nothing waits on the section, so
-   * a skip control only added a decision nobody had to make.
+   * Always a Deployment row: closed, it says whether the deployment is
+   * registered, and nothing secret is fetched until the drawer is opened.
    */
-  it('is marked optional on first run, with no skip control, and fetches nothing secret unopened', async () => {
-    mount('setup');
+  it('is a closed Deployment row saying "Optional, off", with no skip control, and fetches nothing secret unopened', async () => {
+    mount();
     const section = await screen.findByTestId('marketplace-deployment-section');
-    expect(within(section).getByText('Optional')).toBeInTheDocument();
+    await waitFor(() => expect(within(section).getByTestId('row-status')).toHaveTextContent('Optional, off'));
+    expect(section).not.toHaveAttribute('open');
 
     expect(within(section).queryByRole('button', { name: 'Skip for now' })).toBeNull();
-    expect(section).not.toHaveTextContent('Marketplace skipped');
     expect(within(section).queryByRole('button', { name: 'Set it up now' })).toBeNull();
-
-    // The section still renders its own content, and still holds back the
-    // credentials until the drawer is opened.
-    expect(
-      within(section).getByText('Register this deployment with your Claude organization'),
-    ).toBeInTheDocument();
     expect(api.fetchGitHubFacade).not.toHaveBeenCalled();
     expect(api.setMarketplaceRegistration).not.toHaveBeenCalled();
   });
 
+  it('says "On" in the closed row once the deployment is registered', async () => {
+    api.fetchMarketplaceRegistration.mockResolvedValue(true);
+    mount();
+    const section = await screen.findByTestId('marketplace-deployment-section');
+    await waitFor(() => expect(within(section).getByTestId('row-status')).toHaveTextContent(/^On$/));
+  });
+
   it('marks the deployment registered, and back', async () => {
     const user = userEvent.setup();
-    mount('settings');
+    mount();
     await user.click(await screen.findByRole('button', { name: 'Mark as registered' }));
     await waitFor(() => expect(api.setMarketplaceRegistration).toHaveBeenCalledWith(true));
     expect(await screen.findByText(/^Registered\./)).toBeInTheDocument();
@@ -317,7 +314,7 @@ describe('MarketplaceSection', () => {
   it('says so when the registration cannot be saved', async () => {
     api.setMarketplaceRegistration.mockRejectedValue(new Error('Admins only'));
     const user = userEvent.setup();
-    mount('settings');
+    mount();
     await user.click(await screen.findByRole('button', { name: 'Mark as registered' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Admins only');
     expect(screen.getByText(/Not registered yet/)).toBeInTheDocument();
