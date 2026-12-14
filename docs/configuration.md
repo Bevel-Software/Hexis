@@ -27,7 +27,7 @@ are entered in the app and nowhere else; see the *retired* rows below.
 | `GITHUB_APP_REPOSITORY` | setup screen | With `github-app`: the repository, as `owner/name` |
 | `GITHUB_APP_ID` / `GITHUB_APP_SLUG` / `GITHUB_APP_PRIVATE_KEY` / `GITHUB_APP_CLIENT_ID` / `GITHUB_APP_CLIENT_SECRET` | no | A GitHub App you registered yourself, in place of the one the setup screen creates. All five together. The private key is the PEM, with its line breaks written as `\n` or in base64 |
 | `GITHUB_APP_INSTALLATION_ID` | no | The installation of that app to use, in place of installing it from the setup screen |
-| `DEFAULT_BRANCH` / `PROTECTED_BRANCHES` | setup screen | Branch model. Runtime-only: served to the frontend over `/api/config`, so one build runs anywhere |
+| `DEFAULT_BRANCH` | setup screen | The default branch, the one protected branch. Runtime-only: served to the frontend over `/api/config`, so one build runs anywhere. `PROTECTED_BRANCHES` is no longer read |
 | `DOMAIN` | with the `https` profile | Public host name served by the bundled Caddy; also derives the public origins (`https://<DOMAIN>`) and `TRUST_PROXY=1` unless set explicitly |
 | `PUBLIC_BACKEND_URL` / `PUBLIC_FRONTEND_URL` | production | Public origins for OAuth redirects + post-login bounces (derived from `DOMAIN` when set) |
 | `TRUST_PROXY` | behind a proxy | Reverse-proxy hop count, so `req.ip` and the login rate limit see the real client (defaults to `1` when `DOMAIN` is set) |

@@ -66,6 +66,14 @@ export class KbContext {
    * reads the model before then is the setup path itself, which does not need
    * it; the setup gate keeps the rest of the app shut until it is set.
    */
+  /**
+   * The model a default branch makes: that branch, protected, and no other
+   * (D43, D124). A deployment has no list of protected branches to set.
+   */
+  static modelOf(defaultBranch: string): BranchModel {
+    return { defaultBranch, protectedBranches: defaultBranch };
+  }
+
   static branchModelOrUnconfigured(model: BranchModel): BranchModelValue {
     return validateBranchModel(model) ? UNCONFIGURED_BRANCH_MODEL : resolveBranchModel(model);
   }

@@ -53,9 +53,8 @@ export interface TenantRecord {
   gitToken?: string;
   gitUsername?: string;
   kbDirName?: string;
-  /** The branch model; absent, the tenant's admin enters it on the setup screen. */
+  /** The default branch, the only protected one; absent, the tenant's admin enters it on the setup screen. */
   defaultBranch?: string;
-  protectedBranches?: string | string[];
   /** The bearer a git host's webhook presents to `POST /api/sync`. */
   kbSyncSecret?: string;
   /** Default `t_<slug>` with hyphens as underscores. */
@@ -135,9 +134,6 @@ export function tenantConfigFrom(record: TenantRecord, settings: TenantHostSetti
   const secrets = deriveTenantSecrets(settings.masterKey, slug);
   const besideWorkspaces = (name: string) => path.resolve(settings.workspacesRoot, '..', name, slug);
   const allowedEmailDomains = parseEmailDomainList((record.allowedEmailDomains ?? []).join(','));
-  const protectedBranches = Array.isArray(record.protectedBranches)
-    ? record.protectedBranches.join(',')
-    : (record.protectedBranches ?? '');
   // The record's settings, as the environment a single-tenant deployment
   // would pin them in: only what the record names, so the setup screen
   // still collects the rest. Nothing of the host process's environment.
@@ -148,7 +144,6 @@ export function tenantConfigFrom(record: TenantRecord, settings: TenantHostSetti
     ['GIT_USERNAME', record.gitUsername],
     ['KB_DIR_NAME', record.kbDirName],
     ['DEFAULT_BRANCH', record.defaultBranch],
-    ['PROTECTED_BRANCHES', protectedBranches],
     ['KB_SYNC_SECRET', record.kbSyncSecret],
     ['OIDC_ISSUER_URL', record.oidc?.issuerUrl],
     ['OIDC_CLIENT_ID', record.oidc?.clientId],

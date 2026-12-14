@@ -8,7 +8,6 @@ import {
   DEFAULT_KB_LAYOUT,
   type KbLayout,
   parseRetentionWindow,
-  validateBranchModel,
   validateKbLayout,
   validateKbRootName,
 } from '@bevel-software/platform-shared';
@@ -317,26 +316,17 @@ export const CORE_SETTINGS: SettingDef[] = [
 
 
   /**
-   * The branch model. Both are restart-to-apply and could not be otherwise:
-   * the backend hands `DEFAULT_BRANCH` to services at construction, and the
-   * browser is served the pair once at boot — a live swap would leave half the
-   * app on the old model and half on the new one.
-   *
-   * The pair is ALSO checked together in `save`, because neither field is
-   * valid or invalid on its own: the default branch must appear in the
-   * protected list, and a per-field rule cannot see the other side.
+   * The default branch: the one people read, and the only protected one
+   * (D43, D124). Restart-to-apply and could not be otherwise: the backend
+   * hands it to services at construction, and the browser is served it once
+   * at boot — a live swap would leave half the app on the old branch and
+   * half on the new one.
    */
   {
     key: 'defaultBranch',
     envVar: 'DEFAULT_BRANCH',
     section: 'knowledge-base',
     validate: (v) => (v.includes(',') ? 'One branch name, not a list.' : null),
-    restartToApply: true,
-  },
-  {
-    key: 'protectedBranches',
-    envVar: 'PROTECTED_BRANCHES',
-    section: 'knowledge-base',
     restartToApply: true,
   },
 
@@ -1118,24 +1108,6 @@ export class DeploymentSettingsService {
         continue;
       }
       toWrite.push({ key, value, def });
-    }
-
-    // The branch pair is the one cross-field rule: neither name is valid or
-    // invalid alone, since the default must appear in the protected list. Check
-    // the model this save WOULD produce — the written value where there is one,
-    // the value already in effect where there is not — so setting one half
-    // against an existing other half is judged on the result, not the input.
-    const branchKeys = ['defaultBranch', 'protectedBranches'];
-    if (toWrite.some((w) => branchKeys.includes(w.key))) {
-      const effective = (key: string) =>
-        toWrite.find((w) => w.key === key)?.value ?? this.resolve(key);
-      const problem = validateBranchModel({
-        defaultBranch: effective('defaultBranch'),
-        protectedBranches: effective('protectedBranches'),
-      });
-      // Reported against the protected list: it is the field with room to hold
-      // the answer, and "add it to this list" is the usual fix.
-      if (problem) problems.protectedBranches = problem;
     }
 
     // The layout trio is the other cross-field rule: three folder names that

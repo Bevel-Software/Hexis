@@ -142,12 +142,11 @@ services:
       # the real host before they are saved.
       - KB_REPO_URL
       - KB_DIR_NAME
-      # Branch model. Runtime only now — the frontend is served these over
-      # /api/config instead of having them compiled in, so one image runs
-      # anywhere and renaming a branch no longer needs a rebuild. Left unset,
-      # they are collected on the setup screen.
+      # The default branch, the one protected branch. Runtime only: the
+      # frontend is served it over /api/config, so one image runs anywhere and
+      # renaming the branch needs no rebuild. Left unset, it is collected on
+      # the setup screen.
       - DEFAULT_BRANCH
-      - PROTECTED_BRANCHES
       # The rest of what the setup screen collects. Pass-throughs, so a value
       # pinned in .env reaches the app and wins over the screen, as the
       # configuration reference promises — without a line here the container

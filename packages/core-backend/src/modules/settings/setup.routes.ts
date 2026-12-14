@@ -29,7 +29,7 @@ import {
   validateBranchModel,
   validateKbLayout,
 } from '@bevel-software/platform-shared';
-import type { KbContext } from '../../shared/kb-context.js';
+import { KbContext } from '../../shared/kb-context.js';
 import { failureOf, type GitFailure } from '../../shared/git-failure.js';
 import { redactSecret, urlQuerySecrets } from '../../shared/redact-secret.js';
 import { listRootFolders, pickListingBranch } from './git-root-folders.js';
@@ -76,7 +76,7 @@ const LAYOUT_KEYS: readonly string[] = [
   'pluginsDir',
 ];
 /** The branch model, as setting keys. */
-const BRANCH_KEYS: readonly string[] = ['defaultBranch', 'protectedBranches'];
+const BRANCH_KEYS: readonly string[] = ['defaultBranch'];
 
 /**
  * The slice of a sync record the status endpoint publishes. Declared here
@@ -548,10 +548,7 @@ export function createSetupRoutes(
        * enough.
        */
       if (!kb.isBranchModelConfigured()) {
-        const model = {
-          defaultBranch: settings.resolve('defaultBranch'),
-          protectedBranches: settings.resolve('protectedBranches'),
-        };
+        const model = KbContext.modelOf(settings.resolve('defaultBranch'));
         if (!validateBranchModel(model)) {
           kb.applyBranchModel(model);
           branchModelApplied = true;
@@ -779,9 +776,8 @@ export function createSetupRoutes(
     if (!source) return;
     const after = settings.resolveAfter(entries);
     if (source.mode(after) !== 'managed') return;
-    if (after('defaultBranch') || after('protectedBranches')) return;
+    if (after('defaultBranch')) return;
     entries.defaultBranch = MANAGED_DEFAULT_BRANCH;
-    entries.protectedBranches = MANAGED_DEFAULT_BRANCH;
   }
 
   /**
@@ -818,8 +814,7 @@ export function createSetupRoutes(
       );
     }
     const url = app.url(after);
-    const unanswered =
-      validateBranchModel({ defaultBranch: after('defaultBranch'), protectedBranches: after('protectedBranches') }) !== null;
+    const unanswered = !after('defaultBranch');
     // Against what is CHOSEN now, not what is in effect: a repository that
     // was proven by the save that chose it is not proven again by the next.
     const stored = (key: string) => settings.resolve(key);
@@ -853,12 +848,9 @@ export function createSetupRoutes(
             : 'The GitHub App cannot reach that repository. Add the repository to the app’s installation on GitHub.',
       );
     }
-    if (!after('defaultBranch') && !after('protectedBranches')) {
+    if (!after('defaultBranch')) {
       const trunk = check.defaultBranch || check.branches[0] || (check.empty ? MANAGED_DEFAULT_BRANCH : '');
-      if (trunk) {
-        entries.defaultBranch = trunk;
-        entries.protectedBranches = trunk;
-      }
+      if (trunk) entries.defaultBranch = trunk;
     }
     return true;
   }
@@ -949,12 +941,7 @@ export function createSetupRoutes(
 
     const changesConnection =
       next.url !== now.url || next.token !== now.token || next.username !== now.username;
-    const completesSetup =
-      !wasComplete &&
-      validateBranchModel({
-        defaultBranch: after('defaultBranch'),
-        protectedBranches: after('protectedBranches'),
-      }) === null;
+    const completesSetup = !wasComplete && !!after('defaultBranch');
     if (!changesConnection && !completesSetup) return true;
 
     const check = await checkConnection(next);
@@ -1260,12 +1247,7 @@ export function settingsAnswered(
   source?: Pick<RepositorySource, 'answered'>,
 ): boolean {
   const kb = source ? source.answered() : Boolean(settings.resolve('kbRepoUrl') && settings.resolve('gitToken'));
-  const branches =
-    validateBranchModel({
-      defaultBranch: settings.resolve('defaultBranch'),
-      protectedBranches: settings.resolve('protectedBranches'),
-    }) === null;
-  return kb && branches;
+  return kb && !!settings.resolve('defaultBranch');
 }
 
 /**
