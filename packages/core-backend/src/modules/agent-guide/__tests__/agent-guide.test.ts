@@ -397,7 +397,9 @@ describe('what the guide tells an agent', () => {
     const prose = section(await composeAgentGuide(DEFAULT_KB_LAYOUT), '### Roles and groups').replace(/\s+/g, ' ');
     expect(prose).toContain('Roles and groups are not files of a branch');
     expect(prose).toContain('`Nodes/role/<id>` is one role, `Nodes/group/<id>` is one group');
-    expect(prose).toContain('a write on a draft is refused');
+    // D117: a write named on any branch applies at once.
+    expect(prose).toContain('The branch you name does not matter: the change applies at once, for everyone, also from a draft.');
+    expect(prose).not.toContain('a write on a draft is refused');
     expect(prose).toContain('**A role** is an app role');
     expect(prose).toContain('**Agents never create or rename roles.**');
     expect(prose).toContain('**A "new role" is usually a group.**');

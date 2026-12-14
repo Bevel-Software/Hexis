@@ -83,6 +83,14 @@ const SALES: PluginSummary = {
   requestId: null,
 };
 
+/**
+ * Listed plugins, each the folder of its name under `Plugins/`. The page
+ * knows a plugin's folder from the list alone: the first folder below a
+ * space is no plugin by its place.
+ */
+const listed = (...names: string[]): PluginSummary[] =>
+  names.map((name) => ({ ...SALES, name, displayName: name, folders: [`Plugins/${name}`] }));
+
 const CATALOG: LibraryData = {
   loading: false,
   error: null,
@@ -112,6 +120,26 @@ const CATALOG: LibraryData = {
 };
 
 const KB = 'knowledge-base';
+
+/** The workspace tree of the first repository holding the given files (paths from its root). */
+function treeOf(...files: string[]): FileTreeEntry {
+  const root: FileTreeEntry = { name: '.', relativePath: '.', type: 'directory', children: [] };
+  for (const path of files) {
+    const parts = [KB, ...path.split('/')];
+    let node = root;
+    parts.forEach((name, i) => {
+      const relativePath = parts.slice(0, i + 1).join('/');
+      const isFile = i === parts.length - 1;
+      let child = node.children!.find((c) => c.name === name);
+      if (!child) {
+        child = isFile ? { name, relativePath, type: 'file' } : { name, relativePath, type: 'directory', children: [] };
+        node.children!.push(child);
+      }
+      node = child;
+    });
+  }
+  return root;
+}
 
 function wrap(children: ReactNode, fileTree: FileTreeEntry | null = null) {
   const adminValue = {
@@ -316,7 +344,8 @@ describe('WorkspaceItemRoute', () => {
     });
 
     it('a file in a folder no listed plugin holds gets no note — the file alone', async () => {
-      renderAt(itemUrl('Plugins/Nope/plugin.json'));
+      // The tree says the folder holds no SKILL.md: the file is no skill's.
+      renderAt(itemUrl('Plugins/Nope/plugin.json'), treeOf('Plugins/Nope/plugin.json'));
       await waitFor(() => expect(screen.getByLabelText('file-view')).toBeInTheDocument());
       expect(screen.queryByRole('link', { name: 'Open plugin' })).not.toBeInTheDocument();
     });
@@ -329,7 +358,7 @@ describe('WorkspaceItemRoute', () => {
 
     it('a sibling folder sharing a prefix with the plugin does not claim the file', async () => {
       vi.mocked(listPlugins).mockResolvedValue([SALES]);
-      renderAt(itemUrl('Plugins/Sales-Team/plugin.json'));
+      renderAt(itemUrl('Plugins/Sales-Team/plugin.json'), treeOf('Plugins/Sales-Team/plugin.json'));
       await waitFor(() => expect(screen.getByLabelText('file-view')).toBeInTheDocument());
       expect(screen.queryByRole('link', { name: 'Open plugin' })).not.toBeInTheDocument();
     });
@@ -354,7 +383,8 @@ describe('WorkspaceItemRoute', () => {
   });
 
   it("a personal space's access.md opens the same way — it has no listed plugin page at all", async () => {
-    renderAt(itemUrl('Plugins/personal-u1/access.md'));
+    // Unlisted: the tree is what says its folder holds no skill.
+    renderAt(itemUrl('Plugins/personal-u1/access.md'), treeOf('Plugins/personal-u1/access.md'));
     await waitFor(() => expect(screen.getByLabelText('file-view')).toBeInTheDocument());
     expect(screen.getByLabelText('pathname')).toHaveTextContent(itemUrl('Plugins/personal-u1/access.md'));
   });
@@ -385,6 +415,7 @@ describe('WorkspaceItemRoute', () => {
 
     beforeEach(() => {
       dataMock.useLibraryData.mockReturnValue(NESTED);
+      vi.mocked(listPlugins).mockResolvedValue(listed('Engineering'));
     });
 
     it('resolves its SKILL.md to the folder holding it, not the category', async () => {
@@ -558,6 +589,7 @@ describe('WorkspaceItemRoute', () => {
 
     beforeEach(() => {
       dataMock.useLibraryData.mockReturnValue(MCP);
+      vi.mocked(listPlugins).mockResolvedValue(listed('Everyone', 'LocalLab'));
     });
 
     it('renders the tool page the `?server=` param names', async () => {
@@ -902,8 +934,10 @@ describe('WorkspaceItemRoute', () => {
   });
 
   it('a plugin folder alone is its plugin page', async () => {
+    vi.mocked(listPlugins).mockResolvedValue([SALES]);
     renderAt(itemUrl('Plugins/Sales'));
-    await waitFor(() => expect(screen.getByLabelText('pathname')).toHaveTextContent('/skills-and-tools/plugins/Sales'));
+    // By the plugin's identity, not its folder's name.
+    await waitFor(() => expect(screen.getByLabelText('pathname')).toHaveTextContent('/skills-and-tools/plugins/sales'));
   });
 
   /**
@@ -921,6 +955,7 @@ describe('WorkspaceItemRoute', () => {
 
     it('is the plugin folder it also spells when nobody has that id', async () => {
       const { asked } = serve({});
+      vi.mocked(listPlugins).mockResolvedValue(listed('support'));
       renderAt('/skills-and-tools/Plugins/support');
       await waitFor(() => expect(screen.getByLabelText('pathname')).toHaveTextContent('/skills-and-tools/plugins/support'));
       expect(asked).toEqual([`${DEFAULT_BRANCH} resolve-id support`]);
@@ -948,19 +983,71 @@ describe('WorkspaceItemRoute', () => {
       configureSpaces([...firstSpaces(), FIELD]);
     });
 
-    it('opens a skill file of it as the file, in the library frame: the skill pages read the first repository', async () => {
-      renderAt('/skills-and-tools/Field%20Skills/onsite/site-visit/SKILL.md');
-      await waitFor(() => expect(screen.getByLabelText('file-view')).toBeInTheDocument());
-      expect(screen.queryByLabelText('skill-page')).not.toBeInTheDocument();
+    it('opens a released skill file of it as the skill page, named by the catalogue', async () => {
+      dataMock.useLibraryData.mockReturnValue({
+        ...CATALOG,
+        skills: [{ name: 'site-check', description: '', path: 'Field Skills/onsite/site-visit' }],
+      });
+      renderAt('/skills-and-tools/Field%20Skills/onsite/site-visit/notes.md');
+      // The catalogue's id, not the folder's name.
+      expect(await screen.findByLabelText('skill-page')).toHaveTextContent('site-check::notes.md');
       expect(screen.getByRole('button', { name: /^Everything/ })).toBeInTheDocument();
-      // And no plugin of the first repository is said to hold it.
+    });
+
+    it('opens a tool of it as the tool page', async () => {
+      dataMock.useLibraryData.mockReturnValue({
+        ...CATALOG,
+        tools: [{ ...CATALOG.tools[0]!, slug: 'crm-id', name: 'crm', path: 'Field Skills/crm/crm.tool' }],
+      });
+      renderAt('/skills-and-tools/Field%20Skills/crm/crm.tool');
+      expect(await screen.findByLabelText('tool-page')).toHaveTextContent('crm-id');
+    });
+
+    it('is no plugin of the first repository, for a folder named like one', async () => {
+      vi.mocked(listPlugins).mockResolvedValue([SALES]);
+      renderAt('/skills-and-tools/Field%20Skills/Plugins/Sales/create-sales-deck/SKILL.md');
+      expect(await screen.findByLabelText('skill-page')).toHaveTextContent('create-sales-deck::SKILL.md');
       expect(screen.queryByRole('link', { name: 'Open plugin' })).not.toBeInTheDocument();
     });
 
-    it('opens the same for a folder named like a root of the first repository', async () => {
-      renderAt('/skills-and-tools/Field%20Skills/Plugins/Sales/create-sales-deck/SKILL.md');
+    it('opens a file of it on a draft as the file it is', async () => {
+      renderAt('/skills-and-tools/Field%20Skills/onsite/site-visit/SKILL.md?draft=~field-skills~ali%2Fwip');
       await waitFor(() => expect(screen.getByLabelText('file-view')).toBeInTheDocument());
       expect(screen.queryByLabelText('skill-page')).not.toBeInTheDocument();
+    });
+
+    // Fault: the tree witness reads the context workspace (the first repository) for a space of another repository.
+    it.fails('is not judged by a folder of the same path in the first repository', async () => {
+      dataMock.useLibraryData.mockReturnValue({ ...CATALOG, skills: [] });
+      // The first repository's checkout has `Plugins/Sales/create-sales-deck/` with no SKILL.md in it;
+      // the second repository's folder of that path is a skill the catalogue has not caught up with.
+      renderAt(
+        '/skills-and-tools/Field%20Skills/Plugins/Sales/create-sales-deck/SKILL.md',
+        treeOf('Plugins/Sales/create-sales-deck/notes.md'),
+      );
+      expect(await screen.findByLabelText('skill-page')).toHaveTextContent('create-sales-deck::SKILL.md');
+    });
+  });
+
+  describe('a space named unlike its folder', () => {
+    const TEAM = spaceFixture({ id: 'sp-team', app: 'skills', name: 'Team Skills', folder: 'Skills' });
+    beforeEach(() => {
+      configureSpaces([...firstSpaces().filter((space) => space.name !== 'Skills'), TEAM]);
+    });
+
+    it('opens its skill by the catalogue path that starts with the space name', async () => {
+      dataMock.useLibraryData.mockReturnValue({
+        ...CATALOG,
+        skills: [{ name: 'deploy-id', description: '', path: 'Team Skills/ops/deploy' }],
+      });
+      renderAt('/skills-and-tools/Team%20Skills/ops/deploy/SKILL.md');
+      expect(await screen.findByLabelText('skill-page')).toHaveTextContent('deploy-id::SKILL.md');
+    });
+
+    it('sends a folder of a listed plugin of it to the plugin page', async () => {
+      vi.mocked(listPlugins).mockResolvedValue([{ ...SALES, name: 'ops', folders: ['Team Skills/ops'] }]);
+      renderAt('/skills-and-tools/Team%20Skills/ops');
+      await waitFor(() => expect(screen.getByLabelText('pathname')).toHaveTextContent('/skills-and-tools/plugins/ops'));
     });
   });
 

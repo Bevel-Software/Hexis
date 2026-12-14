@@ -126,7 +126,7 @@ class MemoryHost implements IPullRequestHost {
   }
 }
 
-function harness(opts: { repository?: MirroredRepository | null; link?: string | null; token?: string | null; outcomes?: boolean } = {}) {
+function harness(opts: { repository?: MirroredRepository | null; token?: string | null; outcomes?: boolean } = {}) {
   const store = new MemoryStore();
   const host = new MemoryHost();
   const requests = new Map<number, MirroredChangeRequest>();
@@ -162,7 +162,6 @@ function harness(opts: { repository?: MirroredRepository | null; link?: string |
     ensurePublished: async (branchRef) => {
       order.push(`published ${branchRef}`);
     },
-    linkTo: (number) => (opts.link ? `${opts.link}/change-requests/${number}` : null),
     hostFor: (target) => {
       targets.push(target);
       return host;
@@ -215,15 +214,16 @@ describe('a change request mirrored as a pull request', () => {
     );
   });
 
-  it('adds one line that leads back to Hexis, when the deployment has a public address', async () => {
-    const h = harness({ link: 'https://hexis.acme.example' });
-    h.put(request());
+  it('says what the change request says and nothing more: no line that leads back to Hexis (D12)', async () => {
+    const h = harness();
+    h.put(request({ description: '  Adds the page.\n' }));
     h.put(request({ number: 42, description: '', sourceBranch: '~docs~bob/typo' }));
     await h.mirror.changeRequestOpened({ number: 41, pushPending: false });
     await h.mirror.changeRequestOpened({ number: 42, pushPending: false });
     const [first, second] = [...h.host.pulls.values()];
-    expect(first.description).toBe('Adds the page.\n\nChange request in Hexis: https://hexis.acme.example/change-requests/41');
-    expect(second.description).toBe('Change request in Hexis: https://hexis.acme.example/change-requests/42');
+    expect(first.description).toBe('Adds the page.');
+    expect(second.description).toBe('');
+    expect(JSON.stringify([...h.host.pulls.values()])).not.toContain('Change request in Hexis');
     expect(first.title).toBe('New pricing page');
   });
 

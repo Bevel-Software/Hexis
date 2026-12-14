@@ -103,7 +103,8 @@ describe('IdRepair', () => {
     expect(w.writes.map((x) => x.at)).toEqual(['s2:b.md']);
     expect(w.store.get('s2:b.md')).toContain('id: twice2');
     expect(w.store.get('s1:a.md')).toBe(md('dup'));
-    expect(warned.some((line) => line.includes('dup') && line.includes('a.md'))).toBe(true);
+    // The log names the file; it is tried again at the next read.
+    expect(warned.some((line) => line.includes('a.md'))).toBe(true);
   });
 
   it('gives two clashes of one id two different numbers when the first write makes its number taken', async () => {

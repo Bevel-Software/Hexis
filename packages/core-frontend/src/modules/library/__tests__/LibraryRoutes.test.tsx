@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH, type FileTreeEntry } from '@bevel-software/platform-shared';
 import { cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { configureSpaces } from '../../../__tests__/space-addresses';
+import { makeWorkspaceFixture } from '../../../__tests__/workspace-fixture';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { useState, type ReactNode } from 'react';
 import {
@@ -159,7 +160,7 @@ function LocationProbe() {
   return <div aria-label="pathname">{location.pathname}{location.search}{location.hash}</div>;
 }
 
-function wrap(children: ReactNode) {
+function wrap(children: ReactNode, fileTree?: FileTreeEntry) {
   const adminValue = {
     isAdmin: false,
     unreadCount: 0,
@@ -167,10 +168,10 @@ function wrap(children: ReactNode) {
     markSeen: vi.fn(),
     refresh: vi.fn(),
   };
-  const workspaceValue = {
-    workspaceId: 'target-company-state',
-    kbDirName: 'knowledge-base',
-  } as unknown as WorkspaceContextValue;
+  // With a tree, the whole workspace a sidebar tree draws from.
+  const workspaceValue = fileTree
+    ? makeWorkspaceFixture({ workspaceId: 'target-company-state', kbDirName: 'knowledge-base', fileTree })
+    : ({ workspaceId: 'target-company-state', kbDirName: 'knowledge-base' } as unknown as WorkspaceContextValue);
   return (
     <AdminContext.Provider value={adminValue}>
       <WorkspaceContext.Provider value={workspaceValue}>{withAuth(children)}</WorkspaceContext.Provider>
@@ -834,7 +835,7 @@ describe('LibraryRoutes: spaces', () => {
   const PLUGINS_SPACE = firstSpace({ id: 'sp-plugins', name: 'Plugins', folder: 'Plugins' });
   const OF_KNOWLEDGE = firstSpace({ id: 'sp-kb', app: 'knowledge', name: 'KnowledgeBase', folder: 'KnowledgeBase' });
 
-  function renderWithSpaces(path: string, spaces: ReachableSpace[], mayManage = false) {
+  function renderWithSpaces(path: string, spaces: ReachableSpace[], mayManage = false, fileTree?: FileTreeEntry) {
     const state: SpacesState = { spaces, mayManage, loading: false, refresh: async () => {}, put: () => {} };
     // As the spaces provider does with each list: these are the spaces an address can name.
     configureSpaces(spaces);
@@ -845,6 +846,7 @@ describe('LibraryRoutes: spaces', () => {
             <Routes>
               <Route path="/skills-and-tools/*" element={<LibraryRoutes />} />
             </Routes>,
+            fileTree,
           )}
         </SpacesContext.Provider>
         <LocationProbe />
@@ -943,7 +945,8 @@ describe('LibraryRoutes: spaces', () => {
     });
     renderWithSpaces('/skills-and-tools', [SKILLS, PLUGINS_SPACE, field]);
     fireEvent.click(await within(main()).findByTestId('library-card-skill-site-visit'));
-    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/Field%20Skills/onsite/site-visit/SKILL.md'));
+    // One folder down: its folder's address, as for a skill of the first repository.
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/Field%20Skills/onsite/site-visit'));
   });
 
   it('lists on Owned by me what the person owns, as it did, and filters it by group', async () => {
@@ -1015,10 +1018,8 @@ describe('LibraryRoutes: spaces', () => {
 
   /**
    * Making a plugin. The sidebar has no row for it. A space with nothing in
-   * it yet says how on its own page, and the plugin is made in that space.
-   * The server makes a plugin under `Plugins/` of the content the deployment
-   * was set up with, so the offer is for a space that is that folder or one
-   * below it, and for no other.
+   * it yet says how on its own page, and the plugin is made in that space:
+   * the dialog sends the space's name, and the server places it.
    */
   describe('making a plugin', () => {
     const NOTHING: LibraryData = { ...CATALOG, skills: [], tools: [] };
@@ -1046,29 +1047,28 @@ describe('LibraryRoutes: spaces', () => {
       const dialog = await screen.findByRole('dialog', { name: 'New plugin' });
       fireEvent.change(within(dialog).getByRole('textbox', { name: 'Plugin name' }), { target: { value: 'Design' } });
       fireEvent.click(within(dialog).getByRole('button', { name: 'Create plugin' }));
-      await waitFor(() => expect(pluginsMock.createPlugin).toHaveBeenCalledWith('Design', ''));
+      // The space, by its name: the server places the plugin in it.
+      await waitFor(() => expect(pluginsMock.createPlugin).toHaveBeenCalledWith('Design', 'Plugins'));
       await waitFor(() => expect(pathname()).toBe('/skills-and-tools/plugins/Design'));
     });
 
-    it('makes it in the folder the space is, when the space is a folder below Plugins', async () => {
+    it('makes it in the space by its name, whatever folder the space is', async () => {
       const teams = firstSpace({ id: 'sp-teams', name: 'Team plugins', folder: 'Plugins/Teams' });
       renderWithSpaces('/skills-and-tools/Team%20plugins', [SKILLS, teams]);
       await screen.findByRole('heading', { name: 'Team plugins', level: 1 });
       await waitFor(() => expect(offer()).not.toBeNull());
       fireEvent.click(offer()!);
       const dialog = await screen.findByRole('dialog', { name: 'New plugin' });
-      expect(dialog).toHaveTextContent('This one goes in Teams/.');
+      expect(dialog).toHaveTextContent('This one goes in Team plugins/.');
       fireEvent.change(within(dialog).getByRole('textbox', { name: 'Plugin name' }), { target: { value: 'Design' } });
       fireEvent.click(within(dialog).getByRole('button', { name: 'Create plugin' }));
-      await waitFor(() => expect(pluginsMock.createPlugin).toHaveBeenCalledWith('Design', 'Teams'));
+      await waitFor(() => expect(pluginsMock.createPlugin).toHaveBeenCalledWith('Design', 'Team plugins'));
     });
 
-    it('is not offered in a space where no plugin can be made: another folder, or a repository of its own', async () => {
+    it('is offered in every empty space of Skills & Tools: another folder, or a repository of its own', async () => {
       renderWithSpaces('/skills-and-tools/Skills', [SKILLS, PLUGINS_SPACE]);
       await screen.findByRole('heading', { name: 'Skills', level: 1 });
-      await waitFor(() => expect(main()).toHaveTextContent('This space has no skills or tools yet.'));
-      await waitFor(() => expect(pluginsMock.listPlugins).toHaveBeenCalled());
-      expect(offer()).toBeNull();
+      await waitFor(() => expect(offer()).not.toBeNull());
       cleanup();
 
       const field = firstSpace({
@@ -1081,6 +1081,54 @@ describe('LibraryRoutes: spaces', () => {
       });
       renderWithSpaces('/skills-and-tools/Field%20Skills', [SKILLS, field]);
       await screen.findByRole('heading', { name: 'Field Skills', level: 1 });
+      await waitFor(() => expect(offer()).not.toBeNull());
+      fireEvent.click(offer()!);
+      const dialog = await screen.findByRole('dialog', { name: 'New plugin' });
+      fireEvent.change(within(dialog).getByRole('textbox', { name: 'Plugin name' }), { target: { value: 'Design' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Create plugin' }));
+      await waitFor(() => expect(pluginsMock.createPlugin).toHaveBeenCalledWith('Design', 'Field Skills'));
+    });
+
+    it("is offered on a grouping folder of the open space's tree, and made there by the space's name", async () => {
+      const team = firstSpace({ id: 'sp-team', name: 'Team Plugins', folder: 'Plugins' });
+      const d = (name: string, relativePath: string, children: FileTreeEntry[] = []): FileTreeEntry =>
+        ({ name, relativePath, type: 'directory', children }) as FileTreeEntry;
+      const tree = d('root', '', [
+        d('knowledge-base', 'knowledge-base', [
+          d('Plugins', 'knowledge-base/Plugins', [
+            d('Teams', 'knowledge-base/Plugins/Teams'),
+            d('GTM', 'knowledge-base/Plugins/GTM'),
+          ]),
+        ]),
+      ]);
+      // The catalogue names the GTM plugin's folder by the space's name.
+      pluginsMock.listPlugins.mockResolvedValue([{ ...PLUGINS[0]!, folders: ['Team Plugins/GTM'] }]);
+      renderWithSpaces('/skills-and-tools/Team%20Plugins', [SKILLS, team], false, tree);
+      await screen.findByRole('heading', { name: 'Team Plugins', level: 1 });
+      await waitFor(() => expect(pluginsMock.listPlugins).toHaveBeenCalled());
+
+      const treeRow = async (name: string) => within(nav()).findByRole('button', { name });
+      // A plugin's own folder holds no other plugin.
+      await waitFor(async () => {
+        fireEvent.contextMenu(await treeRow('GTM'));
+        expect(screen.getByRole('menu', { name: 'Actions for GTM' })).toBeInTheDocument();
+      });
+      expect(within(screen.getByRole('menu', { name: 'Actions for GTM' })).queryByRole('menuitem', { name: 'New plugin' })).toBeNull();
+      fireEvent.keyDown(document, { key: 'Escape' });
+
+      fireEvent.contextMenu(await treeRow('Teams'));
+      fireEvent.click(within(screen.getByRole('menu', { name: 'Actions for Teams' })).getByRole('menuitem', { name: 'New plugin' }));
+      const dialog = await screen.findByRole('dialog', { name: 'New plugin' });
+      expect(dialog).toHaveTextContent('This one goes in Team Plugins/Teams/.');
+      fireEvent.change(within(dialog).getByRole('textbox', { name: 'Plugin name' }), { target: { value: 'Design' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Create plugin' }));
+      await waitFor(() => expect(pluginsMock.createPlugin).toHaveBeenCalledWith('Design', 'Team Plugins/Teams'));
+    });
+
+    it('is not offered until the plugin list has answered', async () => {
+      pluginsMock.listPlugins.mockReturnValue(new Promise(() => {}));
+      renderWithSpaces('/skills-and-tools/Plugins', [SKILLS, PLUGINS_SPACE]);
+      await screen.findByRole('heading', { name: 'Plugins', level: 1 });
       await waitFor(() => expect(main()).toHaveTextContent('This space has no skills or tools yet.'));
       expect(offer()).toBeNull();
     });

@@ -159,9 +159,13 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
       // And they follow a save: the page an agent changes is the node's content once its commit is made.
       const saved = await p.tool('write_file', { branch: 'main', path: `${KB}/KnowledgeBase/Guide.md`, content: '# Guide\n\nRead me first.\n', mode: 'overwrite' });
       expect(saved.status, JSON.stringify(saved.body)).toBe(200);
-      await eventually('the node of the changed page', async () =>
-        (await nodes.byPath(knowledge.id, 'Guide.md'))?.content === '# Guide\n\nRead me first.\n',
-      );
+      // The page has no id, so the platform writes one into it (D87): the node carries the text and that id.
+      const changed = await eventually('the node of the changed page, with its id', async () => {
+        const node = await nodes.byPath(knowledge.id, 'Guide.md');
+        return node?.content?.includes('Read me first.') && node.publicId ? node : null;
+      });
+      expect(changed.publicId).toBe('guide');
+      expect(changed.content).toBe('---\nid: guide\n---\n# Guide\n\nRead me first.\n');
     },
     PG_TEST_TIMEOUT,
   );
@@ -197,7 +201,13 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
       expect(read.body.content).toBe('# Welcome\n');
       const listed = await p.tool('list_files', { branch: 'main', path: `${KB}/Team Handbook` });
       expect(listed.body.path).toBe(`${KB}/Team Handbook`);
-      expect((listed.body.entries as Array<{ name: string }>).map((e) => e.name)).toEqual(['Welcome.md']);
+      // The creator's rule on the space is mirrored as its access.md (C20, D115), beside the page.
+      const both = await eventually('access.md beside the page', async () => {
+        const again = await p.tool('list_files', { branch: 'main', path: `${KB}/Team Handbook` });
+        const names = (again.body.entries as Array<{ name: string }> | undefined)?.map((e) => e.name).sort();
+        return names?.includes('access.md') ? names : null;
+      });
+      expect(both).toEqual(['Welcome.md', 'access.md']);
 
       // The change lands in the space's repository, and not in the first.
       expect(await eventually('the commit in the space repository', () => p.committed(kept, 'Welcome.md'))).toBe('# Welcome\n');
@@ -348,13 +358,22 @@ describe.skipIf(!PG_ADMIN_URL)('roles and groups through the whole server', () =
       const role = (await index.find({ kind: 'role', name: 'Admin' }))!;
       expect((await index.membersOf(role.id)).map((m) => m.email ?? `${m.kind}/${m.name}`).sort()).toEqual(['admin@example.com', 'group/Field Team']);
 
-      // Not on a draft: roles and groups are not part of one. And a role is not made by an agent.
-      await p.tool('create_branch', { branch: 'main', name: 'admin/draft' });
+      // Named on a draft, a write applies at once all the same (D117), and the root of the draft lists Nodes.
+      const draft = await p.tool('create_branch', { branch: 'main', name: 'admin/draft' });
+      expect(draft.status, JSON.stringify(draft.body)).toBe(200);
+      const draftName = (draft.body.branch as { name: string }).name;
+      const draftRoot = await p.tool('list_files', { branch: draftName, path: KB });
+      expect((draftRoot.body.entries as Array<{ name: string }>).map((e) => e.name)).toContain('Nodes');
       const onDraft = await p.tool('write_file', {
-        branch: 'admin/draft', path: `${KB}/Nodes/group/field-team`, content: 'name: Field Team\nmembers: []\n', mode: 'overwrite',
+        branch: draftName, path: `${KB}/Nodes/group/field-team`, content: 'name: Field Team\nmembers:\n  - fay@example.com\n  - gil@example.com\n', mode: 'overwrite',
       });
-      expect(onDraft.status).toBeGreaterThanOrEqual(400);
-      expect(String(onDraft.body.error)).toMatch(/not part of a draft/);
+      expect(onDraft.status, JSON.stringify(onDraft.body)).toBe(200);
+      expect(String(onDraft.body.note)).toMatch(/applies at once/);
+      expect((await p.core.rolesGroups.current()).groups.find((g) => g.name === 'Field Team')?.members).toEqual(['fay@example.com', 'gil@example.com']);
+      await p.tool('write_file', {
+        branch: 'main', path: `${KB}/Nodes/group/field-team`, content: 'name: Field Team\nmembers:\n  - fay@example.com\n', mode: 'overwrite',
+      });
+      // And a role is not made by an agent.
       const newRole = await p.tool('write_file', {
         branch: 'main', path: `${KB}/Nodes/role/phoenix`, content: 'name: Phoenix\nmembers:\n  - p@example.com\n', mode: 'create',
       });
@@ -457,6 +476,111 @@ describe.skipIf(!PG_ADMIN_URL)('roles and groups through the whole server', () =
         const text = await p.committed(p.repository, 'KnowledgeBase/access.md');
         return text?.includes(`folder: ${knowledge.id}`) && !text.includes('everyone');
       });
+    },
+    PG_TEST_TIMEOUT,
+  );
+});
+
+/**
+ * Branches by their plain names (D112): an agent names a draft by its name
+ * alone, whichever repository keeps it, and a version-control tool that takes
+ * branches and no path takes the space its branches are in.
+ */
+describe.skipIf(!PG_ADMIN_URL)('branches of a space kept in a repository of its own, through the whole server', () => {
+  it(
+    'makes, writes, lists, reads and proposes a draft of the space by its plain name, and keeps a draft name in one repository',
+    async () => {
+      const p = await startPlatform();
+      const made = await p.call('POST', '/spaces', { app: 'knowledge', name: 'Team Handbook' });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      await eventually('the space at the repository root', async () => {
+        const listed = await p.tool('list_files', { branch: 'main', path: KB });
+        return (listed.body.entries as Array<{ name: string }> | undefined)?.some((entry) => entry.name === 'Team Handbook');
+      });
+      const page = `${KB}/Team Handbook/Welcome.md`;
+      expect((await p.tool('write_file', { branch: 'main', path: page, content: '# Welcome\n' })).status).toBe(200);
+
+      // A draft of the space: forked in its repository, answered by its plain name.
+      const draft = await p.tool('create_branch', { branch: 'main', name: 'admin/handbook-edit', space: 'Team Handbook' });
+      expect(draft.status, JSON.stringify(draft.body)).toBe(200);
+      const name = (draft.body.branch as { name: string; isProtected: boolean }).name;
+      expect(name).not.toMatch(/^~/);
+      expect(name).toContain('handbook-edit');
+
+      // Written on the draft by its plain name: the name says the repository.
+      const onDraft = await p.tool('write_file', { branch: name, path: page, content: '# Welcome, edited\n', mode: 'overwrite' });
+      expect(onDraft.status, JSON.stringify(onDraft.body)).toBe(200);
+      expect(String(onDraft.body.path)).toBe(page);
+      const read = await p.tool('read_file', { branch: name, path: page });
+      expect(read.body.content).toBe('# Welcome, edited\n');
+
+      // Listed in the space's repository only, by plain names; protected ones say so.
+      const ofSpace = await p.tool('list_branches', { space: 'Team Handbook' });
+      expect(ofSpace.status, JSON.stringify(ofSpace.body)).toBe(200);
+      const branches = ofSpace.body.branches as Array<{ name: string; isProtected?: boolean }>;
+      expect(branches.map((b) => b.name)).toContain(name);
+      expect(branches.map((b) => b.name)).toContain('main');
+      expect(branches.every((b) => !b.name.startsWith('~'))).toBe(true);
+      const everywhere = await p.tool('list_branches', {});
+      expect(JSON.stringify(everywhere.body)).not.toContain('~team-handbook~');
+
+      // A tool with branches and no path, in the space.
+      const status = await p.tool('branch_status', { branch: name, space: 'Team Handbook' });
+      expect(status.status, JSON.stringify(status.body)).toBe(200);
+      expect(JSON.stringify(status.body)).not.toContain('~team-handbook~');
+      // The same draft named in a space of the first repository is refused: it is another repository's branch.
+      const elsewhere = await p.tool('branch_status', { branch: name, space: 'KnowledgeBase' });
+      expect(elsewhere.status, JSON.stringify(elsewhere.body)).toBe(400);
+      expect(elsewhere.body.kind).toBe('space-branch-mismatch');
+
+      // Proposed into the space's default branch, named `main` in the space.
+      const proposed = await p.tool('open_change_request', { sourceBranch: name, targetBranch: 'main', space: 'Team Handbook', title: 'Edit the welcome' });
+      expect(proposed.status, JSON.stringify(proposed.body)).toBe(200);
+      expect(JSON.stringify(proposed.body)).not.toContain('~team-handbook~');
+
+      // A draft name is taken in one repository only.
+      const twice = await p.tool('create_branch', { branch: 'main', name: 'admin/handbook-edit' });
+      expect(twice.status, JSON.stringify(twice.body)).toBe(409);
+      expect(twice.body.kind).toBe('branch-name-taken');
+      // A first-repository draft, and the space named with it: not the space's branch.
+      const kbDraft = await p.tool('create_branch', { branch: 'main', name: 'admin/kb-edit' });
+      expect(kbDraft.status, JSON.stringify(kbDraft.body)).toBe(200);
+      const crossed = await p.tool('branch_status', { branch: (kbDraft.body.branch as { name: string }).name, space: 'Team Handbook' });
+      expect(crossed.status, JSON.stringify(crossed.body)).toBeGreaterThanOrEqual(400);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'answers the paths of a history tool of the space by its space path, and leaves a commit sha alone',
+    async () => {
+      const p = await startPlatform();
+      const made = await p.call('POST', '/spaces', { app: 'knowledge', name: 'Team Handbook' });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      await eventually('the space at the repository root', async () => {
+        const listed = await p.tool('list_files', { branch: 'main', path: KB });
+        return (listed.body.entries as Array<{ name: string }> | undefined)?.some((entry) => entry.name === 'Team Handbook');
+      });
+      const page = `${KB}/Team Handbook/Welcome.md`;
+      expect((await p.tool('write_file', { branch: 'main', path: page, content: '# One\n' })).status).toBe(200);
+      expect((await p.tool('write_file', { branch: 'main', path: page, content: '# Two\n', mode: 'overwrite' })).status).toBe(200);
+
+      const changes = await eventually('the history of the page', async () => {
+        const res = await p.tool('list_file_changes', { branch: 'main', path: page });
+        return res.status === 200 && ((res.body.changes as unknown[] | undefined)?.length ?? 0) >= 2 ? res : null;
+      });
+      expect(JSON.stringify(changes.body)).not.toContain('~team-handbook~');
+      // Each commit of the page reads by its sha, which no space conversion touches.
+      const read: string[] = [];
+      for (const { sha } of changes.body.changes as Array<{ sha: string }>) {
+        const at = await p.tool('read_file_at', { branch: 'main', path: page, at: sha });
+        expect(at.status, JSON.stringify(at.body)).toBe(200);
+        expect(String(at.body.path)).toMatch(/Welcome\.md$/);
+        expect(JSON.stringify(at.body)).not.toContain('~team-handbook~');
+        read.push(String(at.body.content));
+      }
+      expect(read.some((text) => text.includes('# One'))).toBe(true);
+      expect(read.some((text) => text.includes('# Two'))).toBe(true);
     },
     PG_TEST_TIMEOUT,
   );

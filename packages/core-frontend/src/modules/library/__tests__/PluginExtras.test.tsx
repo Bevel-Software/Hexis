@@ -27,7 +27,8 @@ vi.mock('react-router-dom', async (importOriginal) => ({
   useNavigate: () => navigateMock,
 }));
 
-import { ClientExtensionsSection, ManifestSection } from '../components/PluginExtras';
+import { ClientExtensionsSection, ManifestButton, ManifestSection } from '../components/PluginExtras';
+import { configureSpaces, firstSpaces, spaceFixture } from '../../../__tests__/space-addresses';
 
 const dir = (name: string, children: FileTreeEntry[]): FileTreeEntry =>
   ({ name, relativePath: name, type: 'directory', children }) as FileTreeEntry;
@@ -47,7 +48,19 @@ const TREE: FileTreeEntry = dir('root', [
   ]),
 ]);
 
-function renderSection(workspace: Partial<WorkspaceContextValue>, folder = 'GTM') {
+/** A second repository's space `Kit`, kept at folder `Kit` there; and the first repository's `Team Skills` on folder `Skills`. */
+const KIT_BRANCH = '~second~main';
+function configureWithOtherSpaces() {
+  // `Team Skills` holds folder `Skills` instead of the space named `Skills`.
+  configureSpaces([
+    ...firstSpaces().filter((space) => space.name !== 'Skills'),
+    spaceFixture({ id: 'sp-kit', app: 'skills', name: 'Kit', folder: 'Kit', source: 'hexis', repositoryKey: 'second', defaultBranch: KIT_BRANCH }),
+    spaceFixture({ id: 'sp-team', app: 'skills', name: 'Team Skills', folder: 'Skills' }),
+  ]);
+}
+
+/** The plugin's folder, as the catalogue names it: `<Space>/<folder>`. */
+function renderSection(workspace: Partial<WorkspaceContextValue>, folder = 'Plugins/GTM') {
   return render(
     <MemoryRouter>
       <WorkspaceContext.Provider value={workspace as WorkspaceContextValue}>
@@ -70,7 +83,7 @@ describe('ManifestSection', () => {
     apiMock.readFile.mockResolvedValue(MANIFEST);
     render(
       <MemoryRouter>
-        <ManifestSection kbDirName="knowledge-base" folder="GTM" managed canWrite={false} />
+        <ManifestSection kbDirName="knowledge-base" folder="Plugins/GTM" managed canWrite={false} />
       </MemoryRouter>,
     );
     const header = screen.getByRole('button', { name: 'Plugin settings' });
@@ -92,7 +105,7 @@ describe('ManifestSection', () => {
     apiMock.readFile.mockResolvedValue('{"name":"example"}');
     render(
       <MemoryRouter>
-        <ManifestSection kbDirName="knowledge-base" folder="functional/cluster/example" managed={false} canWrite />
+        <ManifestSection kbDirName="knowledge-base" folder="Plugins/functional/cluster/example" managed={false} canWrite />
       </MemoryRouter>,
     );
     fireEvent.click(screen.getByRole('button', { name: /^Manifest plugin\.bundle\.json$/ }));
@@ -108,7 +121,7 @@ describe('ManifestSection', () => {
     apiMock.readFile.mockResolvedValue(MANIFEST);
     render(
       <MemoryRouter>
-        <ManifestSection kbDirName="knowledge-base" folder="GTM" managed canWrite />
+        <ManifestSection kbDirName="knowledge-base" folder="Plugins/GTM" managed canWrite />
       </MemoryRouter>,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Plugin settings' }));
@@ -122,7 +135,7 @@ describe('ManifestSection', () => {
     apiMock.readFile.mockResolvedValue('not json {');
     const { unmount } = render(
       <MemoryRouter>
-        <ManifestSection kbDirName="knowledge-base" folder="GTM" managed canWrite={false} />
+        <ManifestSection kbDirName="knowledge-base" folder="Plugins/GTM" managed canWrite={false} />
       </MemoryRouter>,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Plugin settings' }));
@@ -132,11 +145,59 @@ describe('ManifestSection', () => {
     apiMock.readFile.mockRejectedValue(new Error('403'));
     render(
       <MemoryRouter>
-        <ManifestSection kbDirName="knowledge-base" folder="GTM" managed canWrite={false} />
+        <ManifestSection kbDirName="knowledge-base" folder="Plugins/GTM" managed canWrite={false} />
       </MemoryRouter>,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Plugin settings' }));
     await waitFor(() => expect(screen.getByText("Couldn't read the plugin settings.")).toBeInTheDocument());
+  });
+
+  it('reads and edits the manifest of a plugin of a second repository on that space branch', async () => {
+    configureWithOtherSpaces();
+    apiMock.readFile.mockResolvedValue(MANIFEST);
+    render(
+      <MemoryRouter>
+        <ManifestSection kbDirName="knowledge-base" folder="Kit/crm" managed canWrite />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Plugin settings' }));
+    expect(apiMock.readFile).toHaveBeenCalledWith(encodeURIComponent(KIT_BRANCH), 'knowledge-base/Kit/crm/plugin.json');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit plugin settings' }));
+    expect(navigateMock).toHaveBeenLastCalledWith('/skills-and-tools/Kit/crm/plugin.json', { state: { rawFile: true } });
+  });
+
+  it('reads the manifest of a space named unlike its folder at the folder, and links it by the space name', async () => {
+    configureWithOtherSpaces();
+    apiMock.readFile.mockResolvedValue(MANIFEST);
+    render(
+      <MemoryRouter>
+        <ManifestSection kbDirName="knowledge-base" folder="Team Skills/ops" managed canWrite />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Plugin settings' }));
+    expect(apiMock.readFile).toHaveBeenCalledWith(encodeURIComponent(DEFAULT_BRANCH), 'knowledge-base/Skills/ops/plugin.json');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit plugin settings' }));
+    expect(navigateMock).toHaveBeenLastCalledWith('/skills-and-tools/Team%20Skills/ops/plugin.json', { state: { rawFile: true } });
+  });
+
+  it('shows nothing for a folder no space holds', () => {
+    const { container } = render(
+      <MemoryRouter>
+        <ManifestSection kbDirName="knowledge-base" folder="Nowhere/x" managed canWrite />
+      </MemoryRouter>,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('the header button opens the manifest of a plugin of a second repository at its address', () => {
+    configureWithOtherSpaces();
+    render(
+      <MemoryRouter>
+        <ManifestButton kbDirName="knowledge-base" folder="Kit/crm" managed canWrite />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Edit plugin settings' }));
+    expect(navigateMock).toHaveBeenLastCalledWith('/skills-and-tools/Kit/crm/plugin.json', { state: { rawFile: true } });
   });
 });
 
@@ -187,7 +248,7 @@ describe('ClientExtensionsSection', () => {
         dir('Plugins', [dir('teams', [dir('deep', [dir('com.example.client', [dir('hooks', [file('on-open.js')])])])])]),
       ]),
     ]);
-    renderSection({ workspaceId: encodeURIComponent(DEFAULT_BRANCH), fileTree: nested }, 'teams/deep');
+    renderSection({ workspaceId: encodeURIComponent(DEFAULT_BRANCH), fileTree: nested }, 'Plugins/teams/deep');
     expect(await screen.findByText('com.example.client/')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'hooks/on-open.js' }));
     expect(navigateMock).toHaveBeenCalledWith(
@@ -228,9 +289,25 @@ describe('ClientExtensionsSection', () => {
   it('renders nothing for a plugin with no namespace dirs, still without fetching', async () => {
     const { container } = renderSection(
       { workspaceId: encodeURIComponent(DEFAULT_BRANCH), fileTree: TREE },
-      'Product',
+      'Plugins/Product',
     );
     await waitFor(() => expect(container).toBeEmptyDOMElement());
     expect(apiMock.listFiles).not.toHaveBeenCalled();
+  });
+
+  it('lists a plugin of a second repository from that space branch, and links its files there', async () => {
+    configureWithOtherSpaces();
+    const second: FileTreeEntry = dir('root', [
+      dir('knowledge-base', [dir('Kit', [dir('crm', [dir('com.example.client', [dir('hooks', [file('on-open.js')])])])])]),
+    ]);
+    apiMock.listFiles.mockResolvedValue(second);
+    // The context sits on the first repository's default branch: its tree is not the plugin's.
+    renderSection({ workspaceId: encodeURIComponent(DEFAULT_BRANCH), fileTree: TREE }, 'Kit/crm');
+    expect(await screen.findByText('com.example.client/')).toBeInTheDocument();
+    expect(apiMock.listFiles).toHaveBeenCalledWith(encodeURIComponent(KIT_BRANCH));
+    fireEvent.click(screen.getByRole('button', { name: 'hooks/on-open.js' }));
+    expect(navigateMock).toHaveBeenLastCalledWith('/skills-and-tools/Kit/crm/com.example.client/hooks/on-open.js', {
+      state: { rawFile: true },
+    });
   });
 });
