@@ -13,9 +13,63 @@ Owner: test agent on `test/ci-green`. Updated each round.
 - `lint`: `pnpm test:scripts`, then `pnpm lint:check --base origin/dev` (the ratchet).
 - `hexis-mcp` (Node 22 and 24): mcp-core and hexis-mcp tests. Passing.
 
+## Round 3 (feature head `bdcbc38d1`; this branch at `7d615f12d` + this report)
+
+### What CI would now say
+| Job / step | Result |
+|---|---|
+| `lint` > `test:scripts` | passes |
+| `lint` > ratchet against `origin/dev` | passes: "No changed file gained an ESLint problem." |
+| `test` > `pnpm typecheck` | fails, only in core-frontend `modules/setup/__tests__/*` (46 errors in 4 files), owned by `test/deployment-page` |
+| `test` > core-frontend | 6 files fail: `setup/__tests__/setup{,.github,.oidc,.deployment-rows}.test.tsx`, `settings/components/__tests__/DeploymentPage{,.rows}.test.tsx`; all six are fixed on `test/deployment-page` (not merged yet). 294 other files pass. |
+| `test` > core-backend | passes, run per folder with 2 workers on Postgres 16 |
+| `test` > mcp-core | passes (25 files, 502 tests) |
+| `test` > hexis-mcp | passes (30 files, 348 tests) |
+| `test` > server | passes (4 files) after `7d615f12d` |
+| `hexis-mcp` job | passes (same suites) |
+
+`test/ci-green` and `test/deployment-page` merge without a conflict (`git merge-tree`). Both
+change `static-tenant-source.test.ts`; this branch carries that branch's version byte for byte.
+
+### Done this round
+- Lead's item 1 (`a22f9267c`): the 4 MiB pin is an ordinary test, with a page one byte
+  over refused. `space-files-write-many.pg.test.ts` > "numbering cannot carry a text past the
+  size limit" asserted the removed second check; it now asserts that a text at the limit
+  whose id is numbered is kept one byte longer, and one more byte as sent is refused.
+- Lead's item 2 (`434523725`): the six files build `KbContext` with the wanted values.
+  Deleted as their subject is gone: plugins.tools ×2 ("…whatever layout is applied after
+  registration"), branch-declaration "follows a default branch renamed in the settings on the
+  next call", start-session.default-branch "names the branch in effect when called…",
+  agents-file "says the same thing after a layout is applied…", and kb-context's
+  `applyBranchModel` describe (its checks that still hold are construction tests now).
+- Lint (`a82ab4b8a`): `draft-saves-into-queue.pg.test.ts:118` unused `_id`;
+  `repository-source.test.ts:6` unused import `MANAGED_REPOSITORY_DIR`.
+- Stale tests: `state-chokepoints` (lists the deleted `core/applied-everywhere.ts`);
+  `static-tenant-source` (no default username in the row); `spaces.service.pg` (the first
+  repository's row is read from the settings once, `dbb02f371`); `server-workers.pg` (no
+  setup screen: a new deployment is open on every worker from its start).
+- Timing: `plugins-on-nodes.pg` `change()` leaves out the access mirror's entry (a plugin was
+  "listed twice"); `version-control.several-repositories.pg` waits for the merged page in the
+  nodes (failed 1 run in 2 alone).
+
+### For the lead (not changed in production)
+- `version-control.several-repositories.pg.test.ts`: right after `merge_change_request`, the
+  second repository's remote has the page, but `GET` of the file on its default branch
+  answered 404 (read as `null`) for a moment. The test now waits for it. If a person must
+  see a merge at once, that is a production gap.
+- `personal-folder-move.pg.test.ts` > "…stays exactly as it was > a file that is not text":
+  HEAD sometimes moves after the personal space is made (failed once in four folder runs
+  since round 2, did not fail in round 3). The commit that moves it is not identified.
+
+### Pins
+None open.
+
+### Not run
+Browser tests (`test:browser`), `pnpm ds:check`, `notices:check`.
+
 ## Round 2 (merged `bb6b85e84`, then `4b36db4f2`; head after merge `0b03930eb`)
 
-The results below are from before the merge of `4b36db4f2`. Round 3 reruns everything on it.
+The results below are from before the merge of `4b36db4f2`.
 
 ### lint (would pass)
 - Local ratchet at `05875cbce`: "No changed file gained an ESLint problem."
