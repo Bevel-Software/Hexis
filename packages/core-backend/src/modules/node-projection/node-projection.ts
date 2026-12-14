@@ -171,6 +171,9 @@ function wantsAnId(input: UpsertFileInput): boolean {
  */
 export function withItsId(path: string, text: string): string {
   const input = fileNodeInput('', path, text);
+  // A `SKILL.md` at the top of a space is named after the space, which only
+  // its reader knows: no id is formed for it here.
+  if (input.kind === 'skill' && !path.includes('/')) return text;
   return wantsAnId(input) ? setFrontmatterField(text, 'id', idOfFile(input)) : text;
 }
 

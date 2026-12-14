@@ -2304,7 +2304,8 @@ async function buildCoreServices(
       { id: person.userId, email: person.email, name: person.fullName },
       space.app,
       async (file, content) => {
-        await spaces.files.write(space.id, file, content, person.userId);
+        // Moving, not copied: the file keeps the id it had in the old folder.
+        await spaces.files.writeMany(space.id, [{ path: file, content, moved: true }], person.userId);
       },
     );
     if (!moved) return;
