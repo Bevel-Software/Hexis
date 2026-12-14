@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
@@ -152,7 +153,7 @@ function wrap(children: ReactNode, fileTree: FileTreeEntry | null = null) {
   // The shared fixture, not an ad-hoc literal: a cast-shaped stub goes on
   // compiling when the context gains a field and fails at render instead.
   const workspaceValue: WorkspaceContextValue = makeWorkspaceFixture({
-    workspaceId: 'ws',
+    workspaceId: encodeURIComponent(primaryBranch("ws")),
     kbDirName: KB,
     fileTree,
   });

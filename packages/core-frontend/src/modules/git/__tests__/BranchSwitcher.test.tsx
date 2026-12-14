@@ -60,7 +60,7 @@ const auth = {
 } as unknown as AuthContextValue;
 
 const workspace = {
-  workspaceId: 'ws-1',
+  workspaceId: encodeURIComponent(primaryBranch("ws-1")),
   openFilePath: null,
 } as unknown as WorkspaceContextValue;
 
@@ -186,7 +186,7 @@ describe('BranchSwitcher: naming a new draft', () => {
     const input = screen.getByPlaceholderText('e.g. Add owner to Checkout process');
     fireEvent.change(input, { target: { value: 'Fix the typo' } });
     fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() => expect(createBranch).toHaveBeenCalledWith(expected));
+    await waitFor(() => expect(createBranch).toHaveBeenCalledWith(primaryBranch(expected)));
   });
 
   it('never sends a name without a prefix: with nobody signed in it creates nothing', async () => {
@@ -353,7 +353,7 @@ describe('BranchSwitcher: admin-can-delete affordance', () => {
 describe('BranchSwitcher: deleting a shared branch asks in the app', () => {
   const SKIP_KEY = 'hexis.skipBranchDeleteConfirm:alice@example.com';
   const shared = (name: string): BranchInfo => ({
-    name,
+    name: name.startsWith('~') ? name : primaryBranch(name),
     isProtected: false,
     hasRemote: true,
   });
@@ -541,7 +541,7 @@ describe('BranchSwitcher: the draft in the address', () => {
     defaultBranch: '~team-handbook~main',
     folder: '',
   });
-  const branchOf = (name: string, isProtected = false): BranchInfo => ({ name, isProtected, hasRemote: true });
+  const branchOf = (name: string, isProtected = false): BranchInfo => ({ name: name.startsWith('~') ? name : primaryBranch(name), isProtected, hasRemote: true });
 
   function Address() {
     const { pathname, search, hash } = useLocation();
@@ -561,7 +561,7 @@ describe('BranchSwitcher: the draft in the address', () => {
       branches,
       ...(opts.createBranch ? { createBranch: opts.createBranch } : {}),
     });
-    const ws = { workspaceId: 'ws-1', openFilePath: opts.openFilePath ?? null } as unknown as WorkspaceContextValue;
+    const ws = { workspaceId: encodeURIComponent(primaryBranch("ws-1")), openFilePath: opts.openFilePath ?? null } as unknown as WorkspaceContextValue;
     const view = render(
       <MemoryRouter initialEntries={[at]}>
         <ConfirmProvider>

@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -59,7 +60,7 @@ import {
 } from '../../workspace/state/workspace.context';
 
 const KB = 'knowledge-base';
-const WS = 'target-company-state';
+const WS = primaryBranch('target-company-state');
 const SHA = '1111111111111111111111111111111111111111';
 
 function makeCommit(partial: Partial<CommitAttribution> = {}): CommitAttribution {

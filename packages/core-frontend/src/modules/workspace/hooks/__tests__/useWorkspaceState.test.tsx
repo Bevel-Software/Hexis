@@ -74,7 +74,7 @@ const errorIn = (s: UploadBanners, target = KNOWLEDGE_UPLOAD_TARGET) => s.upload
 
 const WORKSPACE_FIXTURE = {
   workspace: {
-    id: 'ws-1',
+    id: primaryBranch('ws-1'),
     name: 'Workspace',
     absolutePath: '/tmp/ws-1',
     createdAt: '2026-04-20T00:00:00.000Z',
@@ -110,7 +110,7 @@ describe('useWorkspaceState multi-tab', () => {
     const { result } = renderHook(() => useWorkspaceState(), {
       wrapper: ({ children }: { children: ReactNode }) => <ConfirmProvider>{children}</ConfirmProvider>,
     });
-    await waitFor(() => expect(result.current.workspaceId).toBe('ws-1'));
+    await waitFor(() => expect(result.current.workspaceId).toBe(primaryBranch('ws-1')));
     return result;
   }
 
@@ -216,7 +216,7 @@ describe('useWorkspaceState multi-tab', () => {
   it('closeTab closes nothing when the workspace moved to another branch while it asked', async () => {
     apiMocks.getOrCreateWorkspace.mockResolvedValue({
       ...WORKSPACE_FIXTURE,
-      workspace: { ...WORKSPACE_FIXTURE.workspace, id: 'main' },
+      workspace: { ...WORKSPACE_FIXTURE.workspace, id: encodeURIComponent(primaryBranch('main')) },
     });
     const { result } = renderHook(() => useWorkspaceState(), {
       wrapper: ({ children }: { children: ReactNode }) => <ConfirmProvider>{children}</ConfirmProvider>,
@@ -251,7 +251,7 @@ describe('useWorkspaceState multi-tab', () => {
     await act(async () => {
       outcome = await result.current.closeTab(result.current.openTabs[0], {
         skipConfirm: true,
-        workspaceId: 'some-other-branch',
+        workspaceId: encodeURIComponent(primaryBranch("some-other-branch")),
       });
     });
     expect(outcome.closed).toBe(false);
@@ -307,7 +307,7 @@ describe('useWorkspaceState multi-tab', () => {
     await act(async () => { await deleting; });
 
     expect(screen.queryAllByRole('dialog')).toHaveLength(0);
-    expect(apiMocks.deleteFile).toHaveBeenCalledWith('ws-1', 'OldDir');
+    expect(apiMocks.deleteFile).toHaveBeenCalledWith(primaryBranch('ws-1'), 'OldDir');
     expect(result.current.openTabs.map((t) => t.path)).toEqual(['Knowledge/keep.md']);
     expect(confirmSpy).not.toHaveBeenCalled();
   });
@@ -539,7 +539,7 @@ describe('useWorkspaceState multi-tab', () => {
   it('reports a hydration overtaken by a newer hydration as superseded', async () => {
     const { result } = await (async () => {
       const r = renderHook(() => useWorkspaceState());
-      await waitFor(() => expect(r.result.current.workspaceId).toBe('ws-1'));
+      await waitFor(() => expect(r.result.current.workspaceId).toBe(primaryBranch('ws-1')));
       return r;
     })();
 
@@ -575,7 +575,7 @@ describe('useWorkspaceState multi-tab', () => {
   it('never persists one branch\'s tabs under another branch\'s key during a switch', async () => {
     apiMocks.getOrCreateWorkspace.mockResolvedValue({
       ...WORKSPACE_FIXTURE,
-      workspace: { ...WORKSPACE_FIXTURE.workspace, id: 'main' },
+      workspace: { ...WORKSPACE_FIXTURE.workspace, id: encodeURIComponent(primaryBranch('main')) },
     });
     const { result } = renderHook(() => useWorkspaceState());
     await waitFor(() => expect(result.current.workspaceId).toBe('main'));
@@ -622,7 +622,7 @@ describe('useWorkspaceState multi-tab', () => {
   it('a click during a switch never carries the previous branch\'s tabs into the new one', async () => {
     apiMocks.getOrCreateWorkspace.mockResolvedValue({
       ...WORKSPACE_FIXTURE,
-      workspace: { ...WORKSPACE_FIXTURE.workspace, id: 'main' },
+      workspace: { ...WORKSPACE_FIXTURE.workspace, id: encodeURIComponent(primaryBranch('main')) },
     });
     const { result } = renderHook(() => useWorkspaceState());
     await waitFor(() => expect(result.current.workspaceId).toBe('main'));
@@ -674,7 +674,7 @@ describe('useWorkspaceState multi-tab', () => {
   ])('an activate re-read from the branch left behind lands nowhere (%s)', async (_label, settle) => {
     apiMocks.getOrCreateWorkspace.mockResolvedValue({
       ...WORKSPACE_FIXTURE,
-      workspace: { ...WORKSPACE_FIXTURE.workspace, id: 'main' },
+      workspace: { ...WORKSPACE_FIXTURE.workspace, id: encodeURIComponent(primaryBranch('main')) },
     });
     const { result } = renderHook(() => useWorkspaceState());
     await waitFor(() => expect(result.current.workspaceId).toBe('main'));
@@ -726,7 +726,7 @@ describe('dispatchUpload: suggestion routing', () => {
   // the branch to ask "is this protected?".
   const PROTECTED_FIXTURE = {
     workspace: {
-      id: 'target-company-state',
+      id: encodeURIComponent(primaryBranch('target-company-state')),
       name: 'Workspace',
       absolutePath: '/tmp/ws',
       createdAt: '2026-04-20T00:00:00.000Z',
@@ -758,7 +758,7 @@ describe('dispatchUpload: suggestion routing', () => {
     accessApiMock.fetchFileAccess.mockReset();
     proposeMocks.ensureKnowledgeSuggestionWorkspace.mockReset().mockResolvedValue({
       branch: primaryBranch('suggestions/reader/knowledge'),
-      workspaceId: 'suggestions%2Freader%2Fknowledge',
+      workspaceId: encodeURIComponent(primaryBranch("suggestions/reader/knowledge")),
       kbDirName: 'knowledge-base',
       existingCr: null,
     });
@@ -778,7 +778,7 @@ describe('dispatchUpload: suggestion routing', () => {
 
   async function mountProtected() {
     const { result } = renderHook(() => useWorkspaceState(), { wrapper });
-    await waitFor(() => expect(result.current.workspaceId).toBe('target-company-state'));
+    await waitFor(() => expect(result.current.workspaceId).toBe(primaryBranch('target-company-state')));
     return result;
   }
 
@@ -959,7 +959,7 @@ describe('dispatchUpload: suggestion routing', () => {
 describe('dispatchUpload: the drop is never silent', () => {
   const PROTECTED_FIXTURE = {
     workspace: {
-      id: 'target-company-state',
+      id: encodeURIComponent(primaryBranch('target-company-state')),
       name: 'Workspace',
       absolutePath: '/tmp/ws',
       createdAt: '2026-04-20T00:00:00.000Z',
@@ -974,7 +974,7 @@ describe('dispatchUpload: the drop is never silent', () => {
 
   const SUGGESTION_TARGET = {
     branch: primaryBranch('suggestions/reader/knowledge'),
-    workspaceId: 'suggestions%2Freader%2Fknowledge',
+    workspaceId: encodeURIComponent(primaryBranch("suggestions/reader/knowledge")),
     kbDirName: 'knowledge-base',
     existingCr: null,
   };
@@ -1034,7 +1034,7 @@ describe('dispatchUpload: the drop is never silent', () => {
 
   async function mountProtected() {
     const { result } = renderHook(() => useWorkspaceState(), { wrapper });
-    await waitFor(() => expect(result.current.workspaceId).toBe('target-company-state'));
+    await waitFor(() => expect(result.current.workspaceId).toBe(primaryBranch('target-company-state')));
     return result;
   }
 
@@ -1433,12 +1433,12 @@ describe('useWorkspaceState: bootstrap trace', () => {
     apiMocks.getOrCreateWorkspace.mockResolvedValue(WORKSPACE_FIXTURE);
 
     const { result } = renderHook(() => useWorkspaceState());
-    await waitFor(() => expect(result.current.workspaceId).toBe('ws-1'));
+    await waitFor(() => expect(result.current.workspaceId).toBe(primaryBranch('ws-1')));
 
     const calls = traceCalls(info);
     expect(calls.map((c) => c.event)).toEqual(['bootstrap:start', 'bootstrap:ok']);
     expect(calls[0].fields).toMatchObject({ branch: null });
-    expect(calls[1].fields).toMatchObject({ branch: null, workspaceId: 'ws-1', cancelled: false });
+    expect(calls[1].fields).toMatchObject({ branch: null, workspaceId: encodeURIComponent(primaryBranch("ws-1")), cancelled: false });
   });
 
   it('logs the status and message of a failed bootstrap, which still surfaces as bootstrapError', async () => {
@@ -1497,7 +1497,7 @@ describe('useWorkspaceState: bootstrap trace', () => {
     apiMocks.getOrCreateWorkspace.mockResolvedValue(WORKSPACE_FIXTURE);
 
     const { result } = renderHook(() => useWorkspaceState());
-    await waitFor(() => expect(result.current.workspaceId).toBe('ws-1'));
+    await waitFor(() => expect(result.current.workspaceId).toBe(primaryBranch('ws-1')));
 
     expect(traceCalls(info)).toHaveLength(0);
   });

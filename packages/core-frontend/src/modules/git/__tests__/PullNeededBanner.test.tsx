@@ -117,8 +117,8 @@ function renderWith(
   return { ...result, workspace, resolvePullIssue };
 }
 
-function failedAutoUpdate(branch = 'current-company-state'): AutoUpdateState {
-  return { status: 'failed', branch, reason: 'Network unreachable' };
+function failedAutoUpdate(branch = encodeURIComponent(primaryBranch("current-company-state"))): AutoUpdateState {
+  return { status: 'failed', branch: branch.startsWith('~') ? branch : primaryBranch(branch), reason: 'Network unreachable' };
 }
 
 // Wrap addEventListener so callers can register the listener inline and

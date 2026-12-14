@@ -32,7 +32,7 @@ describe('ensureKnowledgeSuggestionWorkspace: branch reuse', () => {
     gitApi.createBranch.mockResolvedValue(undefined);
     const target = await ensureKnowledgeSuggestionWorkspace(rae);
     // The id slice keeps two users with colliding email localparts apart.
-    expect(target.branch).toBe('suggestions/reader-u9-1234-/knowledge');
+    expect(target.branch).toBe(primaryBranch('suggestions/reader-u9-1234-/knowledge'));
     expect(gitApi.deleteBranch).not.toHaveBeenCalled();
   });
 
@@ -55,7 +55,7 @@ describe('ensureKnowledgeSuggestionWorkspace: branch reuse', () => {
       primaryBranch('suggestions/reader-u9-1234-/knowledge'),
     );
     expect(gitApi.createBranch).toHaveBeenCalledTimes(2);
-    expect(target.branch).toBe('suggestions/reader-u9-1234-/knowledge');
+    expect(target.branch).toBe(primaryBranch('suggestions/reader-u9-1234-/knowledge'));
   });
 
   it('falls back to plain reuse when the reset itself is refused', async () => {

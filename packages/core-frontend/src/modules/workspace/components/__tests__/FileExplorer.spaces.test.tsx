@@ -141,7 +141,7 @@ function Address() {
 }
 
 async function renderSidebar(opts: { branch?: string; tree?: FileTreeEntry; openFilePath?: string } = {}) {
-  const branch = opts.branch ?? 'main';
+  const branch = opts.branch ?? primaryBranch('main');
   const fileTree = opts.tree ?? FIRST_TREE;
   const workspace = makeWorkspaceFixture({
     fileTree,

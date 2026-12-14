@@ -58,7 +58,7 @@ describe('proposeChange', () => {
     // The text is committed to the existing request's own branch.
     expect(getOrCreateWorkspace).toHaveBeenCalledWith(primaryBranch('suggestions/alice/deploy'));
     expect(writeFile).toHaveBeenCalledWith('ws-branch', 'kb/Skills/deploy/SKILL.md', 'new text');
-    expect(result.branch).toBe('suggestions/alice/deploy');
+    expect(result.branch).toBe(primaryBranch('suggestions/alice/deploy'));
   });
 
   it('a later round without a note leaves the description alone', async () => {
