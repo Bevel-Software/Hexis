@@ -53,7 +53,13 @@ export interface TenantRecord {
   gitToken?: string;
   gitUsername?: string;
   kbDirName?: string;
-  /** The default branch, the only protected one; absent, the tenant's admin enters it on the setup screen. */
+  /**
+   * With `kbRepoUrl` and `gitToken`: the repository a tenant from before
+   * repositories had rows was given. Read ONCE, at the tenant's first start
+   * on this version, into its first repository's row, and ignored after
+   * (a token is rotated in the space's repository settings). A record
+   * without a default branch keeps a repository of its own.
+   */
   defaultBranch?: string;
   /** The bearer a git host's webhook presents to `POST /api/sync`. */
   kbSyncSecret?: string;

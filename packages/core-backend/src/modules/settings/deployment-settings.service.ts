@@ -974,9 +974,6 @@ export class DeploymentSettingsService {
     // nothing, so there is nothing to tell.
     if (toClear.length > 0 || toWrite.length > 0) this.announceChange();
 
-    // A token saved here is in effect at once: the git runner's credentials
-    // read `resolve('gitToken')` on every call, so nothing is published to
-    // the process environment and no restart is needed.
     return { restartRequired: restartKeys.length > 0, restartKeys };
   }
 

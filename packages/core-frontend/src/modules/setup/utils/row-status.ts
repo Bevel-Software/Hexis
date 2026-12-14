@@ -13,36 +13,6 @@ export interface RowStatusText {
   danger?: boolean;
 }
 
-/** `https://github.com/acme/kb.git` as `github.com/acme/kb`: the host and path, without scheme, credentials or `.git`. */
-function repositoryAddress(url: string): string {
-  const trimmed = url.trim();
-  let shown: string | null = null;
-  try {
-    const parsed = new URL(trimmed);
-    // `user:secret@host/path` parses too, as scheme `user:` with no host and
-    // the secret in its path: not an address read this way.
-    if (parsed.host) shown = `${parsed.host}${parsed.pathname}`;
-  } catch {
-    // No URL: read below.
-  }
-  // An scp-style `git@host:org/repo.git`, an address with no scheme, or a
-  // malformed `https://user:secret@…`: drop any scheme, then everything up to
-  // the last `@`, so no user part or credential is ever shown.
-  shown ??= trimmed
-    .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
-    .replace(/^.*@/, '')
-    .replace(/^([^/:]+):/, '$1/');
-  return shown.replace(/\/+$/, '').replace(/\.git$/i, '');
-}
-
-/** Knowledge, skills & tools: where the deployment's repository is. */
-export function knowledgeStatus(where: { address?: string; githubRepository?: string; managed?: boolean }): RowStatusText {
-  if (where.managed) return { text: 'Kept by this deployment' };
-  if (where.githubRepository) return { text: `Connected to github.com/${where.githubRepository}` };
-  if (where.address) return { text: `Connected to ${repositoryAddress(where.address)}` };
-  return { text: 'Not connected', waits: true };
-}
-
 /** Single sign-on: whether a provider is set, and whether a sign-in has proven it. */
 export function signOnStatus(
   verification: 'verified' | 'unverified' | 'not-configured' | 'unrecordable' | undefined,

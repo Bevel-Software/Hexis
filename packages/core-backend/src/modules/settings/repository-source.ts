@@ -1,4 +1,5 @@
 import type { FirstRepositoryFacts } from '../repositories/index.js';
+import { DEFAULT_GIT_USERNAME } from '../../shared/git.contract.js';
 import { MANAGED_DEFAULT_BRANCH } from './managed-repository.js';
 
 /**
@@ -95,6 +96,9 @@ export function firstRepositoryFactsFrom(opts: FormerRepositorySettings): { fact
     };
   }
   if (mode === 'github-app') return { facts: { source: 'external', url, defaultBranch: branch }, ignored: null };
+  // The name every deployment had when none was set is not a choice: the
+  // row keeps a username only when one was, so a host that wants its own
+  // (GitLab, Bitbucket) is still answered from the address.
   const username = (read('gitUsername') || opts.fallback?.username || '').trim();
   return {
     facts: {
@@ -102,7 +106,7 @@ export function firstRepositoryFactsFrom(opts: FormerRepositorySettings): { fact
       url,
       defaultBranch: branch,
       credentialSealed: token ? opts.seal(token) : null,
-      username: username || null,
+      username: username && username !== DEFAULT_GIT_USERNAME ? username : null,
     },
     ignored: null,
   };

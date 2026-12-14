@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Banner, Button, Surface } from '../../../shared/components';
+import { Banner, Button } from '../../../shared/components';
 import { ClaudeRegistrationSteps } from '../../toolbar/components/ClaudeRegistrationSteps';
 import { DeploymentRow } from './DeploymentRow';
 import {
@@ -7,23 +7,11 @@ import {
   setMarketplaceRegistration,
 } from '../services/github-facade.api';
 
-interface Props {
-  /**
-   * Where the section stands. `setup` is the first-run screen, where it is
-   * marked Optional and an admin simply walks past it; `settings` is
-   * Deployment settings, where it waits for whenever an admin gets to it.
-   * There is no skip control: nothing waits on this section either way, so a
-   * button to decline it only added a decision the admin does not have to
-   * make. Same as single sign-on, which is left blank to be ignored.
-   */
-  variant: 'setup' | 'settings';
-}
-
 /**
- * The Marketplace section of Deployment configuration: registering this
- * deployment with a Claude organization, so people can add its marketplace in
- * Cowork and on claude.ai. ONE component in both hosts — the first-run setup
- * screen and Deployment settings — so the steps cannot drift between them.
+ * The Marketplace row of the Deployment page: registering this deployment
+ * with a Claude organization, so people can add its marketplace in Cowork
+ * and on claude.ai. There is no skip control: nothing waits on it, so it is
+ * left alone to be ignored, as single sign-on is.
  *
  * It holds what used to be the admin branch of the External agent access
  * tutorial: the registration steps, the generated credentials (inside the
@@ -32,7 +20,7 @@ interface Props {
  * registration happened. An admin says so here, and External agent access
  * shows everyone the tutorial from then on.
  */
-export function MarketplaceSection({ variant }: Props) {
+export function MarketplaceSection() {
   // Controlled, both attributes together: the credentials wait on `open`, and
   // the element must not be able to disagree with the state gating them.
   const [open, setOpen] = useState(false);
@@ -70,14 +58,6 @@ export function MarketplaceSection({ variant }: Props) {
   const content = (
     <>
       <div>
-        {variant === 'setup' && (
-          <div className="flex items-baseline gap-2.5">
-            <h2 id="marketplace-heading" className="text-title font-semibold text-ink">
-              Marketplace
-            </h2>
-            <span className="text-meta text-ink-faint">Optional</span>
-          </div>
-        )}
         <p className="mt-1 text-detail text-ink-muted">
           Lets people add this deployment's skills as plugins in Cowork and on claude.ai. Register it
           once with your Claude organization, then mark it registered below: until then, External
@@ -107,8 +87,7 @@ export function MarketplaceSection({ variant }: Props) {
         )}
         {registered !== null && (
           <div className="flex flex-wrap items-center gap-3">
-            {/* Not a live region: the setup screen's save notices are, and
-                this line only changes under the button the reader pressed. */}
+            {/* Not a live region: this line only changes under the button the reader pressed. */}
             <p className="text-detail text-ink-muted">
               {registered
                 ? 'Registered. Everyone sees the Cowork and claude.ai steps on External agent access.'
@@ -134,10 +113,9 @@ export function MarketplaceSection({ variant }: Props) {
     </>
   );
 
-  // On the Deployment page a closed row, opened by External agent access's
-  // link to `/deployment#marketplace`. Its own button acts at once: no Save bar.
-  if (variant === 'settings') {
-    return (
+  // A closed row, opened by External agent access's link to
+  // `/deployment#marketplace`. Its own button acts at once: no Save bar.
+  return (
       <DeploymentRow
         id="marketplace"
         title="Marketplace"
@@ -146,20 +124,5 @@ export function MarketplaceSection({ variant }: Props) {
       >
         <div className="space-y-4">{content}</div>
       </DeploymentRow>
-    );
-  }
-  return (
-    <Surface
-      as="section"
-      id="marketplace"
-      aria-labelledby="marketplace-heading"
-      tone="surface"
-      radius="lg"
-      elevation="card"
-      className="mt-10 p-6 space-y-4"
-      data-testid="marketplace-deployment-section"
-    >
-      {content}
-    </Surface>
   );
 }
