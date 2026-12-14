@@ -60,8 +60,8 @@ export function createTeamsRoutes(
   pluginIndex: IPluginIndexService,
   skillService: Pick<ISkillService, 'listSkills'>,
   toolManuals: Pick<IToolManualService, 'listAllSummaries'>,
-  /** Where the roles and groups are asked, and the layout that names the personal plugins. */
-  kb: Pick<KbContext, 'defaultWorkspaceId' | 'layout'>,
+  /** The layout that names the personal plugins. */
+  kb: Pick<KbContext, 'layout'>,
   /** Where each catalogue path is kept and judged. */
   places: Pick<CataloguePlaces, 'judge'>,
 ): express.Router {
@@ -74,9 +74,8 @@ export function createTeamsRoutes(
       return;
     }
     try {
-      const wsId = kb.defaultWorkspaceId();
       const [{ groups }, catalog, allSkills, allTools] = await Promise.all([
-        accessControl.kbPrincipals(wsId),
+        accessControl.principals(),
         pluginIndex.catalog(),
         skillService.listSkills(),
         toolManuals.listAllSummaries(),

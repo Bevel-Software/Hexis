@@ -310,6 +310,8 @@ export interface IAccessControl {
    * repository with their folders, and the people the roles, groups and
    * rules name.
    */
+  /** The roles, groups and named people of the deployment: the same in every repository. */
+  principals(): Promise<{ roles: string[]; groups: string[]; people: { name: string; email: string }[] }>;
   kbPrincipals(workspaceId: string): Promise<{
     roles: string[];
     groups: string[];
