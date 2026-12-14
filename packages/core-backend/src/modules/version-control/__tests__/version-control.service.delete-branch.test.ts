@@ -279,13 +279,15 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
     expect(h.deleted).toEqual([primaryBranch('bob/draft')]);
   });
 
-  it('refuses a protected branch', async () => {
+  it('refuses the protected branch: the default branch, and no other', async () => {
     const h = harness({ branches: { [DEFAULT]: clean('m1'), [primaryBranch('current-company-state')]: clean('c1') } });
     await expect(h.svc.deleteBranchChecked(ADMIN, DEFAULT)).rejects.toBeInstanceOf(ProtectedBranchError);
-    await expect(h.svc.deleteBranchChecked(ADMIN, primaryBranch('current-company-state'))).rejects.toBeInstanceOf(
-      ProtectedBranchError,
-    );
     expect(h.deleted).toEqual([]);
+    // A branch that only used to be listed as protected is an ordinary one now.
+    await expect(h.svc.deleteBranchChecked(ADMIN, primaryBranch('current-company-state'))).resolves.toMatchObject({
+      kind: 'deleted',
+    });
+    expect(h.deleted).toEqual([primaryBranch('current-company-state')]);
   });
 
   // An operator log line names the branch by its reference: it must say which repository.
@@ -913,7 +915,7 @@ describe('retireLeftoverMergedBranches — the server removes what merged change
         merged(7, primaryBranch('ali/target-of-open'), 'm7'), // an open request goes into it
         open(8, primaryBranch('ali/feeds'), primaryBranch('ali/target-of-open')),
         merged(9, primaryBranch('ali/saving'), 'm9'), // a save is still landing
-        merged(10, primaryBranch('current-company-state'), 'm10'), // protected
+        merged(10, DEFAULT, 'm10'), // protected: the default branch
         merged(11, primaryBranch('ali/already-gone'), 'm11'), // not there any more
       ],
       branches: {
@@ -923,7 +925,7 @@ describe('retireLeftoverMergedBranches — the server removes what merged change
         [primaryBranch('ali/no-merge-sha')]: clean('t6'),
         [primaryBranch('ali/target-of-open')]: clean('t7'),
         [primaryBranch('ali/saving')]: clean('t9'),
-        [primaryBranch('current-company-state')]: clean('t10'),
+        [DEFAULT]: clean('t10'),
         [primaryBranch('ali/sync-0806')]: { exists: true, lastCommit: 'x', unmergedCommits: 4 }, // never had a request
         [primaryBranch('ali/brand-new')]: clean('base'), // a minute old, no request
       },

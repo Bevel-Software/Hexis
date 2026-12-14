@@ -25,8 +25,8 @@ import type { IChangeReadGate } from '../../access-model/index.js';
 const KB = 'knowledge-base';
 const DRAFT = primaryBranch('bots/proposal');
 const WS = 'ws-1';
-/** A protected branch of the test knowledge base. */
-const PROTECTED = primaryBranch('current-company-state');
+/** The protected branch of the test knowledge base: its default, the only one. */
+const PROTECTED = primaryBranch('target-company-state');
 const BOT: AuthUser = { id: 'u-bot', email: 'release-helper@agent.hexis', name: 'release-helper' };
 const PERSON: AuthUser = { id: 'u-dana', email: 'dana@acme.com', name: 'Dana' };
 const isBot = (email: string) => email === BOT.email;

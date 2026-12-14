@@ -39,7 +39,7 @@ async function seedWorkspace(
   const workspaceDir = path.join(root, workspaceId);
   const repo = path.join(workspaceDir, PROCESS_MAP_DIR);
   await fs.mkdir(repo, { recursive: true });
-  await runGit(repo, ['init', '-b', 'current-company-state']);
+  await runGit(repo, ['init', '-b', 'target-company-state']);
   // CI runners (and fresh dev machines) don't have a global git identity.
   // `GitService.commit` uses `--author="..."` for the author but git still
   // needs a committer identity — falling back to env vars / config. Setting
@@ -220,12 +220,12 @@ describe('GitService — push gate asks the live rules about what the unpushed c
     // Stand up a bare repo as origin so push has something to talk to.
     const originDir = path.join(root, 'origin.git');
     await fs.mkdir(originDir);
-    await runGit(originDir, ['init', '--bare', '-b', 'current-company-state']);
+    await runGit(originDir, ['init', '--bare', '-b', 'target-company-state']);
     await runGit(repo, ['remote', 'add', 'origin', originDir]);
 
     // Seed origin with a baseline commit so `origin/<branch>` exists.
     await commitFile(repo, 'Knowledge/Foo.md', 'seed\n', 'seed');
-    await runGit(repo, ['push', '-u', 'origin', 'current-company-state']);
+    await runGit(repo, ['push', '-u', 'origin', 'target-company-state']);
 
     // Make a local commit that hasn't been pushed yet.
     await commitFile(repo, 'Knowledge/Foo.md', 'modified\n', 'edit');
@@ -263,10 +263,10 @@ describe('GitService — push gate asks the live rules about what the unpushed c
     const { workspaceDir, repo } = await seedWorkspace(root, workspaceId);
     const originDir = path.join(root, 'origin.git');
     await fs.mkdir(originDir);
-    await runGit(originDir, ['init', '--bare', '-b', 'current-company-state']);
+    await runGit(originDir, ['init', '--bare', '-b', 'target-company-state']);
     await runGit(repo, ['remote', 'add', 'origin', originDir]);
     await commitFile(repo, 'Knowledge/Foo.md', 'seed\n', 'seed');
-    await runGit(repo, ['push', '-u', 'origin', 'current-company-state']);
+    await runGit(repo, ['push', '-u', 'origin', 'target-company-state']);
     await commitFile(repo, 'Knowledge/Foo.md', 'modified\n', 'edit');
 
     const { ac } = recordingAccessControl({
@@ -292,7 +292,7 @@ describe('GitService — push gate asks the live rules about what the unpushed c
     const { workspaceDir, repo } = await seedWorkspace(root, workspaceId);
     const originDir = path.join(root, 'origin.git');
     await fs.mkdir(originDir);
-    await runGit(originDir, ['init', '--bare', '-b', 'current-company-state']);
+    await runGit(originDir, ['init', '--bare', '-b', 'target-company-state']);
     await runGit(repo, ['remote', 'add', 'origin', originDir]);
     await commitFile(repo, 'Knowledge/Foo.md', 'seed\n', 'seed');
     await runGit(repo, ['checkout', '-b', 'alice/fresh-draft']);
@@ -320,7 +320,7 @@ describe('GitService — push gate asks the live rules about what the unpushed c
 describe('GitService — push gate reads raw paths and judges each commit by its author', () => {
   let root: string;
   const workspaceId = 'ws-push-authors';
-  const BRANCH = 'current-company-state';
+  const BRANCH = 'target-company-state';
   const BOB = 'bob@bevel.software';
   const CAROL = 'carol@elsewhere.example';
 

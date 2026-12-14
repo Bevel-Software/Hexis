@@ -59,7 +59,7 @@ describe('KbContext with several repositories', () => {
     expect(context.defaultBranchOf('~primary~alice/x')).toBe('~primary~main');
     expect(context.defaultBranchOf(branchRefFor('docs', 'alice/x'))).toBe('~docs~trunk');
     expect(context.branchModel.defaultBranch).toBe('main');
-    expect([...context.protectedBranches]).toEqual(['~primary~main', '~primary~staging']);
+    expect([...context.protectedBranches]).toEqual(['~primary~main']);
     expect(context.defaultBranchOfRepository('skills')).toBe('~skills~main');
     expect(context.defaultBranchOf(branchRefFor('gone', 'main'))).toBe('');
     expect(context.defaultBranches()).toEqual(['~primary~main', '~docs~trunk', '~skills~main']);
@@ -75,10 +75,10 @@ describe('KbContext with several repositories', () => {
     expect(context.isDefaultBranch('')).toBe(false);
   });
 
-  it('protects the branch model of the first repository and the default branch of every other', () => {
+  it('protects the default branch of every repository, the first included, and no other', () => {
     const context = kb();
     expect(context.isProtectedBranch('~primary~main')).toBe(true);
-    expect(context.isProtectedBranch('~primary~staging')).toBe(true);
+    expect(context.isProtectedBranch('~primary~staging')).toBe(false); // listed in the model, but not the default
     expect(context.isProtectedBranch('alice/x')).toBe(false);
     expect(context.isProtectedBranch('~docs~trunk')).toBe(true);
     expect(context.isProtectedBranch('~docs~staging')).toBe(false);
