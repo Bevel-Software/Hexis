@@ -90,7 +90,8 @@ export class DbChangeQueue implements IChangeQueue {
     const key = queueKey(workspaceId);
     const [claimed] = await this.db
       .update(changeQueue)
-      .set({ status: 'applying' })
+      // To the millisecond, which is what a `Date` carries: the claim is compared as it was read.
+      .set({ status: 'applying', claimedAt: sql`date_trunc('milliseconds', now())` })
       .where(
         sql`${changeQueue.id} = (
           select q.id from ${changeQueue} q
@@ -186,13 +187,29 @@ export class DbChangeQueue implements IChangeQueue {
     return row?.count ?? 0;
   }
 
-  async reviveApplying(): Promise<number> {
+  async reviveApplying(olderThanMs: number): Promise<number> {
     const revived = await this.db
       .update(changeQueue)
-      .set({ status: 'waiting' })
-      .where(eq(changeQueue.status, 'applying'))
+      .set({ status: 'waiting', claimedAt: null })
+      .where(
+        and(
+          eq(changeQueue.status, 'applying'),
+          // No claim time: taken by a release before claims were timed.
+          sql`(${changeQueue.claimedAt} is null or ${changeQueue.claimedAt} < now() - make_interval(secs => ${olderThanMs / 1000}))`,
+        ),
+      )
       .returning({ id: changeQueue.id });
     return revived.length;
+  }
+
+  async holds(entry: Pick<ChangeQueueEntry, 'id' | 'claimedAt'>): Promise<boolean> {
+    if (entry.claimedAt === null) return false;
+    const [row] = await this.db
+      .select({ id: changeQueue.id })
+      .from(changeQueue)
+      .where(and(eq(changeQueue.id, entry.id), eq(changeQueue.status, 'applying'), eq(changeQueue.claimedAt, entry.claimedAt)))
+      .limit(1);
+    return row !== undefined;
   }
 }
 
@@ -217,5 +234,6 @@ function toEntry(row: Row): ChangeQueueEntry {
     commitSha: row.commitSha,
     createdAt: row.createdAt,
     appliedAt: row.appliedAt,
+    claimedAt: row.claimedAt,
   };
 }

@@ -1,0 +1,1 @@
+ALTER TABLE "change_queue" ADD COLUMN "claimed_at" timestamp;

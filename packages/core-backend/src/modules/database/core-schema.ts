@@ -1265,6 +1265,12 @@ export const changeQueue = pgTable('change_queue', {
   commitSha: text('commit_sha'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   appliedAt: timestamp('applied_at'),
+  /**
+   * When a runner took the entry (`applying`). The claim is that moment: a
+   * runner settles only the claim it took, and an entry is taken from a
+   * runner only once its claim is old (the runner's process is gone).
+   */
+  claimedAt: timestamp('claimed_at'),
 }, (t) => ({
   // The runner's read: the entries of one workspace, in order.
   byWorkspace: index('change_queue_by_workspace').on(t.workspaceId, t.id),
