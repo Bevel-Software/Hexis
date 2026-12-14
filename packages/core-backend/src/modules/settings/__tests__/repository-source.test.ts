@@ -34,12 +34,30 @@ function source(values: Record<string, string>, extra: { fallbackToken?: string;
 const HOSTED = { kbRepoUrl: 'https://git.example.com/acme/kb.git', gitToken: 'the-token', gitUsername: 'oauth2' };
 
 describe('RepositorySource: which way a deployment has its repository', () => {
-  it('has none while nothing is configured', () => {
-    const { source: s } = source({});
-    expect(s.mode()).toBeNull();
-    expect(s.url()).toBe('');
-    expect(s.answered()).toBe(false);
+  /** A deployment that names no repository keeps one itself, on `main`, from its first boot (D127). */
+  it('keeps the repository itself while nothing is configured, on main', () => {
+    const { source: s, managed } = source({});
+    expect(s.mode()).toBe('managed');
+    expect(s.chosen()).toBe('managed');
+    expect(s.defaultBranch()).toBe('main');
+    expect(s.url()).toBe(managed.path);
+    expect(s.answered()).toBe(true);
     expect(s.credentials.token()).toBeNull();
+  });
+
+  it('is on token with only an address, and not answered until it has a token', () => {
+    const { source: s } = source({ kbRepoUrl: HOSTED.kbRepoUrl });
+    expect(s.mode()).toBe('token');
+    // A host's repository has its own default branch to be asked for.
+    expect(s.defaultBranch()).toBe('');
+    expect(s.answered()).toBe(false);
+  });
+
+  it('keeps a pinned mode, and a named default branch', () => {
+    expect(source({ gitMode: 'token' }).source.mode()).toBe('token');
+    expect(source({ gitMode: 'managed', kbRepoUrl: HOSTED.kbRepoUrl, gitToken: 't' }).source.mode()).toBe('managed');
+    expect(source({ defaultBranch: 'trunk' }).source.defaultBranch()).toBe('trunk');
+    expect(source({ ...HOSTED, defaultBranch: 'live' }).source.defaultBranch()).toBe('live');
   });
 
   it('reads a deployment configured before there was a choice as what it has: an address and a token', () => {
@@ -84,15 +102,16 @@ describe('RepositorySource: which way a deployment has its repository', () => {
  */
 describe('RepositorySource: the way in effect, on several server-workers', () => {
   it('says which way was put in effect, to whoever listens', async () => {
-    const values: Record<string, string> = {};
+    const values: Record<string, string> = { ...HOSTED };
     const { source: one } = source(values);
     const told: Array<string | null> = [];
     one.onTookEffect((mode) => void told.push(mode));
-    expect(one.mode()).toBeNull();
+    expect(one.mode()).toBe('token');
 
     values.gitMode = 'managed';
     // Saved, and not in effect until the save says so.
-    expect(one.mode()).toBeNull();
+    expect(one.mode()).toBe('token');
+    expect(one.chosen()).toBe('managed');
     await one.takeEffect();
     expect(one.mode()).toBe('managed');
     expect(told).toEqual(['managed']);
