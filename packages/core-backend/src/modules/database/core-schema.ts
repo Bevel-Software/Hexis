@@ -1172,6 +1172,10 @@ export const spaces = pgTable('spaces', {
 }, (t) => ({
   // Names are compared without case: a space is the first part of a path.
   nameUnq: uniqueIndex('spaces_name_unq').on(sql`lower(${t.name})`).where(sql`${t.deletedAt} IS NULL`),
+  // A person has one personal space per app (D119).
+  personalUnq: uniqueIndex('spaces_personal_unq')
+    .on(t.ownerUserId, t.app)
+    .where(sql`${t.kind} = 'personal' AND ${t.deletedAt} IS NULL`),
   appCheck: check('spaces_app', sql`${t.app} IN ('knowledge', 'skills')`),
   kindCheck: check('spaces_kind', sql`${t.kind} IN ('space', 'personal')`),
   personalHasOwner: check('spaces_personal_has_owner', sql`${t.kind} <> 'personal' OR ${t.ownerUserId} IS NOT NULL`),

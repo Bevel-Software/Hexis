@@ -814,10 +814,13 @@ export async function createCoreServer(
     spaces: core.spaces.service,
     mayManage: core.spaces.mayManage,
     maySee: core.spaces.maySee,
+    nameOf: async (userId) => (await core.authService.getUserById(userId))?.name ?? '',
     sync: (spaceId) => core.spaces.sync.syncSpace(spaceId),
     // An owner of the space's folder, by the rules of the repository that holds it.
+    // A personal space is its owner's, and is listed for nobody else.
     owns: async (email, space) =>
-      space.defaultBranch !== null && core.accessControl.canOwner(workspaceIdForBranch(space.defaultBranch), email, space.folder),
+      space.kind === 'personal' ||
+      (space.defaultBranch !== null && core.accessControl.canOwner(workspaceIdForBranch(space.defaultBranch), email, space.folder)),
   }));
   // The file an id names and the id a file declares: what makes a link by id, and an address by id, work.
   app.use('/api', core.authMiddleware, createNodeIdRoutes({

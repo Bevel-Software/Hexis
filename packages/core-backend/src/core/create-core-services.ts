@@ -39,7 +39,7 @@ import {
   type SpaceView,
 } from '../modules/spaces/index.js';
 import { AddressableKinds, DbNodeStore, DbNodeVersionStore, type INodeStore } from '../modules/nodes/index.js';
-import { DbAccessRequestStore, DbAccessRules, DbPrincipalStore, FOLDER_KIND, type IAccessRules } from '../modules/access-index/index.js';
+import { DbAccessRequestStore, DbAccessRules, DbPrincipalStore, FOLDER_KIND, SPACE_KIND, type IAccessRules } from '../modules/access-index/index.js';
 import { importAccessRules } from '../modules/access/access-import.js';
 import { principalNodeKinds } from '../modules/access/principal-node-kinds.js';
 import { IdRepair, NodeProjection, NodesFollow, headOf, projectedSpaces, type TakenId } from '../modules/node-projection/index.js';
@@ -2039,7 +2039,15 @@ async function buildCoreServices(
     // space is listed for whoever may read its folder, and for whoever
     // manages spaces.
     maySee: async (email, space) => {
-      if (space.source === 'first' || space.defaultBranch === null) return true;
+      if (space.source === 'first') return true;
+      // A space kept in the database only is listed for whoever may read its
+      // top, and for nobody else: a personal space has no Admin floor, so
+      // that is its owner (D118).
+      if (space.defaultBranch === null) {
+        return accessControl
+          .canReadNode(email, { id: space.id, kind: SPACE_KIND, spaceId: null, path: null, name: space.name })
+          .catch(() => false);
+      }
       if (await accessControl.canRead(workspaceIdForBranch(space.defaultBranch), email, space.folder).catch(() => false)) return true;
       return managesSpaces(email);
     },

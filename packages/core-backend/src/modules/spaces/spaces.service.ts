@@ -31,6 +31,16 @@ export const MANAGED_DEFAULT_BRANCH = 'main';
 /** A description is one line on a card. */
 const MAX_DESCRIPTION = 200;
 
+/** How many people of one name get a numbered personal space before the next is refused. */
+const MAX_SAME_NAME = 100;
+
+/** What a person's personal space of an app is called: their name, and what it holds (D120). */
+export function personalSpaceName(fullName: string, app: SpaceApp): string {
+  // A space's name is the first part of a path: no slash, no leading dot.
+  const name = fullName.replace(/[\\/]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '') || 'My';
+  return `${name}'s ${app === 'knowledge' ? 'Knowledge' : 'Skills and Tools'}`;
+}
+
 export { refuseCrMirrorWithoutBothWays, type SpaceConnectionCheck };
 
 /** A space as people see it: where its content is kept, and how the last exchange with its repository went. */
@@ -288,6 +298,44 @@ export class SpacesService {
     if (!record || record.deletedAt) return null;
     const repository = record.repositoryId ? await this.deps.repositories.byId(record.repositoryId) : null;
     return summaryOf(record, repository);
+  }
+
+  /** The person's personal space of `app`, or null when they have not asked for one. */
+  async personalOf(userId: string, app: SpaceApp): Promise<SpaceSummary | null> {
+    const mine = (await this.deps.spaces.list({ app })).find((space) => space.kind === 'personal' && space.ownerUserId === userId);
+    return mine ? summaryOf(mine, null) : null;
+  }
+
+  /**
+   * The person's personal space of `app`: the one they have, or a new one
+   * (D119, D123). Named after them (D120), kept in the database only (D33),
+   * and theirs alone: they own its top, and Admin has no floor in it (D118).
+   */
+  async ensurePersonal(person: { userId: string; email: string; fullName: string }, app: SpaceApp): Promise<SpaceSummary> {
+    const base = personalSpaceName(person.fullName || person.email.split('@')[0]!, app);
+    for (let n = 1; ; n += 1) {
+      const existing = await this.personalOf(person.userId, app);
+      if (existing) return existing;
+      try {
+        const record = await this.deps.transact(async (tx) => {
+          const space = await this.deps.spaces.create(
+            { app, name: n === 1 ? base : `${base} ${n}`, kind: 'personal', ownerUserId: person.userId, createdBy: person.userId },
+            tx,
+          );
+          await this.deps.grantOwner?.(space.id, { userId: person.userId, email: person.email.trim().toLowerCase() }, tx);
+          return space;
+        });
+        this.deps.ownerGranted?.(record.id);
+        await this.deps.directory.changed();
+        return summaryOf(record, null);
+      } catch (err) {
+        const kind = err instanceof SpaceRefusedError ? err.payload?.kind : undefined;
+        // Made at the same moment by another call of theirs: the next turn finds it.
+        if (kind === 'space-personal-exists') continue;
+        // Somebody of the same name has it: theirs takes the next number.
+        if (kind !== 'space-name-taken' || n >= MAX_SAME_NAME) throw err;
+      }
+    }
   }
 
   /**
