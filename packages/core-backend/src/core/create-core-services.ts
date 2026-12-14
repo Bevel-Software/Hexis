@@ -144,6 +144,7 @@ import { DbRolesGroupsStore, GROUP_KIND, ROLE_KIND, RolesGroups, type IRolesGrou
 // The implementations, from their files: the module entries offer them as
 // types only, so nothing that imports an entry loads a service.
 import { SkillService } from '../modules/skills/skills.service.js';
+import { PersonalSkills } from '../modules/skills/personal-skills.js';
 import { PendingSkillsService } from '../modules/skills/pending-skills.service.js';
 import { ToolManualService } from '../modules/tool-manuals/tool-manuals.service.js';
 import { PendingToolsService } from '../modules/tool-manuals/pending-tools.service.js';
@@ -2079,6 +2080,14 @@ async function buildCoreServices(
   // item in the repository that holds it. They are built before the spaces,
   // so they are told here.
   skillService.setSpaces(releasedPlaces);
+  // And a person's own skills, in their personal Skills & Tools space, which no repository holds.
+  skillService.setPersonal(
+    new PersonalSkills({
+      spaces: () => spaceDirectory.spaces(),
+      files: spaces.files,
+      userIdOf: async (email) => (await authService.getUserByEmail(email))?.id ?? null,
+    }),
+  );
   toolManualService.setSpaces(releasedPlaces);
   pluginLinkIndex.setSpaces(releasedPlaces);
   pluginLinksService.setSpaces(releasedPlaces);
