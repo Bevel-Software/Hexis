@@ -817,10 +817,7 @@ async function buildCoreServices(
    */
   const kb = new KbContext(
     kbDirName,
-    KbContext.branchModelOrUnconfigured({
-      defaultBranch: settings.resolve('defaultBranch'),
-      protectedBranches: settings.resolve('protectedBranches'),
-    }),
+    KbContext.branchModelOrUnconfigured(KbContext.modelOf(settings.resolve('defaultBranch'))),
     settings.resolveKbLayout(),
   );
   // The shared package's process-wide live bindings, kept in step with `kb`

@@ -220,7 +220,7 @@ export function FirstRunStorage({ repository, onSaved }: Props) {
     await save({
       gitMode: 'token',
       ...connection(),
-      ...(branch ? { defaultBranch: branch, protectedBranches: branch } : {}),
+      ...(branch ? { defaultBranch: branch } : {}),
     });
   }
 

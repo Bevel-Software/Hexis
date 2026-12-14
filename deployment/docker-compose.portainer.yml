@@ -64,7 +64,6 @@ services:
       - KB_REPO_URL
       - KB_DIR_NAME
       - DEFAULT_BRANCH
-      - PROTECTED_BRANCHES
       - KB_SYNC_SECRET
       - KB_KNOWLEDGE_BASE_DIR
       - KB_SKILLS_DIR

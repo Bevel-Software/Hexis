@@ -155,13 +155,7 @@ const FIELDS: Record<
   },
   defaultBranch: {
     label: 'Main branch',
-    help: 'The version everyone sees. Filled in from your repository when you test the connection.',
-    placeholder: 'main',
-    advanced: true,
-  },
-  protectedBranches: {
-    label: 'Branches that need approval',
-    help: 'Nobody can change these directly; edits arrive as a request someone approves. Separate several with commas. The main branch has to be one of them.',
+    help: 'The version everyone sees. Whoever may not change a page there sends their edit as a request someone approves. Filled in from your repository when you test the connection.',
     placeholder: 'main',
     advanced: true,
   },
@@ -214,10 +208,10 @@ const FIELDS: Record<
  * unfinished can say WHICH answer is still missing, rather than returning a
  * blank form and letting the reader guess.
  */
-const REQUIRED_KEYS = ['kbRepoUrl', 'gitToken', 'defaultBranch', 'protectedBranches'];
+const REQUIRED_KEYS = ['kbRepoUrl', 'gitToken', 'defaultBranch'];
 
-/** The half of those every deployment owes, however it has its repository. */
-const BRANCH_MODEL_KEYS = ['defaultBranch', 'protectedBranches'];
+/** The part of those every deployment owes, however it has its repository. */
+const BRANCH_MODEL_KEYS = ['defaultBranch'];
 
 /** What each way of having a repository is called on its tab. */
 const GIT_MODE_LABEL: Record<GitMode, string> = {
@@ -981,10 +975,7 @@ export function SetupScreen({
     const { result, stale } = await probe.ask(draft);
     const suggested = result.ok ? suggestedBranch(result) : null;
     const derived: Record<string, string> = {};
-    if (suggested) {
-      if (!resolved('defaultBranch')) derived.defaultBranch = suggested;
-      if (!resolved('protectedBranches')) derived.protectedBranches = suggested;
-    }
+    if (suggested && !resolved('defaultBranch')) derived.defaultBranch = suggested;
     if (!stale && suggested) {
       // Re-check against the LATEST draft, not the snapshot: a branch name
       // typed while the request was in flight is an answer, and a suggestion
@@ -992,7 +983,6 @@ export function SetupScreen({
       setDraft((d) => {
         const next = { ...d };
         if (!resolvedIn(d, 'defaultBranch')) next.defaultBranch = suggested;
-        if (!resolvedIn(d, 'protectedBranches')) next.protectedBranches = suggested;
         return next;
       });
     }
@@ -1369,7 +1359,7 @@ export function SetupScreen({
         byAddress &&
         // No address, nothing to look a branch up in.
         !!resolvedIn(payload, 'kbRepoUrl') &&
-        (!resolvedIn(payload, 'defaultBranch') || !resolvedIn(payload, 'protectedBranches'))
+        !resolvedIn(payload, 'defaultBranch')
       ) {
         await prove();
       }
@@ -1559,7 +1549,7 @@ export function SetupScreen({
   function renderField(setting: SettingStatus) {
     const copy = FIELDS[setting.key];
     if (!copy) return null;
-    const isBranchField = setting.key === 'defaultBranch' || setting.key === 'protectedBranches';
+    const isBranchField = setting.key === 'defaultBranch';
     const isFolderField = isRootFolderKey(setting.key);
     const suggestions = isBranchField
       ? remoteBranches
