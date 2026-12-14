@@ -1,5 +1,5 @@
 import type { Server as HttpServer } from 'node:http';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
@@ -65,7 +65,14 @@ async function startSession(kb: KbContext, defaultWorkspaceDir?: string): Promis
     source: auth.source,
     abortSignal: signal,
     workspaceService: (defaultWorkspaceDir
-      ? { hasBootstrappedWorkspace: async () => true, getWorkspacePath: async () => defaultWorkspaceDir }
+      ? {
+          hasBootstrappedWorkspace: async () => true,
+          getWorkspacePath: async () => defaultWorkspaceDir,
+          // The first-run check asks what is at a path and reads a default branch
+          // from its nodes (a24436c34): here the checkout on disk is the branch.
+          kindAt: async (_workspaceId: string, wsPath: string) => stat(join(defaultWorkspaceDir, wsPath)).then((found) => (found.isDirectory() ? 'dir' : 'file'), () => null),
+          defaultBranchFiles: () => null,
+        }
       : {}) as never,
     versionControlService: {} as never,
     events: {} as never,
