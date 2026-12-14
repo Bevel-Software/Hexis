@@ -1,3 +1,5 @@
+import { gitBranchOf } from '../../../../shared/workspace-id.js';
+import { primaryBranch, primaryWorkspaceId } from '../../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -124,8 +126,8 @@ function makeRunner(
     setAsideRoot: path.join(root, 'set-aside'),
     kbDirName: 'knowledge-base',
     templateDir: path.join(root, 'template'),
-    defaultBranch: () => DEFAULT_BRANCH,
-    protectedBranches: () => PROTECTED,
+    defaultBranch: () => primaryBranch(DEFAULT_BRANCH),
+    protectedBranches: () => PROTECTED.map(primaryBranch),
     unfinishedCloneQuietMs: 0,
     steps,
     buildSeedTree: async () => [],
@@ -134,7 +136,7 @@ function makeRunner(
   });
 }
 
-const checkoutOf = (workspacesRoot: string, branch: string) => path.join(workspacesRoot, encodeURIComponent(branch), 'knowledge-base');
+const checkoutOf = (workspacesRoot: string, branch: string) => path.join(workspacesRoot, primaryWorkspaceId(branch), 'knowledge-base');
 const exists = (p: string) => fs.access(p).then(() => true, () => false);
 const tip = async (upstream: string, branch: string) => (await git(upstream, ['rev-parse', branch])).trim();
 
@@ -195,9 +197,9 @@ describe('the startup phase, a draft with no working copy', () => {
     const writer = step('write-each', async (ctx) => {
       for (const h of await ctx.allBranches()) {
         if (h.isProtected) continue;
-        seen[h.name] = await h.repoDir();
-        h.write('Knowledge/boot.md', `written on ${h.name}`);
-        h.note(`Boot note on ${h.name}`);
+        seen[gitBranchOf(h.name)] = await h.repoDir();
+        h.write('Knowledge/boot.md', `written on ${gitBranchOf(h.name)}`);
+        h.note(`Boot note on ${gitBranchOf(h.name)}`);
       }
       return { outcome: 'ok' };
     });
@@ -233,7 +235,7 @@ describe('the startup phase, a draft with no working copy', () => {
       return { outcome: 'ok' };
     });
     const skipped = step('skips', async (ctx) => {
-      for (const h of await ctx.allBranches()) if (h.name === 'bob/current') h.write('Knowledge/skipped.md', 'never');
+      for (const h of await ctx.allBranches()) if (h.name === primaryBranch('bob/current')) h.write('Knowledge/skipped.md', 'never');
       return { outcome: 'skipped', reason: 'not this time' };
     });
     await makeRunner(upstream, path.join(root, 'ws'), [same, skipped], { startupFs }).runAll();
@@ -249,7 +251,7 @@ describe('the startup phase, a draft with no working copy', () => {
       defaultTimeoutMs: real.defaultTimeoutMs,
       credentials: real.credentials,
       run: (async (cwd: string, args: string[], opts?: GitRunOptions) => {
-        if (args.includes('push') && args.some((a) => a.endsWith(':refs/heads/bob/current')) && !raced) {
+        if (args.includes('push') && args.some((a) => a.endsWith(':refs/heads/~primary~bob/current')) && !raced) {
           await git(seed, ['checkout', '-q', 'bob/current']);
           await fs.writeFile(path.join(seed, 'Knowledge/replica.md'), 'the other replica');
           await git(seed, ['add', '-A']);
@@ -347,13 +349,13 @@ describe('the one-time removal of draft checkouts (KB_REMOVE_DRAFT_CHECKOUTS=1)'
     const startupFs = new StartupFs(realDisk());
     const seen: Record<string, string> = {};
     const reader = step('read', async (ctx) => {
-      for (const h of await ctx.allBranches()) seen[h.name] = await startupFs.readTextFile(path.join(await h.repoDir(), 'marker.txt'));
+      for (const h of await ctx.allBranches()) seen[gitBranchOf(h.name)] = await startupFs.readTextFile(path.join(await h.repoDir(), 'marker.txt'));
       return { outcome: 'ok' };
     });
     await withFlag(() =>
       makeRunner(upstream, workspacesRoot, [reader], {
         startupFs,
-        draftCheckouts: { inUse: async (id) => id === encodeURIComponent('eve/queued'), forget: (id) => void forgotten.push(id) },
+        draftCheckouts: { inUse: async (id) => id === primaryWorkspaceId('eve/queued'), forget: (id) => void forgotten.push(id) },
       }).runAll(),
     );
 
@@ -366,7 +368,7 @@ describe('the one-time removal of draft checkouts (KB_REMOVE_DRAFT_CHECKOUTS=1)'
     expect(await exists(co('ivy/linkedtmp'))).toBe(false);
     expect(await exists(path.join(root, 'outside', 'empty'))).toBe(true);
     expect(await exists(path.dirname(co('ivy/linkedtmp')))).toBe(true);
-    expect(forgotten.sort()).toEqual([encodeURIComponent('alice/legacy'), encodeURIComponent('hal/emptytmp'), encodeURIComponent('ivy/linkedtmp')]);
+    expect(forgotten.sort()).toEqual([primaryWorkspaceId('alice/legacy'), primaryWorkspaceId('hal/emptytmp'), primaryWorkspaceId('ivy/linkedtmp')]);
     // Each reason to stay keeps its checkout, with what it held.
     expect(await fs.readFile(path.join(co('bob/current'), 'Knowledge/page.md'), 'utf8')).toBe('edited, not committed');
     expect((await git(co('dan/ahead'), ['log', '-1', '--format=%s'])).trim()).toBe('local only');

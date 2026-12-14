@@ -1,3 +1,5 @@
+import { gitArgsWithBranchNames } from '../../../../../shared/git-branch-args.js';
+import { primaryBranch, primaryWorkspaceId } from '../../../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { realDisk } from '../../../../../__tests__/real-disk.js';
 import { NodeGitRunner } from '../../../../version-control/index.js';
@@ -46,11 +48,11 @@ const TEMPLATE_DIR = defaultKbTemplateDir();
  */
 const kbContext = testKbContext();
 
-const PROTECTED = ['current-company-state', 'target-company-state'];
-const DEFAULT_BRANCH = 'current-company-state';
+const PROTECTED = [primaryBranch('current-company-state'), primaryBranch('target-company-state')];
+const DEFAULT_BRANCH = primaryBranch('current-company-state');
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync('git', args, {
+  const { stdout } = await execFileAsync('git', gitArgsWithBranchNames('primary', args), {
     cwd,
     env: {
       ...process.env,
@@ -922,15 +924,15 @@ describe('buildSeedTree', () => {
     const templateDir = path.join(root, 'seed-rules-template');
     await fs.mkdir(templateDir, { recursive: true });
     await fs.writeFile(path.join(templateDir, 'rules.md'), SHARED_FILE_RULES_PLACEHOLDER, 'utf8');
-    const seed = async (kb: Parameters<typeof buildSeedTree>[4], name: string): Promise<string> => {
+    const seed = async (kb: Parameters<typeof buildSeedTree>[3], name: string): Promise<string> => {
       const dest = path.join(root, name);
       await fs.mkdir(dest, { recursive: true });
       await buildSeedTree(realDisk(), templateDir, [], kb)(dest);
       return fs.readFile(path.join(dest, 'rules.md'), 'utf8');
     };
 
-    const named = await seed({ layout: DEFAULT_KB_LAYOUT, defaultBranch: 'target-company-state' }, 'seed-rules-named');
-    expect(named).toBe(sharedFileRulesSection(DEFAULT_KB_LAYOUT, 'target-company-state'));
+    const named = await seed({ layout: DEFAULT_KB_LAYOUT, defaultBranch: primaryBranch('target-company-state') }, 'seed-rules-named');
+    expect(named).toBe(sharedFileRulesSection(DEFAULT_KB_LAYOUT, primaryBranch('target-company-state')));
     expect(named).toContain("This knowledge base's default branch is `target-company-state`");
     // The context took only `{ layout }` before the branch was named; that
     // call still compiles and seeds the rules without the sentence.
@@ -1396,12 +1398,12 @@ describe('GroupsToPluginsStep', () => {
     });
     // A draft carrying the same pre-migration tree: allBranches scope means it
     // migrates alongside its target, keeping its CR diff to the user's changes.
-    await git(seed, ['checkout', '-b', 'alice/draft']);
-    await git(seed, ['push', 'origin', 'alice/draft']);
+    await git(seed, ['checkout', '-b', primaryBranch('alice/draft')]);
+    await git(seed, ['push', 'origin', primaryBranch('alice/draft')]);
 
     await makeRunner([new GroupsToPluginsStep(realDisk(), kbContext)]).runAll();
 
-    for (const b of [DEFAULT_BRANCH, 'alice/draft']) {
+    for (const b of [DEFAULT_BRANCH, primaryBranch('alice/draft')]) {
       const dir = await checkout(b);
       expect(await exists(dir, 'Groups'), `${b}: Groups/ gone`).toBe(false);
       expect(await exists(dir, 'Plugins/GTM/access.md')).toBe(true);

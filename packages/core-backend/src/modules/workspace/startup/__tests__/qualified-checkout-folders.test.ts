@@ -84,3 +84,18 @@ describe('old checkout folder names at startup', () => {
     expect(await fs.readFile(marker, 'utf8')).toBe('Already here');
   });
 });
+
+// Production fault: a qualified workspace id contains ~, which is not legal in a git ref.
+describe('local refs kept during a clone conversion', () => {
+  it.fails('keeps the stash under a valid ref for a qualified workspace id', async () => {
+    const f = await fixture();
+    const clone = path.join(root, 'legacy-clone');
+    await git(root, 'clone', '-q', upstream, clone);
+    await fs.writeFile(path.join(clone, 'page.md'), 'Stashed');
+    await git(clone, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'stash', 'push', '-qm', 'Keep me');
+    const refs = await f.repository.importLocalRefs(clone, primaryBranch('main'), primaryWorkspaceId('main'));
+    expect(refs.length).toBeGreaterThan(0);
+    for (const ref of refs) await git(f.repository.dir, 'check-ref-format', ref);
+    expect(await Promise.all(refs.map((ref) => git(f.repository.dir, 'show', `${ref}:page.md`)))).toContain('Stashed');
+  });
+});
