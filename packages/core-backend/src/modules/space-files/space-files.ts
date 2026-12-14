@@ -1,7 +1,8 @@
 import { sql } from 'drizzle-orm';
+import { setFrontmatterField } from '@bevel-software/platform-shared';
 import type { ChangeAuthor, ChangeQueueItem, IChangeQueue } from '../change-queue/index.js';
 import type { DbExecutor } from '../database/index.js';
-import { FOLDER_NODE_KIND, fileNodeInput } from '../node-projection/index.js';
+import { FOLDER_NODE_KIND, fileNodeInput, withItsId } from '../node-projection/index.js';
 import {
   NodeRefusedError,
   assertNodePath,
@@ -37,6 +38,9 @@ import {
 export const SPACE_FILE_MAX_BYTES = 4 * 1024 * 1024;
 
 const PAGE = 500;
+
+/** A clashing id is numbered up to here; past it the write is refused. */
+const MAX_ID_NUMBER = 1000;
 
 export interface SpaceFilesDeps {
   nodes: INodeStore;
@@ -130,37 +134,72 @@ export class SpaceFiles {
    * Make the file at `path` hold `content`. The folders it lies in are made
    * when they are not there. What the file held before is kept as a version.
    */
-  async write(spaceId: string, path: string, content: string, by: string | null, as?: ChangeBy): Promise<SpaceFileWrite> {
-    assertNodePath(path);
-    const size = Buffer.byteLength(content, 'utf-8');
-    if (size > SPACE_FILE_MAX_BYTES) refuse(`"${path}" is larger than ${SPACE_FILE_MAX_BYTES / (1024 * 1024)} MiB.`, 'space-file-too-large', 413);
-    if (content.includes('\0')) refuse(`"${path}" is not text: it holds a NUL character.`, 'space-file-not-text');
+  async write(spaceId: string, path: string, text: string, by: string | null, as?: ChangeBy): Promise<SpaceFileWrite> {
+    return (await this.writeMany(spaceId, [{ path, content: text }], by, as))[0]!;
+  }
+
+  /**
+   * Write several files as ONE change (D57): together or not at all, and for
+   * a space in a repository one queue entry, so one commit. Answers one
+   * result per file, in the order given. A later file at the path of an
+   * earlier one is the one that stays.
+   */
+  async writeMany(
+    spaceId: string,
+    files: ReadonlyArray<{ path: string; content: string }>,
+    by: string | null,
+    as?: ChangeBy,
+  ): Promise<SpaceFileWrite[]> {
+    const texts = files.map(({ path, content: text }) => {
+      assertNodePath(path);
+      // A Markdown file carries its id from its first save (D87), so no commit of its own follows to give it one.
+      const content = withItsId(path, text);
+      const size = Buffer.byteLength(content, 'utf-8');
+      if (size > SPACE_FILE_MAX_BYTES) refuse(`"${path}" is larger than ${SPACE_FILE_MAX_BYTES / (1024 * 1024)} MiB.`, 'space-file-too-large', 413);
+      if (content.includes('\0')) refuse(`"${path}" is not text: it holds a NUL character.`, 'space-file-not-text');
+      return { path, content, size };
+    });
     const kept = this.keptIn(spaceId, as);
     const written = await this.deps.transact(async (tx) => {
       await this.inOrder(kept, tx);
-      const before = await this.deps.nodes.byPath(spaceId, path, tx);
-      if (before?.kind === FOLDER_NODE_KIND) refuse(`"${path}" is a folder.`, 'space-path-is-folder', 409);
-      await this.ensureFolders(spaceId, path, by, tx);
-      const input = { ...fileNodeInput(spaceId, path, content), sizeBytes: size, updatedBy: by };
-      let result;
-      try {
-        // A savepoint, so a refused id leaves the transaction usable.
-        result = await tx.transaction((inner) => this.deps.nodes.upsertFile(input, inner));
-      } catch (err) {
-        if (!(err instanceof NodeRefusedError) || !input.publicId) throw err;
-        // The id is another node's: the file is kept without it, as a repository file is.
-        result = await this.deps.nodes.upsertFile(
-          { ...input, publicId: null, meta: { ...input.meta, idTakenByAnotherNode: input.publicId } },
-          tx,
-        );
+      const results: SpaceFileWrite[] = [];
+      const items: ChangeQueueItem[] = [];
+      for (const text of texts) {
+        const { path } = text;
+        let { content, size } = text;
+        const before = await this.deps.nodes.byPath(spaceId, path, tx);
+        if (before?.kind === FOLDER_NODE_KIND) refuse(`"${path}" is a folder.`, 'space-path-is-folder', 409);
+        await this.ensureFolders(spaceId, path, by, tx);
+        let input = { ...fileNodeInput(spaceId, path, content), sizeBytes: size, updatedBy: by };
+        let result;
+        try {
+          // A savepoint, so a refused id leaves the transaction usable.
+          result = await tx.transaction((inner) => this.deps.nodes.upsertFile(input, inner));
+        } catch (err) {
+          if (!(err instanceof NodeRefusedError) || !input.publicId) throw err;
+          // The id is another node's (a copy carries its source's): this file
+          // takes the id with the next free number, written into its text (D79).
+          const taken = input.publicId;
+          let free: string | null = null;
+          for (let n = 2; n <= MAX_ID_NUMBER && free === null; n++) {
+            if ((await this.deps.nodes.byPublicId(`${taken}${n}`, tx)) === null) free = `${taken}${n}`;
+          }
+          if (free === null) throw err;
+          content = setFrontmatterField(content, 'id', free);
+          size = Buffer.byteLength(content, 'utf-8');
+          input = { ...fileNodeInput(spaceId, path, content), sizeBytes: size, updatedBy: by };
+          result = await this.deps.nodes.upsertFile(input, tx);
+        }
+        if (before && result.contentChanged) await this.keepVersion(before, false, tx);
+        if (result.contentChanged) items.push({ operation: 'write', path, content, nodeId: result.node.id });
+        results.push({ created: result.created, changed: result.contentChanged });
       }
-      if (before && result.contentChanged) await this.keepVersion(before, false, tx);
-      if (result.contentChanged) {
-        await this.queue(kept, [{ operation: 'write', path, content, nodeId: result.node.id }], `${result.created ? 'Add' : 'Update'} ${path}`, tx);
-      }
-      return { created: result.created, changed: result.contentChanged };
+      const only = items.length === 1 ? results.find((result) => result.changed)! : null;
+      await this.queue(kept, items, only ? `${only.created ? 'Add' : 'Update'} ${items[0]!.path}` : `Update ${items.length} files`, tx);
+      return results;
     });
-    if (written.changed) this.told(spaceId, kept, [path]);
+    const changed = texts.filter((_, i) => written[i]!.changed).map((file) => file.path);
+    if (changed.length > 0) this.told(spaceId, kept, changed);
     return written;
   }
 

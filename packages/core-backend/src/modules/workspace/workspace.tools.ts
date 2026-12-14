@@ -18,7 +18,7 @@ import { PRIMARY_REPOSITORY_KEY, workspaceIdForBranch } from '../../shared/works
 import { ANSWERED_PATH_KEYS, toWorkspaceArgs, withOutwardPaths, type ISpaceDirectory } from '../spaces/index.js';
 import { parseNodeAddress, type AddressableKinds } from '../nodes/index.js';
 import { createNodeAddressTools } from './node-address-tools.js';
-import { createDatabaseSpaceTools } from './database-space-tools.js';
+import { IN_GIT, createDatabaseSpaceTools } from './database-space-tools.js';
 import type { SpaceFiles } from '../space-files/index.js';
 import { GitInternalsError, PushNeedsAgentResolutionError, VersionControlValidationError } from '../../shared/domain-errors.js';
 import { landingObstacle } from './landing-obstacle.js';
@@ -2154,6 +2154,9 @@ export function registerWorkspaceTools(
           },
           modeOf,
           decideWrite,
+          isDefaultBranch: (branch) => kb.isDefaultBranch(branch),
+          workspaceIdOf: workspaceIdForBranch,
+          access: accessControl,
         })
       : null;
 
@@ -2296,7 +2299,11 @@ export function registerWorkspaceTools(
           // A space kept in the database only (a personal space) has no
           // branch either: a call into one is answered from its nodes.
           const ofDatabaseSpace = spec.everyBranch ? undefined : databaseSpaces?.answer(spec.name, named, ctx);
-          if (ofDatabaseSpace !== undefined) return ofDatabaseSpace;
+          if (ofDatabaseSpace !== undefined) {
+            const fromNodes = await ofDatabaseSpace;
+            // What a node does not keep is read by the handler below, from git.
+            if (fromNodes !== IN_GIT) return fromNodes;
+          }
           // A path names its space first. For a space in a repository of
           // its own, the call runs on that repository's branch, at the path
           // from its root; a space of the first repository is its folder
