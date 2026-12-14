@@ -239,6 +239,13 @@
       "when": 1797199726844,
       "tag": "0033_drop_change_request_access_request",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797207100092,
+      "tag": "0034_node_former_ids",
+      "breakpoints": true
     }
   ]
 }

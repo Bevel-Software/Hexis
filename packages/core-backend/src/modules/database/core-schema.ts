@@ -1142,6 +1142,8 @@ export const nodes = pgTable('nodes', {
   // Listing a folder is a prefix match on the path, which needs this operator class.
   bySpacePath: index('nodes_by_space_path').on(t.spaceId, t.path.op('text_pattern_ops')),
   byKind: index('nodes_by_kind').on(t.kind),
+  // An earlier id keeps resolving (D85): asked whenever no node has an id now.
+  byFormerId: index('nodes_by_former_id').using('gin', sql`(${t.meta} -> 'formerIds')`),
   pathNeedsSpace: check('nodes_path_needs_space', sql`${t.path} IS NULL OR ${t.spaceId} IS NOT NULL`),
 }));
 
