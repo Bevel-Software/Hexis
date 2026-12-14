@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NodeGitRunner } from '../../version-control/index.js';
-import { ManagedRepository, MANAGED_REPOSITORY_DIR } from '../managed-repository.js';
+import { ManagedRepository } from '../managed-repository.js';
 import { FORMER_REPOSITORY_SETTINGS, firstRepositoryFactsFrom } from '../repository-source.js';
 
 let root: string;
