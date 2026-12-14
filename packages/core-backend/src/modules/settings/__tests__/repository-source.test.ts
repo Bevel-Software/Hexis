@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NodeGitRunner } from '../../version-control/index.js';
 import { ManagedRepository, MANAGED_REPOSITORY_DIR } from '../managed-repository.js';
-import { RepositorySource, type GitHubAppRepository } from '../repository-source.js';
+import { FORMER_REPOSITORY_SETTINGS, firstRepositoryFactsFrom } from '../repository-source.js';
 
 let root: string;
 
@@ -16,205 +16,162 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
-const reading = (values: Record<string, string>) => (key: string) => values[key] ?? '';
+const APP_URL = 'https://github.com/acme/kb.git';
+const HOST_URL = 'https://git.example/acme/kb.git';
 
-function source(values: Record<string, string>, extra: { fallbackToken?: string; githubApp?: GitHubAppRepository } = {}) {
-  const managed = new ManagedRepository(path.join(root, 'managed-repository'));
-  return {
-    managed,
-    source: new RepositorySource({
-      read: reading(values),
-      fallback: { username: 'x-access-token', token: extra.fallbackToken ?? '' },
-      managed,
-      ...(extra.githubApp ? { githubApp: extra.githubApp } : {}),
-    }),
-  };
+interface Row {
+  name: string;
+  settings: Record<string, string>;
+  fallback?: { username?: string; token?: string };
+  appUrl?: string;
+  facts: Record<string, unknown>;
+  /** A part of the reason, or null when nothing is ignored. */
+  ignored: string | null;
 }
 
-const HOSTED = { kbRepoUrl: 'https://git.example.com/acme/kb.git', gitToken: 'the-token', gitUsername: 'oauth2' };
-
-describe('RepositorySource: which way a deployment has its repository', () => {
-  /** A deployment that names no repository keeps one itself, on `main`, from its first boot (D127). */
-  it('keeps the repository itself while nothing is configured, on main', () => {
-    const { source: s, managed } = source({});
-    expect(s.mode()).toBe('managed');
-    expect(s.chosen()).toBe('managed');
-    expect(s.defaultBranch()).toBe('main');
-    expect(s.url()).toBe(managed.path);
-    expect(s.answered()).toBe(true);
-    expect(s.credentials.token()).toBeNull();
-  });
-
-  it('is on token with only an address, and not answered until it has a token', () => {
-    const { source: s } = source({ kbRepoUrl: HOSTED.kbRepoUrl });
-    expect(s.mode()).toBe('token');
-    // A host's repository has its own default branch to be asked for.
-    expect(s.defaultBranch()).toBe('');
-    expect(s.answered()).toBe(false);
-  });
-
-  it('keeps a pinned mode, and a named default branch', () => {
-    expect(source({ gitMode: 'token' }).source.mode()).toBe('token');
-    expect(source({ gitMode: 'managed', kbRepoUrl: HOSTED.kbRepoUrl, gitToken: 't' }).source.mode()).toBe('managed');
-    expect(source({ defaultBranch: 'trunk' }).source.defaultBranch()).toBe('trunk');
-    expect(source({ ...HOSTED, defaultBranch: 'live' }).source.defaultBranch()).toBe('live');
-  });
-
-  it('reads a deployment configured before there was a choice as what it has: an address and a token', () => {
-    const { source: s } = source(HOSTED);
-    expect(s.mode()).toBe('token');
-    expect(s.url()).toBe(HOSTED.kbRepoUrl);
-    expect(s.credentials.token()).toBe('the-token');
-    expect(s.credentials.username()).toBe('oauth2');
-    expect(s.answered()).toBe(true);
-  });
-
-  it('reads a token the environment spells the old way', () => {
-    const { source: s } = source({ kbRepoUrl: HOSTED.kbRepoUrl }, { fallbackToken: 'from-GITHUB_TOKEN' });
-    expect(s.mode()).toBe('token');
-    expect(s.credentials.token()).toBe('from-GITHUB_TOKEN');
-    expect(s.answered()).toBe(true);
-  });
-
-  it('is not answered by half of an address and a token', () => {
-    expect(source({ kbRepoUrl: HOSTED.kbRepoUrl }).source.answered()).toBe(false);
-    expect(source({ gitToken: 'the-token' }).source.answered()).toBe(false);
-  });
-
-  it('ignores a mode it does not know, and reads what is configured', () => {
-    expect(source({ ...HOSTED, gitMode: 'carrier-pigeon' }).source.mode()).toBe('token');
-  });
-
-  it('answers for the values a save would put in effect, without the save', () => {
-    const { source: s, managed } = source(HOSTED);
-    const after = reading({ ...HOSTED, gitMode: 'managed' });
-    expect(s.mode(after)).toBe('managed');
-    expect(s.url(after)).toBe(managed.path);
-    // What is in effect has not moved.
-    expect(s.mode()).toBe('token');
-  });
-});
-
 /**
- * Each server-worker has a source of its own. The save that chooses a way is
- * served by one of them, which puts it in effect and says so; the others are
- * told and put the same way in effect, without saying it again.
+ * What a deployment from before repositories had rows was set up with,
+ * read once into its first repository's row (`firstRepositoryFactsFrom`).
+ * The token is sealed by what it is handed; `sealed(<token>)` here.
  */
-describe('RepositorySource: the way in effect, on several server-workers', () => {
-  it('says which way was put in effect, to whoever listens', async () => {
-    const values: Record<string, string> = { ...HOSTED };
-    const { source: one } = source(values);
-    const told: Array<string | null> = [];
-    one.onTookEffect((mode) => void told.push(mode));
-    expect(one.mode()).toBe('token');
+const ROWS: Row[] = [
+  { name: 'nothing set: a managed row on main', settings: {}, facts: { source: 'managed', url: null, defaultBranch: 'main' }, ignored: null },
+  { name: 'only a default branch: managed, on that branch', settings: { defaultBranch: 'trunk' }, facts: { source: 'managed', url: null, defaultBranch: 'trunk' }, ignored: null },
+  { name: 'managed named: on the named branch', settings: { gitMode: 'managed', defaultBranch: 'trunk' }, facts: { source: 'managed', url: null, defaultBranch: 'trunk' }, ignored: null },
+  { name: 'managed named: on main without a branch', settings: { gitMode: 'managed' }, facts: { source: 'managed', url: null, defaultBranch: 'main' }, ignored: null },
+  {
+    name: 'managed named beside an address and a token: managed, nothing of them taken',
+    settings: { gitMode: 'managed', kbRepoUrl: HOST_URL, gitToken: 'tok-1', defaultBranch: 'main' },
+    facts: { source: 'managed', url: null, defaultBranch: 'main' },
+    ignored: null,
+  },
+  {
+    name: 'token named, with address, token, username and branch: external, sealed',
+    settings: { gitMode: 'token', kbRepoUrl: HOST_URL, gitToken: 'tok-1', gitUsername: 'deploy-bot', defaultBranch: 'trunk' },
+    facts: { source: 'external', url: HOST_URL, defaultBranch: 'trunk', credentialSealed: 'sealed(tok-1)', username: 'deploy-bot' },
+    ignored: null,
+  },
+  {
+    name: 'no mode, an address and a token: inferred token',
+    settings: { kbRepoUrl: HOST_URL, gitToken: 'tok-1', defaultBranch: 'main' },
+    facts: { source: 'external', url: HOST_URL, defaultBranch: 'main', credentialSealed: 'sealed(tok-1)', username: null },
+    ignored: null,
+  },
+  {
+    name: 'no mode, an address only: inferred token, external without a token',
+    settings: { kbRepoUrl: HOST_URL, defaultBranch: 'main' },
+    facts: { source: 'external', url: HOST_URL, defaultBranch: 'main', credentialSealed: null, username: null },
+    ignored: null,
+  },
+  {
+    name: 'a mode it does not know: inferred from what is set',
+    settings: { gitMode: 'svn', kbRepoUrl: HOST_URL, gitToken: 'tok-1', defaultBranch: 'main' },
+    facts: { source: 'external', url: HOST_URL, defaultBranch: 'main', credentialSealed: 'sealed(tok-1)' },
+    ignored: null,
+  },
+  {
+    name: 'the token from the environment (GIT_TOKEN, GITHUB_TOKEN, GH_TOKEN) and its username',
+    settings: { kbRepoUrl: HOST_URL, defaultBranch: 'main' },
+    fallback: { token: 'env-tok', username: 'env-user' },
+    facts: { source: 'external', url: HOST_URL, defaultBranch: 'main', credentialSealed: 'sealed(env-tok)', username: 'env-user' },
+    ignored: null,
+  },
+  {
+    name: 'a stored token and username win over the environment fallback',
+    settings: { kbRepoUrl: HOST_URL, gitToken: 'tok-1', gitUsername: 'deploy-bot', defaultBranch: 'main' },
+    fallback: { token: 'env-tok', username: 'env-user' },
+    facts: { source: 'external', url: HOST_URL, defaultBranch: 'main', credentialSealed: 'sealed(tok-1)', username: 'deploy-bot' },
+    ignored: null,
+  },
+  {
+    name: 'only an environment token, no address: managed on main, said why',
+    settings: {},
+    fallback: { token: 'env-tok' },
+    facts: { source: 'managed', url: null, defaultBranch: 'main' },
+    ignored: 'without an address',
+  },
+  {
+    name: 'token without an address: managed on main, said why',
+    settings: { gitMode: 'token', gitToken: 'tok-1', defaultBranch: 'trunk' },
+    facts: { source: 'managed', url: null, defaultBranch: 'main' },
+    ignored: 'without an address',
+  },
+  {
+    name: 'token with an address but no default branch: managed on main, said why',
+    settings: { gitMode: 'token', kbRepoUrl: HOST_URL, gitToken: 'tok-1' },
+    facts: { source: 'managed', url: null, defaultBranch: 'main' },
+    ignored: 'without a default branch',
+  },
+  {
+    name: 'github-app with the app repository and a branch: external, no token',
+    settings: { gitMode: 'github-app', defaultBranch: 'main' },
+    appUrl: APP_URL,
+    facts: { source: 'external', url: APP_URL, defaultBranch: 'main' },
+    ignored: null,
+  },
+  {
+    name: 'github-app takes no token even when one is set',
+    settings: { gitMode: 'github-app', gitToken: 'tok-1', kbRepoUrl: HOST_URL, defaultBranch: 'main' },
+    fallback: { token: 'env-tok', username: 'env-user' },
+    appUrl: APP_URL,
+    facts: { source: 'external', url: APP_URL, defaultBranch: 'main' },
+    ignored: null,
+  },
+  {
+    name: 'github-app with no repository chosen: managed on main, said why',
+    settings: { gitMode: 'github-app', defaultBranch: 'main' },
+    appUrl: '',
+    facts: { source: 'managed', url: null, defaultBranch: 'main' },
+    ignored: 'without an address',
+  },
+  {
+    name: 'github-app without a default branch: managed on main, said why',
+    settings: { gitMode: 'github-app' },
+    appUrl: APP_URL,
+    facts: { source: 'managed', url: null, defaultBranch: 'main' },
+    ignored: 'without a default branch',
+  },
+];
 
-    values.gitMode = 'managed';
-    // Saved, and not in effect until the save says so.
-    expect(one.mode()).toBe('token');
-    expect(one.chosen()).toBe('managed');
-    await one.takeEffect();
-    expect(one.mode()).toBe('managed');
-    expect(told).toEqual(['managed']);
-  });
-
-  /**
-   * Whoever listens records the way for the other server-workers. A save
-   * that put a way in effect here and could not record it has not finished:
-   * its caller must hear that, and not go on as if every worker had it.
-   */
-  it('waits for whoever listens, and a listener that fails is the failure of putting it in effect', async () => {
-    const values: Record<string, string> = { gitMode: 'managed' };
-    const { source: one } = source(values);
-    let recorded = false;
-    one.onTookEffect(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      recorded = true;
+describe('firstRepositoryFactsFrom: what a deployment from before rows was set up with', () => {
+  it.each(ROWS)('$name', (row) => {
+    const read = (key: string) => row.settings[key] ?? '';
+    const { facts, ignored } = firstRepositoryFactsFrom({
+      read,
+      fallback: row.fallback,
+      githubAppUrl: () => row.appUrl ?? '',
+      seal: (token) => `sealed(${token})`,
     });
-    await one.takeEffect();
-    expect(recorded).toBe(true);
+    expect(facts).toMatchObject(row.facts);
+    if (row.facts.source === 'managed' || row.settings.gitMode === 'github-app') {
+      expect(facts.credentialSealed ?? null).toBeNull();
+    }
+    if (row.ignored === null) expect(ignored).toBeNull();
+    else {
+      expect(ignored).toContain(row.ignored);
+      expect(ignored).toContain(row.settings.gitMode === 'github-app' ? 'github-app' : 'token');
+    }
+  });
 
-    one.onTookEffect(async () => {
-      throw new Error('could not be recorded');
+  it('seals the token and never puts it in the facts as it was given', () => {
+    const { facts } = firstRepositoryFactsFrom({
+      read: (key) => ({ kbRepoUrl: HOST_URL, gitToken: 'plain-token', defaultBranch: 'main' })[key] ?? '',
+      githubAppUrl: () => '',
+      seal: (token) => Buffer.from(token).toString('base64'),
     });
-    await expect(one.takeEffect()).rejects.toThrow('could not be recorded');
+    expect(facts.credentialSealed).toBe(Buffer.from('plain-token').toString('base64'));
+    expect(JSON.stringify(facts)).not.toContain('plain-token');
   });
 
-  it('takes the way it is told, even before it has read the saved settings, and tells nobody', () => {
-    // This worker still reads the settings as they were: nothing chosen.
-    const { source: other } = source({});
-    const told: Array<string | null> = [];
-    other.onTookEffect((mode) => void told.push(mode));
-
-    other.putInEffect('managed');
-    expect(other.mode()).toBe('managed');
-    expect(other.answered()).toBe(true);
-    // Told back, two workers would tell each other for ever.
-    expect(told).toEqual([]);
-  });
-});
-
-describe('RepositorySource: a repository the deployment keeps', () => {
-  it('is reached by its path, and presented nothing', () => {
-    const { source: s, managed } = source({ gitMode: 'managed' });
-    expect(s.url()).toBe(managed.path);
-    expect(s.url()).toBe(path.join(root, 'managed-repository', MANAGED_REPOSITORY_DIR));
-    expect(s.answered()).toBe(true);
-    expect(s.credentials.token()).toBeNull();
+  it('reads the github-app address only in the github-app way', () => {
+    const asked: string[] = [];
+    const read = (key: string) => ({ gitMode: 'token', kbRepoUrl: HOST_URL, defaultBranch: 'main' })[key] ?? '';
+    firstRepositoryFactsFrom({ read, githubAppUrl: () => (asked.push('app'), APP_URL), seal: (t) => t });
+    expect(asked).toEqual([]);
   });
 
-  /**
-   * One mode's credential is never presented to another mode's repository.
-   * A deployment that moved still has its old token stored, and it must not
-   * ride along in the environment of every git call made against a folder.
-   */
-  it('is never presented the token of the repository the deployment had before', () => {
-    const { source: s } = source({ ...HOSTED, gitMode: 'managed' }, { fallbackToken: 'from-the-environment' });
-    expect(s.credentials.token()).toBeNull();
-    expect(s.credentials.username()).toBe('x-access-token');
-  });
-});
-
-describe('RepositorySource: a repository reached through a GitHub App', () => {
-  const app = (overrides: Partial<GitHubAppRepository> = {}): GitHubAppRepository => ({
-    url: () => 'https://github.com/acme/kb.git',
-    token: () => 'an-installation-token',
-    prepare: async () => undefined,
-    permits: () => true,
-    answered: () => true,
-    ...overrides,
-  });
-
-  it('asks the app for the address and the token', () => {
-    const { source: s } = source({ gitMode: 'github-app', gitToken: 'a-leftover' }, { githubApp: app() });
-    expect(s.url()).toBe('https://github.com/acme/kb.git');
-    expect(s.credentials.token()).toBe('an-installation-token');
-    expect(s.credentials.username()).toBe('x-access-token');
-    expect(s.answered()).toBe(true);
-  });
-
-  it('renews the token before git is run, and only in this mode', async () => {
-    let renewed = 0;
-    const githubApp = app({ prepare: async () => void (renewed += 1) });
-    await source({ gitMode: 'github-app' }, { githubApp }).source.credentials.prepare?.();
-    await source(HOSTED, { githubApp }).source.credentials.prepare?.();
-    await source({ gitMode: 'managed' }, { githubApp }).source.credentials.prepare?.();
-    expect(renewed).toBe(1);
-  });
-
-  it("hands the app the runner's word that the host refused the token", async () => {
-    const seen: unknown[] = [];
-    const githubApp = app({ prepare: async (opts) => void seen.push(opts) });
-    const { source: s } = source({ gitMode: 'github-app' }, { githubApp });
-    await s.credentials.prepare?.({ refused: true });
-    await s.credentials.prepare?.();
-    expect(seen).toEqual([{ refused: true }, undefined]);
-  });
-
-  it('is unanswered on a deployment that has no such app', () => {
-    const { source: s } = source({ gitMode: 'github-app' });
-    expect(s.answered()).toBe(false);
-    expect(s.url()).toBe('');
-    expect(s.credentials.token()).toBeNull();
+  it('names the five former settings', () => {
+    expect([...FORMER_REPOSITORY_SETTINGS].sort()).toEqual(['defaultBranch', 'gitMode', 'gitToken', 'gitUsername', 'kbRepoUrl']);
   });
 });
 
