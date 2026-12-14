@@ -440,9 +440,12 @@ describe('no code path outside the normaliser resolves a workspace path', () => 
     // is deliberately not matched; neither is a COMMENT that quotes the shape,
     // which both files do when they explain why there is only one left.
     const isComment = (line: string) => /^\s*(\/\/|\*|\/\*)/.test(line);
+    // Not a workspace path: the folder beside the workspaces root where a
+    // person's staged files are kept (89a210ce6), named once at construction.
+    const isStagedFilesRoot = (line: string) => /\bstagedFilesRoot\b[^=]*=\s*path\.resolve\(\s*workspacesRoot\s*,\s*'\.\.'\s*,\s*'staged-files'\s*\)/.test(line);
     const hits = lines
       .map((line, i) => ({ line, n: i + 1 }))
-      .filter(({ line }) => !isComment(line) && /path\.resolve\(\s*(workspaceDir|wsDir|workspacesRoot)\s*,/.test(line));
+      .filter(({ line }) => !isComment(line) && !isStagedFilesRoot(line) && /path\.resolve\(\s*(workspaceDir|wsDir|workspacesRoot)\s*,/.test(line));
 
     expect(hits.map((x) => `${path.basename(file)}:${x.n}`)).toHaveLength(1);
     // …and the one that is left is inside the designated helper.

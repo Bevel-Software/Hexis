@@ -195,8 +195,8 @@ describe('firstRepositoryFactsFrom: what a deployment from before rows was set u
     expect(asked).toEqual([]);
   });
 
-  it('names the five former settings', () => {
-    expect([...FORMER_REPOSITORY_SETTINGS].sort()).toEqual(['defaultBranch', 'gitMode', 'gitToken', 'gitUsername', 'kbRepoUrl']);
+  it('names the six former settings, githubRepository among them (d23935d8d)', () => {
+    expect([...FORMER_REPOSITORY_SETTINGS].sort()).toEqual(['defaultBranch', 'gitMode', 'gitToken', 'gitUsername', 'githubRepository', 'kbRepoUrl']);
   });
 });
 
