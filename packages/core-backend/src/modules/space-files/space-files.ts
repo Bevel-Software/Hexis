@@ -152,18 +152,24 @@ export class SpaceFiles {
    */
   async writeMany(
     spaceId: string,
-    files: ReadonlyArray<{ path: string; content: string; expect?: WriteExpectation }>,
+    files: ReadonlyArray<{
+      path: string;
+      content: string;
+      expect?: WriteExpectation;
+      /** The file is moving here from another place, which is removed next: the id it carries stays its own. */
+      moved?: boolean;
+    }>,
     by: string | null,
     as?: ChangeBy,
   ): Promise<SpaceFileWrite[]> {
-    const texts = files.map(({ path, content: text, expect }) => {
+    const texts = files.map(({ path, content: text, expect, moved }) => {
       assertNodePath(path);
       // A Markdown file carries its id from its first save (D87), so no commit of its own follows to give it one.
       const content = withItsId(path, text);
       const size = Buffer.byteLength(content, 'utf-8');
       if (size > SPACE_FILE_MAX_BYTES) refuse(`"${path}" is larger than ${SPACE_FILE_MAX_BYTES / (1024 * 1024)} MiB.`, 'space-file-too-large', 413);
       if (content.includes('\0')) refuse(`"${path}" is not text: it holds a NUL character.`, 'space-file-not-text');
-      return { path, content, size, expect };
+      return { path, content, size, expect, moved };
     });
     const kept = this.keptIn(spaceId, as);
     const written = await this.deps.transact(async (tx) => {
@@ -192,6 +198,15 @@ export class SpaceFiles {
           // The id is another node's (a copy carries its source's): this file
           // takes the id with the next free number, written into its text (D79).
           const taken = input.publicId;
+          // A file that is moving here from another place brings its id: the
+          // node that still holds it, at the place it is leaving, gives it up.
+          if (text.moved) {
+            const holder = await this.deps.nodes.byPublicId(taken, tx);
+            if (holder && holder.publicId === taken) {
+              await this.deps.nodes.update(holder.id, { publicId: null }, tx);
+              result = await this.deps.nodes.upsertFile(input, tx);
+            }
+          }
           // The file's own numbered id first: saved again without it, it keeps it.
           const mine = before?.publicId ?? null;
           const own = mine !== null && mine.startsWith(taken) && /^\d+$/.test(mine.slice(taken.length)) ? mine : null;
@@ -214,9 +229,12 @@ export class SpaceFiles {
           }
           if (result === undefined) throw err;
         }
-        if (before && result.contentChanged) await this.keepVersion(before, false, tx);
-        if (result.contentChanged) items.push({ operation: 'write', path, content, nodeId: result.node.id });
-        results.push({ created: result.created, changed: result.contentChanged });
+        // Changed is said of the TEXT. The node also differs when git gave it
+        // a blob id this write does not carry, and that is no change to commit.
+        const changed = before === null || before.content !== content;
+        if (before && changed) await this.keepVersion(before, false, tx);
+        if (changed) items.push({ operation: 'write', path, content, nodeId: result.node.id });
+        results.push({ created: result.created, changed });
       }
       const only = items.length === 1 ? results.find((result) => result.changed)! : null;
       await this.queue(kept, items, only ? `${only.created ? 'Add' : 'Update'} ${items[0]!.path}` : `Update ${items.length} files`, tx);
