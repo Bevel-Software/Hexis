@@ -44,10 +44,48 @@ describe('resolveSpacePath', () => {
     expect(resolve('alice/x', 'Skills/pdf/SKILL.md')).toMatchObject({ branch: '~primary~alice/x', path: 'Skills/pdf/SKILL.md' });
   });
 
-  it('leaves a path of the first repository outside every space as it is', () => {
-    expect(resolve('main', 'roles.yaml')).toMatchObject({ space: null, repositoryKey: 'primary', branch: '~primary~main', path: 'roles.yaml' });
-    expect(resolve('main', 'Data/Support/x.json')).toMatchObject({ space: null, path: 'Data/Support/x.json' });
-    expect(resolve('main', '')).toMatchObject({ space: null, repositoryKey: 'primary', path: '' });
+  it('refuses a path whose first part names no space, on every branch of every repository', () => {
+    const refusal = (branch: string, path: string): SpaceRefusedError => {
+      try {
+        resolve(branch, path);
+      } catch (err) {
+        return err as SpaceRefusedError;
+      }
+      throw new Error(`"${path}" on "${branch}" was not refused`);
+    };
+    for (const branch of ['main', '~primary~main', 'alice/x', '~primary~alice/x', '~docs~trunk', '~docs~alice/x', '~site~main']) {
+      for (const [path, first] of [
+        ['roles.yaml', 'roles.yaml'],
+        ['Data/Support/x.json', 'Data'],
+        ['Agents/support.md', 'Agents'],
+        ['content/handbook/intro.md', 'content'],
+        ['guide/a.md', 'guide'],
+      ] as const) {
+        const err = refusal(branch, path);
+        expect(err).toBeInstanceOf(SpaceRefusedError);
+        expect(err.message).toBe(`There is no space named "${first}". A path starts with the name of a space; list the root to see the spaces.`);
+        expect(err.status).toBe(404);
+        expect(err.payload).toEqual({ kind: 'space-not-found' });
+      }
+    }
+  });
+
+  it('refuses a name that is only a prefix of a space\'s name, or the folder of a space that is not its name', () => {
+    expect(() => resolve('main', 'Doc/a.md')).toThrow('There is no space named "Doc".');
+    expect(() => resolve('main', 'KnowledgeBas')).toThrow('There is no space named "KnowledgeBas".');
+    // `Handbook` is the folder `content/handbook` of `site`: the folder is not a name.
+    expect(() => resolve('~site~main', 'content')).toThrow('There is no space named "content".');
+  });
+
+  it('refuses every path when there is no space at all, and still answers the root', () => {
+    expect(() => resolveSpacePath([], defaults, 'main', 'KnowledgeBase/a.md')).toThrow('There is no space named "KnowledgeBase".');
+    expect(resolveSpacePath([], defaults, 'alice/x', '')).toEqual({ space: null, repositoryKey: 'primary', branch: '~primary~main', path: '', viaFormerName: false });
+  });
+
+  it('answers the root with the deployment\'s default branch, whichever branch was given', () => {
+    for (const branch of ['main', '~primary~main', 'alice/x', '~primary~alice/x', '~docs~alice/x', '~site~main', '~gone~x']) {
+      expect(resolve(branch, '')).toEqual({ space: null, repositoryKey: 'primary', branch: '~primary~main', path: '', viaFormerName: false });
+    }
   });
 
   it('leads into the repository of a space that has its own', () => {
@@ -71,7 +109,6 @@ describe('resolveSpacePath', () => {
     for (const [branch, path] of [
       ['~docs~alice/x', 'Handbook/a.md'],
       ['~docs~alice/x', 'KnowledgeBase/a.md'],
-      ['~docs~alice/x', 'roles.yaml'],
       ['~site~main', 'Docs/a.md'],
     ] as const) {
       expect(() => resolve(branch, path)).toThrow(SpaceRefusedError);
@@ -129,7 +166,6 @@ describe('spacePathOf', () => {
       ['main', 'Docs'],
       ['main', 'Handbook/intro.md'],
       ['main', 'Handbook'],
-      ['main', 'roles.yaml'],
     ] as const) {
       const address = resolve(branch, path);
       expect(spacePathOf(spaces, address.repositoryKey!, address.path)).toBe(path);
@@ -141,7 +177,11 @@ describe('spacePathOf', () => {
     expect(spacePathOf(spaces, address.repositoryKey!, address.path)).toBe('Docs/a.md');
   });
 
-  it('answers null for a path of another repository that is in no space', () => {
+  it('answers null for a path that is in no space, in every repository, the first included', () => {
+    expect(spacePathOf(spaces, 'primary', 'roles.yaml')).toBeNull();
+    expect(spacePathOf(spaces, 'primary', 'Agents/support.md')).toBeNull();
+    expect(spacePathOf(spaces, 'primary', 'KnowledgeBaseOld/a.md')).toBeNull();
+    expect(spacePathOf(spaces, 'primary', '')).toBeNull();
     expect(spacePathOf(spaces, 'site', 'README.md')).toBeNull();
     expect(spacePathOf(spaces, 'site', 'content/handbooks/a.md')).toBeNull();
     expect(spacePathOf(spaces, 'gone', 'a.md')).toBeNull();
