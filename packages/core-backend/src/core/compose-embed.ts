@@ -1,5 +1,5 @@
 import type { IGitService, IVersionControlService } from '@bevel-software/platform-shared';
-import type { KbContext } from '../shared/kb-context.js';
+import type { ReleasedPlaces } from '../modules/spaces/index.js';
 import type { IAccessControl } from '../modules/access/access-control.interface.js';
 import type { FileReaderRegistry } from '../modules/workspace/index.js';
 import type { CorePorts } from './core-ports.js';
@@ -10,7 +10,8 @@ import { EmbedService, createEmbedSealCrypto, type EmbedConfig } from '../module
 /** What the composition root hands the embed: the services it reads and writes through. */
 export interface EmbedComposition {
   config: EmbedConfig;
-  kb: KbContext;
+  /** Where a page's path is kept: its space's repository, on that repository's default branch. */
+  places: Pick<ReleasedPlaces, 'of'>;
   workspaceService: EmbedWorkspacePort;
   accessControl: IAccessControl;
   authService: EmbedAuthPort;
@@ -33,7 +34,7 @@ export interface EmbedComposition {
 export function composeEmbedService(deps: EmbedComposition, ports: Pick<CorePorts, 'embedNodeIdResolver'>): EmbedService {
   return new EmbedService(
     deps.config,
-    deps.kb,
+    deps.places,
     deps.workspaceService,
     deps.accessControl,
     deps.authService,
