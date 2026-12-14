@@ -1958,13 +1958,14 @@ async function buildCoreServices(
       const at = await inRepository(spaceId, path);
       return at ? workspaceService.readFile(at.wsId, at.wsPath).catch(() => null) : null;
     },
-    write: async (spaceId, path, text) => {
+    write: async (spaceId, path, text, push) => {
       const at = await inRepository(spaceId, path);
       if (!at) return;
       await workspaceService.writeFile(at.wsId, at.wsPath, text);
       await versionControlService.runPendingCommit(at.wsId, at.branch, at.wsPath, recoveryBot, {
         systemAuthorized: true,
         summary: `Give ${path} an id of its own`,
+        push,
       });
     },
   });
