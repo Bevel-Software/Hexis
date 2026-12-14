@@ -77,7 +77,6 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
-  kbContext.applyLayout({ ...DEFAULT_KB_LAYOUT });
   await fs.rm(root, { recursive: true, force: true });
 });
 
@@ -211,7 +210,7 @@ describe('TemplateFilesStep', () => {
   it('renders the managed files with the deployment\'s own root names', async () => {
     // A deployment that renamed its roots must hand the agent a guide naming
     // the folders it will find, and an ignore file hiding the real ones.
-    kbContext.applyLayout({ knowledgeBaseDir: 'docs', skillsDir: 'skills', pluginsDir: 'plugins' });
+    const kbContext = testKbContext({ layout: { knowledgeBaseDir: 'docs', skillsDir: 'skills', pluginsDir: 'plugins' } });
     await seedUpstream({ 'marker.txt': 'seeded' });
     await makeRunner([new TemplateFilesStep(realDisk(), kbContext)]).runAll();
 
@@ -244,11 +243,12 @@ describe('TemplateFilesStep', () => {
    * written file (an MCP session reads the branch's copy of it), under the
    * deployment's own root names rather than the placeholders.
    */
-  it('makes no folder of the layout in effect when it RUNS, and keeps the one the repository has (D114)', async () => {
-    const builtAtBoot = new TemplateFilesStep(realDisk(), kbContext);
+  it('makes no folder of its layout, and keeps the one the repository has (D114)', async () => {
+    // The layout is the context's from its construction (2f50f8f85).
+    const kbContext = testKbContext({ layout: { knowledgeBaseDir: 'Docs', skillsDir: 'skills', pluginsDir: 'Plugins' } });
+    const step = new TemplateFilesStep(realDisk(), kbContext);
     await seedUpstream({ 'skills/deploy/SKILL.md': '# deploy\n' });
-    kbContext.applyLayout({ knowledgeBaseDir: 'Docs', skillsDir: 'skills', pluginsDir: 'Plugins' });
-    await makeRunner([builtAtBoot]).runAll();
+    await makeRunner([step]).runAll();
 
     const dir = await checkout(DEFAULT_BRANCH);
     // Listed rather than probed: a probe for `Skills` answers yes on a
@@ -756,7 +756,7 @@ describe('TemplateFilesStep: the guide copies earlier releases wrote', () => {
   });
 
   it('removes a copy under the name a deployment saved for the guide, its escaped rule, and a CLAUDE.md copy', async () => {
-    kbContext.applyLayout({ ...DEFAULT_KB_LAYOUT, agentsFile: '#Guide[1].md' });
+    const kbContext = testKbContext({ layout: { ...DEFAULT_KB_LAYOUT, agentsFile: '#Guide[1].md' } });
     const scaffold = await fullScaffold();
     scaffold['#Guide[1].md'] = MANAGED_GUIDE_COPY;
     scaffold['CLAUDE.md'] = MANAGED_GUIDE_COPY;
@@ -966,10 +966,8 @@ describe('buildSeedTree', () => {
     const templateDir = path.join(root, 'seed-template-layout');
     await fs.mkdir(templateDir, { recursive: true });
     await fs.writeFile(path.join(templateDir, 'access.md'), 'policy', 'utf8');
-    // Composed at boot, under the defaults…
+    const kbContext = testKbContext({ layout: { knowledgeBaseDir: 'Docs', skillsDir: 'skills', pluginsDir: 'Plugins' } });
     const seed = buildSeedTree(realDisk(), templateDir, [], kbContext);
-    // …and run after the completing save applied the admin's names.
-    kbContext.applyLayout({ knowledgeBaseDir: 'Docs', skillsDir: 'skills', pluginsDir: 'Plugins' });
     const dest = path.join(root, 'seed-dest-layout');
     await fs.mkdir(dest, { recursive: true });
     expect(await seed(dest)).toEqual([]);

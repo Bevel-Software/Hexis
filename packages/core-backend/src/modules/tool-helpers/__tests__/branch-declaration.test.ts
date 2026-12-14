@@ -289,18 +289,6 @@ describe('a tool declares how it treats its branch', () => {
       expect(received).toEqual([]);
     });
 
-    it('follows a default branch renamed in the settings on the next call', async () => {
-      const base = await start();
-      expect((await call(base, 't_default', {})).body.branch).toBe(DEFAULT_BRANCH);
-
-      kb.applyBranchModel({ defaultBranch: 'my-draft', protectedBranches: ['my-draft'] });
-      const res = await call(base, 't_default', {});
-
-      expect(res.status).toBe(200);
-      expect(res.body.branch).toBe('my-draft');
-      expect(received.map((r) => r.ctxBranch)).toEqual([primaryBranch(DEFAULT_BRANCH), primaryBranch('my-draft')]);
-    });
-
     it('leaves an answer that already has a `branch`, or is not an object, as the tool gave it', async () => {
       const base = await start();
 

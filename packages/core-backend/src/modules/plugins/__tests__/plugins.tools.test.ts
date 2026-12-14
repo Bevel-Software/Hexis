@@ -6,11 +6,10 @@ import { InternalTokenService } from '../../../__tests__/tool-wiring.js';
 import { createToolAuthMiddleware } from '../../../__tests__/tool-wiring.js';
 import { keyOrSessionAuth } from '../../../__tests__/tool-wiring.js';
 import { createAuthMiddleware } from '../../../__tests__/tool-wiring.js';
-import { testKbContext } from '../../../__tests__/kb-context.js';
 import { TOOL_DESCRIPTION_CAP } from '../../tool-registry/index.js';
 import { CLIENT_SHORT_CUT, clientVisibleLength } from '../../../__tests__/tool-description.js';
 import { GUIDE_FIRST_SENTENCE } from '../../tool-registry/index.js';
-import { registerPluginsTools, CREATE_PLUGIN, myKnowledgeFolderDef, myKnowledgeFolderDescription, myPluginDef, myPluginDescription } from '../plugins.tools.js';
+import { registerPluginsTools, CREATE_PLUGIN, myKnowledgeFolderDef, myPluginDef } from '../plugins.tools.js';
 import { createPluginCreationRoutes } from '../plugins.routes.js';
 import { VersionControlDomainError } from '../../../shared/domain-errors.js';
 import { PluginProvisionError } from '../plugin-provision.service.js';
@@ -90,17 +89,6 @@ describe('what my_knowledge_folder tells an agent', () => {
     }
   });
 
-  it('says the same whatever layout is applied after registration', async () => {
-    const registry = new ToolRegistry();
-    const kb = testKbContext();
-    registerPluginsTools(registry);
-    const before = (await registry.listInternal()).find((t) => t.name === 'my_knowledge_folder')!.description!;
-    kb.applyLayout({ knowledgeBaseDir: 'Docs', skillsDir: 'Abilities', pluginsDir: 'Extensions' });
-    const after = (await registry.listInternal()).find((t) => t.name === 'my_knowledge_folder')!.description!;
-    expect(after).toBe(before);
-    expect(after).toContain(myKnowledgeFolderDescription());
-  });
-
   it('is hosted at POST /api/knowledge/personal-space and takes nothing', () => {
     const def = myKnowledgeFolderDef();
     expect((def.tool_call_template as unknown as { url: string }).url).toBe('${API_URL}/api/knowledge/personal-space');
@@ -152,18 +140,6 @@ describe('what my_plugin tells an agent about the personal space', () => {
     expect(description).not.toContain('personal plugin');
     expect(description).not.toContain('/personal/<email part>-<id>');
     expect(description).not.toContain('personal knowledge folder');
-  });
-
-  it('says the same whatever layout is applied after registration, on both surfaces', async () => {
-    const registry = new ToolRegistry();
-    const kb = testKbContext();
-    registerPluginsTools(registry);
-    kb.applyLayout({ knowledgeBaseDir: 'Docs', skillsDir: 'Abilities', pluginsDir: 'Extensions' });
-    for (const tools of [await registry.listExternal(), await registry.listInternal()]) {
-      const description = tools.find((t) => t.name === 'my_plugin')!.description!;
-      expect(description).toContain(myPluginDescription());
-      expect(description).not.toContain('Docs');
-    }
   });
 
   /**
