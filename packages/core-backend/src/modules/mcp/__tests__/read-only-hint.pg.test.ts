@@ -148,12 +148,12 @@ async function startPlatform(opts: PlatformOptions = {}) {
       app.get('/api/agent/utcp', counted('platformManualRoute'));
       app.get('/api/tools/:slug/manual', counted('inlineManualRoute'));
     },
-  }, { boot: false });
+  }, { boot: true });
   server.on('request', app);
   // This server is not booted, so no space is made or read: they are here, as
   // a start does it. The rules the seed's `access.md` files state come in
   // with the first read of a space.
-  await core.workspaceService.getOrCreateForBranch('main');
+  await core.workspaceService.getOrCreateForBranch('~primary~main');
   await core.spaces.service.seedFirstSpaces();
   const [space] = await core.spaces.service.list();
   await core.spaces.sync.syncSpace(space!.id);

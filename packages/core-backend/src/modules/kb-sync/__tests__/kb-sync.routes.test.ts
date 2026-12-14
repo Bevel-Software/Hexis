@@ -33,7 +33,7 @@ async function mount(opts: {
   // A suite may mount twice in one test; the earlier server must not outlive it.
   server?.close();
   const sync = vi.fn(async () => opts.result ?? SYNCED);
-  const kbSync: IKbSyncService = { sync };
+  const kbSync: IKbSyncService = { sync, lastSync: () => null };
   const app = express();
   // Mirrors production: the global JSON parser skips `/api/sync`, so the
   // router's own raw parser sees the bytes. Installing `express.json()` here
@@ -58,7 +58,7 @@ async function mount(opts: {
     }),
   );
   await new Promise<void>((resolve) => {
-    server = app.listen(0, resolve);
+    server = app.listen(0, () => resolve());
   });
   const address = server!.address();
   if (typeof address === 'string' || !address) throw new Error('no port');
@@ -144,7 +144,7 @@ describe('POST /api/sync — body and result', () => {
     const { base, sync } = await mount({ result: {
       status: 'synced',
       results: [
-        { branch: primaryBranch('main'), outcome: 'up-to-date' },
+        { branch: primaryBranch('main'), outcome: 'up-to-date', to: 'same' },
         { branch: primaryBranch('alice/a'), outcome: 'not-cloned' },
       ],
       changeRequests: { closedDeletedBranch: 0 },
@@ -153,10 +153,10 @@ describe('POST /api/sync — body and result', () => {
       headers: { authorization: `Bearer ${SECRET}`, 'content-type': 'application/json' },
       body: JSON.stringify({ branches: ['main', 'alice/a'] }),
     });
-    expect(sync).toHaveBeenCalledWith({ branches: [primaryBranch('main'), primaryBranch('alice/a')], by: 'shared-secret' });
+    expect(sync).toHaveBeenCalledWith({ branches: [primaryBranch('main'), primaryBranch('alice/a')], by: 'bearer' });
     expect(res.status).toBe(200);
     expect((await res.json() as SyncResult).results).toEqual([
-      { branch: 'main', outcome: 'up-to-date' },
+      { branch: 'main', outcome: 'up-to-date', to: 'same' },
       { branch: 'alice/a', outcome: 'not-cloned' },
     ]);
   });
@@ -246,7 +246,7 @@ describe('POST /api/sync/<branch> — the branch in the URL', () => {
       const { base, sync } = await mount({});
       const res = await post(`${base}/${spelling}`, { headers: { authorization: `Bearer ${SECRET}` } });
       expect(res.status).toBe(200);
-      expect(sync).toHaveBeenCalledWith(expect.objectContaining({ branches: [decodeURIComponent(spelling)] }));
+      expect(sync).toHaveBeenCalledWith(expect.objectContaining({ branches: [primaryBranch(decodeURIComponent(spelling))] }));
       server?.close();
     }
   });

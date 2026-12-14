@@ -238,7 +238,7 @@ async function connect(baseUrl: string): Promise<Client> {
   return client;
 }
 
-const toolText = (res: { content?: unknown }) => (res.content as Array<{ text: string }>)[0].text;
+const toolText = (res: unknown) => ((res as { content: Array<{ text: string }> }).content)[0].text;
 /** The REST route a script or a runner calls, with a connection key. */
 const callRoute = (baseUrl: string, tool: string, body: unknown) =>
   fetch(`${baseUrl}/api/agent/tools/${tool}`, {
