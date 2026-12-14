@@ -88,6 +88,7 @@ export class SpaceDirectory implements ISpaceDirectory {
         app: record.app,
         name: record.name,
         kind: record.kind,
+        ownerUserId: record.ownerUserId,
         repositoryKey,
         folder: record.folder,
         formerNames: record.formerNames,

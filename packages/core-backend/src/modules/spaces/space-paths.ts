@@ -27,6 +27,8 @@ export interface SpaceView {
   readonly app: SpaceApp;
   readonly name: string;
   readonly kind: SpaceKind;
+  /** Whose space a personal space is, by user id; null for any other space. Absent reads as null. */
+  readonly ownerUserId?: string | null;
   /** The key of the repository the space's files live in; null for a space kept in the database only. */
   readonly repositoryKey: string | null;
   /** The folder of that repository that is the space; `''` is the whole repository. */

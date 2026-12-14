@@ -27,6 +27,9 @@ to. Write access is not evidence that a file belongs somewhere.
   (`{{knowledgeBaseDir}}/personal/<email part>-<id>/`) and makes it on first
   use; only they can read it. Write there and tell them it is in their
   personal notes.
+- **A personal space** (`<Name>'s Knowledge`, listed at the root for its
+  owner alone) has no drafts: a change applies at once, and the earlier text
+  is kept as a version. It holds text files only.
 - **A personal plugin holds only its owner's skills and tools**
   (`{{pluginsDir}}/personal/<email part>-<id>/`, from `my_plugin`), with each
   skill's own files (references, scripts, assets) in that skill's folder, and

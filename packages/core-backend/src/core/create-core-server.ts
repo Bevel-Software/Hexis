@@ -537,7 +537,7 @@ export async function createCoreServer(
     rules: core.accessRules,
     kbDirName: core.kb.kbDirName,
     kinds: (kind) => core.nodeKinds.get(kind) !== null,
-  }));
+  }), core.spaces.files);
   // `open_page` — the knowledge-base page shown inside a chat. Registered
   // here, on the same router as the file tools, because it answers with
   // `read_file`'s own read: the read hook, the access gate and the
