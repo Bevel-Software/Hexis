@@ -138,6 +138,20 @@ export function registerSkillsTools(
     },
   };
 
+  /**
+   * The files of the released skill `name`, by catalogue path: none when it
+   * is not released, null when they cannot be known.
+   */
+  const releasedFilesOf = async (email: string, name: string, within: SkillScope | undefined): Promise<string[] | null> => {
+    try {
+      const released = await skillService.getSkill(email, name, undefined, within ? { within } : {});
+      if (released.ok) return released.kind === 'skill' ? [skillMdOf(released.skill), ...released.skill.files] : null;
+      return released.error === 'not_found' ? [] : null;
+    } catch {
+      return null;
+    }
+  };
+
   const getSkill: HostedRead = {
     name: 'get_skill',
     options: { discovery: true },
@@ -170,10 +184,13 @@ export function registerSkillsTools(
         const verdicts = await verdictsFor(ctx, [result.file.path]);
         return { ...result, file: { ...result.file, canWrite: verdicts.get(result.file.path) === true } };
       }
-      // The whole skill: true only when every one of its files may be written.
-      const files = [skillMdOf(result.skill), ...result.skill.files];
+      // The whole skill: true only when every one of its files may be written,
+      // as the default branch has them too. A draft that dropped a file it may
+      // not write would otherwise read as writable. Not knowing them is a no.
+      const released = branch !== undefined || versioned ? await releasedFilesOf(ctx.user.email, name, within) : [];
+      const files = [...new Set([skillMdOf(result.skill), ...result.skill.files, ...(released ?? [])])];
       const verdicts = await verdictsFor(ctx, files);
-      const skill = { ...result.skill, canWrite: files.every((p) => verdicts.get(p) === true) };
+      const skill = { ...result.skill, canWrite: released !== null && files.every((p) => verdicts.get(p) === true) };
       if (!allowedTools) return { ...result, skill };
       return { ...result, skill, warnings: await allowedTools.check(ctx.user.email, result.skill.allowedTools) };
     },

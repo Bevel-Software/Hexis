@@ -675,8 +675,11 @@ export class SkillService implements ISkillService {
             let raw: string;
             try {
               raw = (await files.read(path.join(dir, 'SKILL.md'))).toString('utf-8');
-            } catch {
-              return;
+            } catch (err) {
+              // Gone since the listing, or reached through a link: no skill.
+              // Any other failure is said, never taken for a missing skill.
+              if (isAbsence(err) || err instanceof LinkNotRead) return;
+              throw err;
             }
             const fm = parseSkillFrontmatter(raw);
             // Identity via the shared rule: frontmatter `id` → `name` → folder name.

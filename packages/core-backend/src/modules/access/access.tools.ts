@@ -131,22 +131,28 @@ export function createAccessTools(deps: AccessToolsDeps) {
     const target = await targetKindOf(workspaceId, rel);
     const view = await resolveAccessView(accessControl, workspaceId, rel, user.email, target);
     const roster = accessRoster(view, target, rel);
+    // One spelling per person: the directory's name, as the holder lists carry
+    // it. A deny line carries only the name that was typed, which another
+    // answer would spell otherwise.
+    const names = new Map<string, string>();
+    for (const verb of KNOWN_VERBS) for (const e of roster[verb]) if (e.kind === 'person' && e.email && e.name) names.set(e.email, e.name);
     const lists = verbLists();
     for (const verb of KNOWN_VERBS) {
       for (const entry of roster[verb]) {
         const nearest = entry.sources[0];
+        const principal = rosterPrincipal(entry);
         lists[verb].push(
           !nearest
-            ? { principal: rosterPrincipal(entry), from: 'implied' }
+            ? { principal, from: 'implied' }
             : nearest.inherited
-              ? { principal: rosterPrincipal(entry), from: 'folder above', path: toWs(nearest.path) }
-              : { principal: rosterPrincipal(entry), from: 'this item' },
+              ? { principal, from: 'folder above', path: toWs(nearest.path) }
+              : { principal, from: 'this item' },
         );
       }
     }
     const denied = [
       ...view.deniedHere.principals.map((p) => `deny ${rosterPrincipal({ kind: p.kind, name: p.name, sources: [] })}`),
-      ...view.deniedHere.users.map((u) => `deny ${personText(u.name, u.email)}`),
+      ...view.deniedHere.users.map((u) => `deny ${personText(names.get(u.email), u.email)}`),
     ];
     return {
       path: args.path,
