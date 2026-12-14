@@ -173,29 +173,37 @@ export const CORE_SETTINGS: SettingDef[] = [
      * using them. The save that completes first-run setup runs that phase
      * itself, and owes no restart.
      */
+    // FORMER (`repository-source.ts`): read once, at the start that makes the
+    // first repository's row, and then cleared. Nobody sees or saves it.
     key: 'gitMode',
     envVar: 'GIT_MODE',
     section: 'knowledge-base',
+    internal: true,
     validate: (v) => (isGitMode(v) ? null : `Choose one of: ${GIT_MODES.join(', ')}.`),
-    restartToApply: true,
   },
   {
+    // FORMER, as `gitMode`.
     key: 'kbRepoUrl',
     envVar: 'KB_REPO_URL',
     section: 'knowledge-base',
+    internal: true,
     validate: validateHttpsRemote,
   },
   {
+    // FORMER, as `gitMode`.
     key: 'gitToken',
     envVar: 'GIT_TOKEN',
     section: 'knowledge-base',
+    internal: true,
     secret: true,
     validate: (v) => (v.trim() ? null : 'A token is required to read and write the repository.'),
   },
   {
+    // FORMER, as `gitMode`.
     key: 'gitUsername',
     envVar: 'GIT_USERNAME',
     section: 'knowledge-base',
+    internal: true,
     // Interpolated into the credential-helper shell snippet, so anything that
     // is not a plain token is rejected rather than escaped.
     validate: (v) =>
@@ -323,11 +331,13 @@ export const CORE_SETTINGS: SettingDef[] = [
    * half on the new one.
    */
   {
+    // FORMER (`repository-source.ts`): read once into the first repository's
+    // row, whose default branch is the truth from then on.
     key: 'defaultBranch',
     envVar: 'DEFAULT_BRANCH',
     section: 'knowledge-base',
+    internal: true,
     validate: (v) => (v.includes(',') ? 'One branch name, not a list.' : null),
-    restartToApply: true,
   },
 
   {

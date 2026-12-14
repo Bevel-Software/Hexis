@@ -20,8 +20,9 @@ const log = logger('repositories');
  * each repository's default branch at every read, so "is this the default
  * branch" has one answer everywhere.
  *
- * The first repository is not in here: where it lives and what it
- * authenticates with are settings, as they always were.
+ * The repository the deployment was set up with is a row like the others:
+ * `byKey`, `urlOf` and `credentialsOf` answer for it too. It is left out of
+ * `others` only, for the callers that prepare the repositories beside it.
  */
 export interface IRepositoryRegistry {
   /** Read the table. Awaited once at boot, before anything asks. */
@@ -30,7 +31,7 @@ export interface IRepositoryRegistry {
   others(): readonly RepositoryRecord[];
   /** The keys of {@link others}. */
   otherKeys(): readonly string[];
-  /** The repository with this key, the first one excepted; null when there is none. */
+  /** The repository with this key; null when there is none. */
   byKey(repositoryKey: string): RepositoryRecord | null;
   /** The address git fetches from and pushes to; `''` for a repository that is not there. */
   urlOf(repositoryKey: string): string;
@@ -84,6 +85,8 @@ export class RepositoryRegistry implements IRepositoryRegistry {
   // eslint-disable-next-line bevel/no-worker-local-state -- callbacks into this worker's own services
   private readonly listeners = new Set<() => void>();
   private readonly relay: InvalidationRelay<null>;
+  /** The row of the repository the deployment was set up with: its address and credential are its row's, like any other's. */
+  private first: RepositoryRecord | null = null;
   /** The read in flight, so that two calls at once make one. */
   private loading: Promise<void> | null = null;
 
@@ -103,6 +106,7 @@ export class RepositoryRegistry implements IRepositoryRegistry {
 
   private async read(): Promise<void> {
     const all = await this.opts.store.list();
+    this.first = all.find((record) => record.key === PRIMARY_REPOSITORY_KEY) ?? null;
     this.records = all.filter((record) => record.key !== PRIMARY_REPOSITORY_KEY);
     this.opts.kb.applyRepositories(new Map(this.records.map((record) => [record.key, record.defaultBranch])));
     for (const listener of this.listeners) listener();
@@ -117,6 +121,7 @@ export class RepositoryRegistry implements IRepositoryRegistry {
   }
 
   byKey(repositoryKey: string): RepositoryRecord | null {
+    if (repositoryKey === PRIMARY_REPOSITORY_KEY) return this.first;
     return this.records.find((record) => record.key === repositoryKey) ?? null;
   }
 
@@ -135,7 +140,7 @@ export class RepositoryRegistry implements IRepositoryRegistry {
       return this.opts.connectedCredentials?.(record.url) ?? null;
     };
     return {
-      username: () => connected()?.username() ?? gitUsernameForUrl(this.byKey(repositoryKey)?.url ?? null),
+      username: () => connected()?.username() ?? this.byKey(repositoryKey)?.username ?? gitUsernameForUrl(this.byKey(repositoryKey)?.url ?? null),
       token: () => connected()?.token() ?? this.tokenOf(repositoryKey),
       prepare: async (opts) => {
         await connected()?.prepare?.(opts);

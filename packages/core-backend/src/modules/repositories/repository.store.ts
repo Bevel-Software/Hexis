@@ -1,4 +1,4 @@
-import { asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../database/index.js';
 import { pgErrorCode, repositories } from '../database/index.js';
 import { PRIMARY_REPOSITORY_KEY } from '../../shared/workspace-id.js';
@@ -42,13 +42,27 @@ export class DbRepositoryStore implements IRepositoryStore {
   }
 
   async ensureFirst(facts: FirstRepositoryFacts, tx?: DbExecutor): Promise<RepositoryRecord> {
-    // The unique key decides between two callers: one inserts, the other
-    // writes the same facts over the row, and both are answered the one row.
-    const [row] = await (tx ?? this.db)
+    const q = tx ?? this.db;
+    // The unique key decides between two callers: one inserts, and both are answered the one row.
+    await q
       .insert(repositories)
-      .values({ key: PRIMARY_REPOSITORY_KEY, ...facts })
-      .onConflictDoUpdate({ target: repositories.key, set: { ...facts } })
-      .returning();
+      .values({
+        key: PRIMARY_REPOSITORY_KEY,
+        source: facts.source,
+        url: facts.url,
+        defaultBranch: facts.defaultBranch,
+        credentialSealed: facts.credentialSealed ?? null,
+        username: facts.username ?? null,
+      })
+      .onConflictDoNothing({ target: repositories.key });
+    // A row from before rows held a credential: its token is copied in, once (a row that has one is never given another here).
+    if (facts.credentialSealed) {
+      await q
+        .update(repositories)
+        .set({ credentialSealed: facts.credentialSealed, username: facts.username ?? null })
+        .where(and(eq(repositories.key, PRIMARY_REPOSITORY_KEY), eq(repositories.source, 'external'), isNull(repositories.credentialSealed)));
+    }
+    const [row] = await q.select().from(repositories).where(eq(repositories.key, PRIMARY_REPOSITORY_KEY)).limit(1);
     if (!row) throw new Error('the first repository has no row after it was ensured');
     return toRecord(row);
   }
@@ -140,6 +154,7 @@ function toRecord(row: typeof repositories.$inferSelect): RepositoryRecord {
     source: row.source as RepositorySource,
     url: row.url,
     credentialSealed: row.credentialSealed,
+    username: row.username,
     defaultBranch: row.defaultBranch,
     syncDirection: row.syncDirection as RepositorySyncDirection,
     crMirror: row.crMirror as RepositoryCrMirror | null,

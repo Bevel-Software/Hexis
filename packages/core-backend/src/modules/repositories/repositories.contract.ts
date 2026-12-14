@@ -3,12 +3,21 @@ import type { DbExecutor } from '../database/index.js';
 /** Where a repository's commits live: Hexis keeps it itself, or it is on a host. */
 export type RepositorySource = 'managed' | 'external';
 
-/** What the deployment's settings say of the repository it was set up with. */
+/**
+ * What the repository a deployment was set up with is made of, when its row
+ * is first made: one Hexis keeps, or, for a deployment from before
+ * repositories had rows, what its settings and environment said then
+ * (copied once; the row is the truth from then on).
+ */
 export interface FirstRepositoryFacts {
   readonly source: RepositorySource;
   /** Its address on a host; null for one Hexis keeps. */
   readonly url: string | null;
   readonly defaultBranch: string;
+  /** The token it was reached with, sealed; null when there was none (one Hexis keeps, or one reached through the GitHub connection). */
+  readonly credentialSealed?: string | null;
+  /** The git username that was configured for it, when one was. */
+  readonly username?: string | null;
 }
 
 /** `hexis`: changes are made in Hexis and pushed. `both`: commits made on the host are taken in too. */
@@ -26,6 +35,8 @@ export interface RepositoryRecord {
   readonly url: string | null;
   /** The access token, encrypted (`TokenCrypto`). Never the token itself, and never sent to a client. */
   readonly credentialSealed: string | null;
+  /** The name git presents with the token; null for the one the address implies. */
+  readonly username: string | null;
   readonly defaultBranch: string;
   readonly syncDirection: RepositorySyncDirection;
   readonly crMirror: RepositoryCrMirror | null;
@@ -87,10 +98,12 @@ export interface IRepositoryStore {
   byId(id: string): Promise<RepositoryRecord | null>;
   byKey(key: string): Promise<RepositoryRecord | null>;
   /**
-   * The row of the deployment's first repository, made on the first call and
-   * brought in step with `facts` on every call: the settings are still where
-   * its address and default branch are changed.
-   * Safe to call from several server-workers at once: one row comes of it.
+   * The row of the repository the deployment was set up with, made from
+   * `facts` on the first call. A row that is there is the truth and is left
+   * as it is, with one exception that happens once: a row from before rows
+   * held a credential (on a host, with no token) takes the token and the
+   * username `facts` carry. Safe to call from several server-workers at
+   * once: one row comes of it.
    */
   ensureFirst(facts: FirstRepositoryFacts, tx?: DbExecutor): Promise<RepositoryRecord>;
   /** Add a repository. Refuses a malformed key, a key in use, and the first repository's own key. */

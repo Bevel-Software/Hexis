@@ -80,8 +80,6 @@ import { EXTERNAL_KB_MANUAL_NAME } from '../modules/tool-manuals/tool-manuals.co
 import { createSetupRoutes, isComplete } from '../modules/settings/setup.routes.js';
 import { createGitHubAppRoutes } from '../modules/github-app/index.js';
 import { oidcRedirectUri } from '../modules/auth/oidc-auth-provider.js';
-import { repositoryConnectionCheck } from '../modules/settings/connection-check.js';
-import { rootFolderListerFor } from '../modules/settings/git-root-folders.js';
 import {
   createKbSyncRoutes,
   isSyncRawBodyPath,
@@ -991,36 +989,17 @@ export async function createCoreServer(
       core.settings,
       core.adminAccess,
       core.kbStartupRunner,
-      core.kb,
       {
         // Same address family as the MCP endpoint above, userinfo stripped for
         // the same reason: this string is handed to admins to paste elsewhere.
         url: syncUrl.toString(),
         lastSync: () => core.kbSyncService.lastSync(),
       },
-      // The connection probe's git — and the root-folder listing's — runs
-      // through the deployment's one runner.
-      repositoryConnectionCheck(core.gitRunner),
-      rootFolderListerFor(core.gitRunner),
       oidcRedirectUri(core.config.publicBackendUrl),
       // The two sign-in checks keep their defaults.
       undefined,
       undefined,
-      {
-        source: core.repositorySource,
-        ensureManaged: (branch) => core.managedRepository.ensure(core.gitRunner, branch),
-        githubApp: core.githubApp,
-      },
-      // What a move to another repository has to decide about, and what it
-      // runs under. Bound here rather than handed the whole version-control service:
-      // the setup routes ask two questions, hold the commit worker for the
-      // move, and know nothing else about a request or a commit.
-      {
-        countOpen: () => core.versionControlService.countOpenChangeRequests(),
-        closeAsRepositoryReplaced: () => core.versionControlService.closeOpenChangeRequestsAsRepositoryReplaced(),
-        whileCommitsHeld: (work) => core.whileCommitsHeld(work),
-        oneSaveAtATime: (work) => core.state.locks.run(LOCKS.setupSave, ['deployment'], work),
-      },
+      (work) => core.state.locks.run(LOCKS.setupSave, ['deployment'], work),
     ),
   );
   // Connecting a repository on GitHub through a GitHub App: the round trips
@@ -1034,7 +1013,7 @@ export async function createCoreServer(
       adminAccess: core.adminAccess,
       publicBackendUrl: core.config.publicBackendUrl,
       publicFrontendUrl: core.config.publicFrontendUrl,
-      isComplete: () => isComplete(core.settings, core.kb, core.repositorySource),
+      isComplete: () => isComplete(core.kb),
     }),
   );
   const toolPageUser = async (userId: string): Promise<AuthUser | undefined> => {
