@@ -455,7 +455,8 @@ export class SkillService implements ISkillService {
     // that is REAL but unknown is not reinterpreted that way — it is the 404
     // `readBranch` lets through. Naming the default branch is the same answer
     // as naming nothing, mark included: there is nothing unmerged about it.
-    if (!named || named === this.kb.defaultBranch) return { catalog: await this.defaultCatalog() };
+    // That holds for the default branch of every repository.
+    if (!named || this.kb.isDefaultBranch(named)) return { catalog: await this.defaultCatalog() };
     return { catalog: await this.readBranch(named), branch: named };
   }
 

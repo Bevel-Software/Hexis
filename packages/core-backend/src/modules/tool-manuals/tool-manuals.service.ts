@@ -464,7 +464,7 @@ export class ToolManualService implements IToolManualService {
     branch: string,
     within?: ConnectorScope,
   ): Promise<{ name: string; path: string; type: ToolManualType }[]> {
-    if (!branch || branch === this.kb.defaultBranch) return [];
+    if (!branch || this.kb.isDefaultBranch(branch)) return [];
     // Only a draft this process already holds a clone of — the one the caller
     // wrote the declaration on. `scanDisk` would otherwise BOOTSTRAP any branch
     // name a caller sends, before the read gate below has had a say: a clone
