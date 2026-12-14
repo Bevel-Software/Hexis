@@ -132,7 +132,9 @@ function sourceOf(value: unknown): UpdateSpaceRequest['source'] {
  *   POST   /:id/sync    "Sync now": bring the space's repository up to its host
  *   DELETE /:id         remove a space: a mirror leaves Hexis, a space kept by Hexis goes to the bin for 30 days
  *
- * Everything but the list needs the "Create Spaces" capability. A token goes
+ * Everything but the list and a person's own space needs the "Create
+ * Spaces" capability. A personal space is renamed and removed by its owner,
+ * and by nobody else. A token goes
  * in and never comes out: a space answers only whether one is stored.
  */
 export function createSpacesRoutes(deps: SpacesRoutesDeps): express.Router {
@@ -233,11 +235,34 @@ export function createSpacesRoutes(deps: SpacesRoutesDeps): express.Router {
     }
   });
 
+  /**
+   * Who may change or remove the space `:id`. A personal space is its
+   * owner's alone: to anyone else, a manager of spaces included, it is not
+   * there. Any other space needs the "Create Spaces" role. Answers the
+   * person's address and whether the space is their personal one, or null
+   * with the answer written.
+   */
+  async function changerOf(req: express.Request, res: express.Response): Promise<{ email: string; personal: boolean } | null> {
+    const email = userOf(req, res);
+    if (!email) return null;
+    const space = await deps.spaces.get(String(req.params.id));
+    if (space?.kind !== 'personal') return (await managerOf(req, res)) ? { email, personal: false } : null;
+    // Only its owner is shown a personal space.
+    if (await deps.maySee(email, space)) return { email, personal: true };
+    res.status(404).json({ error: 'There is no such space.', kind: 'space-not-found' });
+    return null;
+  }
+
   router.patch('/:id', async (req, res) => {
     try {
-      const email = await managerOf(req, res);
-      if (!email) return;
-      const space = await deps.spaces.update(req.params.id, { ...updateRequestOf(req.body), by: req.userId ?? null });
+      const changer = await changerOf(req, res);
+      if (!changer) return;
+      const { email } = changer;
+      const request = updateRequestOf(req.body);
+      if (changer.personal && (request.app !== undefined || request.source !== undefined || request.token !== undefined || request.syncDirection !== undefined || request.crMirror !== undefined)) {
+        bad('A personal space has a name and a description, and nothing else to change.');
+      }
+      const space = await deps.spaces.update(req.params.id, { ...request, by: req.userId ?? null });
       if (!space) {
         res.status(404).json({ error: 'There is no such space.', kind: 'space-not-found' });
         return;
@@ -266,7 +291,7 @@ export function createSpacesRoutes(deps: SpacesRoutesDeps): express.Router {
 
   router.delete('/:id', async (req, res) => {
     try {
-      if (!(await managerOf(req, res))) return;
+      if (!(await changerOf(req, res))) return;
       if (!(await deps.spaces.remove(req.params.id))) {
         res.status(404).json({ error: 'There is no such space.', kind: 'space-not-found' });
         return;
