@@ -5,7 +5,6 @@ import userEvent from '@testing-library/user-event';
 const api = vi.hoisted(() => ({
   fetchSetupStatus: vi.fn(),
   saveSettings: vi.fn(),
-  testConnection: vi.fn(),
   testOidc: vi.fn(),
   syncNow: vi.fn(),
 }));
@@ -21,7 +20,6 @@ vi.mock('../../../lib/api', async (importOriginal) => ({
   authFetch: vi.fn(async () => Response.json({ registered: false })),
 }));
 
-import { SetupGate } from '../components/SetupGate';
 import { SetupScreen } from '../components/SetupScreen';
 import { SettingsProblems, type SettingStatus } from '../services/setup.api';
 import { ConfirmProvider } from '../../../shared/components';
@@ -55,7 +53,7 @@ const field = (label: string) => screen.getByLabelText(label, { exact: false });
 describe('SetupScreen — single sign-on check', () => {
   it('tests the typed provider values, and only those', async () => {
     api.testOidc.mockResolvedValue({ ok: true, outcome: 'verified', oidcVerification: 'unverified' });
-    render(<SetupScreen settings={SETTINGS} onSaved={() => {}} variant="settings" oidcVerification="not-configured" />);
+    render(<SetupScreen settings={SETTINGS} onSaved={() => {}} oidcVerification="not-configured" />);
     await userEvent.type(field('Provider address'), 'https://login.example.com');
     await userEvent.type(field('Application ID'), 'app');
     await userEvent.type(field('Application secret'), 'shh');
@@ -76,14 +74,14 @@ describe('SetupScreen — single sign-on check', () => {
     [{ ok: true, outcome: 'issuer-verified' }, /is a sign-in provider/],
   ])('reports %j', async (result, text) => {
     api.testOidc.mockResolvedValue(result);
-    render(<SetupScreen settings={SETTINGS} onSaved={() => {}} variant="settings" />);
+    render(<SetupScreen settings={SETTINGS} onSaved={() => {}} />);
     await userEvent.click(screen.getByRole('button', { name: 'Test sign-in configuration' }));
     expect(await screen.findByText(text)).toBeInTheDocument();
   });
 
   it('clears the result when a provider field is edited, but not for the domains', async () => {
     api.testOidc.mockResolvedValue({ ok: true, outcome: 'verified' });
-    render(<SetupScreen settings={SETTINGS} onSaved={() => {}} variant="settings" />);
+    render(<SetupScreen settings={SETTINGS} onSaved={() => {}} />);
     await userEvent.click(screen.getByRole('button', { name: 'Test sign-in configuration' }));
     await screen.findByText(/Verified\. The provider accepted/);
     await userEvent.type(field('Allowed email domains'), 'x');
@@ -96,11 +94,15 @@ describe('SetupScreen — single sign-on check', () => {
     api.saveSettings.mockRejectedValue(
       new SettingsProblems({ oidcClientSecret: 'The provider rejected the application ID or secret.' }),
     );
-    render(<SetupScreen settings={SETTINGS} onSaved={() => {}} variant="settings" />);
+    render(<SetupScreen settings={SETTINGS} onSaved={() => {}} />);
     await userEvent.type(field('Application secret'), 'wrong');
     await userEvent.click(screen.getByRole('button', { name: /Save/ }));
-    const problem = await screen.findByText('The provider rejected the application ID or secret.');
+    // Said in the row's notice, above its Save bar, never under the field.
+    const notice = await screen.findByTestId('row-problems-sign-in');
+    const problem = within(notice).getByText('The provider rejected the application ID or secret.');
     expect(problem).toHaveAttribute('id', 'oidcClientSecret-problem');
+    expect(field('Application secret')).toHaveAttribute('aria-invalid', 'true');
+    expect(field('Application secret')).toHaveAttribute('aria-describedby', 'oidcClientSecret-problem');
   });
 
   /**
@@ -114,7 +116,7 @@ describe('SetupScreen — single sign-on check', () => {
   ])('after saving the allowed domains with restartRequired %s, a restart notice shown: %s', async (owed, shown) => {
     api.saveSettings.mockResolvedValue({ restartRequired: owed, complete: true, settings: SETTINGS });
     const onSaved = vi.fn();
-    render(<SetupScreen settings={SETTINGS} onSaved={onSaved} variant="settings" />);
+    render(<SetupScreen settings={SETTINGS} onSaved={onSaved} />);
     await userEvent.type(field('Allowed email domains'), 'example.org');
     await userEvent.click(screen.getByRole('button', { name: /Save/ }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
@@ -131,7 +133,7 @@ describe('SetupScreen — single sign-on check', () => {
       settings: SETTINGS,
       oidcVerification: 'verified',
     });
-    render(<SetupScreen settings={SETTINGS} onSaved={() => {}} variant="settings" oidcVerification="unverified" />);
+    render(<SetupScreen settings={SETTINGS} onSaved={() => {}} oidcVerification="unverified" />);
     expect(screen.getByTestId('oidc-verification')).toHaveTextContent('Unverified — sign in once to confirm');
     await userEvent.type(field('Application secret'), 'new');
     await userEvent.click(screen.getByRole('button', { name: /Save/ }));
@@ -140,18 +142,18 @@ describe('SetupScreen — single sign-on check', () => {
 
   it('a host refresh supersedes a test answer for good, even one back to the value it replaced', async () => {
     api.testOidc.mockResolvedValue({ ok: true, outcome: 'verified', oidcVerification: 'verified' });
-    const view = render(<SetupScreen settings={SETTINGS} onSaved={() => {}} variant="settings" oidcVerification="unverified" />);
+    const view = render(<SetupScreen settings={SETTINGS} onSaved={() => {}} oidcVerification="unverified" />);
     await userEvent.click(screen.getByRole('button', { name: 'Test sign-in configuration' }));
     await waitFor(() => expect(screen.getByTestId('oidc-verification')).toHaveTextContent(/^Verified$/));
-    view.rerender(<SetupScreen settings={SETTINGS} onSaved={() => {}} variant="settings" oidcVerification="verified" />);
+    view.rerender(<SetupScreen settings={SETTINGS} onSaved={() => {}} oidcVerification="verified" />);
     // A new secret saved since reads as unverified again: the old answer must not come back.
-    view.rerender(<SetupScreen settings={SETTINGS} onSaved={() => {}} variant="settings" oidcVerification="unverified" />);
+    view.rerender(<SetupScreen settings={SETTINGS} onSaved={() => {}} oidcVerification="unverified" />);
     expect(screen.getByTestId('oidc-verification')).toHaveTextContent('Unverified — sign in once to confirm');
   });
 
   it('editing a provider field drops a test answer about the old values', async () => {
     api.testOidc.mockResolvedValue({ ok: true, outcome: 'verified', oidcVerification: 'verified' });
-    render(<SetupScreen settings={SETTINGS} onSaved={() => {}} variant="settings" oidcVerification="unverified" />);
+    render(<SetupScreen settings={SETTINGS} onSaved={() => {}} oidcVerification="unverified" />);
     await userEvent.click(screen.getByRole('button', { name: 'Test sign-in configuration' }));
     await waitFor(() => expect(screen.getByTestId('oidc-verification')).toHaveTextContent(/^Verified$/));
     await userEvent.type(field('Application secret'), 'x');
@@ -161,7 +163,7 @@ describe('SetupScreen — single sign-on check', () => {
   it('cannot save while a sign-in check is running', async () => {
     let answer: (value: unknown) => void = () => {};
     api.testOidc.mockReturnValue(new Promise((resolve) => (answer = resolve)));
-    render(<SetupScreen settings={SETTINGS} onSaved={() => {}} variant="settings" oidcVerification="unverified" />);
+    render(<SetupScreen settings={SETTINGS} onSaved={() => {}} oidcVerification="unverified" />);
     await userEvent.type(field('Application secret'), 'new');
     await userEvent.click(screen.getByRole('button', { name: 'Test sign-in configuration' }));
     expect(screen.getByRole('button', { name: /Save/ })).toBeDisabled();
@@ -172,25 +174,14 @@ describe('SetupScreen — single sign-on check', () => {
 
   it('still shows the state and the test when every provider setting comes from the environment', () => {
     const fromEnv = SETTINGS.map((s) => ({ ...s, source: 'env' as const, configured: true }));
-    render(<SetupScreen settings={fromEnv} onSaved={() => {}} variant="settings" oidcVerification="verified" />);
+    render(<SetupScreen settings={fromEnv} onSaved={() => {}} oidcVerification="verified" />);
     expect(screen.getByTestId('oidc-verification')).toHaveTextContent('Verified');
     expect(screen.getByRole('button', { name: 'Test sign-in configuration' })).toBeInTheDocument();
   });
 
   it('says when verification cannot be kept because SECRETS_ENC_KEY is unset', () => {
-    render(<SetupScreen settings={SETTINGS} onSaved={() => {}} variant="settings" oidcVerification="unrecordable" />);
+    render(<SetupScreen settings={SETTINGS} onSaved={() => {}} oidcVerification="unrecordable" />);
     expect(screen.getByTestId('oidc-verification')).toHaveTextContent('Not recorded — set SECRETS_ENC_KEY to keep verification');
-  });
-
-  it('the setup screen shows the state from the status', async () => {
-    api.fetchSetupStatus.mockResolvedValue({
-      complete: false,
-      isAdmin: true,
-      settings: SETTINGS,
-      oidcVerification: 'not-configured',
-    });
-    render(<SetupGate>app</SetupGate>);
-    expect(await screen.findByTestId('oidc-verification')).toHaveTextContent('Not configured');
   });
 });
 
@@ -204,7 +195,7 @@ describe('SetupScreen — removing single sign-on', () => {
   /** The card as the app mounts it: under the app's confirmation provider. */
   const card = (settings: SettingStatus[], onSaved: () => void = () => {}) => (
     <ConfirmProvider>
-      <SetupScreen settings={settings} onSaved={onSaved} variant="settings" oidcVerification="verified" />
+      <SetupScreen settings={settings} onSaved={onSaved} oidcVerification="verified" />
     </ConfirmProvider>
   );
   /** Press Remove single sign-on, and return the app's confirmation dialog it opens. */
@@ -254,7 +245,9 @@ describe('SetupScreen — removing single sign-on', () => {
     api.saveSettings.mockRejectedValue(new SettingsProblems({ oidcClientSecret: 'Remove the application secret along with the provider address.' }));
     render(card(SAVED));
     await userEvent.click(within(await askToRemove()).getByRole('button', { name: 'Remove' }));
-    expect(await screen.findByText('Remove the application secret along with the provider address.')).toBeInTheDocument();
+    expect(
+      within(await screen.findByTestId('row-problems-sign-in')).getByText('Remove the application secret along with the provider address.'),
+    ).toBeInTheDocument();
   });
 
   it.each([
@@ -262,7 +255,7 @@ describe('SetupScreen — removing single sign-on', () => {
     ['the environment sets the provider address', SAVED.map((s) => (s.key === 'oidcIssuerUrl' ? { ...s, source: 'env' as const } : s))],
     ['the environment sets the secret', SAVED.map((s) => (s.key === 'oidcClientSecret' ? { ...s, source: 'env' as const } : s))],
   ])('offers no Remove when %s', (_name, settings) => {
-    render(<SetupScreen settings={settings} onSaved={() => {}} variant="settings" />);
+    render(<SetupScreen settings={settings} onSaved={() => {}} />);
     expect(screen.queryByRole('button', { name: 'Remove single sign-on' })).not.toBeInTheDocument();
   });
 });
