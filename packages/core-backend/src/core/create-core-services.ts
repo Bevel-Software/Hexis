@@ -246,7 +246,7 @@ import { ManualInHand } from '../modules/mcp/manual-in-hand.js';
 import { registerCallable } from '@utcp/direct-call';
 import { AgentAuditService, retentionDaysFrom } from '../modules/audit/agent-audit.service.js';
 import { isUuid } from '../modules/audit/audit.contract.js';
-import { AgentDescription, readFormerDescriptionFile, type AgentPreambleReader } from '../modules/agent-instructions/index.js';
+import { AgentDescription, PREAMBLE_FILE, type AgentPreambleReader } from '../modules/agent-instructions/index.js';
 import {
   agentGuideSections,
   joinGuideSections,
@@ -1995,6 +1995,8 @@ async function buildCoreServices(
     mirrorChangeRequests: (repository) => changeRequestMirror.exchange(repository),
   });
   const spacesLog = logger('spaces');
+  // Set further down, where the description is built; run after the start-up phase.
+  let importFormerDescription: () => Promise<void> = async () => {};
   // The nodes follow the default branches: one read at a time, and none once
   // this graph stops. A repository that is new here is put on this disk
   // first (the runner takes callers in turn).
@@ -2163,6 +2165,8 @@ async function buildCoreServices(
         .catch((err: unknown) => spacesLog.error('the first spaces could not be made; tried again at the next start:', { err }));
       // The load tells its listeners, and the one below brings the nodes along.
       await spaceDirectory.load().catch((err: unknown) => spacesLog.error('the spaces could not be read:', { err }));
+      // What an older deployment kept in files that are no longer read, taken over once.
+      await importFormerDescription();
     },
     stop: () => nodesFollow.stop(),
   };
@@ -2615,11 +2619,23 @@ async function buildCoreServices(
   const agentDescription = new AgentDescription(settings);
   const readPreamble: AgentPreambleReader = agentDescription.reader;
   // A deployment that wrote it into `mcp-description.md` at the root of its
-  // repository has that text copied over, once. Not waited for: until it
-  // lands, agents get the platform's text alone, as on a deployment with none.
-  void agentDescription
-    .importOnce(() => readFormerDescriptionFile(workspaceService, kb, disk))
-    .catch((err: unknown) => logger('agent-instructions').warn('the agent description could not be copied from its former file:', { err }));
+  // repository has that text copied over, once, after the start-up phase
+  // (`spaces.start`): the file is read from the repository itself, which
+  // that phase has brought up. No working copy is made for it.
+  const formerDescription = async (): Promise<string | null> => {
+    const listed = await gitRunner.run(kbRepository.dir, ['ls-tree', firstRepository.defaultBranch, '--', PREAMBLE_FILE]).then(
+      (ran) => ran.stdout,
+      // No such branch yet: a new deployment, which never had the file.
+      () => '',
+    );
+    // A regular file only: a link at this name is not followed, and a folder is no description.
+    const blob = /^100(?:644|755) blob ([0-9a-f]+)\t/.exec(listed)?.[1];
+    return blob ? (await gitRunner.run(kbRepository.dir, ['cat-file', 'blob', blob])).stdout : null;
+  };
+  importFormerDescription = () =>
+    agentDescription
+      .importOnce(formerDescription)
+      .catch((err: unknown) => logger('agent-instructions').warn('the agent description could not be copied from its former file:', { err }));
   // The guide every agent is told to read first, composed when asked for —
   // the layout and the default branch are read per call, so a name the setup
   // save applies lands without a restart, and the distribution's hook sees
