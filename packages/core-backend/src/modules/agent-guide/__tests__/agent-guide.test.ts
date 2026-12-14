@@ -266,16 +266,20 @@ describe('what the guide tells an agent', () => {
    * Nothing under the plugins root is in the knowledge graph, and a personal
    * plugin is readable only by its owner — so a note filed there is never found
    * as knowledge again, by anyone. Agents asked to "save this for me" were
-   * taking "a personal space" as the place to put it. What the person calls
-   * private now has a home of its own, the personal knowledge folder, and the
-   * agent puts it there without a question.
+   * taking the personal plugin as the place to put it. What the person calls
+   * private has a home of its own, their personal space, and the agent puts
+   * it there without a question.
    */
-  it('says what is private goes in the personal knowledge folder without a question, and a personal plugin holds only skills and tools', async () => {
+  it('says what is private goes in the personal space without a question, and a personal plugin holds only skills and tools', async () => {
     const guide = await composeAgentGuide({ knowledgeBaseDir: 'Docs', skillsDir: 'Abilities', pluginsDir: 'Extensions' });
     const placement = section(guide, '## Where a new file goes').replace(/\s+/g, ' ');
-    expect(placement).toContain('What the person calls private goes in their personal knowledge folder, without a question.');
-    expect(placement).toContain('`my_knowledge_folder`');
-    expect(placement).toContain('Docs/personal/<email part>-<id>/');
+    expect(placement).toContain('What the person calls private goes in their personal space, without a question.');
+    expect(placement).toContain("`my_knowledge_folder` returns its name (`<Name>'s Knowledge`) and makes it on first use");
+    expect(placement).toContain('It has no drafts: a change applies at once, and the earlier text is kept as a version.');
+    expect(placement).toContain('It holds text files only.');
+    // The folder in the repository is no longer where private knowledge goes.
+    expect(placement).not.toContain('Docs/personal/<email part>-<id>/');
+    expect(placement).not.toContain('personal knowledge folder');
     expect(placement).toContain("A personal plugin holds only its owner's skills and tools");
     expect(placement).toContain('Extensions/personal/<email part>-<id>/');
     // A skill's own bundled files are part of the skill and stay welcome, so the
@@ -311,11 +315,15 @@ describe('what the guide tells an agent', () => {
    * of the WHOLE guide rather than out of one section. And every rendered
    * section names the shared layout, never the retired `personal-<id>`.
    */
-  it('calls the folder the "personal plugin" everywhere, names the new paths, and no longer a "space"', async () => {
+  it('calls the folder the "personal plugin" everywhere, names the new paths, and never calls the plugin a "space"', async () => {
     for (const layout of [DEFAULT_KB_LAYOUT, { knowledgeBaseDir: 'Docs', skillsDir: 'Abilities', pluginsDir: 'Extensions' }]) {
       const guide = await composeAgentGuide(layout);
-      for (const retired of ['personal space', 'private space', 'own space', 'personal-<id>']) {
+      for (const retired of ['private space', 'personal knowledge folder', 'personal-<id>']) {
         expect(guide, retired).not.toContain(retired);
+      }
+      // "Personal space" names the person's Knowledge space now, and only that.
+      for (const line of guide.split('\n').filter((l) => /personal space|own space/.test(l))) {
+        expect(line, line).not.toMatch(/plugin/i);
       }
       const plugins = 'pluginsDir' in layout ? layout.pluginsDir : DEFAULT_KB_LAYOUT.pluginsDir;
       const knowledge = 'knowledgeBaseDir' in layout ? layout.knowledgeBaseDir : DEFAULT_KB_LAYOUT.knowledgeBaseDir;
@@ -328,7 +336,9 @@ describe('what the guide tells an agent', () => {
       expect(prose).toContain(
         "A person's personal folders grant their owner access and deny `everyone` outright, Admin included, so opening a parent folder never opens them.",
       );
-      expect(prose).toContain(`${knowledge}/personal/<email part>-<id>/`);
+      // Private knowledge is a space now, not a folder under the knowledge root.
+      expect(prose).not.toContain(`${knowledge}/personal/<email part>-<id>/`);
+      expect(prose).toContain("<Name>'s Knowledge");
     }
   });
 

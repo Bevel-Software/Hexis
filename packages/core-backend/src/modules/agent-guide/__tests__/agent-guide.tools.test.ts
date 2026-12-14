@@ -96,8 +96,8 @@ describe('get_agent_guide', () => {
     for (const list of [registry.listExternal(), registry.listInternal()]) {
       const def = (await list).find((t) => t.name === GET_AGENT_GUIDE_TOOL);
       expect(def).toBeDefined();
-      expect(def!.description).toContain('ALWAYS call this first, before anything else in the platform.');
-      expect(def!.description).toContain('With no `section` it returns the start section');
+      expect(def!.description).toContain("The platform's guide to this knowledge base. ALWAYS call this first. ");
+      expect(def!.description).toContain('With no `section` it returns the start section: the default branch every file tool takes');
       expect(def!.description).toContain('only `"all"` returns the whole guide.');
       // The sections, a distribution's own included, by id and title.
       expect(def!.description).toContain(
