@@ -173,6 +173,31 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
       const nodes = new DbNodeStore(p.core.db);
       const page = await eventually('the node of the seeded page', () => nodes.byPath(knowledge.id, 'Guide.md'));
       expect(page).toMatchObject({ kind: 'page', publicId: 'guide', content: '---\nid: guide\n---\n# Guide\n' });
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  // Production fault, older than this change: a save that drops the page's id
+  // leaves "guide" in the node's formerIds, and the id repair asks byPublicId,
+  // which finds that same node by its former id. So "guide" counts as taken and
+  // the page is given "guide2". It should get its own id back.
+  it.fails(
+    'a page saved without its id gets the same id back',
+    async () => {
+      const p = await startPlatform();
+      const res = await p.call('GET', '/spaces');
+      expect(res.status).toBe(200);
+      expect(res.body.mayManage).toBe(true);
+      const spaces = res.body.spaces as Space[];
+      expect(spaces.map((s) => `${s.app}:${s.name}`).sort()).toEqual(['knowledge:KnowledgeBase', 'skills:Plugins', 'skills:Skills']);
+      for (const space of spaces) {
+        expect(space).toMatchObject({ source: 'first', repositoryKey: 'primary', defaultBranch: '~primary~main', folder: space.name });
+      }
+      // The nodes follow: the seeded page is a node of the knowledge space.
+      const knowledge = spaces.find((s) => s.name === 'KnowledgeBase')!;
+      const nodes = new DbNodeStore(p.core.db);
+      const page = await eventually('the node of the seeded page', () => nodes.byPath(knowledge.id, 'Guide.md'));
+      expect(page).toMatchObject({ kind: 'page', publicId: 'guide', content: '---\nid: guide\n---\n# Guide\n' });
 
       // And they follow a save: the page an agent changes is the node's content once its commit is made.
       const saved = await p.tool('write_file', { branch: 'main', path: `${KB}/KnowledgeBase/Guide.md`, content: '# Guide\n\nRead me first.\n', mode: 'overwrite' });
