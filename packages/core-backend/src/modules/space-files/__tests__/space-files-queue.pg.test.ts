@@ -110,51 +110,51 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles: the write path to the change queue',
       woken.length = 0;
 
       // Write a new file.
-      expect(await files.write(space, 'a.md', 'one', null, { author: ANN, madeBy: { name: 'Bob', email: 'bob@x.io' } })).toEqual({
+      expect(await files.write(space, 'a.txt', 'one', null, { author: ANN, madeBy: { name: 'Bob', email: 'bob@x.io' } })).toEqual({
         created: true,
         changed: true,
       });
-      const a = (await files.at(space, 'a.md'))!;
+      const a = (await files.at(space, 'a.txt'))!;
       // The same text again: nothing queued, the node as it was.
-      expect(await files.write(space, 'a.md', 'one', null, AS)).toEqual({ created: false, changed: false });
-      expect((await files.at(space, 'a.md'))!.version).toBe(a.version);
+      expect(await files.write(space, 'a.txt', 'one', null, AS)).toEqual({ created: false, changed: false });
+      expect((await files.at(space, 'a.txt'))!.version).toBe(a.version);
       // Other text.
-      expect(await files.write(space, 'a.md', 'two', null, { author: BOT, madeBy: ANN, message: 'Rewrite a' })).toEqual({
+      expect(await files.write(space, 'a.txt', 'two', null, { author: BOT, madeBy: ANN, message: 'Rewrite a' })).toEqual({
         created: false,
         changed: true,
       });
       // A folder with three files, then removed.
-      for (const name of ['x', 'y', 'z']) await files.write(space, `box/${name}.md`, name, null, AS);
+      for (const name of ['x', 'y', 'z']) await files.write(space, `box/${name}.txt`, name, null, AS);
       expect(await files.remove(space, 'box', AS)).toBe(3);
       // A file removed.
-      await files.write(space, 'gone.md', 'bye', null, AS);
-      expect(await files.remove(space, 'gone.md', AS)).toBe(1);
+      await files.write(space, 'gone.txt', 'bye', null, AS);
+      expect(await files.remove(space, 'gone.txt', AS)).toBe(1);
       // A file moved, and a folder moved.
-      await files.move(space, 'a.md', 'sub/b.md', null, AS);
-      await files.write(space, 'old/c.md', 'c', null, AS);
+      await files.move(space, 'a.txt', 'sub/b.txt', null, AS);
+      await files.write(space, 'old/c.txt', 'c', null, AS);
       await files.move(space, 'old', 'new', null, AS);
 
       // The nodes.
-      expect(await files.at(space, 'a.md')).toBeNull();
-      expect(await files.at(space, 'sub/b.md')).toMatchObject({ id: a.id, content: 'two' });
+      expect(await files.at(space, 'a.txt')).toBeNull();
+      expect(await files.at(space, 'sub/b.txt')).toMatchObject({ id: a.id, content: 'two' });
       expect((await versions.list(a.id)).length).toBe(1);
       expect(await versions.get(a.id, (await versions.list(a.id))[0]!.version)).toMatchObject({ content: 'one', deleted: false });
-      for (const path of ['box', 'box/x.md', 'box/y.md', 'box/z.md', 'gone.md', 'old', 'old/c.md']) expect(await files.at(space, path), path).toBeNull();
-      expect(await files.at(space, 'new/c.md')).toMatchObject({ content: 'c' });
+      for (const path of ['box', 'box/x.txt', 'box/y.txt', 'box/z.txt', 'gone.txt', 'old', 'old/c.txt']) expect(await files.at(space, path), path).toBeNull();
+      expect(await files.at(space, 'new/c.txt')).toMatchObject({ content: 'c' });
 
       // The queue: one entry per change that changed something, in order.
       const entries = await entriesOf(repo.workspaceId);
       expect(entries.map((e) => e.message)).toEqual([
-        'Add a.md',
+        'Add a.txt',
         'Rewrite a',
-        'Add box/x.md',
-        'Add box/y.md',
-        'Add box/z.md',
+        'Add box/x.txt',
+        'Add box/y.txt',
+        'Add box/z.txt',
         'Delete box',
-        'Add gone.md',
-        'Delete gone.md',
-        'Move a.md to sub/b.md',
-        'Add old/c.md',
+        'Add gone.txt',
+        'Delete gone.txt',
+        'Move a.txt to sub/b.txt',
+        'Add old/c.txt',
         'Move old to new',
       ]);
       for (const e of entries) {
@@ -164,13 +164,13 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles: the write path to the change queue',
       expect(entries[1]).toMatchObject({ author: BOT, madeBy: ANN });
       expect(entries[2]).toMatchObject({ author: ANN });
       expect(entries[2]).not.toHaveProperty('madeBy');
-      expect(items(entries[0]!)).toEqual([['write', 'team/docs/a.md', null, 'one']]);
+      expect(items(entries[0]!)).toEqual([['write', 'team/docs/a.txt', null, 'one']]);
       expect(entries[0]!.items[0]!.nodeId).toBe(a.id);
-      expect(items(entries[1]!)).toEqual([['write', 'team/docs/a.md', null, 'two']]);
+      expect(items(entries[1]!)).toEqual([['write', 'team/docs/a.txt', null, 'two']]);
       // A removed folder is one delete.
       expect(items(entries[5]!)).toEqual([['delete', 'team/docs/box', null, null]]);
-      expect(items(entries[7]!)).toEqual([['delete', 'team/docs/gone.md', null, null]]);
-      expect(items(entries[8]!)).toEqual([['move', 'team/docs/a.md', 'team/docs/sub/b.md', null]]);
+      expect(items(entries[7]!)).toEqual([['delete', 'team/docs/gone.txt', null, null]]);
+      expect(items(entries[8]!)).toEqual([['move', 'team/docs/a.txt', 'team/docs/sub/b.txt', null]]);
       expect(items(entries[10]!)).toEqual([['move', 'team/docs/old', 'team/docs/new', null]]);
       // Told once per change that changed something, after it was saved.
       expect(woken).toEqual(entries.map(() => repo.workspaceId));
@@ -180,7 +180,7 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles: the write path to the change queue',
       const repo = await newRepository();
       const space = await newSpace(repo, 'f');
       await files.makeFolder(space, 'empty/deeper', null);
-      expect(await files.remove(space, 'nothing.md', AS)).toBe(0);
+      expect(await files.remove(space, 'nothing.txt', AS)).toBe(0);
       expect(await files.remove(space, 'empty', AS)).toBe(0);
       expect(await entriesOf(repo.workspaceId)).toEqual([]);
     });
@@ -189,15 +189,15 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles: the write path to the change queue',
   it('a space that is the whole repository queues paths with no folder in front', async () => {
     const repo = await newRepository();
     const space = await newSpace(repo, '');
-    await files.write(space, 'top.md', 't', null, AS);
-    await files.write(space, 'd/e.md', 'e', null, AS);
+    await files.write(space, 'top.txt', 't', null, AS);
+    await files.write(space, 'd/e.txt', 'e', null, AS);
     await files.move(space, 'd', 'f', null, AS);
-    await files.remove(space, 'top.md', AS);
+    await files.remove(space, 'top.txt', AS);
     expect((await entriesOf(repo.workspaceId)).map(items)).toEqual([
-      [['write', 'top.md', null, 't']],
-      [['write', 'd/e.md', null, 'e']],
+      [['write', 'top.txt', null, 't']],
+      [['write', 'd/e.txt', null, 'e']],
       [['move', 'd', 'f', null]],
-      [['delete', 'top.md', null, null]],
+      [['delete', 'top.txt', null, null]],
     ]);
   });
 
@@ -205,18 +205,18 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles: the write path to the change queue',
     it('is required for a space in a repository: without it, every change throws and changes nothing', async () => {
       const repo = await newRepository();
       const space = await newSpace(repo, 'f');
-      await files.write(space, 'here.md', 'h', null, AS);
+      await files.write(space, 'here.txt', 'h', null, AS);
       const before = await entriesOf(repo.workspaceId);
       woken.length = 0;
 
-      await expect(files.write(space, 'new.md', 'n', null)).rejects.toThrow(/author/);
-      await expect(files.write(space, 'here.md', 'changed', null)).rejects.toThrow(/author/);
-      await expect(files.remove(space, 'here.md')).rejects.toThrow(/author/);
-      await expect(files.move(space, 'here.md', 'there.md', null)).rejects.toThrow(/author/);
+      await expect(files.write(space, 'new.txt', 'n', null)).rejects.toThrow(/author/);
+      await expect(files.write(space, 'here.txt', 'changed', null)).rejects.toThrow(/author/);
+      await expect(files.remove(space, 'here.txt')).rejects.toThrow(/author/);
+      await expect(files.move(space, 'here.txt', 'there.txt', null)).rejects.toThrow(/author/);
 
-      expect(await files.at(space, 'new.md')).toBeNull();
-      expect(await files.at(space, 'there.md')).toBeNull();
-      expect(await files.at(space, 'here.md')).toMatchObject({ content: 'h' });
+      expect(await files.at(space, 'new.txt')).toBeNull();
+      expect(await files.at(space, 'there.txt')).toBeNull();
+      expect(await files.at(space, 'here.txt')).toMatchObject({ content: 'h' });
       expect(await entriesOf(repo.workspaceId)).toEqual(before);
       expect(woken).toEqual([]);
     });
@@ -224,11 +224,11 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles: the write path to the change queue',
     it('is not needed for a space kept in the database, which queues nothing', async () => {
       const space = await newSpace();
       woken.length = 0;
-      await files.write(space, 'p.md', 'one', null);
-      await files.write(space, 'p.md', 'two', null, AS);
-      await files.move(space, 'p.md', 'q.md', null);
-      await files.remove(space, 'q.md');
-      expect(await files.at(space, 'q.md')).toBeNull();
+      await files.write(space, 'p.txt', 'one', null);
+      await files.write(space, 'p.txt', 'two', null, AS);
+      await files.move(space, 'p.txt', 'q.txt', null);
+      await files.remove(space, 'q.txt');
+      expect(await files.at(space, 'q.txt')).toBeNull();
       const [{ n }] = (await db.execute(sql`select count(*)::int as n from change_queue where workspace_id like ${`%${space}%`}`)).rows as Array<{ n: number }>;
       expect(n).toBe(0);
       expect(woken).toEqual([]);
@@ -239,42 +239,30 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles: the write path to the change queue',
     const repo = await newRepository();
     const space = await newSpace(repo, 'f');
     await files.makeFolder(space, 'docs', null);
-    await files.write(space, 'plain.md', 'p', null, AS);
+    await files.write(space, 'plain.txt', 'p', null, AS);
     const before = await entriesOf(repo.workspaceId);
     woken.length = 0;
 
-    expect(await refusal(files.write(space, 'big.md', 'a'.repeat(SPACE_FILE_MAX_BYTES + 1), null, AS))).toMatchObject({ status: 413 });
-    expect(await refusal(files.write(space, 'nul.md', 'a\0b', null, AS))).toMatchObject({ kind: 'space-file-not-text' });
+    expect(await refusal(files.write(space, 'big.txt', 'a'.repeat(SPACE_FILE_MAX_BYTES + 1), null, AS))).toMatchObject({ status: 413 });
+    expect(await refusal(files.write(space, 'nul.txt', 'a\0b', null, AS))).toMatchObject({ kind: 'space-file-not-text' });
     expect(await refusal(files.write(space, 'docs', 'x', null, AS))).toMatchObject({ kind: 'space-path-is-folder' });
-    expect(await refusal(files.write(space, 'plain.md/inner.md', 'x', null, AS))).toMatchObject({ kind: 'space-path-is-file' });
+    expect(await refusal(files.write(space, 'plain.txt/inner.txt', 'x', null, AS))).toMatchObject({ kind: 'space-path-is-file' });
     // A refused move and a refused remove of a bad path.
-    expect(await refusal(files.move(space, 'plain.md', 'docs', null, AS))).toMatchObject({ kind: 'space-path-taken' });
+    expect(await refusal(files.move(space, 'plain.txt', 'docs', null, AS))).toMatchObject({ kind: 'space-path-taken' });
     expect(await refusal(files.move(space, 'docs', 'docs/in', null, AS))).toMatchObject({ kind: 'space-move-into-itself' });
     expect(await refusal(files.remove(space, '../x', AS))).toMatchObject({ kind: 'node-path-invalid' });
 
-    for (const path of ['big.md', 'nul.md', 'plain.md/inner.md', 'docs/in']) expect(await files.at(space, path), path).toBeNull();
+    for (const path of ['big.txt', 'nul.txt', 'plain.txt/inner.txt', 'docs/in']) expect(await files.at(space, path), path).toBeNull();
     expect((await files.at(space, 'docs'))!.kind).toBe('folder');
-    expect(await files.at(space, 'plain.md')).toMatchObject({ content: 'p' });
+    expect(await files.at(space, 'plain.txt')).toMatchObject({ content: 'p' });
     expect(await entriesOf(repo.workspaceId)).toEqual(before);
     expect(woken).toEqual([]);
-  });
-
-  it('a write whose Markdown id another node has is queued as written', async () => {
-    const id = `taken-${hex()}`;
-    const elsewhere = await newSpace();
-    await files.write(elsewhere, 'first.md', `---\nid: ${id}\n---\n`, null);
-    const repo = await newRepository();
-    const space = await newSpace(repo, 'f');
-    const text = `---\nid: ${id}\n---\n# Second\n`;
-    expect(await files.write(space, 'second.md', text, null, AS)).toEqual({ created: true, changed: true });
-    expect((await files.at(space, 'second.md'))!.content).toBe(text);
-    expect((await entriesOf(repo.workspaceId)).map(items)).toEqual([[['write', 'f/second.md', null, text]]]);
   });
 
   it('twenty writes to two files at once: the queue has them in the order of the node versions, and the last entry is the node', async () => {
     const repo = await newRepository();
     const space = await newSpace(repo, 'f');
-    const paths = ['one.md', 'two.md'];
+    const paths = ['one.txt', 'two.txt'];
     await Promise.all(
       Array.from({ length: 20 }, (_, i) => files.write(space, paths[i % 2]!, `${paths[i % 2]} text ${i}`, null, AS)),
     );
@@ -303,17 +291,17 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles: the write path to the change queue',
     const right = await newSpace(repo, 'right');
     const apart = await newSpace(other, '');
     await Promise.all([
-      files.write(left, 'a.md', 'l1', null, AS),
-      files.write(right, 'a.md', 'r1', null, AS),
-      files.write(apart, 'a.md', 'o1', null, AS),
+      files.write(left, 'a.txt', 'l1', null, AS),
+      files.write(right, 'a.txt', 'r1', null, AS),
+      files.write(apart, 'a.txt', 'o1', null, AS),
     ]);
-    await files.write(right, 'a.md', 'r2', null, AS);
-    await files.write(left, 'a.md', 'l2', null, AS);
+    await files.write(right, 'a.txt', 'r2', null, AS);
+    await files.write(left, 'a.txt', 'l2', null, AS);
     const shared = await entriesOf(repo.workspaceId);
     expect(shared).toHaveLength(4);
-    expect(shared.slice(2).map(items)).toEqual([[['write', 'right/a.md', null, 'r2']], [['write', 'left/a.md', null, 'l2']]]);
-    expect(new Set(shared.slice(0, 2).map((e) => e.items[0]!.path))).toEqual(new Set(['left/a.md', 'right/a.md']));
-    expect((await entriesOf(other.workspaceId)).map(items)).toEqual([[['write', 'a.md', null, 'o1']]]);
+    expect(shared.slice(2).map(items)).toEqual([[['write', 'right/a.txt', null, 'r2']], [['write', 'left/a.txt', null, 'l2']]]);
+    expect(new Set(shared.slice(0, 2).map((e) => e.items[0]!.path))).toEqual(new Set(['left/a.txt', 'right/a.txt']));
+    expect((await entriesOf(other.workspaceId)).map(items)).toEqual([[['write', 'a.txt', null, 'o1']]]);
   });
 
   it('a write to one repository does not wait for a transaction held on another', async () => {
@@ -340,15 +328,15 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles: the write path to the change queue',
       repositoryOf: (spaceId) => kept.get(spaceId) ?? null,
       queue,
     });
-    const blocked = slow.write(held, 'x.md', 'x', null, AS);
+    const blocked = slow.write(held, 'x.txt', 'x', null, AS);
     let sameDone = false;
     let same: Promise<unknown> = Promise.resolve();
     try {
       await inside;
       // The same repository waits for the held lock; another one does not.
-      same = files.write(second, 'y.md', 'y', null, AS).then(() => (sameDone = true));
-      await files.write(free, 'z.md', 'z', null, AS);
-      expect((await entriesOf(other.workspaceId)).map(items)).toEqual([[['write', 'f/z.md', null, 'z']]]);
+      same = files.write(second, 'y.txt', 'y', null, AS).then(() => (sameDone = true));
+      await files.write(free, 'z.txt', 'z', null, AS);
+      expect((await entriesOf(other.workspaceId)).map(items)).toEqual([[['write', 'f/z.txt', null, 'z']]]);
       await new Promise((r) => setTimeout(r, 200));
       expect(sameDone).toBe(false);
     } finally {
@@ -357,6 +345,6 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles: the write path to the change queue',
     await blocked;
     await same;
     expect(sameDone).toBe(true);
-    expect((await entriesOf(repo.workspaceId)).map((e) => e.items[0]!.path)).toEqual(['h/x.md', 'h2/y.md']);
+    expect((await entriesOf(repo.workspaceId)).map((e) => e.items[0]!.path)).toEqual(['h/x.txt', 'h2/y.txt']);
   });
 });

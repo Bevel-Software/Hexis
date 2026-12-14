@@ -44,6 +44,15 @@ const addAll = (cwd: string, paths: string[]): void => {
   }
 };
 
+/** Add the paths, commit as the entry's author, push; the commit, or null when nothing changed. */
+const commitAs = async (repo: { work: string }, entry: ChangeQueueEntry, paths: string[]): Promise<string | null> => {
+  addAll(repo.work, paths);
+  if (git(repo.work, 'status', '--porcelain', '--untracked-files=no') === '') return null;
+  git(repo.work, '-c', `user.name=${entry.author.name}`, '-c', `user.email=${entry.author.email}`, 'commit', '-q', '-m', entry.message ?? 'Update');
+  git(repo.work, 'push', '-q', 'origin', 'HEAD:main');
+  return git(repo.work, 'rev-parse', 'HEAD');
+};
+
 describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
   let db: Database;
   let close: () => Promise<void>;
@@ -336,6 +345,126 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
     // `a`'s runner commits into `a`'s tree whatever the workspace: look only at `a`.
     await jobs[0]!.run(new AbortController().signal);
     expect(history(a).map((c) => c.message)).toContain('A');
+  });
+
+  describe('drainAll takes back what a stopped process left applying', () => {
+    it('at its first call: the entry goes back to waiting and is applied, in order with the ones behind it', async () => {
+      const repo = newRepo();
+      const left = await save(repo, 'Left half-taken', [write('f/a.md', 'a')]);
+      const behind = await save(repo, 'Behind it', [write('f/b.md', 'b')]);
+      // A process claimed it and stopped.
+      expect((await queue.claimNext(repo.workspaceId))!.id).toBe(left);
+      // Nothing passes it while it is applying.
+      await repo.runner.drain(repo.workspaceId);
+      expect(history(repo)).toEqual([]);
+      // A new process: its first slow look.
+      const fresh = new ChangeRunner({ queue, checkoutDir: async () => repo.work, commit: (entry, paths) => commitAs(repo, entry, paths) });
+      await fresh.drainAll();
+      expect(history(repo).map((c) => c.message)).toEqual(['Left half-taken', 'Behind it']);
+      expect((await queue.byId(left))!.status).toBe('applied');
+      expect((await queue.byId(behind))!.status).toBe('applied');
+    });
+
+    it('not at a later call of the same runner', async () => {
+      const repo = newRepo();
+      const runner = new ChangeRunner({ queue, checkoutDir: async () => repo.work, commit: (entry, paths) => commitAs(repo, entry, paths) });
+      await runner.drainAll();
+      const id = await save(repo, 'Taken', [write('f/a.md', 'a')]);
+      expect((await queue.claimNext(repo.workspaceId))!.id).toBe(id);
+      await runner.drainAll();
+      expect((await queue.byId(id))!.status).toBe('applying');
+      expect(history(repo)).toEqual([]);
+      // Put back for the other tests: the entry is the one this test claimed.
+      expect(await queue.markFailed(id, 'test')).toBe(true);
+      expect(await queue.requeue(id)).toBe(true);
+      await runner.drain(repo.workspaceId);
+      expect((await queue.byId(id))!.status).toBe('applied');
+    });
+
+    // A server-worker that starts while another is applying an entry takes
+    // that entry back too: reviveApplying puts back every applying entry, not
+    // only the ones a stopped process left.
+    it('while a live runner is applying an entry: each entry still ends in git once, in order', async () => {
+      const repo = newRepo();
+      const first = await save(repo, 'One', [write('f/n.md', '1')]);
+      const second = await save(repo, 'Two', [write('f/n.md', '2')]);
+      const calls: number[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      let inside!: () => void;
+      const reached = new Promise<void>((resolve) => (inside = resolve));
+      const live = new ChangeRunner({
+        queue,
+        checkoutDir: async () => repo.work,
+        commit: async (entry, paths) => {
+          calls.push(entry.id);
+          if (entry.id === first && calls.filter((id) => id === first).length === 1) {
+            inside();
+            await gate;
+          }
+          return commitAs(repo, entry, paths);
+        },
+      });
+      const running = live.drain(repo.workspaceId);
+      await reached;
+      const started = new ChangeRunner({
+        queue,
+        checkoutDir: async () => repo.work,
+        commit: async (entry, paths) => {
+          calls.push(entry.id);
+          return commitAs(repo, entry, paths);
+        },
+      });
+      await started.drainAll();
+      release();
+      await running;
+      await live.drain(repo.workspaceId);
+      expect(history(repo).map((c) => c.message)).toEqual(['One', 'Two']);
+      expect(git(repo.work, 'show', 'HEAD:f/n.md')).toBe('2');
+      expect(git(repo.work, 'status', '--porcelain')).toBe('');
+      for (const id of [first, second]) expect((await queue.byId(id))!.status).toBe('applied');
+      // The first entry was attempted by both runners; git has it once.
+      expect(calls.filter((id) => id === first)).toHaveLength(2);
+    });
+  });
+
+  describe('a runner that starts while another is applying', () => {
+    // reviveApplying puts back every applying entry, also one a live runner
+    // holds. Here the live runner was paused before it put the entry's files
+    // into the tree (checkoutDir); the new one applies both entries; the
+    // live one then writes the first entry's older text and commits it over
+    // the second. Git ends with the text the nodes left behind.
+    it.fails('commits nothing twice and leaves git with the last text', async () => {
+      const repo = newRepo();
+      const first = await save(repo, 'One', [write('f/n.md', '1')]);
+      await save(repo, 'Two', [write('f/n.md', '2')]);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      let inside!: () => void;
+      const reached = new Promise<void>((resolve) => (inside = resolve));
+      let paused = false;
+      const live = new ChangeRunner({
+        queue,
+        checkoutDir: async (entry) => {
+          if (entry.id === first && !paused) {
+            paused = true;
+            inside();
+            await gate;
+          }
+          return repo.work;
+        },
+        commit: (entry, paths) => commitAs(repo, entry, paths),
+      });
+      const running = live.drain(repo.workspaceId);
+      await reached;
+      const started = new ChangeRunner({ queue, checkoutDir: async () => repo.work, commit: (entry, paths) => commitAs(repo, entry, paths) });
+      await started.drainAll();
+      expect(history(repo).map((c) => c.message)).toEqual(['One', 'Two']);
+      release();
+      await running;
+      expect(history(repo).map((c) => c.message)).toEqual(['One', 'Two']);
+      expect(git(repo.work, 'show', 'HEAD:f/n.md')).toBe('2');
+    });
   });
 
   describe('a change queued while a drain is ending', () => {
