@@ -117,7 +117,8 @@ describe.skipIf(!PG_ADMIN_URL)('plugins, tools and personal folders on the nodes
     const mark = await lastId();
     const from = await hostHead();
     const answer = await make();
-    const entries = await entriesAfter(mark);
+    // The access mirror's own entry may land in the same moment: a change of its own, as above.
+    const entries = (await entriesAfter(mark)).filter((entry) => entry.message !== 'Update access.md from the access settings');
     return {
       answer,
       entries,

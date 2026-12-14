@@ -170,14 +170,15 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
   });
 
   describe('the first repository', () => {
-    it('is written from the settings at every start: one row, on its host, with the branch they name now', async () => {
+    it('is read from the settings once: one row, on its host; a later start keeps the row as it is (dbb02f371)', async () => {
       const { service, repositories } = build();
       await service.seedFirstSpaces();
       const row = (await repositories.byKey('primary'))!;
       expect(row).toMatchObject({ source: 'external', url: FIRST_URL, defaultBranch: 'main' });
       firstDefaultBranch = 'trunk';
       await service.seedFirstSpaces();
-      expect(await repositories.byKey('primary')).toMatchObject({ id: row.id, defaultBranch: 'trunk' });
+      // The row is the first repository's from then on: what the settings say later is not read into it.
+      expect(await repositories.byKey('primary')).toMatchObject({ id: row.id, defaultBranch: 'main' });
       expect((await repositories.list()).filter((r) => r.key === 'primary')).toHaveLength(1);
       // The spaces were made once.
       expect(await service.list()).toHaveLength(3);
