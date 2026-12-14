@@ -469,6 +469,43 @@ describe.skipIf(!PG_ADMIN_URL)('where a space keeps its content, and removing on
       },
       PG_TEST_TIMEOUT,
     );
+
+    it(
+      'is removed like any space: the bin purges it after 30 days and keeps the first repository',
+      async () => {
+        const p = build();
+        await p.service.seedFirstSpaces();
+        const [first] = await p.service.list('knowledge');
+        expect(await p.service.remove(first!.id)).toBe(true);
+        expect(await p.service.get(first!.id)).toBeNull();
+        const day = 24 * 60 * 60 * 1000;
+        now = new Date(Date.now() + SPACE_BIN_KEEPS_MS + day);
+        await p.bin.empty();
+        expect(await p.spaces.list({ includeDeleted: true })).toHaveLength(2);
+        expect(await p.repositories.byKey('primary')).toMatchObject({ source: 'external' });
+        // The repository is refused by the bin, whoever asks.
+        expect(kindOf(await refusal(p.bin.discardRepository((await p.repositories.byKey('primary'))!.id)))).toBe('repository-primary-reserved');
+      },
+      PG_TEST_TIMEOUT,
+    );
+
+    // PINNED: `seedFirstSpaces` (spaces.service.ts) makes the first spaces again "while no space exists",
+    // counting removed ones; once the bin has purged every one of them, the next start makes them again.
+    it.fails(
+      'does not come back at the next start once every first space was removed and the bin purged them',
+      async () => {
+        const p = build();
+        await p.service.seedFirstSpaces();
+        for (const space of await p.service.list()) expect(await p.service.remove(space.id)).toBe(true);
+        now = new Date(Date.now() + SPACE_BIN_KEEPS_MS + 24 * 60 * 60 * 1000);
+        await p.bin.empty();
+        expect(await p.spaces.list({ includeDeleted: true })).toEqual([]);
+        // The next start of the server.
+        await p.service.seedFirstSpaces();
+        expect((await p.service.list()).map((s) => s.name)).toEqual([]);
+      },
+      PG_TEST_TIMEOUT,
+    );
   });
 
   describe('removing a space', () => {

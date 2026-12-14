@@ -1,12 +1,12 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
   createCoreServices,
@@ -63,13 +63,20 @@ async function eventually<T>(what: string, check: () => Promise<T | null | undef
   }
 }
 
-async function startPlatform(seeded: Record<string, string> = {}) {
+/**
+ * `keptByHexis`: the first repository is one Hexis keeps (no address in the
+ * settings), its bare repository put where the platform keeps it before the
+ * start; otherwise it is on a host, the bare repository in a temp folder.
+ * `newDeployment`: none of the old template's folders (D114), so no space.
+ */
+async function startPlatform(seeded: Record<string, string> = {}, opts: { keptByHexis?: boolean; newDeployment?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'spaces-whole-'));
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const seed = join(root, 'seed');
-  await seedExistingDeployment(seed);
+  if (opts.newDeployment) await cp(defaultKbTemplateDir(), seed, { recursive: true });
+  else await seedExistingDeployment(seed);
   await writeFile(join(seed, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
-  await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '---\nid: guide\n---\n# Guide\n');
+  if (!opts.newDeployment) await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '---\nid: guide\n---\n# Guide\n');
   for (const [file, text] of Object.entries(seeded)) {
     await mkdir(dirname(join(seed, file)), { recursive: true });
     await writeFile(join(seed, file), text);
@@ -80,6 +87,10 @@ async function startPlatform(seeded: Record<string, string> = {}) {
   await run('git', [...identity, 'commit', '-qm', 'Seed test knowledge base'], { cwd: seed });
   const repository = join(root, 'repository.git');
   await run('git', ['clone', '-q', '--bare', seed, repository]);
+  if (opts.keptByHexis) {
+    await mkdir(join(root, 'backups', 'managed-repository'), { recursive: true });
+    await run('git', ['clone', '-q', '--bare', seed, join(root, 'backups', 'managed-repository', 'knowledge-base.git')]);
+  }
 
   const server = createServer();
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -98,13 +109,13 @@ async function startPlatform(seeded: Record<string, string> = {}) {
      agentUploadsRoot: join(root, 'uploads'), docExtractCacheRoot: join(root, 'extracts'),
     jwtSecret: 'spaces-whole-test-secret', adminEmail: 'admin@example.com', adminPassword: 'test-password',
     oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
-    kbRepoUrl: repository, kbDirName: KB, gitUsername: '', gitToken: '',
+    kbRepoUrl: opts.keptByHexis ? '' : repository, kbDirName: KB, gitUsername: '', gitToken: '',
     kbTemplateDir: defaultKbTemplateDir(), starterPacksDir: defaultStarterPacksDir(),
     updateCheckEnabled: false, loginPasswordEnabled: true, allowedEmailDomains: [],
     secretsEncKey: randomBytes(32).toString('base64'), internalTokenSecret: 'spaces-whole-internal-secret',
     embedSharedSecret: '', trustProxy: '', gitTimeoutMs: 30_000,
     publicBackendUrl: baseUrl, publicFrontendUrl: baseUrl, configuredPublicFrontendUrl: baseUrl,
-    settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main' },
+    settingsEnv: opts.keptByHexis ? { DEFAULT_BRANCH: 'main' } : { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main' },
   };
   const core = await createCoreServices(config, { mirrorSharedBindings: false });
   stops.push(() => stopCore(core));
@@ -177,7 +188,8 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
       const spaces = res.body.spaces as Space[];
       expect(spaces.map((s) => `${s.app}:${s.name}`).sort()).toEqual(['knowledge:KnowledgeBase', 'skills:Plugins', 'skills:Skills']);
       for (const space of spaces) {
-        expect(space).toMatchObject({ source: 'first', repositoryKey: 'primary', defaultBranch: '~primary~main', folder: space.name });
+        // The first repository is on a host here (a bare repository in a temp folder): its spaces are mirrors.
+        expect(space).toMatchObject({ source: 'mirror', repositoryKey: 'primary', defaultBranch: '~primary~main', folder: space.name });
       }
       // The nodes follow: the seeded page is a node of the knowledge space.
       const knowledge = spaces.find((s) => s.name === 'KnowledgeBase')!;
@@ -199,7 +211,8 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
       const spaces = res.body.spaces as Space[];
       expect(spaces.map((s) => `${s.app}:${s.name}`).sort()).toEqual(['knowledge:KnowledgeBase', 'skills:Plugins', 'skills:Skills']);
       for (const space of spaces) {
-        expect(space).toMatchObject({ source: 'first', repositoryKey: 'primary', defaultBranch: '~primary~main', folder: space.name });
+        // The first repository is on a host here (a bare repository in a temp folder): its spaces are mirrors.
+        expect(space).toMatchObject({ source: 'mirror', repositoryKey: 'primary', defaultBranch: '~primary~main', folder: space.name });
       }
       // The nodes follow: the seeded page is a node of the knowledge space.
       const knowledge = spaces.find((s) => s.name === 'KnowledgeBase')!;
@@ -813,6 +826,174 @@ describe.skipIf(!PG_ADMIN_URL)('access.md written from the rules through the who
       // The file stays where the folder is now, naming it.
       await eventually('the access.md of the moved folder', async () => (await p.committed(p.repository, 'KnowledgeBase/Crew/access.md'))?.includes(`folder: ${team.id}`));
       expect(await p.committed(p.repository, 'KnowledgeBase/Team/access.md')).toBeNull();
+    },
+    PG_TEST_TIMEOUT,
+  );
+});
+
+/**
+ * c4fe85ba9: the spaces a deployment older than spaces was given for its
+ * folders are spaces like any other. Only the bin keeps the first repository.
+ */
+describe.skipIf(!PG_ADMIN_URL)('the spaces of a deployment older than spaces, through the whole server', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const rowOf = async (p: Awaited<ReturnType<typeof startPlatform>>, table: 'repositories' | 'spaces', column: 'key' | 'id', value: string) =>
+    (await p.core.db.execute(sql`select * from ${sql.identifier(table)} where ${sql.identifier(column)} = ${value}`)).rows[0] as
+      | Record<string, unknown>
+      | undefined;
+
+  it(
+    'kept by Hexis: lists them as hexis, one changes app and back, one is removed and purged, and the first repository stays',
+    async () => {
+      const p = await startPlatform({}, { keptByHexis: true });
+      const listed = (await p.call('GET', '/spaces')).body.spaces as Array<Space & { mirror: unknown }>;
+      expect(listed.map((s) => `${s.app}:${s.name}`).sort()).toEqual(['knowledge:KnowledgeBase', 'skills:Plugins', 'skills:Skills']);
+      for (const space of listed) {
+        expect(space).toMatchObject({ source: 'hexis', repositoryKey: 'primary', defaultBranch: '~primary~main', folder: space.name, mirror: null });
+      }
+      expect(await rowOf(p, 'repositories', 'key', 'primary')).toMatchObject({ source: 'managed', url: null });
+
+      // It changes its app, and back.
+      const knowledge = listed.find((s) => s.name === 'KnowledgeBase')!;
+      const moved = await p.call('PATCH', `/spaces/${knowledge.id}`, { app: 'skills' });
+      expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+      expect(moved.body.space).toMatchObject({ id: knowledge.id, app: 'skills', source: 'hexis' });
+      const back = await p.call('PATCH', `/spaces/${knowledge.id}`, { app: 'knowledge' });
+      expect(back.status, JSON.stringify(back.body)).toBe(200);
+      expect(back.body.space).toMatchObject({ app: 'knowledge' });
+
+      // One is removed: gone from the list, its repository row and its folder still there.
+      const plugins = listed.find((s) => s.name === 'Plugins')!;
+      const removed = await p.call('DELETE', `/spaces/${plugins.id}`);
+      expect(removed.status, JSON.stringify(removed.body)).toBe(204);
+      expect(((await p.call('GET', '/spaces')).body.spaces as Space[]).map((s) => s.name).sort()).toEqual(['KnowledgeBase', 'Skills']);
+      expect(await rowOf(p, 'repositories', 'key', 'primary')).toBeDefined();
+      const managed = join(p.backupsRoot, 'managed-repository', 'knowledge-base.git');
+      expect(await p.committed(managed, 'Plugins/.gitkeep')).toBe('');
+
+      // The bin is emptied 31 days on: the space is purged, the first repository is not.
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 31 * DAY });
+      try {
+        await p.core.spaces.bin.empty();
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(await rowOf(p, 'spaces', 'id', plugins.id)).toBeUndefined();
+      expect(await rowOf(p, 'repositories', 'key', 'primary')).toMatchObject({ source: 'managed' });
+      expect(await p.committed(managed, 'KnowledgeBase/Guide.md')).toContain('# Guide');
+      expect(((await p.call('GET', '/spaces')).body.spaces as Space[]).map((s) => s.name).sort()).toEqual(['KnowledgeBase', 'Skills']);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'on a host: each space carries the mirror block, a sync direction of both is saved, and the five-minute check exchanges it',
+    async () => {
+      const p = await startPlatform();
+      const listed = (await p.call('GET', '/spaces')).body.spaces as Array<Space & { mirror: Record<string, unknown> | null }>;
+      expect(listed).toHaveLength(3);
+      for (const space of listed) {
+        expect(space).toMatchObject({ source: 'mirror', repositoryKey: 'primary' });
+        expect(space.mirror).toMatchObject({ url: p.repository, branch: 'main', hasToken: false, syncDirection: 'hexis' });
+      }
+      const knowledge = listed.find((s) => s.name === 'KnowledgeBase')!;
+      const both = await p.call('PATCH', `/spaces/${knowledge.id}`, { syncDirection: 'both' });
+      expect(both.status, JSON.stringify(both.body)).toBe(200);
+      expect((both.body.space as { mirror: unknown }).mirror).toMatchObject({ syncDirection: 'both' });
+      expect(await rowOf(p, 'repositories', 'key', 'primary')).toMatchObject({ sync_direction: 'both' });
+      // Every space of the repository says so: the setting is the repository's.
+      for (const space of (await p.call('GET', '/spaces')).body.spaces as Array<{ mirror: unknown }>) {
+        expect(space.mirror).toMatchObject({ syncDirection: 'both' });
+      }
+
+      // Someone commits on the host; the five-minute check brings it in.
+      const work = await mkdtemp(join(tmpdir(), 'spaces-whole-host-'));
+      stops.push(() => rm(work, { recursive: true, force: true }));
+      await run('git', ['clone', '-q', p.repository, work]);
+      await writeFile(join(work, 'KnowledgeBase', 'From the host.md'), '---\nid: from-the-host\n---\n# From the host\n');
+      await run('git', ['add', '.'], { cwd: work });
+      await run('git', ['-c', 'user.name=Host', '-c', 'user.email=host@example.com', 'commit', '-qm', 'From the host'], { cwd: work });
+      await run('git', ['push', '-q', 'origin', 'HEAD:main'], { cwd: work });
+
+      await p.core.spaces.sync.checkAll();
+      const read = await eventually('the page from the host on the default branch', async () => {
+        const res = await p.tool('read_file', { branch: 'main', path: `${KB}/KnowledgeBase/From the host.md` });
+        return res.status === 200 ? res : null;
+      });
+      expect(JSON.stringify(read.body)).toContain('# From the host');
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'after its Skills space is removed: what list_skills and the skill catalogue serve of the Skills folder',
+    async () => {
+      const p = await startPlatform({ 'Skills/brief-writer/SKILL.md': '---\nname: brief-writer\ndescription: Writes briefs.\n---\n# Brief writer\n' });
+      const names = async () => {
+        const tool = await p.tool('list_skills', {});
+        const catalogue = await p.call('GET', '/skills');
+        return { tool: JSON.stringify(tool.body).includes('brief-writer'), catalogue: JSON.stringify(catalogue.body).includes('brief-writer') };
+      };
+      await eventually('the skill listed while its space is there', async () => {
+        const seen = await names();
+        return seen.tool && seen.catalogue;
+      });
+      const skills = ((await p.call('GET', '/spaces')).body.spaces as Space[]).find((s) => s.name === 'Skills')!;
+      expect((await p.call('DELETE', `/spaces/${skills.id}`)).status).toBe(204);
+      // Task question 5: neither serves them once the space is removed.
+      const after = await names();
+      // The files stay in the first repository's Skills folder, and its name stays taken while they are there.
+      expect(await p.committed(p.repository, 'Skills/brief-writer/SKILL.md')).toContain('brief-writer');
+      const again = await p.call('POST', '/spaces', { app: 'skills', name: 'Skills' });
+      expect(again).toMatchObject({ status: 409, body: { kind: 'space-name-taken' } });
+      expect(after).toEqual({ tool: false, catalogue: false });
+    },
+    PG_TEST_TIMEOUT,
+  );
+});
+
+/** c4fe85ba9: a starter pack is offered while no space for the team exists, through its routes. */
+describe.skipIf(!PG_ADMIN_URL)('the starter pack offer, through the whole server', () => {
+  type Status = { offered: boolean; packs: Array<{ id: string; name: string }> };
+  const REFUSED = 'This deployment already has a space, so starter pages are no longer offered.';
+
+  it(
+    'is offered with no space, still with a personal or a pack-named space, and no longer once a team space exists',
+    async () => {
+      const p = await startPlatform({}, { newDeployment: true });
+      expect((await p.call('GET', '/spaces')).body.spaces).toEqual([]);
+      const status = async () => (await p.call('GET', '/onboarding/starter-packs')).body as Status;
+      const first = await status();
+      expect(first.offered).toBe(true);
+      const pack = first.packs.find((candidate) => candidate.id === 'sales')!;
+      expect(pack).toBeDefined();
+
+      // A personal space is its owner's alone.
+      const personal = await p.call('POST', '/spaces/personal', { app: 'knowledge' });
+      expect(personal.status, JSON.stringify(personal.body)).toBeLessThan(300);
+      expect((await status()).offered).toBe(true);
+
+      // A space with the name a pack gives its own is what an interrupted try left.
+      const packNamed = await p.call('POST', '/spaces', { app: 'knowledge', name: pack.name });
+      expect(packNamed.status, JSON.stringify(packNamed.body)).toBe(201);
+      expect((await status()).offered).toBe(true);
+
+      // A space for the team ends the offer, and the choice is refused.
+      const team = await p.call('POST', '/spaces', { app: 'knowledge', name: 'Handbook' });
+      expect(team.status, JSON.stringify(team.body)).toBe(201);
+      expect((await status()).offered).toBe(false);
+      expect(await p.call('POST', '/onboarding/starter-pack', { id: 'sales' })).toEqual({ status: 409, body: { error: REFUSED } });
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'is not offered on a deployment older than spaces, whose seeded spaces are team spaces',
+    async () => {
+      const p = await startPlatform();
+      expect(((await p.call('GET', '/spaces')).body.spaces as Space[]).length).toBe(3);
+      expect(((await p.call('GET', '/onboarding/starter-packs')).body as Status).offered).toBe(false);
+      expect(await p.call('POST', '/onboarding/starter-pack', { id: 'sales' })).toEqual({ status: 409, body: { error: REFUSED } });
     },
     PG_TEST_TIMEOUT,
   );
