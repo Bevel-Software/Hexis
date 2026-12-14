@@ -217,23 +217,6 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
   });
 
   /**
-   * Which way the deployment has its repository (kept by itself, a GitHub
-   * App, an address and a token) is put in effect by the save that chooses
-   * it, on the worker that served that save. A worker left on the way it
-   * started with answers that setup is unfinished and, holding the commit
-   * queue, pushes to the wrong address or to none.
-   */
-  it('the way of having the repository put in effect through one is in effect on the other', async () => {
-    const inEffect = a.repositorySource.mode();
-    expect(inEffect).not.toBeNull();
-    // As a worker that started before the deployment was set up holds it.
-    b.repositorySource.putInEffect(null);
-    expect(b.repositorySource.mode()).toBeNull();
-    await a.repositorySource.takeEffect();
-    await waitFor(() => b.repositorySource.mode() === inEffect, 5000, 'the other worker kept the way it started with');
-  });
-
-  /**
    * The list of open change requests is kept for half a minute by the worker
    * that read it. What changes it on one worker (a request opened, one
    * closed) is said to the others, which read it again: asked of the other

@@ -10,6 +10,7 @@ const repository = (over: Partial<RepositoryRecord>): RepositoryRecord => ({
   source: 'external',
   url: 'https://git.example.com/acme/docs',
   credentialSealed: null,
+  username: null,
   defaultBranch: 'main',
   syncDirection: 'hexis',
   crMirror: null,
