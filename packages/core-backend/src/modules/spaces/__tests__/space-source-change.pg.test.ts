@@ -421,9 +421,7 @@ describe.skipIf(!PG_ADMIN_URL)('where a space keeps its content, and removing on
   });
 
   describe('a space the deployment was set up with', () => {
-    // PINNED: `DbRepositoryWork.of` (repository-work.ts) throws a plain Error for the key "primary",
-    // called by `refuseOpenWork` (space-source-change.ts), so a first space's content cannot be moved.
-    it.fails(
+    it(
       'moves its content to a repository Hexis keeps, like any folder of a mirror; the first repository stays, and the last move logs no error',
       async () => {
         firstUrl = await hostRepository('kb');
