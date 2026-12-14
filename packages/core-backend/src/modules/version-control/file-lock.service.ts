@@ -146,9 +146,20 @@ export class FileLockService {
    *     refresh a held lock with `heartbeat()`, and ask "do I already hold
    *     it?" with `get()`.
    */
-  async acquire(rawWorkspaceId: string, branch: string, rawPath: string, user: AuthUser): Promise<AcquireLockResult> {
+  /**
+   * The branch a lock of this workspace is kept under: the workspace's own,
+   * whatever spelling the caller gave. A workspace is one branch, so its
+   * locks have one key: a second spelling (`main` beside `~primary~main`)
+   * was a second lock on the same file, which neither holder saw.
+   */
+  private branchOf(workspaceId: string): string {
+    return branchForWorkspaceId(workspaceId);
+  }
+
+  async acquire(rawWorkspaceId: string, _branch: string, rawPath: string, user: AuthUser): Promise<AcquireLockResult> {
     const targetPath = canonicalFileIdentity(rawPath);
     const workspaceId = canonicalWorkspaceId(rawWorkspaceId);
+    const branch = this.branchOf(workspaceId);
     const result = await this.editing.tryShared(branch, () => this.acquireUnchecked(workspaceId, branch, targetPath, user));
     if (result === LOCK_REFUSED) {
       throw new VersionControlValidationError(`"${branch}" is being deleted, so "${targetPath}" cannot be held for editing.`, {
@@ -280,12 +291,13 @@ export class FileLockService {
    */
   async heartbeat(
     rawWorkspaceId: string,
-    branch: string,
+    _branch: string,
     rawPath: string,
     user: AuthUser,
   ): Promise<FileLock> {
     const targetPath = canonicalFileIdentity(rawPath);
     const workspaceId = canonicalWorkspaceId(rawWorkspaceId);
+    const branch = this.branchOf(workspaceId);
     const now = new Date();
     const expiresAt = new Date(now.getTime() + LOCK_TTL_MS);
     // The expiry guard (`expiresAt > now`) matters because an expired
@@ -328,12 +340,13 @@ export class FileLockService {
    */
   async release(
     rawWorkspaceId: string,
-    branch: string,
+    _branch: string,
     rawPath: string,
     user: AuthUser,
   ): Promise<void> {
     const targetPath = canonicalFileIdentity(rawPath);
     const workspaceId = canonicalWorkspaceId(rawWorkspaceId);
+    const branch = this.branchOf(workspaceId);
     await this.db
       .delete(fileLocks)
       .where(
@@ -353,11 +366,12 @@ export class FileLockService {
    */
   async get(
     rawWorkspaceId: string,
-    branch: string,
+    _branch: string,
     rawPath: string,
   ): Promise<FileLock | null> {
     const targetPath = canonicalFileIdentity(rawPath);
     const workspaceId = canonicalWorkspaceId(rawWorkspaceId);
+    const branch = this.branchOf(workspaceId);
     const rows = await this.db
       .select()
       .from(fileLocks)
