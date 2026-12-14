@@ -1088,6 +1088,211 @@ describe.skipIf(!PG_ADMIN_URL).each([
       return p.admin.tool('apply_file_upload', { branch: 'main', token: issued.token, destination, mode: 'overwrite' });
     }
   });
+
+  describe("the app's file routes on the default branch (169deb625)", () => {
+    beforeAll(async () => {
+      ok(await p.admin.tool('mkdir', { branch: 'main', path: `${top}/AppRoutes` }));
+      await grant('AppRoutes', 'write', WES);
+    }, PG_TEST_TIMEOUT);
+
+    /** The route of one file of the space, in workspace `ws` (the default branch's unless named). */
+    const fileRoute = (path: string, ws = s.workspaceId) => `/workspace/${encodeURIComponent(ws)}/file?path=${encodeURIComponent(`${KB}/${s.prefix}${path}`)}`;
+    const commitCount = async () => Number((await git(s.remote, 'rev-list', '--count', 'main')).trim());
+    const pendingFor = async (path: string) => {
+      const res = (await p.core.db.execute(sql`select count(*)::int as n from pending_commits where path like ${`%${path}`}`)) as unknown as { rows: Array<{ n: number }> };
+      return res.rows[0]!.n;
+    };
+
+    it('PUT a new page: GET and read_file answer it with its id at once, git has one commit by the caller, nothing pending', async () => {
+      await settled();
+      const before = await commitCount();
+      const put = await wes.call('PUT', fileRoute('AppRoutes/app-page.md'), { content: '# App\n' });
+      expect(put.status, JSON.stringify(put.body)).toBe(200);
+      const text = '---\nid: app-page\n---\n# App\n';
+      expect((await wes.call('GET', fileRoute('AppRoutes/app-page.md'))).body).toEqual({ content: text });
+      expect(ok(await wes.tool('read_file', { branch: 'main', path: `${top}/AppRoutes/app-page.md` })).content).toBe(text);
+      expect((await nodeAt('AppRoutes/app-page.md'))!.content).toBe(text);
+      // The route answers once the runner has committed it.
+      expect(await committed('AppRoutes/app-page.md')).toBe(text);
+      await settled();
+      expect(await commitCount()).toBe(before + 1);
+      expect(await lastCommit('AppRoutes/app-page.md')).toMatchObject({ author: `${WES.name} <${WES.email}>` });
+      // The route's lock, released, still queues the old pipeline's pending commit: it must not stay, nor commit again.
+      const pending = await pendingFor('AppRoutes/app-page.md');
+      const drained = await eventually('no pending commit left', async () => (await pendingFor('AppRoutes/app-page.md')) === 0, 20_000).catch(() => false);
+      console.log('APP pending', JSON.stringify({ atOnce: pending, drained, commits: (await commitCount()) - before }));
+      expect(drained).toBe(true);
+      expect(await commitCount()).toBe(before + 1);
+    }, PG_TEST_TIMEOUT);
+
+    it('PUT with ifAbsent over a file, or a stale ifMatch, is 409 and changes nothing; the right ifMatch saves', async () => {
+      ok(await wes.call('PUT', fileRoute('AppRoutes/cond.txt'), { content: 'v1\n' }));
+      const entries = await queueEntries();
+      const absent = await wes.call('PUT', fileRoute('AppRoutes/cond.txt'), { content: 'other\n', ifAbsent: true });
+      expect(absent.status, JSON.stringify(absent.body)).toBe(409);
+      const stale = await wes.call('PUT', fileRoute('AppRoutes/cond.txt'), { content: 'other\n', ifMatch: 'not what is there\n' });
+      expect(stale.status, JSON.stringify(stale.body)).toBe(409);
+      expect((await nodeAt('AppRoutes/cond.txt'))!.content).toBe('v1\n');
+      expect(await queueEntries()).toBe(entries);
+      expect(await committed('AppRoutes/cond.txt')).toBe('v1\n');
+      const seen = String((await wes.call('GET', fileRoute('AppRoutes/cond.txt'))).body.content);
+      ok(await wes.call('PUT', fileRoute('AppRoutes/cond.txt'), { content: 'v2\n', ifMatch: seen }));
+      expect((await nodeAt('AppRoutes/cond.txt'))!.content).toBe('v2\n');
+      expect(await committed('AppRoutes/cond.txt')).toBe('v2\n');
+    }, PG_TEST_TIMEOUT);
+
+    it('PUT with ifMatch on a page answered with its id line saves', async () => {
+      ok(await wes.call('PUT', fileRoute('AppRoutes/match.md'), { content: '# Match\n' }));
+      const seen = String((await wes.call('GET', fileRoute('AppRoutes/match.md'))).body.content);
+      const res = await wes.call('PUT', fileRoute('AppRoutes/match.md'), { content: `${seen}More.\n`, ifMatch: seen });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect((await nodeAt('AppRoutes/match.md'))!.content).toBe('---\nid: match\n---\n# Match\nMore.\n');
+    }, PG_TEST_TIMEOUT);
+
+    it('two PUTs at once on one file with the same ifMatch: exactly one saves, the other is 409', async () => {
+      ok(await wes.call('PUT', fileRoute('AppRoutes/race.txt'), { content: 'base\n' }));
+      const [a, b] = await Promise.all([
+        wes.call('PUT', fileRoute('AppRoutes/race.txt'), { content: 'from a\n', ifMatch: 'base\n' }),
+        p.admin.call('PUT', fileRoute('AppRoutes/race.txt'), { content: 'from b\n', ifMatch: 'base\n' }),
+      ]);
+      expect([a.status, b.status].sort()).toEqual([200, 409]);
+      const won = a.status === 200 ? 'from a\n' : 'from b\n';
+      expect((await nodeAt('AppRoutes/race.txt'))!.content).toBe(won);
+      await settled();
+      expect(await committed('AppRoutes/race.txt')).toBe(won);
+    }, PG_TEST_TIMEOUT);
+
+    it('PUT is refused to who may not write, and for an access.md', async () => {
+      const nope = await nora.call('PUT', fileRoute('AppRoutes/nora.txt'), { content: 'x\n' });
+      expect(nope.status).toBe(403);
+      expect(await nodeAt('AppRoutes/nora.txt')).toBeNull();
+      const acc = await p.admin.call('PUT', fileRoute('Work/access.md'), { content: '---\n---\nread:\n  - everyone\n' });
+      expect(acc.status).toBeGreaterThanOrEqual(400);
+      expect(acc.status).toBeLessThan(500);
+    }, PG_TEST_TIMEOUT);
+
+    it('DELETE a file: gone from GET, list_files and git, in one commit', async () => {
+      ok(await wes.call('PUT', fileRoute('AppRoutes/Del/one.txt'), { content: '1\n' }));
+      ok(await wes.call('PUT', fileRoute('AppRoutes/Del/sub/two.txt'), { content: '2\n' }));
+      ok(await wes.call('PUT', fileRoute('AppRoutes/Del/sub/three.txt'), { content: '3\n' }));
+      await settled();
+      const before = await commitCount();
+      const file = await wes.call('DELETE', fileRoute('AppRoutes/Del/one.txt'));
+      expect(file.status, JSON.stringify(file.body)).toBeLessThan(300);
+      expect((await wes.call('GET', fileRoute('AppRoutes/Del/one.txt'))).status).toBe(404);
+      expect(names(await wes.tool('list_files', { branch: 'main', path: `${top}/AppRoutes/Del` }))).toEqual(['sub']);
+      await eventually('the file gone from git', async () => (await committed('AppRoutes/Del/one.txt')) === null);
+      await settled();
+      expect(await commitCount()).toBe(before + 1);
+    }, PG_TEST_TIMEOUT);
+
+    it('DELETE a folder: gone from GET, list_files and git, and the nodes equal git', async () => {
+      const folder = await wes.call('DELETE', fileRoute('AppRoutes/Del/sub'));
+      expect(folder.status, JSON.stringify(folder.body)).toBeLessThan(300);
+      expect((await wes.call('GET', fileRoute('AppRoutes/Del/sub/two.txt'))).status).toBe(404);
+      expect(names(await wes.tool('list_files', { branch: 'main', path: `${top}/AppRoutes/Del` }))).toEqual([]);
+      await eventually('the folder gone from git', async () => (await committed('AppRoutes/Del/sub/two.txt')) === null && (await committed('AppRoutes/Del/sub/three.txt')) === null);
+      expect(await nodesAgainstGit()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+
+    // PINNED (test/tools-over-nodes): the lead asks for one commit for a folder DELETE. The route
+    // (`workspace.routes.ts`, DELETE /workspace/:id/file) still deletes a folder file by file, each through
+    // `workspaceService.deleteFile`, which over nodes removes and drains: a folder of two files gives two commits.
+    it.fails('DELETE a folder reaches git in one commit', async () => {
+      ok(await wes.call('PUT', fileRoute('AppRoutes/Del2/a.txt'), { content: 'a\n' }));
+      ok(await wes.call('PUT', fileRoute('AppRoutes/Del2/b.txt'), { content: 'b\n' }));
+      await settled();
+      const before = await commitCount();
+      expect((await wes.call('DELETE', fileRoute('AppRoutes/Del2'))).status).toBeLessThan(300);
+      await eventually('the folder gone from git', async () => (await committed('AppRoutes/Del2/a.txt')) === null && (await committed('AppRoutes/Del2/b.txt')) === null);
+      await settled();
+      const subjects = (await git(s.remote, 'log', `-${(await commitCount()) - before}`, '--format=%s', 'main')).trim().split('\n');
+      console.log('PIN folder DELETE', JSON.stringify(subjects));
+      expect(await commitCount()).toBe(before + 1);
+    }, PG_TEST_TIMEOUT);
+
+    it('the same routes on a draft: as before, no node change and no queue entry', async () => {
+      ok(await wes.call('PUT', fileRoute('AppRoutes/draft.txt'), { content: 'main\n' }));
+      const made = ok(await p.admin.tool('create_branch', { branch: 'main', name: `admin/app-${s.prefix ? 'first' : 'kept'}`, ...s.spaceArg }));
+      const draftName = (made.branch as { name: string }).name;
+      const ws = encodeURIComponent(`${s.workspaceId.slice(0, s.workspaceId.lastIndexOf('~') + 1)}${draftName}`);
+      const entries = await queueEntries();
+      const put = await p.admin.call('PUT', fileRoute('AppRoutes/draft.txt', ws), { content: 'draft\n' });
+      expect(put.status, JSON.stringify(put.body)).toBe(200);
+      const added = await p.admin.call('PUT', fileRoute('AppRoutes/draft-only.txt', ws), { content: 'only\n' });
+      expect(added.status, JSON.stringify(added.body)).toBe(200);
+      expect((await p.admin.call('GET', fileRoute('AppRoutes/draft.txt', ws))).body).toEqual({ content: 'draft\n' });
+      const del = await p.admin.call('DELETE', fileRoute('AppRoutes/draft.txt', ws));
+      expect(del.status, JSON.stringify(del.body)).toBeLessThan(300);
+      expect((await nodeAt('AppRoutes/draft.txt'))!.content).toBe('main\n');
+      expect(await nodeAt('AppRoutes/draft-only.txt')).toBeNull();
+      expect(await queueEntries()).toBe(entries);
+      expect((await p.admin.call('GET', fileRoute('AppRoutes/draft.txt'))).body).toEqual({ content: 'main\n' });
+    }, PG_TEST_TIMEOUT);
+
+    // PINNED (test/tools-over-nodes): read-your-write breaks for a moment. After a write and an edit_file right
+    // behind it, the node is seen going "two" -> "one" -> "two" (about 2 rounds in 5, in both spaces): when the
+    // runner's commit of "one" lands, `NodesFollow` (node-projection/nodes-follow.ts, `projectRepository`) reads the
+    // default branch back into the nodes and writes the older text over the newer one still in the queue. In that
+    // window `read_file`/GET answer the older text, and a write with `ifMatch` is judged against it.
+    it.fails('after a write and an edit_file, the node never goes back to the older text (10 rounds)', async () => {
+      const regressed: string[][] = [];
+      for (let round = 0; round < 10; round++) {
+        const path = `AppRoutes/follow-${round}.txt`;
+        ok(await wes.call('PUT', fileRoute(path), { content: 'one\n' }));
+        ok(await wes.tool('edit_file', { branch: 'main', path: `${top}/${path}`, old_string: 'one', new_string: 'two' }));
+        const seen: string[] = [];
+        const until = Date.now() + 3000;
+        while (Date.now() < until) {
+          const c = (await nodeAt(path))!.content!;
+          if (seen[seen.length - 1] !== c) seen.push(c);
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        if (seen.length > 1) regressed.push(seen);
+      }
+      await settled();
+      expect(regressed).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+
+    it('PUT with ifMatch of the text an edit_file just wrote, before its commit: saves (the check reads the node, as GET does)', async () => {
+      const results: number[] = [];
+      for (let round = 0; round < 5; round++) {
+        const path = `AppRoutes/ifmatch-${round}.txt`;
+        ok(await wes.call('PUT', fileRoute(path), { content: 'one\n' }));
+        await settled();
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        ok(await wes.tool('edit_file', { branch: 'main', path: `${top}/${path}`, old_string: 'one', new_string: 'two' }));
+        const seen = String((await wes.call('GET', fileRoute(path))).body.content);
+        expect(seen).toBe('two\n');
+        const res = await wes.call('PUT', fileRoute(path), { content: 'three\n', ifMatch: seen });
+        results.push(res.status);
+      }
+      expect(results).toEqual([200, 200, 200, 200, 200]);
+    }, PG_TEST_TIMEOUT);
+
+    it('saved through the app and edited through edit_file, in turn: one history in git, in order', async () => {
+      const path = 'AppRoutes/both.txt';
+      /** Each step waits for its commit and for the nodes to have followed it: the race is the pin above. */
+      const landed = async (text: string) => {
+        await eventually(`"${text.trim()}" in git`, async () => (await committed(path)) === text);
+        await settled();
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      };
+      ok(await wes.call('PUT', fileRoute(path), { content: 'one\n' }));
+      await landed('one\n');
+      ok(await wes.tool('edit_file', { branch: 'main', path: `${top}/${path}`, old_string: 'one', new_string: 'two' }));
+      await landed('two\n');
+      ok(await wes.call('PUT', fileRoute(path), { content: 'three\n', ifMatch: 'two\n' }));
+      await landed('three\n');
+      ok(await wes.tool('edit_file', { branch: 'main', path: `${top}/${path}`, old_string: 'three', new_string: 'four' }));
+      await landed('four\n');
+      const shas = (await git(s.remote, 'log', '--format=%H', 'main', '--', `${s.prefix}${path}`)).trim().split('\n').reverse();
+      const contents = await Promise.all(shas.map((sha) => git(s.remote, 'show', `${sha}:${s.prefix}${path}`)));
+      expect(contents).toEqual(['one\n', 'two\n', 'three\n', 'four\n']);
+      expect((await nodeAt(path))!.content).toBe('four\n');
+      expect(await failedEntries()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+  });
 });
 
 describe.skipIf(!PG_ADMIN_URL)('the file tools over nodes, in a personal space', () => {
