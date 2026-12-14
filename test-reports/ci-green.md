@@ -13,6 +13,50 @@ Owner: test agent on `test/ci-green`. Updated each round.
 - `lint`: `pnpm test:scripts`, then `pnpm lint:check --base origin/dev` (the ratchet).
 - `hexis-mcp` (Node 22 and 24): mcp-core and hexis-mcp tests. Passing.
 
+## Round 4 (feature head `8b7d71cc3`; this branch at `e75590385` + this report)
+
+### What CI would now say
+| Job / step | Result |
+|---|---|
+| `lint` > `test:scripts` | passes (10) |
+| `lint` > ratchet against `origin/dev` | passes |
+| `test` > `pnpm typecheck` | passes |
+| `test` > core-frontend | passes (300 files, 4624 tests) |
+| `test` > core-backend | fails until `test/staged-files` is merged: `workspace/__tests__/workspace-tmp.tools.test.ts` (31), `workspace.service.store-reads.test.ts` (1), `code-mode/__tests__/file-bodies.test.ts` (2), `kb-fs/__tests__/repo-path.test.ts` (1), all fixed on that branch. `spaces/__tests__/space-source-change.pg.test.ts` > "a space the deployment was set up with" fails and is left to `test/first-spaces-ordinary`. Everything else passes. |
+| `test` > mcp-core, hexis-mcp, server | pass |
+
+`test/ci-green` and `test/staged-files` merge without a conflict (`git merge-tree`).
+
+### Done this round
+- `9b0cb4429`: `kb-context.default-branches` asks `defaultBranch !== ''` where it asked
+  `isBranchModelConfigured()`; the `isComplete` describe in `setup.routes.test.ts` is deleted.
+- `d23935d8d`, `github-app.test.ts` (26): every round trip ends on `/deployment`; the
+  repositories an installation reaches are asked of `connection.repositories()` (what
+  `GET /spaces/repositories` uses) instead of the removed route; `repository` is out of the
+  status; `answered()` lines and the "on a deployment that is set up" test are deleted;
+  `githubRepository` is a former setting (internal, never on the screen).
+- `setup.routes.test.ts` "does not take the former setting githubRepository": the test sent
+  no value for it (an empty save, 200); it sends `acme/kb` now and gets the 400.
+  `repository-source.test.ts`: six former settings.
+- `c4fe85ba9` in `src/core/` (not on the first-spaces session's list): `spaces-whole-server`
+  expects `source: 'mirror'`; `personal-spaces` finds the space through an Admin, since a
+  space is listed only for whoever may read its folder.
+- `workspace-paths-inside-the-repo`: `stagedFilesRoot = path.resolve(workspacesRoot, '..',
+  'staged-files')` (`89a210ce6`) is not a workspace path; exempted by name. Not touched by
+  the staged-files branch.
+- Docs (`028ed3665`): no script test checks them; `test:scripts` passes.
+
+### For the lead
+- Still open from round 3: a read right after `merge_change_request` in a second repository
+  answered 404 for a moment; `personal-folder-move` "a file that is not text" sometimes sees
+  HEAD move (did not fail in rounds 3 and 4).
+
+### Pins
+None open. Production fixes: none this round. Production lint problems: none.
+
+### Not run
+Browser tests (`test:browser`), `pnpm ds:check`, `notices:check`.
+
 ## Round 3 (feature head `bdcbc38d1`; this branch at `7d615f12d` + this report)
 
 ### What CI would now say
