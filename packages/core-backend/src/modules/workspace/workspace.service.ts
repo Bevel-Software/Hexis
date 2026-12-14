@@ -2353,6 +2353,19 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   /**
+   * A default branch as a catalogue scans it (skills, tools, plugins): its
+   * tree from the nodes of its spaces, and a file's bytes from its node when
+   * the node keeps its text, else from the working copy. So a catalogue
+   * lists what was written a moment ago, before git has it. `repoDir` is the
+   * repository's folder in the workspace. Null for a draft: its own reads
+   * answer it.
+   */
+  defaultBranchFiles(workspaceId: string, repoDir: string): DefaultBranchTree | null {
+    const spaces = this.defaultContent?.spacesOf(workspaceId) ?? [];
+    return spaces.length === 0 || !this.besideDisk ? null : new DefaultBranchTree(this.besideDisk, repoDir, spaces);
+  }
+
+  /**
    * What a workspace's tree is walked through: for a default branch, the
    * nodes of its spaces over the working copy (`DefaultBranchTree`); for
    * anything else, `over` as it is.

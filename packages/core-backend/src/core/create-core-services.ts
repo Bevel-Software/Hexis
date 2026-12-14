@@ -2102,8 +2102,18 @@ async function buildCoreServices(
       transact: (fn) => db.transaction((tx) => fn(tx)),
       // The tool catalogue keeps what it read of the personal spaces' `.tool`
       // files: a change to one, or to a folder that may hold one, drops it.
-      onChanged: (_spaceId, paths) => {
+      onChanged: (spaceId, paths) => {
         if (paths.some((path) => /\.tool$/i.test(path) || !/\.[^/.]+$/.test(path))) toolManualService.invalidate();
+        // A Skills & Tools space in a repository: its catalogues read the
+        // nodes, so what they kept of it is dropped with the change, not
+        // with the commit that follows.
+        const space = spaceDirectory.byId(spaceId);
+        if (space?.app === 'skills' && space.repositoryKey !== null) {
+          skillService.invalidate();
+          toolManualService.invalidate();
+          pluginIndexService.invalidate();
+          pluginLinkIndex.invalidate();
+        }
       },
       // A space in a repository: its change is queued for git with the node write.
       repositoryOf: (spaceId) => {
@@ -2243,6 +2253,11 @@ async function buildCoreServices(
         .filter((space) => space.repositoryKey === key)
         .map((space) => ({
           folder: space.folder,
+          kind: async (inside) => {
+            if (inside === '') return 'dir';
+            const node = await spaces.files.at(space.id, inside);
+            return node === null ? null : node.kind === FOLDER_NODE_KIND ? 'dir' : 'file';
+          },
           list: async (inside) => {
             if (inside !== '' && (await spaces.files.at(space.id, inside))?.kind !== FOLDER_NODE_KIND) return null;
             return (await spaces.files.list(space.id, inside)).map((node) => ({ name: node.name, folder: node.kind === FOLDER_NODE_KIND }));
