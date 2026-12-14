@@ -568,7 +568,7 @@ export function SetupScreen({
    * The connection test: what the host last said about the answers on screen,
    * cleared by an edit to one of them, with an answer that lands after such
    * an edit held stale rather than shown. The probe is the one mechanism for
-   * it, shared with the first-run storage screen.
+   * it.
    */
   const probe = useConnectionProbe();
   const { result: test, testing } = probe;

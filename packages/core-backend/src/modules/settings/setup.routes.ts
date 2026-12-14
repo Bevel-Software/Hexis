@@ -1228,14 +1228,20 @@ export function createSetupRoutes(
   return router;
 }
 
+/** What answers for the repository: whether it is there, and its default branch when the source knows one nobody named. */
+type AnsweringSource = Pick<RepositorySource, 'answered'> & Partial<Pick<RepositorySource, 'defaultBranch'>>;
+
 /**
  * Whether the STORED configuration answers everything the deployment needs.
  *
  * The KB needs a URL and a token — the username and the directory name both
- * have working defaults, so neither can block a start. The branch model has no
- * default ON PURPOSE: guessing `main` would silently point a deployment at the
- * wrong branch and let the protected-branch guards apply to nothing, which is
- * worse than asking.
+ * have working defaults, so neither can block a start. The default branch of a
+ * repository ON A HOST has no default ON PURPOSE: guessing `main` would
+ * silently point a deployment at the wrong branch and let the protected-branch
+ * guards apply to nothing, which is worse than asking. A repository the
+ * deployment keeps itself is on `main` unless somebody named another, so a
+ * deployment that names no repository at all is answered from its first boot
+ * (D127).
  *
  * SSO is deliberately absent. It is configuration, not a prerequisite — a
  * deployment signs in perfectly well without it, and gating on it would lock
@@ -1244,10 +1250,11 @@ export function createSetupRoutes(
 export function settingsAnswered(
   settings: DeploymentSettingsService,
   /** What answers for the repository. Absent: an address and a token, the one way there was. */
-  source?: Pick<RepositorySource, 'answered'>,
+  source?: AnsweringSource,
 ): boolean {
   const kb = source ? source.answered() : Boolean(settings.resolve('kbRepoUrl') && settings.resolve('gitToken'));
-  return kb && !!settings.resolve('defaultBranch');
+  // A repository the deployment keeps itself has a default branch nobody had to name.
+  return kb && !!(source?.defaultBranch?.() ?? settings.resolve('defaultBranch'));
 }
 
 /**
@@ -1268,7 +1275,7 @@ export function settingsAnswered(
 export function isComplete(
   settings: DeploymentSettingsService,
   kb: Pick<KbContext, 'isBranchModelConfigured'>,
-  source?: Pick<RepositorySource, 'answered'>,
+  source?: AnsweringSource,
 ): boolean {
   return settingsAnswered(settings, source) && kb.isBranchModelConfigured();
 }
@@ -1277,7 +1284,7 @@ export function isComplete(
 export function awaitingRestart(
   settings: DeploymentSettingsService,
   kb: Pick<KbContext, 'isBranchModelConfigured'>,
-  source?: Pick<RepositorySource, 'answered'>,
+  source?: AnsweringSource,
 ): boolean {
   return settingsAnswered(settings, source) && !kb.isBranchModelConfigured();
 }
