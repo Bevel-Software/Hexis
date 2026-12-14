@@ -281,6 +281,13 @@
       "when": 1797262835072,
       "tag": "0039_change_queue_claimed_at",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797267496908,
+      "tag": "0040_change_queue_item_base",
+      "breakpoints": true
     }
   ]
 }
