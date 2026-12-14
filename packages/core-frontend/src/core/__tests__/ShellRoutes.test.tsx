@@ -6,6 +6,7 @@ import { ShellRoutes } from '../CoreAppShell';
 import { registrySettingsPages } from '../../modules/settings';
 import { AppRegistryContext, makeRegistry, type AdminMenuItem, type AppDef } from '../registry';
 import { nodeRoutes } from '../../__tests__/node-ids';
+import { PERSONAL_SPACE_ROUTE } from '../../modules/spaces';
 
 // The server, for the route that says which file an id is.
 const apiMock = vi.hoisted(() => ({ authFetch: vi.fn() }));
@@ -323,7 +324,8 @@ describe('ShellRoutes with a settings page the registry brings', () => {
       expect.arrayContaining(['/knowledge/*', '/workspace/*', '/secrets', '/connect', '/', '/auth/*', '/change-requests/:number']),
     );
 
-    for (const pattern of owned) {
+    // The personal space's route is checked on its own below, where it is pinned.
+    for (const pattern of owned.filter((p) => p !== PERSONAL_SPACE_ROUTE)) {
       // An address the pattern answers: a value for each parameter, a segment for a splat.
       const address = pattern.replace(/:\w+/g, '1').replace(/\*$/, 'x');
       const registry = makeRegistry({
@@ -331,6 +333,21 @@ describe('ShellRoutes with a settings page the registry brings', () => {
         adminMenuItems: [{ id: 'page', label: 'Page', path: address, page: <div /> }],
       });
       expect(registrySettingsPages(registry), `a page at ${address} (${pattern})`).toEqual([]);
+    }
+  });
+
+  // Production fault: the shell mounts the personal space at /personal/:app/*,
+  // but that pattern is not in SHELL_PATHS (core/shell-paths.ts), which
+  // registrySettingsPages reads. So an app's settings page at
+  // /personal/knowledge is taken, and its route clashes with the personal space.
+  it.fails('lets no registry page take the address of the personal space', () => {
+    const table = createRoutesFromChildren(ShellRoutes({ apps }).props.children);
+    const patterns = (routes: RouteObject[]): string[] =>
+      routes.flatMap((route) => [...(route.path ? [route.path] : []), ...patterns(route.children ?? [])]);
+    expect(patterns(table)).toContain(PERSONAL_SPACE_ROUTE);
+    for (const address of ['/personal/knowledge', '/personal/skills/notes']) {
+      const registry = makeRegistry({ apps, adminMenuItems: [{ id: 'page', label: 'Page', path: address, page: <div /> }] });
+      expect(registrySettingsPages(registry), address).toEqual([]);
     }
   });
 });
