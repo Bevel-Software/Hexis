@@ -9,7 +9,7 @@ import { DbNodeStore } from '../../nodes/index.js';
 import { DbRepositoryStore } from '../../repositories/index.js';
 import { DbSpaceStore } from '../../spaces/index.js';
 import { NodeGitRunner } from '../../version-control/index.js';
-import { NodeProjection, projectedSpaces } from '../index.js';
+import { IdRepair, NodeProjection, projectedSpaces } from '../index.js';
 
 /**
  * The nodes of a space against a real git repository and the real stores:
@@ -204,6 +204,43 @@ describe.skipIf(!PG_ADMIN_URL)('NodeProjection', () => {
     await projection.projectAll();
     expect(await nodes.byPath(space.id, 'a.md')).toMatchObject({ publicId: 'same' });
     expect(await nodes.byPath(space.id, 'b.md')).toMatchObject({ publicId: null, content: '---\nid: same\n---\nB\n', meta: { idTakenByAnotherNode: 'same' } });
+  });
+
+  it('hands on one id two files in two spaces declare; once repaired, the next projection reads the first keeping it and the second with a number', async () => {
+    await write('Ops/fix.md', '---\nid: fix-login\n---\nOps\n');
+    await write('Eng/fix.md', '---\nid: fix-login\n---\nEng\n');
+    await commit('first');
+    const ops = await spaceOn('Ops');
+    const eng = await spaceOn('Eng');
+    const folderOf = new Map([
+      [ops.id, 'Ops'],
+      [eng.id, 'Eng'],
+    ]);
+    const { projection, nodes } = build();
+    const outcomes = await projection.projectAll();
+    const taken = outcomes.flatMap((outcome) => outcome.idsTaken ?? []);
+    expect(taken).toHaveLength(1);
+    const later = taken[0]!;
+    expect(later).toMatchObject({ path: 'fix.md', id: 'fix-login' });
+    const first = later.spaceId === ops.id ? eng : ops;
+    expect(await nodes.byPath(first.id, 'fix.md')).toMatchObject({ publicId: 'fix-login' });
+    expect(await nodes.byPath(later.spaceId, 'fix.md')).toMatchObject({ publicId: null });
+
+    // The repair, as the composition root wires it: ids asked of the nodes, the file written and committed in the repository.
+    await new IdRepair({
+      taken: async (id) => (await nodes.byPublicId(id)) !== null,
+      read: async (spaceId, file) => fs.readFile(path.join(repo, folderOf.get(spaceId)!, file), 'utf-8').catch(() => null),
+      write: async (spaceId, file, text) => {
+        await write(`${folderOf.get(spaceId)}/${file}`, text);
+        await commit(`Give ${file} an id of its own`);
+      },
+    }).repair(taken);
+
+    const again = await projection.projectAll();
+    expect(again.flatMap((outcome) => outcome.idsTaken ?? [])).toEqual([]);
+    expect(await nodes.byPath(first.id, 'fix.md')).toMatchObject({ publicId: 'fix-login' });
+    expect(await nodes.byPath(later.spaceId, 'fix.md')).toMatchObject({ publicId: 'fix-login2' });
+    expect((await nodes.byPath(later.spaceId, 'fix.md'))!.content).toContain('id: fix-login2');
   });
 
   it('reads the whole folder again when the commit it remembers is gone, and removes what is no longer there', async () => {
