@@ -362,7 +362,7 @@ const TMP_REF_INPUTS: Readonly<Record<string, readonly string[]>> = {
  */
 const orTmpRef = (schema: JsonSchema): JsonSchema => ({
   ...schema,
-  description: `${schema.description ?? ''} Or a \`__tmp__/…\` ref to one file you staged in the workspace's tmp folder.`,
+  description: `${schema.description ?? ''} Or a \`__tmp__/…\` ref to one file you staged.`,
 });
 
 function asText(content: string | Buffer): string {
@@ -1688,9 +1688,9 @@ export function registerWorkspaceTools(
    * carries no rules — so the preview never answers before the write
    * verdict. Whether the file is there at all is `statTmpFile`'s to say.
    */
-  const tmpSourceText = (branch: string, ctx: ToolContext, ref: string): Promise<string> =>
+  const tmpSourceText = (ctx: ToolContext, ref: string): Promise<string> =>
     ctx.workspaceService
-      .readTmpFile(workspaceIdForBranch(branch), ctx.user.id, ref)
+      .readTmpFile(ctx.user.id, ref)
       .then((bytes) => bytes.toString('utf-8'))
       .catch(() => '');
 
@@ -1729,7 +1729,7 @@ export function registerWorkspaceTools(
     // no rules from the source ('' — what an unreadable source carries), so
     // its `access.after` is the destination's own rules for the caller.
     const blocked = await writeBlocked(branch, ctx, [dest]);
-    const sourceContent = fromTmp ? (blocked.length > 0 ? '' : await tmpSourceText(branch, ctx, src)) : undefined;
+    const sourceContent = fromTmp ? (blocked.length > 0 ? '' : await tmpSourceText(ctx, src)) : undefined;
     const [before, after] = await Promise.all([
       fromTmp ? TMP_ACCESS : accessAt(branch, ctx, src),
       accessAfter(branch, ctx, src, dest, { sourceRemains: true, sourceContent }),
@@ -1753,7 +1753,7 @@ export function registerWorkspaceTools(
     // A tmp ref names one file by rule: resolving it is the whole look, and
     // a folder or nothing there is refused by the resolver itself.
     const kind = fromTmp
-      ? (await orNotFound(src, () => ctx.workspaceService.statTmpFile(workspaceIdForBranch(branch), ctx.user.id, src), 'Nothing to copy'), 'file' as const)
+      ? (await orNotFound(src, () => ctx.workspaceService.statTmpFile(ctx.user.id, src), 'Nothing to copy'), 'file' as const)
       : await kindOf(fs, src);
     if (kind === null) throw notFound(src, 'Nothing to copy');
     const srcFiles = kind === 'folder' ? (await filesUnder(fs, src)).files : [src];
@@ -1810,7 +1810,7 @@ export function registerWorkspaceTools(
   const copyFromTmp = async (fs: LocalFilesystem, branch: string, ctx: ToolContext, src: string, dest: string): Promise<void> => {
     const bytes = await orNotFound(
       src,
-      () => ctx.workspaceService.readTmpFile(workspaceIdForBranch(branch), ctx.user.id, src),
+      () => ctx.workspaceService.readTmpFile(ctx.user.id, src),
       'Nothing to copy',
     );
     try {
@@ -2519,7 +2519,7 @@ export function registerWorkspaceTools(
    */
   const readTmp = async (branch: string, ref: string, ctx: ToolContext): Promise<ReadResult> => {
     const workspaceId = workspaceIdForBranch(branch);
-    const bytes = await orNotFound(ref, () => ctx.workspaceService.readTmpFile(workspaceId, ctx.user.id, ref));
+    const bytes = await orNotFound(ref, () => ctx.workspaceService.readTmpFile(ctx.user.id, ref));
     return readers.readerFor(ref).read(bytes, ref, { workspaceId });
   };
 
@@ -2531,15 +2531,14 @@ export function registerWorkspaceTools(
    * platform's own files are a repository notion), and so not text-editable
    * either, whatever its content.
    */
-  const statTmp = async (branch: string, ref: string, ctx: ToolContext): Promise<Record<string, unknown>> => {
-    const workspaceId = workspaceIdForBranch(branch);
-    const stat = await orNotFound(ref, () => ctx.workspaceService.statTmpFile(workspaceId, ctx.user.id, ref));
+  const statTmp = async (ref: string, ctx: ToolContext): Promise<Record<string, unknown>> => {
+    const stat = await orNotFound(ref, () => ctx.workspaceService.statTmpFile(ctx.user.id, ref));
     const reader = readers.readerFor(ref);
     // One read of the file at most: the type decision and the remembered
     // extraction below both want the bytes, and a staged document can be large.
     let bytes: Buffer | undefined;
     const bytesOf = async () =>
-      (bytes ??= await orNotFound(ref, () => ctx.workspaceService.readTmpFile(workspaceId, ctx.user.id, ref)));
+      (bytes ??= await orNotFound(ref, () => ctx.workspaceService.readTmpFile(ctx.user.id, ref)));
     const type = fileTypeOf(reader, ref, needsContent(reader) ? await bytesOf() : undefined);
     const out = {
       ...stat,
@@ -2898,7 +2897,7 @@ export function registerWorkspaceTools(
     handler: async (a, ctx: ToolContext) => {
       const p = a.path as string;
       const branch = a.branch as string;
-      if (isTmpRef(p)) return statTmp(branch, p, ctx);
+      if (isTmpRef(p)) return statTmp(p, ctx);
       await notifyAgentRead(agentAccessGate, ctx, branch, p);
       await assertCanRead(readGateFor(branch, ctx), p);
       // Nothing there is a 404, and the placeholder — never content — gets
@@ -3142,7 +3141,7 @@ export function registerWorkspaceTools(
           // searches, so it is always read through its reader, its bytes from
           // the tmp resolver.
           const bytesOf = tmp
-            ? (ref: string) => ctx.workspaceService.readTmpFile(docs.origin.workspaceId, ctx.user.id, ref)
+            ? (ref: string) => ctx.workspaceService.readTmpFile(ctx.user.id, ref)
             : fileBytes(fs);
           const found =
             (!tmp && readers.readerFor(searchRoot) instanceof TextReader

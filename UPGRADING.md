@@ -60,6 +60,18 @@ connection are on the admin's **Deployment** page.
 If you copied a compose file from an earlier release, take this release's:
 it still passes the variables above through, which the first start needs.
 
+### Staged files move to the backups volume (next release)
+
+Chat attachments and saved tool results belong to the person who staged
+them, not to a branch. They are kept in `staged-files/` on the **backups**
+volume now, one folder per person, and an hourly job still removes each
+within seven days.
+
+Files staged before the upgrade are not carried over: the `tmp/` folders
+inside the workspace directories are removed at the first start. A
+conversation that refers to a file staged earlier (`__tmp__/…`) has to
+attach it again.
+
 ### A git lock file left by a stopped server is removed (0.46+)
 
 From 0.46 a lock file git left in a branch's working copy when the server
