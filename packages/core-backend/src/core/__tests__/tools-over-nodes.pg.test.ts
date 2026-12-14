@@ -1097,7 +1097,8 @@ describe.skipIf(!PG_ADMIN_URL).each([
 
     /** The route of one file of the space, in workspace `ws` (the default branch's unless named). */
     const fileRoute = (path: string, ws = s.workspaceId) => `/workspace/${encodeURIComponent(ws)}/file?path=${encodeURIComponent(`${KB}/${s.prefix}${path}`)}`;
-    const commitCount = async () => Number((await git(s.remote, 'rev-list', '--count', 'main')).trim());
+    /** The commits of the default branch that touch `path`: others (an access.md the rules write) land beside them. */
+    const pathCommits = async (path: string) => Number((await git(s.remote, 'rev-list', '--count', 'main', '--', `${s.prefix}${path}`)).trim());
     const pendingFor = async (path: string) => {
       const res = (await p.core.db.execute(sql`select count(*)::int as n from pending_commits where path like ${`%${path}`}`)) as unknown as { rows: Array<{ n: number }> };
       return res.rows[0]!.n;
@@ -1105,7 +1106,6 @@ describe.skipIf(!PG_ADMIN_URL).each([
 
     it('PUT a new page: GET and read_file answer it with its id at once, git has one commit by the caller, nothing pending', async () => {
       await settled();
-      const before = await commitCount();
       const put = await wes.call('PUT', fileRoute('AppRoutes/app-page.md'), { content: '# App\n' });
       expect(put.status, JSON.stringify(put.body)).toBe(200);
       const text = '---\nid: app-page\n---\n# App\n';
@@ -1115,14 +1115,14 @@ describe.skipIf(!PG_ADMIN_URL).each([
       // The route answers once the runner has committed it.
       expect(await committed('AppRoutes/app-page.md')).toBe(text);
       await settled();
-      expect(await commitCount()).toBe(before + 1);
+      expect(await pathCommits('AppRoutes/app-page.md')).toBe(1);
       expect(await lastCommit('AppRoutes/app-page.md')).toMatchObject({ author: `${WES.name} <${WES.email}>` });
       // The route's lock, released, still queues the old pipeline's pending commit: it must not stay, nor commit again.
       const pending = await pendingFor('AppRoutes/app-page.md');
       const drained = await eventually('no pending commit left', async () => (await pendingFor('AppRoutes/app-page.md')) === 0, 20_000).catch(() => false);
-      console.log('APP pending', JSON.stringify({ atOnce: pending, drained, commits: (await commitCount()) - before }));
+      console.log('APP pending', JSON.stringify({ atOnce: pending, drained }));
       expect(drained).toBe(true);
-      expect(await commitCount()).toBe(before + 1);
+      expect(await pathCommits('AppRoutes/app-page.md')).toBe(1);
     }, PG_TEST_TIMEOUT);
 
     it('PUT with ifAbsent over a file, or a stale ifMatch, is 409 and changes nothing; the right ifMatch saves', async () => {
@@ -1159,6 +1159,11 @@ describe.skipIf(!PG_ADMIN_URL).each([
       const won = a.status === 200 ? 'from a\n' : 'from b\n';
       expect((await nodeAt('AppRoutes/race.txt'))!.content).toBe(won);
       await settled();
+      if ((await committed('AppRoutes/race.txt')) !== won) {
+        const rows = (await p.core.db.execute(sql`select id, status, message, commit_sha from change_queue where workspace_id = ${s.workspaceId} order by id desc limit 4`)) as unknown as { rows: unknown[] };
+        const later = await eventually('the winner in git', async () => (await committed('AppRoutes/race.txt')) === won, 20_000).catch(() => false);
+        console.log('RACE', JSON.stringify({ won, a: a.status, b: b.status, later, rows: rows.rows, log: await git(s.remote, 'log', '--format=%h %an %s', '-4', 'main', '--', `${s.prefix}AppRoutes/race.txt`) }));
+      }
       expect(await committed('AppRoutes/race.txt')).toBe(won);
     }, PG_TEST_TIMEOUT);
 
@@ -1176,14 +1181,14 @@ describe.skipIf(!PG_ADMIN_URL).each([
       ok(await wes.call('PUT', fileRoute('AppRoutes/Del/sub/two.txt'), { content: '2\n' }));
       ok(await wes.call('PUT', fileRoute('AppRoutes/Del/sub/three.txt'), { content: '3\n' }));
       await settled();
-      const before = await commitCount();
+      const before = await pathCommits('AppRoutes/Del/one.txt');
       const file = await wes.call('DELETE', fileRoute('AppRoutes/Del/one.txt'));
       expect(file.status, JSON.stringify(file.body)).toBeLessThan(300);
       expect((await wes.call('GET', fileRoute('AppRoutes/Del/one.txt'))).status).toBe(404);
       expect(names(await wes.tool('list_files', { branch: 'main', path: `${top}/AppRoutes/Del` }))).toEqual(['sub']);
       await eventually('the file gone from git', async () => (await committed('AppRoutes/Del/one.txt')) === null);
       await settled();
-      expect(await commitCount()).toBe(before + 1);
+      expect(await pathCommits('AppRoutes/Del/one.txt')).toBe(before + 1);
     }, PG_TEST_TIMEOUT);
 
     it('DELETE a folder: gone from GET, list_files and git, and the nodes equal git', async () => {
@@ -1202,13 +1207,13 @@ describe.skipIf(!PG_ADMIN_URL).each([
       ok(await wes.call('PUT', fileRoute('AppRoutes/Del2/a.txt'), { content: 'a\n' }));
       ok(await wes.call('PUT', fileRoute('AppRoutes/Del2/b.txt'), { content: 'b\n' }));
       await settled();
-      const before = await commitCount();
+      const before = await pathCommits('AppRoutes/Del2');
       expect((await wes.call('DELETE', fileRoute('AppRoutes/Del2'))).status).toBeLessThan(300);
       await eventually('the folder gone from git', async () => (await committed('AppRoutes/Del2/a.txt')) === null && (await committed('AppRoutes/Del2/b.txt')) === null);
       await settled();
-      const subjects = (await git(s.remote, 'log', `-${(await commitCount()) - before}`, '--format=%s', 'main')).trim().split('\n');
+      const subjects = (await git(s.remote, 'log', `-${(await pathCommits('AppRoutes/Del2')) - before}`, '--format=%s', 'main', '--', `${s.prefix}AppRoutes/Del2`)).trim().split('\n');
       console.log('PIN folder DELETE', JSON.stringify(subjects));
-      expect(await commitCount()).toBe(before + 1);
+      expect(await pathCommits('AppRoutes/Del2')).toBe(before + 1);
     }, PG_TEST_TIMEOUT);
 
     it('the same routes on a draft: as before, no node change and no queue entry', async () => {
