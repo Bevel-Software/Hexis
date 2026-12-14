@@ -228,13 +228,13 @@ describe('tenantConfigFrom: a tenant record and the first repository', () => {
     });
   });
 
-  it('gives the row the default username when the record names none', async () => {
+  it('gives the row no username when the record names none, so the host uses its own (4b36db4f2)', async () => {
     const config = tenantConfigFrom(
       { ...acme, kbRepoUrl: 'https://gitlab.com/acme/kb.git', gitToken: 'made-up-tenant-token', defaultBranch: 'main' },
       settings,
     );
-    // Not the username the address implies (`oauth2` for GitLab): the host's default is copied into the row.
-    expect(read(config).facts.username).toBe('x-access-token');
+    // The row keeps a username only when one was really set: the default is not copied into it.
+    expect(read(config).facts.username).toBeNull();
   });
 
   it('keeps its own repository on main when the record names no default branch, and says why', async () => {
