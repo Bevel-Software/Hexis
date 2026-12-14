@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { sql } from 'drizzle-orm';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../../__tests__/pg-scratch.js';
 import type { Database } from '../../database/index.js';
 import {
@@ -356,12 +357,18 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
   });
 
   describe('drainAll takes back what a stopped process left applying', () => {
+    /** Make an entry's claim as old as `ms`: a claim is a moment in time (`40bf61b0b`). */
+    const claimedAgo = async (id: number, ms: number): Promise<void> => {
+      await db.execute(sql`update change_queue set claimed_at = now() - make_interval(secs => ${ms / 1000}) where id = ${id}`);
+    };
+
     it('at its first call: the entry goes back to waiting and is applied, in order with the ones behind it', async () => {
       const repo = newRepo();
       const left = await save(repo, 'Left half-taken', [write('f/a.md', 'a')]);
       const behind = await save(repo, 'Behind it', [write('f/b.md', 'b')]);
-      // A process claimed it and stopped.
+      // A process claimed it and stopped, longer ago than a live runner's claim can be (2 minutes).
       expect((await queue.claimNext(repo.workspaceId))!.id).toBe(left);
+      await claimedAgo(left, 3 * 60_000);
       // Nothing passes it while it is applying.
       await repo.runner.drain(repo.workspaceId);
       expect(history(repo)).toEqual([]);
@@ -389,10 +396,9 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
       expect((await queue.byId(id))!.status).toBe('applied');
     });
 
-    // A server-worker that starts while another is applying an entry takes
-    // that entry back too: reviveApplying puts back every applying entry, not
-    // only the ones a stopped process left.
-    it('while a live runner is applying an entry: each entry still ends in git once, in order', async () => {
+    // A server-worker that starts while another is applying an entry leaves
+    // that entry alone: its claim is fresh, so it is a live runner's (`40bf61b0b`).
+    it('while a live runner is applying an entry: the fresh claim is left alone, and each entry ends in git once, in order', async () => {
       const repo = newRepo();
       const first = await save(repo, 'One', [write('f/n.md', '1')]);
       const second = await save(repo, 'Two', [write('f/n.md', '2')]);
@@ -426,6 +432,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
         },
       });
       await started.drainAll();
+      expect((await queue.byId(first))!.status).toBe('applying');
       release();
       await running;
       await live.drain(repo.workspaceId);
@@ -433,8 +440,100 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
       expect(git(repo.work, 'show', 'HEAD:f/n.md')).toBe('2');
       expect(git(repo.work, 'status', '--porcelain')).toBe('');
       for (const id of [first, second]) expect((await queue.byId(id))!.status).toBe('applied');
-      // The first entry was attempted by both runners; git has it once.
-      expect(calls.filter((id) => id === first)).toHaveLength(2);
+      // Only the live runner attempted it.
+      expect(calls.filter((id) => id === first)).toHaveLength(1);
+    });
+
+    it('an entry claimed 3 minutes ago is taken back and committed once', async () => {
+      const repo = newRepo();
+      const id = await save(repo, 'Three minutes', [write('f/t.md', 't')]);
+      expect((await queue.claimNext(repo.workspaceId))!.id).toBe(id);
+      await claimedAgo(id, 3 * 60_000);
+      const commits: number[] = [];
+      const fresh = new ChangeRunner({
+        queue,
+        bytes: noBytes,
+        checkoutDir: async () => repo.work,
+        commit: (entry, paths) => {
+          commits.push(entry.id);
+          return commitAs(repo, entry, paths);
+        },
+      });
+      await fresh.drainAll();
+      await fresh.drainAll();
+      expect(commits).toEqual([id]);
+      expect(history(repo).map((c) => c.message)).toEqual(['Three minutes']);
+      expect((await queue.byId(id))!.status).toBe('applied');
+    });
+
+    it('an entry claimed 30 seconds ago is left alone', async () => {
+      const repo = newRepo();
+      const id = await save(repo, 'Thirty seconds', [write('f/s.md', 's')]);
+      expect((await queue.claimNext(repo.workspaceId))!.id).toBe(id);
+      await claimedAgo(id, 30_000);
+      const commits: number[] = [];
+      const fresh = new ChangeRunner({
+        queue,
+        bytes: noBytes,
+        checkoutDir: async () => repo.work,
+        commit: (entry, paths) => {
+          commits.push(entry.id);
+          return commitAs(repo, entry, paths);
+        },
+      });
+      await fresh.drainAll();
+      expect(commits).toEqual([]);
+      expect((await queue.byId(id))!.status).toBe('applying');
+      expect(history(repo)).toEqual([]);
+      // Put back for the other tests.
+      expect(await queue.markFailed(id, 'test')).toBe(true);
+      expect(await queue.requeue(id)).toBe(true);
+      await fresh.drain(repo.workspaceId);
+      expect((await queue.byId(id))!.status).toBe('applied');
+    });
+
+    it('a runner whose claim was taken back while it worked commits nothing and settles nothing', async () => {
+      const repo = newRepo();
+      const id = await save(repo, 'Taken back', [write('f/b.md', 'b')]);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      let inside!: () => void;
+      const reached = new Promise<void>((resolve) => (inside = resolve));
+      const slowCommits: number[] = [];
+      const slowTold: number[] = [];
+      // Held before it writes the files: its claim is checked after that, before the commit.
+      const slow = new ChangeRunner({
+        queue,
+        bytes: noBytes,
+        checkoutDir: async () => {
+          inside();
+          await gate;
+          return repo.work;
+        },
+        commit: (entry, paths) => {
+          slowCommits.push(entry.id);
+          return commitAs(repo, entry, paths);
+        },
+        committed: async (entry) => {
+          slowTold.push(entry.id);
+        },
+      });
+      const running = slow.drain(repo.workspaceId);
+      await reached;
+      // Its claim grows old: another runner takes the entry back and commits it.
+      await claimedAgo(id, 3 * 60_000);
+      const other = new ChangeRunner({ queue, bytes: noBytes, checkoutDir: async () => repo.work, commit: (entry, paths) => commitAs(repo, entry, paths) });
+      await other.drainAll();
+      const settled = (await queue.byId(id))!;
+      expect(settled.status).toBe('applied');
+      release();
+      await running;
+      expect(slowCommits).toEqual([]);
+      expect(slowTold).toEqual([]);
+      // What the other runner settled stands.
+      expect(await queue.byId(id)).toEqual(settled);
+      expect(history(repo).map((c) => c.message)).toEqual(['Taken back']);
+      expect(git(repo.work, 'status', '--porcelain')).toBe('');
     });
   });
 
