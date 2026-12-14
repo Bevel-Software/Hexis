@@ -40,8 +40,8 @@ export function registerAgentGuideTool(
   const build = async (): Promise<UtcpTool> => {
     const list = await sections();
     const describe = (sectionList: string) =>
-      "The platform's guide to this knowledge base. ALWAYS call this first, before anything else in the " +
-      'platform. With no `section` it returns the start section: the default branch every file tool takes, the ' +
+      "The platform's guide to this knowledge base. ALWAYS call this first. " +
+      'With no `section` it returns the start section: the default branch every file tool takes, the ' +
       'first-call rules, and which section answers which question. Then fetch only the section a task needs, by ' +
       '`section`; only `"' +
       WHOLE_GUIDE_SECTION +

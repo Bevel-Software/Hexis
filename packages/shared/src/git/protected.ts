@@ -157,7 +157,8 @@ export function resolveBranchModel(model: BranchModel): BranchModelValue {
   return Object.freeze({
     defaultBranch: model.defaultBranch.trim(),
     protectedBranches: new Set(list),
-    displayNames: Object.freeze(Object.fromEntries(list.map((slug) => [slug, deriveDisplayName(slug)]))),
+    // A name may be a branch reference (`~key~branch`): what a person reads is made from the branch's own name.
+    displayNames: Object.freeze(Object.fromEntries(list.map((slug) => [slug, deriveDisplayName(slug.replace(/^~[^~]*~/, ''))]))),
   });
 }
 

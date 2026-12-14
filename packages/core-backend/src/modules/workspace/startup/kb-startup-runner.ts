@@ -9,7 +9,7 @@ import { logger } from '../../../shared/logging.js';
 // callback of its own, and a module logger of the same name would be
 // shadowed exactly where it is meant to be the default.
 const startupLog = logger('kb-startup');
-import { branchForWorkspaceId, branchRefFor, workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { branchForWorkspaceId, branchRefFor, gitBranchOf, workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import type { KbBranch, OnServerStart, ServerStartContext } from './on-server-start.js';
 import { BOT_EMAIL, BOT_NAME, git, lsRemoteHeads, stampIdentity, withTempDir } from './kb-git.js';
 import { StoreTree, type StoreObjects } from './store-tree.js';
@@ -1309,7 +1309,8 @@ export class KbStartupRunner {
 
   private async convertOneClone(branch: string, repoDir: string, aside: string, converted: string): Promise<void> {
     const onBranch = (await git(this.opts.gitRunner, repoDir, ['symbolic-ref', '--quiet', '--short', 'HEAD'])).trim();
-    if (onBranch !== branch) throw new Error(`it is on "${onBranch}", not on its own branch`);
+    // Git answers its own name for the branch.
+    if (onBranch !== gitBranchOf(branch)) throw new Error(`it is on "${onBranch}", not on its own branch`);
     // Uncommitted work is in the working tree, not in a commit the import can
     // carry; the clone keeps it, and is converted once it is committed.
     const dirty = (await git(this.opts.gitRunner, repoDir, ['status', '--porcelain=v1'])).trim();

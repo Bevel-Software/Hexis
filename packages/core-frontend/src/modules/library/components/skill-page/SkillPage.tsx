@@ -35,7 +35,7 @@ import {
   refusalLine,
   useApplyChangeRequest,
 } from '../../../change-requests';
-import { cataloguePlaceOf } from '../../../spaces';
+import { branchLabel, cataloguePlaceOf } from '../../../spaces';
 import { useCrFileDiffs, useFileOnBranch, changeAuthorName, formatWhen, conflictResolutionPrompt } from '../../../change-requests';
 import { useLibrary } from '../../state/library-data';
 import { useLibraryToast } from '../../state/toast.context';
@@ -248,7 +248,8 @@ export function SkillPage({
   const myBranch = user ? suggestionBranchFor(user.email, name) : null;
   const ownCr = useMemo(
     () =>
-      data.crs.find((c) => data.myCrNumbers.has(c.number) && c.branch === myBranch) ??
+      // A request's branch names its repository; the suggestion branch is a plain name.
+      data.crs.find((c) => data.myCrNumbers.has(c.number) && branchLabel(c.branch) === myBranch) ??
       skillCrs.find((c) => data.myCrNumbers.has(c.number)) ??
       null,
     [data.crs, data.myCrNumbers, myBranch, skillCrs],

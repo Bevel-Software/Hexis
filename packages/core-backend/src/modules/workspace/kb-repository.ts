@@ -11,7 +11,7 @@ import { readGitfile, WorkspaceMutex } from '../kb-fs/index.js';
 import type { IKeyedLock, ISharedState, ISharedStore, ISignal, StoreDeclaration } from '../../contracts/state/index.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import { LOCKS } from '../../contracts/locks.js';
-import { PRIMARY_REPOSITORY_KEY, gitBranchOf } from '../../shared/workspace-id.js';
+import { PRIMARY_REPOSITORY_KEY, branchForWorkspaceId, gitBranchOf, workspaceIdForBranch } from '../../shared/workspace-id.js';
 import {
   cloneCredentialConfigArgs,
   cloneTrackingConfigArgs,
@@ -893,7 +893,9 @@ export class KbRepository implements IKbRepository {
   async importLocalRefs(cloneDir: string, branch: string, workspaceId: string): Promise<string[]> {
     await this.ensure();
     const inClone = async (args: string[]) => (await this.gitRunner.run(cloneDir, args)).stdout;
-    const namespace = `${CONVERTED_REFS}/${workspaceId}`;
+    // Inside this repository a branch needs no repository part, and git allows no `~` in a ref:
+    // the namespace is named by the branch's git name, encoded as a workspace id is.
+    const namespace = `${CONVERTED_REFS}/${workspaceIdForBranch(gitBranchOf(branchForWorkspaceId(workspaceId)))}`;
     const wanted: { sha: string; dest: string }[] = [];
     let stashTop: string | null = null;
     for (const line of (await inClone(['for-each-ref', '--format=%(objectname) %(refname)'])).split('\n')) {
