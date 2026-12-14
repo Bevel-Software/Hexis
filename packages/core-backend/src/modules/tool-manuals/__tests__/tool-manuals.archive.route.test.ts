@@ -81,7 +81,7 @@ async function baseUrl(
         pluginIndex: (pluginIndex ?? PLUGINS) as never,
         places: places ?? releasedPlacesOf(testKbContext({ kbDirName: KB })),
       },
-      connection?.agentScope,
+      connection?.scope,
     ),
   );
   httpServer = await new Promise<HttpServer>((resolve) => {

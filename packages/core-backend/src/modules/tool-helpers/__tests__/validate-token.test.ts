@@ -48,7 +48,7 @@ const deps: Parameters<typeof createToolValidator>[0] = {
   versionControlService: {} as never,
   events: {} as never,
   kbDirName: 'knowledge-base',
-  creatorAccess: { planForCreate: async () => null, grantInExtractedFile: async () => null, noteAccessFileWritten: () => {} },
+  creatorAccess: { grantForCreate: async () => {} },
   // A connection made as the bot `u-bot` resolves to the bot's row, the maker kept.
   identities: {
     userOf: async (id: string) => ({ id, email: 'e@x' }),

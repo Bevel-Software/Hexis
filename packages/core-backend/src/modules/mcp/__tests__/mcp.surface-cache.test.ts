@@ -532,7 +532,7 @@ describe('McpService — the revision is read in process', () => {
 
   it('reads the revision with the key of a narrowed connection, which names its agent', async () => {
     const { state, mcp } = await harness({ revisionReader: 'in-process' });
-    await (await connect(mcp, { tokenId: 'key-support', bearer: 'bevel_key_support', agentPath: 'Agents/support.agent' })).listTools();
+    await (await connect(mcp, { tokenId: 'key-support', bearer: 'bevel_key_support', connectionChoice: 'Agents/support.agent' })).listTools();
     expect(state.revisionReads.at(-1)).toBe('bevel_key_support');
   });
 

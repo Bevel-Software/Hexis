@@ -81,13 +81,13 @@ async function harness(seedOfTest: Record<string, string> = {}) {
     }
   });
   const workspaceService = {
-    getOrCreateForBranch: vi.fn(async () => ({ id: WS })),
-    getWorkspacePath: vi.fn(async () => dir),
-    openForReading: vi.fn(async () => ({ id: WS })),
-    readPlaceOf: vi.fn(async () => ({ repoDir: path.join(dir, KB), store: null })),
+    getOrCreateForBranch: vi.fn(async (..._args: unknown[]) => ({ id: WS })),
+    getWorkspacePath: vi.fn(async (..._args: unknown[]) => dir),
+    openForReading: vi.fn(async (..._args: unknown[]) => ({ id: WS })),
+    readPlaceOf: vi.fn(async (..._args: unknown[]) => ({ repoDir: path.join(dir, KB), store: null })),
     writeFile,
   } as unknown as WorkspaceService;
-  const commits = { runPendingCommit: vi.fn(async () => undefined) };
+  const commits = { runPendingCommit: vi.fn(async (..._args: unknown[]) => undefined) };
   const kb = testKbContext({ kbDirName: KB });
   const access = new FixtureAccessControlService(workspaceService, KB);
   const svc = new PluginProvisionService(

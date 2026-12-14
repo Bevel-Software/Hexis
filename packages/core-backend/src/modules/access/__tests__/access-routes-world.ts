@@ -82,7 +82,7 @@ export async function routesWorld(seed: RoutesWorldSeed = {}): Promise<RoutesWor
     id: SPACE_ID,
     app: 'knowledge',
     name: 'All',
-    kind: 'git',
+    kind: 'space',
     repositoryKey: repositoryKeyOfWorkspaceId(WS),
     folder: '',
     formerNames: [],

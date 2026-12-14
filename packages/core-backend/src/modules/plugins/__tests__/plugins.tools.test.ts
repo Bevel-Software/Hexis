@@ -69,14 +69,14 @@ describe('the tool definitions', () => {
  * manual routes filter on).
  */
 describe('what my_knowledge_folder tells an agent', () => {
-  async function listed(layout: Parameters<typeof myKnowledgeFolderDef>[0] = DEFAULT_KB_LAYOUT): Promise<string> {
+  async function listed(layout: Partial<Parameters<typeof myKnowledgeFolderDef>[0]> = DEFAULT_KB_LAYOUT): Promise<string> {
     const registry = new ToolRegistry();
     registerPluginsTools(registry, testKbContext({ layout }));
     return (await registry.listExternal({ userEmail: ALICE.email })).find((t) => t.name === 'my_knowledge_folder')!.description!;
   }
 
   it('states the rule within the cut, names the path in the deployment root, and points skills at my_plugin', async () => {
-    for (const layout of [DEFAULT_KB_LAYOUT, { knowledgeBaseDir: 'Docs', skillsDir: 'Abilities', pluginsDir: 'Extensions' }]) {
+    for (const layout of [DEFAULT_KB_LAYOUT, { ...DEFAULT_KB_LAYOUT, knowledgeBaseDir: 'Docs', skillsDir: 'Abilities', pluginsDir: 'Extensions' }]) {
       const description = await listed(layout);
       const cut = description.slice(0, CLIENT_SHORT_CUT);
       expect(cut).toContain('where anything the person calls private goes');

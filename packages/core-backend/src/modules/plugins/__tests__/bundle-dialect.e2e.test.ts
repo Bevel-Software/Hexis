@@ -115,7 +115,7 @@ describe('bundle dialect, end to end', () => {
       kb,
     );
     linkService = withSpaces(
-      new PluginLinksService(workspaceService, { runPendingCommit: async () => undefined }, access, new AccessMutationService(workspaceService, access, kb.kbDirName), skills, links, kb),
+      new PluginLinksService(workspaceService, { runPendingCommit: async () => undefined }, access, new AccessMutationService({ accessControl: access, rules: access.fixture.live, spaces: () => access.fixture.theSpaces(), principals: access.rolesGroups }), skills, links, kb),
       kb,
     );
   });

@@ -28,7 +28,7 @@ const SPACES: SpaceView[] = [
 ];
 
 const defaults: DefaultBranches = {
-  defaultBranch: 'main',
+  defaultBranch: '~primary~main',
   defaultBranchOfRepository: (key) => (key === 'docs' ? '~docs~trunk' : key === 'handbook' ? '~handbook~main' : ''),
 };
 
@@ -43,8 +43,8 @@ const run = (args: Record<string, unknown>, skip?: (value: string) => boolean) =
 describe('toWorkspaceArgs', () => {
   it('leaves a call in a first space, or outside every space, exactly as it is', () => {
     for (const path of [`${KB}/KnowledgeBase/a.md`, `${KB}/roles.yaml`, `${KB}/Agents/x.md`, KB]) {
-      const call = run({ branch: 'main', path });
-      expect(call).toMatchObject({ args: { branch: 'main', path }, branch: 'main', same: true });
+      const call = run({ branch: '~primary~main', path });
+      expect(call).toMatchObject({ args: { branch: '~primary~main', path }, branch: '~primary~main', same: true });
       expect(call.outward(path)).toBe(path);
     }
   });

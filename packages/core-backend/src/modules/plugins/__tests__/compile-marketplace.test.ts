@@ -224,7 +224,7 @@ describe('compileMarketplace', () => {
     const registry = new ToolRegistry();
     // The routes are registered but never called here: only the DEFINITION,
     // which names the catalog, is under test.
-    registerSkillsTools(registry, express.Router(), () => undefined, () => () => undefined, catalog);
+    registerSkillsTools(registry, express.Router(), () => undefined, () => async () => undefined, catalog);
     const listSkills = (await registry.listExternal({ userEmail: 'sam@x.io' })).find((t) => t.name === 'list_skills');
     expect(listSkills?.description).toContain('`legacy-pitch`');
   });

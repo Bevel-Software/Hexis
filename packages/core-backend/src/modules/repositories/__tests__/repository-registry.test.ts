@@ -13,7 +13,7 @@ const record = (over: Partial<RepositoryRecord> & { key: string }): RepositoryRe
   crMirror: null,
   lastSyncCommit: null,
   lastSyncAt: null,
-  lastSyncError: null,
+  lastSyncError: null, lastSyncErrorKind: null,
   createdAt: new Date(0),
   createdBy: null,
   ...over,

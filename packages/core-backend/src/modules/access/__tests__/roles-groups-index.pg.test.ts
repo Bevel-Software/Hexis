@@ -121,7 +121,7 @@ describe.skipIf(!PG_ADMIN_URL)('the index of roles and groups', () => {
     await rolesAdmin.addMember(ADMIN, 'leads', 'Mo@x.io');
     expect((await index())['role/Leads']).toEqual(['group/GTM Team', 'lee@x.io', 'mo@x.io']);
     expect((await index()).people).toContain('mo@x.io');
-    await rolesAdmin.removeMember(ADMIN, 'leads', 'mo@x.io');
+    await rolesAdmin.removeMember(ADMIN, 'leads', 'mo@x.io', true);
     expect((await index())['role/Leads']).toEqual(['group/GTM Team', 'lee@x.io']);
     expect((await index()).people).toEqual(['ada@x.io', 'gil@x.io', 'lee@x.io']);
   });

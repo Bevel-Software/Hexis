@@ -71,9 +71,9 @@ async function harness(opts: { signedIn?: boolean } = {}) {
 describe('the file an id names, and the id a file declares', () => {
   it('answers the workspace path of the file with an id, on a branch of its repository', async () => {
     const get = await harness();
-    expect(await get('main/resolve-id/team-plan')).toEqual({ status: 200, body: { workspacePath: 'knowledge-base/KnowledgeBase/Team/Plan.md' } });
+    expect(await get('~primary~main/resolve-id/team-plan')).toEqual({ status: 200, body: { workspacePath: 'knowledge-base/KnowledgeBase/Team/Plan.md' } });
     // A draft of the same repository: the file is where it is on the default branch.
-    expect((await get(`${encodeURIComponent('ali/fix')}/resolve-id/team-plan`)).status).toBe(200);
+    expect((await get(`${encodeURIComponent('~primary~ali/fix')}/resolve-id/team-plan`)).status).toBe(200);
     // A space that is the whole of another repository.
     expect(await get(`${encodeURIComponent('~team-handbook~main')}/resolve-id/welcome`)).toEqual({
       status: 200,
@@ -83,13 +83,13 @@ describe('the file an id names, and the id a file declares', () => {
 
   it('answers not found for a branch of another repository, where the path would mean another file', async () => {
     const get = await harness();
-    expect((await get('main/resolve-id/welcome')).status).toBe(404);
+    expect((await get('~primary~main/resolve-id/welcome')).status).toBe(404);
     expect((await get(`${encodeURIComponent('~team-handbook~main')}/resolve-id/team-plan`)).status).toBe(404);
   });
 
   it('answers the id of the file at a path, and not found for a file that declares none', async () => {
     const get = await harness();
-    const at = (path: string, branch = 'main') => get(`${encodeURIComponent(branch)}/resolve-path?path=${encodeURIComponent(path)}`);
+    const at = (path: string, branch = '~primary~main') => get(`${encodeURIComponent(branch)}/resolve-path?path=${encodeURIComponent(path)}`);
     expect(await at('knowledge-base/KnowledgeBase/Team/Plan.md')).toEqual({ status: 200, body: { id: 'team-plan' } });
     expect(await at('knowledge-base/Welcome.md', '~team-handbook~main')).toEqual({ status: 200, body: { id: 'welcome' } });
     expect((await at('knowledge-base/KnowledgeBase/Team/logo.png')).status).toBe(404);
@@ -97,17 +97,17 @@ describe('the file an id names, and the id a file declares', () => {
     // In no space, outside the repository folder, or with no path at all.
     expect((await at('knowledge-base/roles.yaml')).status).toBe(404);
     expect((await at('elsewhere/KnowledgeBase/Team/Plan.md')).status).toBe(404);
-    expect((await get('main/resolve-path')).status).toBe(404);
+    expect((await get('~primary~main/resolve-path')).status).toBe(404);
   });
 
   it('says the same of a file the person may not read as of one that is not there', async () => {
     const get = await harness();
-    expect(await get('main/resolve-id/secret-plan')).toEqual({ status: 404, body: { error: 'Not found' } });
+    expect(await get('~primary~main/resolve-id/secret-plan')).toEqual({ status: 404, body: { error: 'Not found' } });
     expect(await get(`main/resolve-path?path=${encodeURIComponent('knowledge-base/KnowledgeBase/Team/Secret.md')}`)).toEqual({
       status: 404,
       body: { error: 'Not found' },
     });
-    expect(await get('main/resolve-id/no-such-id')).toEqual({ status: 404, body: { error: 'Not found' } });
+    expect(await get('~primary~main/resolve-id/no-such-id')).toEqual({ status: 404, body: { error: 'Not found' } });
   });
 
   it('answers nothing for a space with no repository, and 401 to nobody', async () => {

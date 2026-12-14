@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import type { Server as HttpServer } from 'node:http';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
@@ -117,6 +118,8 @@ describe('a tool declares how it treats its branch', () => {
 
     kb = testKbContext({ kbDirName: KB_DIR });
     const workspaces = newWorkspaceService(workspacesRoot, upstream, kb, new NodeFs());
+    // Startup fetched the repository before the tool routes were mounted.
+    await workspaces.getOrCreateForBranch(kb.defaultBranch);
     const resolve = createToolContextResolver({
       authService: {
         getUserById: async () => ({ id: 'u', email: 'alice@example.com', name: 'Alice' }),
@@ -130,6 +133,11 @@ describe('a tool declares how it treats its branch', () => {
     // Wired exactly as the composition root wires it.
     const toolHandler = createToolHandlerFactory(resolve, undefined, {
       defaultBranch: () => (defaultBranchUnset ? '' : kb.defaultBranch),
+      inward: async (name) => {
+        if (name === kb.branchModel.defaultBranch) return kb.defaultBranch;
+        const found = await workspaces.branchesNamed(name);
+        return found.length === 1 ? found[0]! : name;
+      },
       // `storage-fault` stands for a workspaces root the probe cannot read.
       isMissing: (branch) =>
         branch === 'storage-fault'
@@ -227,7 +235,7 @@ describe('a tool declares how it treats its branch', () => {
 
       expect(res.status).toBe(200);
       expect(received).toEqual([
-        { tool: 't_default', hasBranchArg: true, argBranch: DEFAULT_BRANCH, ctxBranch: DEFAULT_BRANCH },
+        { tool: 't_default', hasBranchArg: true, argBranch: primaryBranch(DEFAULT_BRANCH), ctxBranch: primaryBranch(DEFAULT_BRANCH) },
       ]);
       expect(res.body).toEqual({ content: 'hello', branch: DEFAULT_BRANCH });
     });
@@ -239,7 +247,7 @@ describe('a tool declares how it treats its branch', () => {
 
       expect(res.status).toBe(200);
       expect(received).toEqual([
-        { tool: 't_default', hasBranchArg: true, argBranch: 'my-draft', ctxBranch: 'my-draft' },
+        { tool: 't_default', hasBranchArg: true, argBranch: primaryBranch('my-draft'), ctxBranch: primaryBranch('my-draft') },
       ]);
       expect(res.body).toEqual({ content: 'hello' });
     });
@@ -290,7 +298,7 @@ describe('a tool declares how it treats its branch', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.branch).toBe('my-draft');
-      expect(received.map((r) => r.ctxBranch)).toEqual([DEFAULT_BRANCH, 'my-draft']);
+      expect(received.map((r) => r.ctxBranch)).toEqual([primaryBranch(DEFAULT_BRANCH), primaryBranch('my-draft')]);
     });
 
     it('leaves an answer that already has a `branch`, or is not an object, as the tool gave it', async () => {
@@ -386,7 +394,7 @@ describe('a tool declares how it treats its branch', () => {
 
         expect(res.status).toBe(200);
         expect(res.body).toEqual({ ok: true });
-        expect(received).toEqual([{ tool, hasBranchArg: true, argBranch: 'my-draft', ctxBranch: 'my-draft' }]);
+        expect(received).toEqual([{ tool, hasBranchArg: true, argBranch: primaryBranch('my-draft'), ctxBranch: primaryBranch('my-draft') }]);
       });
     }
 
@@ -447,7 +455,7 @@ describe('a tool declares how it treats its branch', () => {
           // Only the missing branch was defaulted; every other value was refused.
           received = [];
           await call(base, tool, {});
-          expect(received[0].ctxBranch).toBe(DEFAULT_BRANCH);
+          expect(received[0].ctxBranch).toBe(primaryBranch(DEFAULT_BRANCH));
         }
       });
     }

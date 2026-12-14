@@ -1,3 +1,4 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import fs from 'node:fs/promises';
@@ -64,7 +65,7 @@ function stubWorkspace(workspaceDir: string): WorkspaceService {
     withPathTurn: async (_id: string, _p: string, op: () => Promise<unknown>) => op(),
     getOrCreateForBranch: async () => ({}) as unknown,
     // A draft with a checkout: opened as the stub opens it, the edit run as it is.
-    openForReading(branch: string) { return this.getOrCreateForBranch(branch); },
+    openForReading: async () => ({}),
     writingAs: async <T>(_author: unknown, op: () => Promise<T>) => op(),
     readFile: async (_id: string, wsRel: string) => fs.readFile(resolve(wsRel), 'utf-8'),
     readFileBinary: async (_id: string, wsRel: string) => fs.readFile(resolve(wsRel)),
@@ -77,7 +78,7 @@ function stubWorkspace(workspaceDir: string): WorkspaceService {
 }
 
 describe('Admin write floor at the repository root', () => {
-  const WS = workspaceIdForBranch('main');
+  const WS = workspaceIdForBranch(primaryBranch('main'));
   let root: string;
   let repo: string;
   let ws: WorkspaceService;

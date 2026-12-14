@@ -38,8 +38,8 @@ import { defaultBranchWriteVerdicts } from '../index.js';
  */
 
 const KB = 'knowledge-base';
-const MAIN = 'main';
-const DRAFT = 'eng/draft';
+const MAIN = '~primary~main';
+const DRAFT = '~primary~eng/draft';
 const ADMIN = 'admin@x.io';
 const ENG = 'eng@x.io';
 
@@ -127,9 +127,9 @@ beforeAll(async () => {
   // The default branch is a real clone with its rules COMMITTED: a verdict is
   // judged at its HEAD, as a direct write is. The draft stays a plain tree;
   // nothing is judged at a ref there.
-  await git(join(wsDir(MAIN), KB), 'init', '-q', '-b', MAIN);
+  await git(join(wsDir(MAIN), KB), 'init', '-q', '-b', 'main');
   await commitMain('rules');
-  const kb = testKbContext({ kbDirName: KB, branchModel: { defaultBranch: MAIN, protectedBranches: [MAIN] } });
+  const kb = testKbContext({ kbDirName: KB, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } });
   const workspaceService = {
     getWorkspacePath: async (id: string) => join(root, id),
     ensureRemotesFetched: async () => undefined,
@@ -204,15 +204,7 @@ beforeAll(async () => {
     // The skill's files as committed: read off the default branch's clone
     // with git, as the server reads them, so a deletion on disk alone does
     // not reach the verdict.
-    committedFiles: {
-      commitAtRef: async (workspaceId, ref) => (await git(join(root, workspaceId, KB), 'rev-parse', '--verify', `${ref}^{commit}`)).trim(),
-      listFilesAtRef: async (workspaceId, ref, folder) => {
-        if (listingFails) throw listingFails;
-        listedAt.push(ref);
-        const out = await git(join(root, workspaceId, KB), 'ls-tree', '-r', '-z', '--name-only', ref, '--', folder);
-        return out.split('\0').filter((line) => line.length > 0);
-      },
-    },
+    
   }, releasedPlacesOf(kb));
   app.use('/api', router);
   server = await new Promise<HttpServer>((r) => {

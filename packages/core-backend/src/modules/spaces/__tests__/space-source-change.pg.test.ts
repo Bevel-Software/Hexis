@@ -354,8 +354,9 @@ describe.skipIf(!PG_ADMIN_URL)('where a space keeps its content, and removing on
 
         const changed = await p.service.update(made.id, { source: { kind: 'hexis' } });
 
-        expect(changed).toMatchObject({ id: made.id, source: 'hexis', repositoryKey: 'product-docs', defaultBranch: '~product-docs~main', folder: '', mirror: null });
-        const kept = p.managedDir('product-docs');
+        expect(changed).toMatchObject({ id: made.id, source: 'hexis', folder: '', mirror: null });
+        const kept = p.managedDir(changed!.repositoryKey!);
+        expect(changed!.defaultBranch).toBe(`~${changed!.repositoryKey}~main`);
         expect(await tipOf(kept, 'refs/heads/main')).toBe(tip);
         expect(await git(kept, 'rev-list', '--count', 'main')).toBe('2');
         expect(await fileAt(kept, 'main', 'Two.md')).toBe('two\n');
@@ -383,8 +384,8 @@ describe.skipIf(!PG_ADMIN_URL)('where a space keeps its content, and removing on
 
         const changed = await p.service.update(docs.id, { source: { kind: 'hexis' } });
 
-        expect(changed).toMatchObject({ source: 'hexis', repositoryKey: 'docs', folder: '' });
-        const kept = p.managedDir('docs');
+        expect(changed).toMatchObject({ source: 'hexis', folder: '' });
+        const kept = p.managedDir(changed!.repositoryKey!);
         expect((await git(kept, 'ls-tree', '-r', '--name-only', 'main')).split('\n')).toEqual(['Guide.md', 'deep/More.md']);
         expect(await fileAt(kept, 'main', 'Guide.md')).toBe('guide\n');
         // One commit: the folder as it was, without the history of the repository around it.

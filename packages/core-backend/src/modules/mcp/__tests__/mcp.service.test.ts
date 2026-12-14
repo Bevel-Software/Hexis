@@ -777,7 +777,7 @@ describe('McpService — agent instructions', () => {
     const { tools } = await client.listTools();
     for (const name of KB_TOOLS) {
       expect(tools.find((t) => t.name === name)?.description).toContain(`\n\n${TOOL_PREFIX_LINE} Acme.`);
-      expect(tools.find((t) => t.name === name)?.description.startsWith('Call: ')).toBe(true);
+      expect(tools.find((t) => t.name === name)?.description?.startsWith('Call: ')).toBe(true);
     }
   });
 });
@@ -1036,7 +1036,7 @@ describe('McpService — the Audit log records what an agent calls', () => {
     expect(prompts.map((p) => p.name)).toEqual(['onboard', 'rfi']);
 
     const got = await client.getPrompt({ name: 'rfi' });
-    const text = got.messages[0].content.text as string;
+    const text = (got.messages[0].content as { type: 'text'; text: string }).text as string;
     expect(text).toContain('Answer the RFI.');
     expect(text).not.toContain('unmerged');
 

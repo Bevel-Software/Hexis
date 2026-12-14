@@ -1,3 +1,4 @@
+import { primaryBranch, primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 
 import { CALLER, KB, routesWorld, rulesFile, type RoutesWorld } from './access-routes-world.js';
@@ -63,7 +64,7 @@ describe('a refused removal keeps an earlier grant on the same folder', () => {
       expect(((await refused.json()) as { kind?: string }).kind).toBe(r.kind);
 
       expect(await h.allRules()).toBe(granted);
-      expect(await h.access.canRead('main', BOB.email, 'Sales/Child/Page.md')).toBe(true);
+      expect(await h.access.canRead(primaryBranch('main'), BOB.email, 'Sales/Child/Page.md')).toBe(true);
       // And the record of changes holds the grant alone.
       expect(await recorded()).toEqual(['grant']);
     });

@@ -314,6 +314,7 @@ describe('EmbedService: loading', () => {
     const { service } = build();
     const { token } = await service.mintForUser({ userId: USER.id, reference: `${REPO}#what-it-is` });
     const view = await service.loadFile(token);
+    if (!view.canRead) throw new Error('Expected a readable page');
     expect(view.heading).toBe('what-it-is');
     // The WHOLE page, still: the heading says where to start reading, and a
     // save writes the file the way the app's file page writes it.
@@ -338,6 +339,7 @@ describe('EmbedService: loading', () => {
     const { service } = build({ files: { [`${KB}/${repo}`]: 'bytes' } });
     const { token } = await service.mintForUser({ userId: USER.id, reference: repo });
     const view = await service.loadFile(token);
+    if (!view.canRead) throw new Error('Expected a readable page');
     expect(view.contentIsText).toBe(isText);
     // A byte renderer is handed NO content — it reads `/api/embed/raw` under
     // this same token, which keeps a document out of a JSON payload.
@@ -815,6 +817,7 @@ describe('EmbedService: saving as a writer', () => {
     const { service, workspaceService } = build({ files: { [WS]: png } });
     const { token } = await service.mintForUser({ userId: USER.id, reference: REPO });
     const view = await service.loadFile(token);
+    if (!view.canRead) throw new Error('Expected a readable page');
     expect(view.contentIsText).toBe(false);
     expect(view.canWrite).toBe(false);
     await expect(service.save(token, '# replaced')).rejects.toThrow(EmbedAccessError);

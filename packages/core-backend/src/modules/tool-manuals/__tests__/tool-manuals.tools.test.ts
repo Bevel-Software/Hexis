@@ -128,7 +128,7 @@ async function start(hiddenTools?: HiddenToolSource): Promise<string> {
   const app = express();
   app.use(express.json());
   const router = express.Router();
-  registerToolManualsTools(registry, router, toolAuth, toolHandler, toolManualService, {
+  registerToolManualsTools(registry, router, toolAuth, toolHandler, toolManualService, {plugins: { catalog: async () => [] },
     publicFrontendUrl: 'https://kb.example/',
     accessControl,
     variableStatus: { statusFor },

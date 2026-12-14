@@ -60,8 +60,8 @@ async function makeHarness(): Promise<Harness> {
     '/api',
     createAccessRoutes(
       accessControl,
-      workspaceService,
-      authService,
+      {} as Parameters<typeof createAccessRoutes>[1],
+      {} as Parameters<typeof createAccessRoutes>[2],
       authService,
       {} as unknown as VersionControlService,
       { emit: vi.fn() } as unknown as VersionControlEventBus,

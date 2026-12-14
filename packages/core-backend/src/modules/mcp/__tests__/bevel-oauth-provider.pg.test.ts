@@ -276,7 +276,7 @@ describe.skipIf(!PG_ADMIN_URL)('refresh-token rotation, on a real Postgres', () 
     });
     /** A code as the consent step issues one, and its exchange at the token endpoint. */
     const signIn = async () => {
-      const { redirectTo } = await provider.issueAuthCode(person!.id, { c: client.client_id, r: client.redirect_uris[0]!, cc: 'challenge' });
+      const { redirectTo } = await provider.issueAuthCode(person!.id, { c: client.client_id, r: client.redirect_uris[0]!, cc: 'challenge', iat: Math.floor(Date.now() / 1000) });
       const code = new URL(redirectTo).searchParams.get('code')!;
       return () => provider.exchangeAuthorizationCode(client, code);
     };

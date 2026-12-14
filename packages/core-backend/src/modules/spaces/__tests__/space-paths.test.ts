@@ -88,7 +88,7 @@ describe('resolveSpacePath', () => {
   });
 
   it('answers a space kept in the database with no repository, and the path from the space\'s root', () => {
-    expect(resolve('main', 'Notes/todo.md')).toMatchObject({ repositoryKey: null, branch: '~primary~main', path: 'todo.md', space: { name: 'Notes' } });
+    expect(resolve('main', 'Notes/todo.md')).toMatchObject({ repositoryKey: null, branch: 'main', path: 'todo.md', space: { name: 'Notes' } });
   });
 
   it('follows a first space that was renamed: the folder stays, the name leads to it', () => {

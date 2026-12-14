@@ -1,3 +1,4 @@
+import { releasedPlacesOf } from '../../../__tests__/released-places.js';
 import type { Server as HttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
@@ -132,7 +133,7 @@ function platformRegistry(): ToolRegistry {
     appUrlFor: (repoRelative) => `https://example.test/${repoRelative}`,
     notes: new ToolDescriptionNotes(),
   });
-  registerToolManualsTools(registry, express.Router(), pass, handler, nothing, {
+  registerToolManualsTools(registry, express.Router(), pass, handler, nothing, {places: releasedPlacesOf(testKbContext()),plugins: { catalog: async () => [] },
     publicFrontendUrl: 'https://kb.example',
     accessControl: nothing,
     variableStatus: nothing,

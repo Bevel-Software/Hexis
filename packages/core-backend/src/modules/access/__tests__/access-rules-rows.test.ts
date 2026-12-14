@@ -32,7 +32,7 @@ const space: SpaceView = {
   id: SPACE,
   app: 'knowledge',
   name: 'Knowledge',
-  kind: 'git',
+  kind: 'space',
   repositoryKey: repositoryKeyOfWorkspaceId(WS),
   folder: 'Knowledge',
   formerNames: [],

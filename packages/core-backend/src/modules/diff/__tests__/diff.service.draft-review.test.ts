@@ -123,7 +123,7 @@ function tables() {
       return made;
     },
     // Only the rows no agent changed again since `asOf`, as the table's `confirm` removes them.
-    confirm: async (ws, paths, asOf) => {
+    confirm: async (ws, paths, asOf?: { readonly at: string }) => {
       own(ws);
       for (const p of paths) if (asOf === undefined || (rows.get(p)?.stamp ?? 0) <= Number(asOf.at)) rows.delete(p);
     },
@@ -197,7 +197,7 @@ describe('the review of a draft with no checkout', () => {
     });
     expect(await pending()).toEqual([`modified ${K}/Guide.md`, `added ${K}/New.md`, `deleted ${K}/Old.md`]);
     // A row of a file the review does not show (from a rule since changed) is not listed either.
-    kept.rows.set('KnowledgeBase/data.csv', { blobId: null, notedAt: new Date() });
+    kept.rows.set('KnowledgeBase/data.csv', { blobId: null, notedAt: new Date(), stamp: 0 });
     expect(await pending()).toHaveLength(3);
     kept.rows.delete('KnowledgeBase/data.csv');
     expect(await diff.fileDiff(WS, `${K}/Guide.md`)).toEqual({

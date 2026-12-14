@@ -222,7 +222,7 @@ describe('external tools and their sign-ins across a restart', () => {
     const app = express();
     app.use(express.json());
     const router = express.Router();
-    registerToolManualsTools(new ToolRegistry(), router, createToolAuthMiddleware(apiKeys, internalToken), toolHandler, catalog, {
+    registerToolManualsTools(new ToolRegistry(), router, createToolAuthMiddleware(apiKeys, internalToken), toolHandler, catalog, {plugins: { catalog: async () => [] },
       publicFrontendUrl: 'https://kb.example',
       accessControl: allowAll,
       variableStatus: vault,

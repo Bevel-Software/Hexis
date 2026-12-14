@@ -22,7 +22,7 @@ const ANA = 'ana@acme.test';
 const BOT = 'helper@agent.hexis';
 
 const spaceOf = (id: string, folder: string): SpaceView =>
-  ({ id, app: 'knowledge', name: id, kind: 'git', repositoryKey: repositoryKeyOfWorkspaceId(WS), folder, formerNames: [] }) as SpaceView;
+  ({ id, app: 'knowledge', name: id, kind: 'space', repositoryKey: repositoryKeyOfWorkspaceId(WS), folder, formerNames: [] }) as SpaceView;
 /** A space with rules, and one whose first import has not run: it has no rows at all. */
 const SPACES = [spaceOf('knowledge', 'Knowledge'), spaceOf('fresh', 'Fresh')];
 

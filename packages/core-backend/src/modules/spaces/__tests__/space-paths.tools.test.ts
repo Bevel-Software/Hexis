@@ -36,7 +36,7 @@ import type { SpaceRecord } from '../spaces.contract.js';
  */
 
 const KB = 'knowledge-base';
-const MAIN = 'main';
+const MAIN = '~primary~main';
 const HANDBOOK = branchRefFor('handbook', 'main');
 const ADMIN = 'admin@x.io';
 const ENG = 'eng@x.io';
@@ -83,7 +83,7 @@ beforeAll(async () => {
       await writeFile(abs, text);
     }
   }
-  const kb = testKbContext({ kbDirName: KB, branchModel: { defaultBranch: MAIN, protectedBranches: [MAIN] } });
+  const kb = testKbContext({ kbDirName: KB, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } });
   kb.applyRepositories(new Map([['handbook', 'main']]));
   const workspaceService = {
     getWorkspacePath: async (id: string) => join(root, id),

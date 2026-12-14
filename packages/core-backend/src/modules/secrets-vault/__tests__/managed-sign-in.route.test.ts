@@ -77,7 +77,7 @@ const servers: HttpServer[] = [];
 
 async function serve(opts: {
   auth: { userId: string; email: string };
-  manuals?: (typeof PERSONAL)[];
+  manuals?: import('../../tool-manuals/index.js').ToolManualSummary[];
   status?: Status;
   canWrite?: boolean;
   port?: ManagedSignInPort | null;
