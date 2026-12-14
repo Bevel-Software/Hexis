@@ -3,7 +3,7 @@ import { KNOWLEDGE_BASE_DIR, type FileTreeEntry } from '@bevel-software/platform
 import { useWorkspace } from '../state/workspace.context';
 import { WorkspaceApiError } from '../services/workspace.api';
 import { useFileNav } from '../routing/kb-routes';
-import { useSpaceLocation } from '../../spaces';
+import { isInFirstRepository, useSpaceLocation, useSpaces } from '../../spaces';
 import { useMergedWorkspaceTree } from './useMergedWorkspaceTree';
 import { pathExistsInTree } from '../utils/fileTree';
 import { useKnowledgeWriteTarget } from './useKnowledgeWriteTarget';
@@ -113,9 +113,22 @@ export function useCreatePage(): CreatePage {
   // new one and finds nothing. So there is no folder to create in until the
   // two agree. An address that names no space means the workspace on screen
   // is the destination, as `openWorkspacePath` reads it.
-  const destination = useSpaceLocation()?.branch ?? workspaceBranch;
+  const at = useSpaceLocation();
+  const { spaces } = useSpaces();
+  const destination = at?.branch ?? workspaceBranch;
   const ready = kbDirName !== null && workspaceBranch !== null && destination === workspaceBranch;
-  const knowledgeRoot = ready ? `${kbDirName}/${KNOWLEDGE_BASE_DIR}` : null;
+  // A page is made in the Knowledge space on screen, at the folder of its
+  // repository the space shows. On a page of no space: in the first
+  // repository's knowledge folder when a space shows it, as before spaces.
+  // Anywhere else there is no place for a page (a deployment with no space).
+  const rootOnScreen = ((): string | null => {
+    if (kbDirName === null) return null;
+    if (at) return at.space.app === 'knowledge' ? [kbDirName, at.space.folder].filter(Boolean).join('/') : null;
+    return spaces.some((space) => space.app === 'knowledge' && isInFirstRepository(space) && space.folder === KNOWLEDGE_BASE_DIR)
+      ? `${kbDirName}/${KNOWLEDGE_BASE_DIR}`
+      : null;
+  })();
+  const knowledgeRoot = ready ? rootOnScreen : null;
 
   // Where the person may write is asked of the workspace on screen whatever
   // the URL says, so the list and the menu know it mid-switch too; only the
@@ -126,7 +139,7 @@ export function useCreatePage(): CreatePage {
     recheck,
     resolve,
     withdraw,
-  } = useKnowledgeWriteTarget(kbDirName !== null ? `${kbDirName}/${KNOWLEDGE_BASE_DIR}` : null);
+  } = useKnowledgeWriteTarget(rootOnScreen);
 
   // What a create was started on. A switch of branch while it waits (for a
   // recheck, for a refused attempt) would otherwise let it write to the

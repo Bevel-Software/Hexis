@@ -2819,6 +2819,12 @@ export function FileExplorer({
   // in it, which is where a person makes the first one. The first
   // repository's own files are in no space and are not listed.
   const noSpaceYet = spacesKnown && listedSpaces.length === 0 && sections === null;
+  // The first repository holds nothing a person put there outside the
+  // spaces: its bare tree, and the notice that it is empty, say nothing
+  // then. A repository of an older deployment with files at its top keeps
+  // its tree.
+  const nothingOutsideSpaces =
+    spacesKnown && sections === null && !(checkout?.children ?? []).some((child) => !child.name.startsWith('.') && child.name !== 'access.md');
   const spaceList =
     listedSpaces.length > 0 || noSpaceYet ? (
       <SpaceList
@@ -3047,7 +3053,7 @@ export function FileExplorer({
           // directory above it is not something this explorer shows.
           <>
             {spaceList}
-            {!noSpaceYet && <FileTreeNode entry={flatRoot ?? checkout} depth={0} root />}
+            {!nothingOutsideSpaces && <FileTreeNode entry={flatRoot ?? checkout} depth={0} root />}
           </>
         )}
         {/* Under the (empty) roots, so the hint's "folder above" is on
@@ -3058,7 +3064,7 @@ export function FileExplorer({
             folder to offer. */}
         {/* Not over another repository's checkout: the notice judges the
             first repository's folders, and a space says "Empty" itself. */}
-        {!roots && !(elsewhere && checkout) && !noSpaceYet && (
+        {!roots && !(elsewhere && checkout) && !nothingOutsideSpaces && (
           <EmptyTreeNotice
             rootPath={sections ? sections.knowledge?.relativePath ?? null : checkout?.relativePath ?? null}
           />

@@ -162,7 +162,7 @@ function useHasTeammate(enabled: boolean, revision: number): { found: boolean; s
  * leaves a readable page, and for good once closed. Finishing every step does
  * not make it vanish mid-sentence: it says "You're set up" first, and goes
  * once that is closed.
- * The admin-only steps (storage, plugin, invite) are hidden from members,
+ * The admin-only steps (plugin, invite) are hidden from members,
  * whose checklist is about using the workspace, not setting it up.
  */
 export function GetStartedColumn() {
@@ -175,7 +175,7 @@ export function GetStartedColumn() {
   const { kbDirName, openFilePath } = useWorkspace();
   const { tree } = useMergedWorkspaceTree();
   const { openWorkspacePath } = useFileNav();
-  const { createPage, pageFolder, pageFolderSettled } = useCreatePage();
+  const { createPage, pageFolder, pageFolderSettled, knowledgeRoot } = useCreatePage();
   const invite = useInviteDialog();
 
   /**
@@ -214,8 +214,10 @@ export function GetStartedColumn() {
   const plugin = useTeamPluginExists(askServer, `${libraryEntries.count}:${pluginsCreated}`);
   const teammate = useHasTeammate(askServer, invite?.invitedRevision ?? 0);
 
-  const knowledgeRoot = kbDirName ? `${kbDirName}/${KNOWLEDGE_BASE_DIR}` : null;
-  const guidePath = knowledgeRoot ? `${knowledgeRoot}/${GUIDE_FILE}` : null;
+  // The starter guide is a page of deployments older than spaces: it sits in
+  // the first repository's knowledge folder. Everything else here reads the
+  // Knowledge space on screen (`knowledgeRoot`, from `useCreatePage`).
+  const guidePath = kbDirName ? `${kbDirName}/${KNOWLEDGE_BASE_DIR}/${GUIDE_FILE}` : null;
   const guideExists = guidePath !== null && pathExistsInTree(tree, guidePath);
   // Where New page writes, below the top of Knowledge (`Sales`), or null at
   // the top itself — what the agent's request has to name.
@@ -275,11 +277,6 @@ export function GetStartedColumn() {
   const items: SetupItem[] = [
     { id: 'workspace', title: 'Create your workspace', done: true },
   ];
-  if (isAdmin) {
-    // Reaching this column at all means the setup gate let you through, and
-    // the gate's last question is where the knowledge lives.
-    items.push({ id: 'storage', title: 'Choose where your knowledge lives', done: true });
-  }
   items.push({
     id: 'agent',
     title: 'Connect your agent',
@@ -331,7 +328,9 @@ export function GetStartedColumn() {
       knowledgeRoot !== null &&
       guidePath !== null &&
       starter.settled &&
-      (packWritten || hasOwnContent(findEntryByPath(tree, knowledgeRoot), guidePath)),
+      // A pack's pages are files of its space too: there the server says
+      // whether one was written, and the tree would count the placeholders.
+      (chosenPack?.space ? packWritten : hasOwnContent(findEntryByPath(tree, knowledgeRoot), guidePath)),
     ...(agent.connected
       ? {
           hint: 'Have your agent write it, or start one here.',
