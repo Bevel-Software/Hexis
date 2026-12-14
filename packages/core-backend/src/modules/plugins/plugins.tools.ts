@@ -111,12 +111,11 @@ export function myPluginDescription(layout: KbLayout): string {
  */
 export function myKnowledgeFolderDescription(): string {
   return (
-    "The caller's personal space for knowledge, created on first use: where anything the person calls private goes " +
-    '(a note to keep private, their own drafts), without asking them where. Write pages and subfolders in it with ' +
-    'the file tools. It has no drafts: a change applies at once, whatever branch you name, and the earlier text is ' +
-    'kept as a version. Text files only. Tell the person it is in their personal space. Readable only by its owner, not even admins. ' +
-    "Returns `path` (the space's name, such as `Ada Lovelace's Knowledge`: the first part of every path into it) and `created`. " +
-    'Skills and tools go in the personal plugin (`my_plugin`), not here. Idempotent: calling it again returns the same space.'
+    "The caller's personal space for knowledge, created on first use: where anything the person calls private goes, " +
+    'without asking them where. Write there with the file tools. No drafts: a change applies at once, and the ' +
+    'earlier text is kept as a version. Text files only. Readable only by its owner, not even admins. ' +
+    "Returns `path` (the space's name: the first part of every path into it) and `created`. " +
+    'Skills and tools go in `my_plugin`, not here. Idempotent.'
   );
 }
 

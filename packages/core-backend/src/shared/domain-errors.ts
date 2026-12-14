@@ -21,7 +21,7 @@
 
 import type { ValidationReport } from '@bevel-software/platform-shared';
 import { sanitizedPath } from './printable.js';
-import { withPlainBranchNames } from './workspace-id.js';
+import { gitBranchOf, withPlainBranchNames } from './workspace-id.js';
 
 export class VersionControlDomainError extends Error {
   readonly status: number;
@@ -167,7 +167,7 @@ function savedLocallySentence(
   accessClause: string | undefined,
 ): string {
   return (
-    `Saved locally on "${branch}" but couldn't share with the team automatically — ` +
+    `Saved locally on "${gitBranchOf(branch)}" but couldn't share with the team automatically — ` +
     (cause === 'access'
       ? `the platform's access check refused the push` + (accessClause ? `: ${accessClause}.` : '.')
       : cause === 'refused'
