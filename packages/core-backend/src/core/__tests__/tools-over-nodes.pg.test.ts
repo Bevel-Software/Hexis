@@ -127,6 +127,7 @@ const folderOfFirst: Setup = async (p) => {
 const SEEDED = {
   'KnowledgeBase/Docs/memo.docx': docx(MEMO),
   'KnowledgeBase/Docs/dot.png': PNG,
+  'Archive/old.md': '# Old\n',
 };
 
 describe.skipIf(!PG_ADMIN_URL).each([
@@ -1296,6 +1297,170 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect(contents).toEqual(['one\n', 'two\n', 'three\n', 'four\n']);
       expect((await nodeAt(path))!.content).toBe('four\n');
       expect(await failedEntries()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+  });
+
+  describe('the tree of a default branch, from nodes (42df7f773)', () => {
+    type Entry = { name: string; relativePath: string; type: string; children?: Entry[]; withheld?: number };
+    const treeRoute = (ws = s.workspaceId) => `/workspace/${encodeURIComponent(ws)}/files`;
+    const flatten = (e: Entry, out = new Map<string, Entry>()): Map<string, Entry> => {
+      out.set(e.relativePath, e);
+      for (const c of e.children ?? []) flatten(c, out);
+      return out;
+    };
+    const treeOf = async (who: Person, ws?: string) => {
+      const res = await who.call('GET', treeRoute(ws));
+      expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(200);
+      return flatten(res.body as unknown as Entry);
+    };
+    const at = (path: string) => `${KB}/${s.prefix}${path}`;
+    const childrenOf = (tree: Map<string, Entry>, path: string) => (tree.get(at(path))?.children ?? []).map((c) => `${c.type === 'directory' ? 'd' : 'f'}:${c.name}`);
+
+    it('a file written with write_file is in the tree at once, and gone at once after delete_file', async () => {
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/Tree/a.txt`, content: 'a\n' }));
+      expect((await treeOf(p.admin)).get(at('Tree/a.txt'))).toMatchObject({ type: 'file', name: 'a.txt' });
+      ok(await p.admin.tool('delete_file', { branch: 'main', path: `${top}/Tree/a.txt` }));
+      expect((await treeOf(p.admin)).has(at('Tree/a.txt'))).toBe(false);
+    }, PG_TEST_TIMEOUT);
+
+    it('a new folder with a file appears with its folders', async () => {
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/Tree/New/Deep/f.txt`, content: 'f\n' }));
+      const tree = await treeOf(p.admin);
+      expect(tree.get(at('Tree/New'))).toMatchObject({ type: 'directory' });
+      expect(tree.get(at('Tree/New/Deep'))).toMatchObject({ type: 'directory' });
+      expect(tree.get(at('Tree/New/Deep/f.txt'))).toMatchObject({ type: 'file' });
+    }, PG_TEST_TIMEOUT);
+
+    it('the read filter hides a file a member may not read, and counts it in withheld', async () => {
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/TreeAcc/seen.txt`, content: 's\n' }));
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/TreeAcc/hidden.txt`, content: 'h\n' }));
+      await grant('TreeAcc', 'read', RITA);
+      await grant('TreeAcc/hidden.txt', 'read', RITA, 'deny');
+      const ofRita = await treeOf(rita);
+      expect(ofRita.has(at('TreeAcc/seen.txt'))).toBe(true);
+      expect(ofRita.has(at('TreeAcc/hidden.txt'))).toBe(false);
+      expect(JSON.stringify([...ofRita.keys()])).not.toContain('hidden');
+      expect(ofRita.get(at('TreeAcc'))!.withheld).toBeGreaterThanOrEqual(1);
+      // A file written after, that Rita may not read, is withheld at once too.
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/TreeAcc/Deny/later.txt`, content: 'l\n' }));
+      await grant('TreeAcc/Deny', 'read', RITA, 'deny');
+      expect((await treeOf(rita)).has(at('TreeAcc/Deny/later.txt'))).toBe(false);
+      // Nora reads none of the space: nothing of it is named.
+      const ofNora = await treeOf(nora);
+      expect([...ofNora.keys()].some((k) => k.startsWith(at('TreeAcc')))).toBe(false);
+    }, PG_TEST_TIMEOUT);
+
+    it('a .bevelignore in the space still hides what it names', async () => {
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/TreeIgn/.bevelignore`, content: 'secret.txt\n' }));
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/TreeIgn/secret.txt`, content: 's\n' }));
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/TreeIgn/open.txt`, content: 'o\n' }));
+      const tree = await treeOf(p.admin);
+      expect(tree.has(at('TreeIgn/open.txt'))).toBe(true);
+      expect(tree.has(at('TreeIgn/secret.txt'))).toBe(false);
+    }, PG_TEST_TIMEOUT);
+
+    it('orders a folder as the working copy does (a draft of the same commit is listed from git)', async () => {
+      for (const name of ['b.txt', 'B.md', 'a.txt', '_under.md', '10.txt', '9.txt', 'Z/z.txt', 'y/y.txt', 'ä.txt']) {
+        ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/TreeOrder/${name}`, content: 'x\n' }));
+      }
+      const fromNodes = childrenOf(await treeOf(p.admin), 'TreeOrder');
+      expect(fromNodes).toHaveLength(9);
+      await settled();
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const made = ok(await p.admin.tool('create_branch', { branch: 'main', name: `admin/order-${s.prefix ? 'first' : 'kept'}`, ...s.spaceArg }));
+      const draft = (made.branch as { name: string }).name;
+      const ws = `${s.workspaceId.slice(0, s.workspaceId.lastIndexOf('~') + 1)}${encodeURIComponent(draft)}`;
+      const fromGit = childrenOf(await treeOf(p.admin, ws), 'TreeOrder');
+      expect(fromNodes).toEqual(fromGit);
+    }, PG_TEST_TIMEOUT);
+
+    it("a draft's tree is unchanged: it shows the draft, not a later default-branch write", async () => {
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/TreeDraft/base.txt`, content: 'b\n' }));
+      await settled();
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const made = ok(await p.admin.tool('create_branch', { branch: 'main', name: `admin/tree-${s.prefix ? 'first' : 'kept'}`, ...s.spaceArg }));
+      const draft = (made.branch as { name: string }).name;
+      const ws = `${s.workspaceId.slice(0, s.workspaceId.lastIndexOf('~') + 1)}${encodeURIComponent(draft)}`;
+      ok(await p.admin.tool('write_file', { branch: draft, path: `${top}/TreeDraft/on-draft.txt`, content: 'd\n' }));
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/TreeDraft/on-main.txt`, content: 'm\n' }));
+      const ofDraft = await treeOf(p.admin, ws);
+      expect(ofDraft.has(at('TreeDraft/base.txt'))).toBe(true);
+      expect(ofDraft.has(at('TreeDraft/on-draft.txt'))).toBe(true);
+      expect(ofDraft.has(at('TreeDraft/on-main.txt'))).toBe(false);
+      const ofMain = await treeOf(p.admin);
+      expect(ofMain.has(at('TreeDraft/on-main.txt'))).toBe(true);
+      expect(ofMain.has(at('TreeDraft/on-draft.txt'))).toBe(false);
+    }, PG_TEST_TIMEOUT);
+
+    it('a repository path in no space is still listed from the working copy, beside the spaces', async () => {
+      if (s.prefix === '') return; // A space kept by Hexis is its whole repository: no path is in no space.
+      const tree = await treeOf(p.admin);
+      expect(tree.get(`${KB}/roles.yaml`)).toMatchObject({ type: 'file' });
+      expect(tree.get(`${KB}/Archive`)).toMatchObject({ type: 'directory' });
+      expect(tree.get(`${KB}/Archive/old.md`)).toMatchObject({ type: 'file' });
+      for (const space of ['KnowledgeBase', 'Plugins', 'Skills']) expect(tree.get(`${KB}/${space}`), space).toMatchObject({ type: 'directory' });
+    }, PG_TEST_TIMEOUT);
+  });
+
+  describe('single-path reads from nodes, and a change that does not wait for git (326581e44, 727b89cc2)', () => {
+    const fileRoute = (path: string) => `/workspace/${encodeURIComponent(s.workspaceId)}/file?path=${encodeURIComponent(`${KB}/${s.prefix}${path}`)}`;
+    beforeAll(async () => {
+      ok(await p.admin.tool('mkdir', { branch: 'main', path: `${top}/Reads` }));
+    }, PG_TEST_TIMEOUT);
+
+    it('after delete_file, GET /file is 404 at once', async () => {
+      for (let round = 0; round < 5; round++) {
+        const path = `Reads/gone-${round}.txt`;
+        ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/${path}`, content: 'x\n' }));
+        ok(await p.admin.tool('delete_file', { branch: 'main', path: `${top}/${path}` }));
+        expect((await p.admin.call('GET', fileRoute(path))).status, `round ${round}`).toBe(404);
+      }
+    }, PG_TEST_TIMEOUT);
+
+    it('a PUT with ifMatch holding the text of the PUT just before succeeds at once', async () => {
+      for (let round = 0; round < 5; round++) {
+        const path = `Reads/chain-${round}.txt`;
+        ok(await p.admin.call('PUT', fileRoute(path), { content: 'v1\n' }));
+        const second = await p.admin.call('PUT', fileRoute(path), { content: 'v2\n', ifMatch: 'v1\n' });
+        expect(second.status, `round ${round}: ${JSON.stringify(second.body)}`).toBe(200);
+        const third = await p.admin.call('PUT', fileRoute(path), { content: 'v3\n', ifMatch: 'v2\n' });
+        expect(third.status, `round ${round}: ${JSON.stringify(third.body)}`).toBe(200);
+        expect((await p.admin.call('GET', fileRoute(path))).body).toEqual({ content: 'v3\n' });
+      }
+    }, PG_TEST_TIMEOUT);
+
+    it('right after a PUT answers, GET /file and the tree show it, maybe before git; then git gets it', async () => {
+      const statuses: string[] = [];
+      for (let round = 0; round < 5; round++) {
+        const path = `Reads/now-${round}.txt`;
+        ok(await p.admin.call('PUT', fileRoute(path), { content: `now ${round}\n` }));
+        const res = (await p.core.db.execute(sql`select status from change_queue where workspace_id = ${s.workspaceId} order by id desc limit 1`)) as unknown as { rows: Array<{ status: string }> };
+        statuses.push(res.rows[0]!.status);
+        expect((await p.admin.call('GET', fileRoute(path))).body).toEqual({ content: `now ${round}\n` });
+        const tree = await p.admin.call('GET', `/workspace/${encodeURIComponent(s.workspaceId)}/files`);
+        expect(JSON.stringify(tree.body)).toContain(`${KB}/${s.prefix}${path}`);
+        await eventually(`round ${round} in git`, async () => (await committed(path)) === `now ${round}\n`);
+      }
+      console.log('NOWAIT queue status right after PUT', JSON.stringify(statuses));
+      expect(await nodesAgainstGit()).toEqual([]);
+    }, PG_TEST_TIMEOUT);
+
+    it('the subject of each app save in git, against its queue entry (the lock release may commit first)', async () => {
+      await settled();
+      const paths = Array.from({ length: 10 }, (_, i) => `Reads/subject-${i}.txt`);
+      for (const path of paths) ok(await p.admin.call('PUT', fileRoute(path), { content: `${path}\n` }));
+      await eventually('every save in git', async () => (await Promise.all(paths.map((path) => committed(path)))).every((c) => c !== null));
+      await settled();
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      const differ: string[] = [];
+      let commits = 0;
+      for (const path of paths) {
+        const subjects = (await git(s.remote, 'log', '--format=%s', 'main', '--', `${s.prefix}${path}`)).trim().split('\n');
+        commits += subjects.length;
+        if (subjects.length !== 1 || subjects[0] !== `Add ${s.prefix}${path}`) differ.push(`${path}: ${JSON.stringify(subjects)}`);
+      }
+      console.log('SUBJECTS', JSON.stringify({ saves: paths.length, commits, differ }));
+      expect(await nodesAgainstGit()).toEqual([]);
     }, PG_TEST_TIMEOUT);
   });
 });
