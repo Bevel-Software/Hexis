@@ -118,7 +118,8 @@ describe.skipIf(!PG_ADMIN_URL)('personal spaces through the whole server', () =>
     expect(await listed(vera)).toContain('my-private-skill');
     const loaded = await vera.tool('get_skill', { name: 'my-private-skill' });
     expect(loaded.body).toMatchObject({ ok: true, kind: 'skill', skill: { name: 'my-private-skill', path: `${space.name}/my-private-skill` } });
-    expect((await vera.tool('get_skill', { name: 'my-private-skill', file: 'notes.md' })).body).toMatchObject({ ok: true, file: { content: 'private notes\n' } });
+    // The id repair (e152e6f8d) may already have written an `id:` frontmatter into the page.
+    expect((await vera.tool('get_skill', { name: 'my-private-skill', file: 'notes.md' })).body).toMatchObject({ ok: true, file: { content: expect.stringMatching(/(^|\n)private notes\n$/) } });
     for (const other of [bob, p.admin, maker]) {
       expect(await listed(other), other.email).not.toContain('my-private-skill');
       const res = await other.tool('get_skill', { name: 'my-private-skill' });
