@@ -12,8 +12,11 @@ export const CHANGE_RUNNER_EVERY_MS = 60_000;
 /**
  * A claim older than this is a stopped process's. An entry is applied in
  * well under a second; a push that keeps being refused gives up long before.
+ * It is also how long git waits behind an entry a restart caught mid-apply
+ * (the nodes are right all along), so it is kept short. A live runner that
+ * is slower than this loses its claim and commits nothing (`holds`).
  */
-const STALE_CLAIM_MS = 10 * 60_000;
+const STALE_CLAIM_MS = 2 * 60_000;
 
 /** The entry this runner took is no longer its own. */
 class ClaimLost extends Error {}
