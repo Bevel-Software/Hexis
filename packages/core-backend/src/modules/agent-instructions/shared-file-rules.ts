@@ -33,23 +33,14 @@
  * the layout gets the text it got before the branch was named.
  */
 
-import {
-  LEGACY_AGENTS_FILE,
-  PLATFORM_FILE_NAMES,
-  type KbLayout,
-} from '@bevel-software/platform-shared';
+import { PLATFORM_FILE_NAMES, type KbLayout } from '@bevel-software/platform-shared';
 import { CHAIN_FAILURES_RULE, CHAIN_LARGE_RESULTS_RULE } from '@bevel-software/platform-mcp-core';
 
 /** The heading the rules live under, in both places and in the pointer sentence. */
 export const SHARED_RULES_SECTION = 'Working with files';
 
-/**
- * The guide's name on a knowledge base seeded before it was renamed to
- * {@link LEGACY_AGENTS_FILE}, back when the guide was a file. The platform's
- * own copy is taken out at startup now (see template-files.step.ts); one that
- * stays is a file the organisation edited, so it is theirs and still named.
- */
-const PRE_RENAME_AGENTS_FILE = 'CLAUDE.md';
+/** The name coding agents look for: what a space's people call their own conventions file. */
+const SPACE_CONVENTIONS_FILE = 'AGENTS.md';
 
 /**
  * The ceiling on the whole section. Pinned by a test: the section lands in
@@ -232,23 +223,19 @@ function platformFileList(): string {
 }
 
 /**
- * The conventions reminder — where the platform's guide is, that the
- * organisation's own conventions file comes with it, and to read both first.
+ * The conventions reminder: where the platform's guide is, and that a space
+ * may carry a conventions file of its people's own.
  *
- * The guide's start is read by name at the repository root, where coding
- * agents look for an `AGENTS.md` by convention, and `get_agent_guide` returns
- * it or any one section.
- * One name on every deployment, so the rule takes no layout. `CLAUDE.md` is
- * named as a fallback because a knowledge base seeded before the rename may
- * still carry one its people edited.
+ * The platform's guide is `get_agent_guide` and nothing else: no file path
+ * answers with it (D122). A space's own `AGENTS.md` is an ordinary file the
+ * platform neither reads nor changes; the rule only tells an agent to look.
  */
 function conventionsRule(defaultBranch: string): string {
   const guide =
     "Before your first read or change in a workspace, call `get_agent_guide`: it answers the guide's start, " +
-    "which names the default branch and the section for each question. " +
-    `read_file on \`${LEGACY_AGENTS_FILE}\` at the KB root answers with ` +
-    "that start, after the organisation's own conventions file of that name when it has one: follow both. A " +
-    `\`${PRE_RENAME_AGENTS_FILE}\` at the KB root is the organisation's own too; read it if it exists.`;
+    'which names the default branch and the section for each question. ' +
+    `A space may hold an \`${SPACE_CONVENTIONS_FILE}\` at its root, written by its people: before you work in a ` +
+    'space, read it if it exists, and follow it.';
   const branch = defaultBranchSentence(defaultBranch);
   return branch ? `${guide}\n\n${branch}` : guide;
 }

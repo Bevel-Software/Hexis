@@ -42,8 +42,7 @@ terms and read what matches. <What> lives in `{{knowledgeBaseDir}}/<Folder>/`.
 Prefer it over memory, and say when it is silent.
 ```
 
-**This knowledge base's own conventions** go in an `AGENTS.md` at its root,
-written by its people: `read_file` on `AGENTS.md` returns that file first, then
-the start of this guide. A `CLAUDE.md` at the root is theirs too. Follow both, and never
-copy this guide into either: the platform serves it. Only the root file is read
-this way: an `AGENTS.md` deeper in a folder is an ordinary page.
+**A space's own conventions** go in an `AGENTS.md` at the root of that space,
+written by its people. It is an ordinary file: the platform does not read or
+change it. Before you work in a space, read its `AGENTS.md` if it has one, and
+follow it. Never copy this guide into it: `get_agent_guide` serves the guide.
