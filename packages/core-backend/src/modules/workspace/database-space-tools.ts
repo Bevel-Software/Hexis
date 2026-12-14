@@ -21,7 +21,7 @@
 import { branchForWorkspaceId } from '../../shared/workspace-id.js';
 import { ACCESS_FILE_REFUSAL, PathHeldError, isAccessFile } from '../kb-fs/index.js';
 import { FOLDER_NODE_KIND } from '../node-projection/index.js';
-import type { NodeRecord } from '../nodes/index.js';
+import { NODE_ADDRESS_ROOT, type NodeRecord } from '../nodes/index.js';
 import type { SpaceFiles } from '../space-files/index.js';
 import type { ISpaceDirectory, SpaceView } from '../spaces/index.js';
 import { ToolError, type ToolContext } from '../tool-helpers/index.js';
@@ -386,6 +386,17 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
   };
 
   const move = async (args: Record<string, unknown>, from: Placed, to: Placed | null, ctx: ToolContext): Promise<unknown> => {
+    // A destination in no space is no other space: the resolver's own refusal names it.
+    if (to === null && typeof args.dest === 'string' && args.dest.startsWith(`${kbDirName}/`)) {
+      const rel = args.dest.slice(kbDirName.length + 1);
+      if (rel.split('/')[0] !== NODE_ADDRESS_ROOT) {
+        try {
+          spaces.resolve(String(args.branch ?? ''), rel);
+        } catch (err) {
+          if ((err as { payload?: { kind?: unknown } }).payload?.kind === 'space-not-found') throw err;
+        }
+      }
+    }
     if (to === null || to.space.id !== from.space.id) {
       throw new ToolError('A file moves inside its space only. To put it in another space, write it there and delete it here.', 400, {
         code: 'cross_space_move',
