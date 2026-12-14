@@ -429,6 +429,39 @@ async function assertConditionalWriteMatches(
 export type ReadTreeFilter = (wsRelPaths: string[]) => Promise<Map<string, boolean>>;
 
 /** What a branch with no checkout is read from (`WorkspaceService.readPlaceOf`). */
+/**
+ * The nodes of the spaces, as the workspace service reads and changes a
+ * default branch through them (`WorkspaceService.useDefaultBranchContent`).
+ * Built by the composition root over the spaces and `SpaceFiles`.
+ */
+export interface DefaultBranchContent {
+  /**
+   * Where the workspace path is in a space, when the workspace is the default
+   * branch of the space's repository; null for a draft and for a path in no space.
+   */
+  place(workspaceId: string, wsPath: string): DefaultBranchPlace | null;
+  /** The file's text; `absent` when nothing is at the place; `not-text` when its node keeps no text (git holds its bytes). */
+  read(place: DefaultBranchPlace): Promise<{ text: string } | 'absent' | 'not-text'>;
+  /**
+   * Write the file. `exists` when `failIfExists` found a file; `stale` when
+   * the file no longer holds `expectedContent`. Answers once git holds it too.
+   */
+  write(
+    place: DefaultBranchPlace,
+    content: string,
+    author: DraftAuthor,
+    expect: { failIfExists?: boolean; expectedContent?: string },
+  ): Promise<'written' | 'exists' | 'stale'>;
+  /** Remove the file, or the folder with what is in it. Answers once git holds it too. */
+  remove(place: DefaultBranchPlace, author: DraftAuthor): Promise<void>;
+}
+
+/** A place in a space: the space, and the path inside it. */
+export interface DefaultBranchPlace {
+  readonly spaceId: string;
+  readonly path: string;
+}
+
 export interface StoreReadFiles extends IFsProbe, ITreeWalker {
   /** The bytes of a file below the repository folder. */
   readBytes(p: string): Promise<Buffer>;
@@ -1169,6 +1202,19 @@ export class WorkspaceService implements IWorkspaceService {
 
   setDiffService(diffService: IDiffService): void {
     this.diffService = diffService;
+  }
+
+  private defaultContent: DefaultBranchContent | null = null;
+
+  /**
+   * What a space holds on its default branch is its nodes (build note 22):
+   * with this set, a text file of a space, on that space's default branch,
+   * is read from its node and written, removed and created through it. Git
+   * gets the change from the queue. A draft, and a path in no space, are
+   * answered as before.
+   */
+  useDefaultBranchContent(content: DefaultBranchContent): void {
+    this.defaultContent = content;
   }
 
   setWorkspaceClonedListener(listener: (workspaceId: string) => void): void {
@@ -2456,6 +2502,14 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   async readFile(workspaceId: string, wsPath: string): Promise<string> {
+    // A space's default branch: the node is what the file holds, before git has it.
+    const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    if (inNodes) {
+      // No node (a repository whose nodes are not read yet), or one with no
+      // text (git holds its bytes): the working copy answers, as before.
+      const now = await this.defaultContent!.read(inNodes);
+      if (now !== 'absent' && now !== 'not-text') return now.text;
+    }
     const at = await this.readLocated(workspaceId, wsPath);
     await this.guardRead(at);
     return at.view ? at.view.readTextFile(at.absolutePath) : fs.readFile(at.absolutePath, 'utf-8');
@@ -2875,6 +2929,9 @@ export class WorkspaceService implements IWorkspaceService {
 
   async deleteFile(workspaceId: string, wsPath: string, author?: DraftAuthor): Promise<void> {
     const who = this.authorOf(author);
+    // A space's default branch: the node goes, and git follows.
+    const inNodes = who ? (this.defaultContent?.place(workspaceId, wsPath) ?? null) : null;
+    if (inNodes && inNodes.path !== '') return this.defaultContent!.remove(inNodes, who!);
     const inStore = who ? await this.storeWriteAt(workspaceId, wsPath) : null;
     if (inStore) return this.deleteFromStore(inStore, who!);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
@@ -3357,6 +3414,14 @@ export class WorkspaceService implements IWorkspaceService {
     options?: { failIfExists?: boolean; expectedContent?: string; author?: DraftAuthor },
   ): Promise<void> {
     const who = this.authorOf(options?.author);
+    // A space's default branch: the node is written, and git follows.
+    const inNodes = who ? (this.defaultContent?.place(workspaceId, wsPath) ?? null) : null;
+    if (inNodes) {
+      const outcome = await this.defaultContent!.write(inNodes, content, who!, options ?? {});
+      if (outcome === 'exists') throw alreadyThere(inNodes.path);
+      if (outcome === 'stale') throw staleConditionalWrite(inNodes.path);
+      return;
+    }
     const inStore = who ? await this.storeWriteAt(workspaceId, wsPath) : null;
     if (inStore) return this.writeToStore(inStore, Buffer.from(content, 'utf-8'), who!, options);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);

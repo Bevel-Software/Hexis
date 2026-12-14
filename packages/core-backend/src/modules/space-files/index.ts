@@ -10,5 +10,6 @@ export {
   type SpaceFileWrite,
   type SpaceFilesDeps,
   type SpaceRepository,
+  type WriteExpectation,
 } from './space-files.js';
 export { createSpaceFilesRoutes, type SpaceFilesRoutesDeps, type SpaceFilesSpace } from './space-files.routes.js';

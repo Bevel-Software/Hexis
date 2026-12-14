@@ -75,6 +75,12 @@ export interface SpaceRepository {
   readonly folder: string;
 }
 
+/** What a write expects to find, checked with the write: nothing at the path, or the text the caller last read. */
+export interface WriteExpectation {
+  readonly absent?: boolean;
+  readonly content?: string;
+}
+
 /** Who makes a change, and what its commit says. Needed for a space in a repository. */
 export interface ChangeBy {
   readonly author: ChangeAuthor;
@@ -134,8 +140,8 @@ export class SpaceFiles {
    * Make the file at `path` hold `content`. The folders it lies in are made
    * when they are not there. What the file held before is kept as a version.
    */
-  async write(spaceId: string, path: string, text: string, by: string | null, as?: ChangeBy): Promise<SpaceFileWrite> {
-    return (await this.writeMany(spaceId, [{ path, content: text }], by, as))[0]!;
+  async write(spaceId: string, path: string, text: string, by: string | null, as?: ChangeBy, expect?: WriteExpectation): Promise<SpaceFileWrite> {
+    return (await this.writeMany(spaceId, [{ path, content: text, ...(expect ? { expect } : {}) }], by, as))[0]!;
   }
 
   /**
@@ -146,18 +152,18 @@ export class SpaceFiles {
    */
   async writeMany(
     spaceId: string,
-    files: ReadonlyArray<{ path: string; content: string }>,
+    files: ReadonlyArray<{ path: string; content: string; expect?: WriteExpectation }>,
     by: string | null,
     as?: ChangeBy,
   ): Promise<SpaceFileWrite[]> {
-    const texts = files.map(({ path, content: text }) => {
+    const texts = files.map(({ path, content: text, expect }) => {
       assertNodePath(path);
       // A Markdown file carries its id from its first save (D87), so no commit of its own follows to give it one.
       const content = withItsId(path, text);
       const size = Buffer.byteLength(content, 'utf-8');
       if (size > SPACE_FILE_MAX_BYTES) refuse(`"${path}" is larger than ${SPACE_FILE_MAX_BYTES / (1024 * 1024)} MiB.`, 'space-file-too-large', 413);
       if (content.includes('\0')) refuse(`"${path}" is not text: it holds a NUL character.`, 'space-file-not-text');
-      return { path, content, size };
+      return { path, content, size, expect };
     });
     const kept = this.keptIn(spaceId, as);
     const written = await this.deps.transact(async (tx) => {
@@ -169,6 +175,12 @@ export class SpaceFiles {
         let { content, size } = text;
         const before = await this.deps.nodes.byPath(spaceId, path, tx);
         if (before?.kind === FOLDER_NODE_KIND) refuse(`"${path}" is a folder.`, 'space-path-is-folder', 409);
+        // Judged here, in the transaction and in the order of changes: what
+        // the caller last saw is what is there now, or nothing is written.
+        if (text.expect?.absent && before) refuse(`"${path}" already exists.`, 'space-file-exists', 409);
+        if (text.expect?.content !== undefined && (before?.content ?? '') !== text.expect.content) {
+          refuse(`"${path}" changed since it was read.`, 'space-file-stale', 409);
+        }
         await this.ensureFolders(spaceId, path, by, tx);
         let input = { ...fileNodeInput(spaceId, path, content), sizeBytes: size, updatedBy: by };
         let result;
