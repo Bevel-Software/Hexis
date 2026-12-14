@@ -141,7 +141,7 @@ export function platformInstructions(layout: KbLayout, defaultBranch = ''): stri
 export const INSTRUCTIONS_CAP = 15_100;
 
 /** The one-line marker that replaces everything past the preamble cap. */
-export const PREAMBLE_TRUNCATION_MARKER = `[preamble truncated at ${PREAMBLE_CAP.toLocaleString('en-US')} characters; shorten ${PREAMBLE_FILE}]`;
+export const PREAMBLE_TRUNCATION_MARKER = `[preamble truncated at ${PREAMBLE_CAP.toLocaleString('en-US')} characters; shorten the agent description in External agent access]`;
 
 export interface ComposedAgentInstructions {
   /** The platform text, then the preamble body when there is one. Sent on the initialize handshake. */
