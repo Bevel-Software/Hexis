@@ -3,15 +3,12 @@ import { DEFAULT_KB_LAYOUT, type KbLayout } from '@bevel-software/platform-share
 import { Banner, Button, Surface, TextField, useConfirm } from '../../../shared/components';
 import { SlotBoundary } from '../../../shared/components/SlotBoundary';
 import { tokenUsernameForHost } from '../utils/git-host';
-import { suggestedBranch } from '../utils/suggested-branch';
 import { isRootFolderSuggestion, rootFolderState, type RootFolderState } from '../utils/root-folders';
 import { copyToClipboard } from '../../../lib/clipboard';
-import { GitHubRepositoryPanel } from './GitHubRepositoryPanel';
-import { forgetDraft, keepDraft, keptDraft } from '../utils/kept-draft';
+import { forgetDraft, keptDraft } from '../utils/kept-draft';
 import { useAppRegistry } from '../../../core/registry';
 import { MarketplaceSection } from '../../settings/components/MarketplaceSection';
 import { DeploymentRow } from '../../settings/components/DeploymentRow';
-import { RowArrival } from '../../settings';
 import { SaveBar, type SaveBarState } from './SaveBar';
 import {
   auditStatus,
@@ -21,24 +18,18 @@ import {
   unsavedStatus,
   type RowStatusText,
 } from '../utils/row-status';
-import { ConnectionProbeFailed, useConnectionProbe } from '../hooks/useConnectionProbe';
+import { useConnectionProbe } from '../hooks/useConnectionProbe';
 import {
   saveSettings,
   syncNow,
   syncOutcomeError,
   KbInitFailed,
   testOidc,
-  RepositoryChangeNeedsConfirmation,
   SettingsProblems,
-  type ConnectionTest,
   type KbInitFailure,
   type LastSync,
   type OidcTest,
   type OidcVerification,
-  type GitMode,
-  type RepositoryChangeChoice,
-  type RepositoryChangeResult,
-  type RepositoryStatus,
   type SettingStatus,
   type SyncNowResult,
   type SyncStatus,
@@ -199,46 +190,6 @@ const FIELDS: Record<
     help: 'How many days an agent’s recorded calls stay in the Audit log before they are removed. Leave it blank, or enter 0, to keep them forever. Applies without a restart.',
     placeholder: 'forever',
   },
-};
-
-/**
- * What the deployment cannot start without — the same four the server's
- * `isComplete` checks. Named here so a save that lands but leaves setup
- * unfinished can say WHICH answer is still missing, rather than returning a
- * blank form and letting the reader guess.
- */
-const REQUIRED_KEYS: string[] = [];
-
-/** The part of those every deployment owes, however it has its repository. */
-const BRANCH_MODEL_KEYS = ['defaultBranch'];
-
-/** What each way of having a repository is called on its tab. */
-const GIT_MODE_LABEL: Record<GitMode, string> = {
-  managed: 'Hexis takes care of it',
-  'github-app': 'GitHub',
-  token: 'Address and token',
-};
-
-/**
- * The answers a connection test actually proves — the address, the credential
- * and the name that goes beside it.
- *
- * Editing one invalidates the result on screen, because it described the old
- * ones. Editing anything ELSE leaves it standing: whether a repository is
- * reachable has nothing to do with an identity provider's scopes, and clearing
- * it there would ask an admin to prove the same repository twice.
- */
-const CONNECTION_KEYS = ['kbRepoUrl', 'gitToken', 'gitUsername'];
-
-/**
- * The settings each way of having a repository is answered by, on its tab.
- * What belongs to a tab is sent only while that tab is open, and a refusal
- * about it opens that tab.
- */
-const TAB_KEYS: Record<GitMode, readonly string[]> = {
-  managed: [],
-  'github-app': ['githubRepository'],
-  token: CONNECTION_KEYS,
 };
 
 /**
@@ -425,12 +376,6 @@ export function SetupScreen({
   oidcVerification,
   trailingRows,
 }: Props) {
-  // OWED: a deployment no longer names a repository here (D114): the server
-  // sends no repository status and none of the address, token or branch
-  // settings. Everything below that asks `repository`, a git mode, the
-  // connection test or the move to another repository is unreachable and is
-  // to be deleted from this file (logged in the build log as the next piece).
-  const repository = undefined as RepositoryStatus | undefined;
   /** Whether a setting is a secret: what is never written to the browser's storage. */
   const isSecret = (key: string) => settings.find((s) => s.key === key)?.secret !== false;
   /**
@@ -498,17 +443,6 @@ export function SetupScreen({
    * is a decision only the admin can make, and the draft is kept exactly as
    * typed so the confirmed save re-sends it.
    */
-  const [repositoryChange, setRepositoryChange] = useState<{
-    openChangeRequests: number;
-    from?: GitMode;
-    to?: GitMode;
-    /** The move the question was asked about, so it is not shown for another one. */
-    target: string;
-  } | null>(null);
-  /** What to do with the open change requests. Keeping them is the safe default: nothing closes by hesitating. */
-  const [changeChoice, setChangeChoice] = useState<RepositoryChangeChoice>('keep');
-  /** What the save that changed the repository did, so the screen can say so afterwards. */
-  const [repositoryChanged, setRepositoryChanged] = useState<RepositoryChangeResult | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [syncing, setSyncing] = useState(false);
   /** What the last "Update now" from THIS page came back with (a failure to ask is `error`). */
@@ -648,87 +582,6 @@ export function SetupScreen({
   );
 
   /**
-   * The way the deployment has its repository, and which one's tab is open.
-   * THE TAB IS THE CHOICE: what is open when Save is pressed is what the
-   * deployment is on afterwards. It opens on the way CHOSEN, so a
-   * deployment that is configured stays as it is unless its admin opens
-   * another tab, and on the first way offered for one that has none.
-   * Absent from a server that knows one way only, which is then the only
-   * thing drawn.
-   *
-   * Two ways are told apart: the one IN EFFECT, which the running
-   * deployment is on, and the one chosen. A move takes effect on the save
-   * that confirms it, so they differ only where the server reports a choice
-   * it has not put in effect, which a restart then does.
-   */
-  const inEffect = repository?.mode ?? null;
-  const chosen = repository ? (repository.chosen ?? repository.mode) : null;
-  /**
-   * Back from a round trip to GitHub, on a deployment that offers that tab:
-   * the tab is where it started, and where what came of it is said, so its
-   * row arrives open with it. Read once: the tab's panel takes the outcome
-   * off the address as soon as it has read it.
-   */
-  const [backFromGitHub] = useState(
-    () =>
-      !repository?.pinned &&
-      !!repository?.modes.includes('github-app') &&
-      new URLSearchParams(window.location.search ?? '').has('github'),
-  );
-  const [gitTab, setGitTab] = useState<GitMode>(() =>
-    backFromGitHub ? 'github-app' : (chosen ?? repository?.modes[0] ?? 'token'),
-  );
-  /** The tab a setting is answered on, for the ones that belong to one way of having a repository. */
-  const tabOf = (key: string): GitMode | null =>
-    repository ? ((Object.keys(TAB_KEYS) as GitMode[]).find((mode) => TAB_KEYS[mode].includes(key)) ?? null) : null;
-  /** Whether the repository is reached by an address and a token: the fields, the test, the proof. */
-  const byAddress = (repository !== undefined && gitTab === 'token') as boolean;
-  /** A way was chosen that the server has not put in effect: the deployment is still on the way it was. */
-  const movePending = inEffect !== null && chosen !== inEffect;
-  /**
-   * Saving NOW would choose another way than the one chosen, on a deployment
-   * that has a repository: a move, or a move taken back. Said on the tab
-   * before the button is pressed; the question itself is the server's, asked
-   * when the save arrives, because an open tab is not a decision.
-   */
-  const savingMoves = inEffect !== null && gitTab !== chosen;
-  /** The tab the screen opened on: with no way chosen yet, opening another one is the admin's choice. */
-  const [openedOnTab] = useState(gitTab);
-  /** Whether the tab open is a choice the Save would send that the admin made: a move, or a first way picked. */
-  const modeEdited = savingMoves || (repository !== undefined && chosen === null && gitTab !== openedOnTab);
-  const movingFrom = inEffect ? GIT_MODE_LABEL[inEffect] : '';
-  /**
-   * What a move is a move TO, as far as the screen can tell: the tab, and
-   * the address or the repository on GitHub typed on it.
-   */
-  const moveTarget = [gitTab, draft.kbRepoUrl ?? '', draft.githubRepository ?? ''].join('\n');
-  /**
-   * The question, while it is still about the move on screen. A yes to one
-   * move is not a yes to another: another tab, another address or another
-   * repository on GitHub is another move, and the next save asks afresh.
-   */
-  const moveAsked = repositoryChange?.target === moveTarget ? repositoryChange : null;
-
-  /**
-   * What a save sends about the repository, given what was typed: the way
-   * chosen, when it is not the one in effect, and only the answers of the
-   * tab that is open. Something entered on a tab that was then left is not
-   * an answer, and must not be stored beside the choice of another.
-   */
-  function chosenRepository(typed: Record<string, string>): Record<string, string> {
-    if (!repository) return typed;
-    const kept = Object.fromEntries(
-      Object.entries(typed).filter(([key]) => {
-        const tab = tabOf(key);
-        return tab === null || tab === gitTab;
-      }),
-    );
-    // Against the way CHOSEN: a move that is pending was already sent, and
-    // opening the tab of the way in effect is how it is taken back.
-    return gitTab === chosen ? kept : { ...kept, gitMode: gitTab };
-  }
-
-  /**
    * Whether the form has a place for this field at all: it is the admin's to
    * edit, and its section is one this variant shows. A field on a tab that
    * is not open still counts — the tab is opened for it (see
@@ -739,7 +592,7 @@ export function SetupScreen({
     // A setting with no field of its own (the way the repository is had,
     // which is chosen by its tab) has nowhere to hold a message. The
     // repository on GitHub has one, drawn by that tab's panel.
-    (FIELDS[key] !== undefined || (key === 'githubRepository' && !!repository?.modes.includes('github-app'))) &&
+    FIELDS[key] !== undefined &&
     editable.some((s) => s.key === key && sections.some((section) => section.id === s.section));
 
   /**
@@ -757,8 +610,6 @@ export function SetupScreen({
     if (signInOption && placed.some((key) => settings.find((s) => s.key === key)?.section === 'sign-in')) {
       setSignInTab('own');
     }
-    const owner = placed.map(tabOf).find((tab) => tab !== null);
-    if (owner) setGitTab(owner);
     const unplaced = Object.entries(found).filter(([key]) => !hasPlace(key));
     if (unplaced.length > 0) setError(unplaced.map(([, message]) => message).join(' '), row);
   }
@@ -813,9 +664,6 @@ export function SetupScreen({
   const isEdit = (key: string): boolean => {
     const typed = draft[key];
     if (typed === undefined || leftAlone(key, typed)) return false;
-    if (key === 'gitUsername' && answeredUsernames.includes(typed)) return false;
-    const tab = tabOf(key);
-    if (tab !== null && tab !== gitTab) return false;
     const stored = settings.find((s) => s.key === key)?.value ?? '';
     if (isSecret(key)) return typed.trim() !== '';
     const toggle = FIELDS[key]?.toggle;
@@ -828,15 +676,9 @@ export function SetupScreen({
 
   /** The labels of what one row holds unsaved, in the form's order. */
   const rowEdits = (row: Section): string[] => {
-    const edited = settings
+    return settings
       .filter((s) => s.section === row && s.source !== 'env' && isEdit(s.key))
       .map((s) => FIELDS[s.key]?.label ?? s.key);
-    if (row === 'knowledge-base') {
-      if (isEdit('githubRepository')) edited.push('Repository on GitHub');
-      // Another tab open is a choice a save would send, typed into nothing.
-      if (modeEdited && edited.length === 0) edited.push(GIT_MODE_LABEL[gitTab]);
-    }
-    return edited;
   };
 
   /** What a form row says while closed, about what is saved. */
@@ -901,20 +743,6 @@ export function SetupScreen({
    * There is nothing to prove until there is an address to prove it against; a
    * blank form is the server's to complain about, field by field.
    */
-  const mustProveConnection =
-    // A repository the deployment keeps has no host to prove anything to.
-    byAddress &&
-    !!resolved('kbRepoUrl') &&
-    (variant === 'setup' || CONNECTION_KEYS.some((key) => connectionKeyChanged(key)));
-
-  /**
-   * The host was asked about the answers currently on screen, and said no.
-   * Editing any of them clears the result, so this is never about a value the
-   * reader has already changed.
-   */
-  const connectionRejected = mustProveConnection && test?.ok === false;
-  /** Of those, the host let the token read but not write — a different fix. */
-  const connectionReadOnly = connectionRejected && test?.outcome === 'read-only';
 
   function set(key: string, value: string) {
     setDraft((d) => {
@@ -944,63 +772,6 @@ export function SetupScreen({
       setOidcTest(null);
       // A test's "Verified" was about the values before this edit.
       setLatest(null);
-    }
-    // Any in-flight test is now asking about values that are gone; its answer
-    // lands as stale rather than as evidence.
-    if (CONNECTION_KEYS.includes(key)) probe.invalidate();
-  }
-
-  /**
-   * Ask the remote, record what it said, and fill the version fields in from
-   * it. The repository has just said what it calls its trunk and which
-   * branches it has; filling those in beats asking someone to remember, and
-   * beats the silent failure of a name that is one character off. Only into
-   * fields nobody has answered — never over a name somebody typed.
-   *
-   * ONE function for both callers — the Test button, and a Save that has to
-   * prove the connection before storing it — because two copies of "which
-   * branch did it name?" is how the two answers drift apart. It returns what
-   * it derived as well as the result, so a submit can use both without waiting
-   * for a re-render.
-   */
-  async function probeConnection(): Promise<{
-    result: ConnectionTest;
-    derived: Record<string, string>;
-  }> {
-    // The result describes the connection values as they were when the
-    // request left. Edited while it was out, it is stale: the probe never
-    // shows it, and it comes back to the caller, whose payload is the same
-    // snapshot. `derived` is likewise computed against that snapshot, because
-    // it travels with the payload.
-    const { result, stale } = await probe.ask(draft);
-    const suggested = result.ok ? suggestedBranch(result) : null;
-    const derived: Record<string, string> = {};
-    if (suggested && !resolved('defaultBranch')) derived.defaultBranch = suggested;
-    if (!stale && suggested) {
-      // Re-check against the LATEST draft, not the snapshot: a branch name
-      // typed while the request was in flight is an answer, and a suggestion
-      // must never overwrite an answer.
-      setDraft((d) => {
-        const next = { ...d };
-        if (!resolvedIn(d, 'defaultBranch')) next.defaultBranch = suggested;
-        return next;
-      });
-    }
-    return { result, derived };
-  }
-
-  async function runTest() {
-    setError(null, 'knowledge-base');
-    try {
-      await probeConnection();
-    } catch (err) {
-      // A FAILURE goes stale the same way a success does: if the connection
-      // was edited while this request was out, the error describes values no
-      // longer on screen, and showing it would complain about something the
-      // reader already changed.
-      if (!(err instanceof ConnectionProbeFailed) || !err.stale) {
-        setError(err instanceof Error ? err.message : 'Could not test the connection.', 'knowledge-base');
-      }
     }
   }
 
@@ -1271,11 +1042,9 @@ export function SetupScreen({
    * the connection and fills in the branch fields exactly as an ordinary one
    * does.
    */
-  async function saveNow(row: Section | null, confirmRepositoryChange?: RepositoryChangeChoice) {
+  async function saveNow(row: Section | null) {
     // A save during a sign-in check would clear the draft the check is about.
     if (saving || retrying || oidcTesting) return;
-    /** Whether this save carries the repository: the connection is proven only for a save that does. */
-    const carriesRepository = row === null || row === 'knowledge-base';
     /** Whether what this save answers belongs above the form, out of the row's sight. */
     let toNotices = row === null;
     setSaving(true);
@@ -1291,160 +1060,34 @@ export function SetupScreen({
     // attempt supersedes it — leaving it up put "Saved what you filled in, but
     // this deployment still needs…" directly above this attempt's "Not saved."
     setStillMissing([]);
-    setRepositoryChanged(null);
-    /**
-     * Forgets what this save sent, and only that: another row's edits, and
-     * what was typed on a repository tab that is not open, stay as typed.
-     */
-    const sent = new Set(Object.keys(inRow(chosenRepository(answers), row)));
+    /** Forgets what this save sent, and only that: another row's edits stay as typed. */
+    const sent = new Set(Object.keys(inRow(answers, row)));
     const clearSent = () =>
       setDraft((current) => (row === null ? {} : Object.fromEntries(Object.entries(current).filter(([key]) => !sent.has(key)))));
     const failed = () => settleRow(row, 'failed');
     try {
-      let payload = inRow(chosenRepository(answers), row);
-      /** What the host said this time, or null when it could not be asked. */
-      let proven: ConnectionTest | null = test;
-      let probed = false;
-      const prove = async () => {
-        probed = true;
-        try {
-          const { result, derived } = await probeConnection();
-          proven = result;
-          payload = { ...payload, ...derived };
-        } catch {
-          // The lookup itself failed — the endpoint is down, the request threw.
-          // That is not evidence about the credentials, so nothing is concluded
-          // from it and the save carries on: the server has the last word, and
-          // a failed lookup is not an error the reader can act on.
-          proven = null;
-        }
-      };
-
-      if (carriesRepository && mustProveConnection && !test?.ok) {
-        // PROVE THE CONNECTION BEFORE STORING IT. The server's completeness
-        // check asks only whether the answers are PRESENT — so a token the
-        // host rejects finishes setup just as well as one it accepts, and the
-        // gate opens onto an app whose every call fails against a repository
-        // it cannot clone. This is the one moment that can tell the two apart.
-        await prove();
-        // Includes a probe the server REFUSED (a 4xx comes back as a
-        // rejection, not a throw) — that is an answer about these values.
-        if (proven && !proven.ok) {
-          // THE SERVER'S OWN WORDS FIRST. The sentences below say that the
-          // save did not happen; only the host knows WHY — "there is no
-          // repository at that address", "the host rejected the credentials".
-          // Replacing that with a generic sentence is how an admin is left
-          // reading "fix the connection" with no idea what is wrong with it.
-          const refusal =
-            proven.outcome === 'read-only'
-              ? 'Not saved. The token can read the repository but cannot write to it — grant it write access and test again.'
-              : variant === 'setup'
-                ? 'Not saved. Nothing behind this screen works until the repository answers, and it did not — fix the connection above and test it again.'
-                : 'Not saved. The repository did not answer with those details — fix the connection above and test it again.';
-          setError(proven.error ? `${refusal} The server said: ${proven.error}` : refusal, row);
-          failed();
-          return;
-        }
-      }
-
-      // Someone who pressed Save without pressing Test has supplied everything
-      // they can be expected to know; a branch name is something we can look
-      // up, so refusing over it asks a question with a knowable answer. Only
-      // when the remote has not already been asked this time round — the probe
-      // above fills the same fields from the same answer.
-      if (
-        !probed &&
-        carriesRepository &&
-        // Only a repository reached by its address is asked this way.
-        byAddress &&
-        // No address, nothing to look a branch up in.
-        !!resolvedIn(payload, 'kbRepoUrl') &&
-        !resolvedIn(payload, 'defaultBranch')
-      ) {
-        await prove();
-      }
-      // An ordinary save is sent exactly as it always was — one argument, and
-      // no `confirmRepositoryChange` in the body. Only the save that answers
-      // the repository-change confirmation carries the answer.
-      const result = confirmRepositoryChange
-        ? await saveSettings(payload, confirmRepositoryChange, moveAsked?.openChangeRequests)
-        : await saveSettings(payload);
+      const result = await saveSettings(inRow(answers, row));
       // A save while a failure stands re-ran the initialization, and it held.
       setClearedFailure(initFailure);
       setInitFailure(null);
       setRestartRequired(result.restartRequired);
-      // The confirmation was answered — and the answer went through.
-      setRepositoryChange(null);
-      setRepositoryChanged(result.repositoryChange ?? null);
-      if (result.repositoryChange) toNotices = true;
       clearSent();
-      settleRow(row, result.restartRequired || result.awaitingRestart ? 'restart' : 'saved');
+      settleRow(row, result.restartRequired ? 'restart' : 'saved');
       if (result.oidcVerification) setLatest(result.oidcVerification);
-      // A save can succeed and STILL leave the deployment unusable: a blank
-      // field means "leave it alone", not "this is wrong", so the server
-      // accepts a batch that answers only some of what it needs. Saying so is
-      // the difference between a form that looks broken and one that tells you
-      // what is left.
-      // An address and a token are owed only by a deployment that reaches
-      // its repository by them; the branch model by every one.
-      const way = result.repository ? (result.repository.chosen ?? result.repository.mode) : 'token';
-      const owed = (way ?? 'token') === 'token' ? REQUIRED_KEYS : BRANCH_MODEL_KEYS;
-      const missing = result.settings
-        .filter((setting) => owed.includes(setting.key) && !setting.configured)
-        .map((setting) => FIELDS[setting.key]?.label ?? setting.key);
-      setStillMissing(result.complete || result.awaitingRestart ? [] : missing);
-      if (!result.complete && !result.awaitingRestart && missing.length > 0) toNotices = true;
-      if (result.awaitingRestart) {
-        toNotices = true;
-        setNeedsRestart(true);
-        // The settings page still wants fresh status — the notice above says
-        // what the restart is for; the form should show what was saved.
-        if (variant === 'settings') onSaved();
-        return;
-      }
-      if (result.complete && variant === 'setup') {
-        // A FULL RELOAD, not just re-rendering the gate. The branch model the
-        // browser holds was fetched before any of this existed, and every
-        // module that reads it took its value then — so the app behind the
-        // gate would build URLs for a branch called nothing. Reloading is the
-        // one thing guaranteed to re-fetch it everywhere.
-        //
-        // SETUP MODE ONLY: on the settings page the app around the form is
-        // already running against a fetched branch model, and yanking the
-        // whole document out from under an admin who just pressed Save is
-        // not a refresh, it is a punishment. Rare branch-model edits there
-        // arrive with `restartRequired`, which the notice explains.
-        window.location.reload();
-        return;
-      }
       onSaved();
     } catch (err) {
       if (err instanceof SettingsProblems) {
         showProblems(err.problems, row);
         failed();
-      } else if (err instanceof RepositoryChangeNeedsConfirmation) {
-        // NOT an error: nothing was saved and nothing was destroyed. The
-        // draft stays exactly as typed — the confirmed save re-sends it.
-        setRepositoryChange({ openChangeRequests: err.openChangeRequests, from: err.from, to: err.to, target: moveTarget });
-        setChangeChoice('keep');
       } else if (err instanceof KbInitFailed) {
         // The values ARE stored — only the initialization failed. The form
-        // shows what was saved, and the banner says what to fix and retries
-        // without asking for any of it again.
+        // shows what was saved, and the banner says what to fix.
         setClearedFailure(null);
         setInitFailure(err.kbInit);
         clearSent();
         // Stored: what failed is the banner's to say, above the rows.
         settleRow(row, 'saved');
         toNotices = true;
-        // The confirmation was ANSWERED — the address is stored; it is the
-        // initialization that failed, and the banner above owns the retry.
-        // Left standing, it would offer Replace for a change that already
-        // happened, over a draft this line has just cleared: a second click
-        // would re-send the stored address, change nothing, and swallow the
-        // "requests closed" outcome for good.
-        setRepositoryChange(null);
-        setChangeChoice('keep');
         onSaved();
       } else {
         setError(err instanceof Error ? err.message : 'Could not save these settings.', row);
@@ -1619,129 +1262,10 @@ export function SetupScreen({
         <p className="mt-1 text-meta text-ink-faint">{copy.help}</p>
         {isRootFolderKey(setting.key) && renderRootFolderState(setting.key)}
         {setting.key === 'kbSyncSecret' && renderSyncPanel()}
-        {/* Only AFTER setup: on first run there is nothing yet to lose, so
-            the caution would be noise. Once a deployment is live, this field
-            is the one whose careless edit strands everything. */}
-        {variant === 'settings' && setting.key === 'kbRepoUrl' && (
-          <p className="mt-1.5 text-meta text-ink-muted">
-            <b className="font-semibold">
-              Only change this if the same repository was moved or renamed.
-            </b>{' '}
-            Pointing it at a different repository does not carry anything over: the knowledge,
-            skills and tools stay in the old one, and open change requests will stop working.
-          </p>
-        )}
         {fieldProblem(setting.key)}
       </div>
     );
   }
-
-  /**
-   * ASKED WHERE THE DECISION IS MADE, AND ASKED ONCE. The tab is the
-   * choice, and the tab is a screen above the Save: an admin who opened
-   * another way to read about it, then changed something else and saved,
-   * would have moved the deployment to an empty repository. So the server
-   * refuses a save that moves until the admin has said yes, and the question
-   * is put beside the Save that asked it: above the first-run button, or in
-   * the Knowledge row above its Save bar. Nothing is stored and nothing is
-   * set aside while it stands; the draft is still on screen, and answering
-   * re-sends it.
-   */
-  const moveQuestion = moveAsked && (
-        <Banner tone="wait" role="alert" className={variant === 'setup' ? 'mt-10' : undefined} data-testid="repository-change-confirm">
-          <p className="font-semibold">
-            {moveAsked.from && moveAsked.to && moveAsked.from !== moveAsked.to
-              ? `Move this deployment from “${GIT_MODE_LABEL[moveAsked.from]}” to “${GIT_MODE_LABEL[moveAsked.to]}”?`
-              : 'Move this deployment to another repository?'}
-          </p>
-          <p className="mt-1">
-            The move happens as soon as you confirm, with no restart. Unless the new repository holds the
-            same history, every working copy on this server stops being used and is cloned fresh from the
-            new repository. Anything saved here that hasn’t reached your git host yet goes out of
-            the app with it. Nothing is deleted, but it is only
-            recoverable from the
-            <code className="mx-1">replaced-working-copies</code>
-            folder on the server, by hand.
-          </p>
-          {moveAsked.openChangeRequests > 0 && (
-            <fieldset className="mt-3">
-              <legend className="font-semibold">
-                {moveAsked.openChangeRequests === 1
-                  ? 'There is 1 open change request.'
-                  : `There are ${moveAsked.openChangeRequests} open change requests.`}
-              </legend>
-              <label className="mt-1 flex items-start gap-2">
-                <input
-                  type="radio"
-                  name="repository-change-requests"
-                  className="mt-1"
-                  checked={changeChoice === 'keep'}
-                  onChange={() => setChangeChoice('keep')}
-                />
-                <span>Keep them open: the same repository only moved.</span>
-              </label>
-              <label className="mt-1 flex items-start gap-2">
-                <input
-                  type="radio"
-                  name="repository-change-requests"
-                  className="mt-1"
-                  checked={changeChoice === 'close'}
-                  onChange={() => setChangeChoice('close')}
-                />
-                <span>
-                  Close them as “repository replaced”: this is a different repository and their
-                  branches are not in it. Nothing is deleted, and the file locks held on those
-                  branches are released.
-                </span>
-              </label>
-            </fieldset>
-          )}
-          <div className="mt-3 flex gap-2">
-            <Button
-              type="button"
-              size="sm"
-              onClick={() =>
-                void saveNow(
-                  variant === 'settings' ? 'knowledge-base' : null,
-                  moveAsked.openChangeRequests > 0 ? changeChoice : 'keep',
-                )
-              }
-              // The same things that stop a save: a click must never do nothing.
-              disabled={saving || testing || retrying || oidcTesting}
-            >
-              {saving ? 'Moving…' : 'Move the deployment'}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setRepositoryChange(null)}
-              disabled={saving || testing}
-            >
-              Cancel
-            </Button>
-          </div>
-        </Banner>
-  );
-
-  /**
-   * A rejected connection stops the Save rather than going through. Saving
-   * these answers would finish setup — the server checks that they are
-   * present, not that they work — and open the app onto a repository it
-   * cannot reach, which reads as a broken product rather than a wrong token.
-   */
-  const connectionRefusal = connectionRejected && (
-          // Before the button in the DOM so the reason is read first, and
-          // so `justify-end` leaves the button itself at the right edge.
-          // Not a live region: the test panel above already announced the
-          // host's own words, and the save banner announces a blocked
-          // attempt. This is the label for a button that will not move.
-          <span id="connection-refusal" className="text-meta text-danger">
-            {connectionReadOnly
-              ? 'That token can read the repository but cannot write to it. Grant write access and test again.'
-              : 'The repository turned that connection down. Fix it above and test again.'}
-          </span>
-  );
 
   /**
    * A section's frame. On first run, a card with the form's one button at
@@ -1757,24 +1281,10 @@ export function SetupScreen({
         </Surface>
       );
     }
-    const knowledge = section.id === 'knowledge-base';
     return (
-      <DeploymentRow
-        key={section.id}
-        title={section.title}
-        status={rowStatus(section.id)}
-        testId={`row-${section.id}`}
-        arrivesOpen={knowledge && backFromGitHub}
-      >
+      <DeploymentRow key={section.id} title={section.title} status={rowStatus(section.id)} testId={`row-${section.id}`}>
         <form aria-label={section.title} onSubmit={(e) => void submit(e, section.id)}>
-          <SaveBar
-            state={barState(section.id, fields)}
-            // While the question stands, its own buttons are the way on.
-            disabled={
-              saving || testing || retrying || oidcTesting || (knowledge && (connectionRejected || moveAsked !== null))
-            }
-            describedBy={knowledge && connectionRejected ? 'connection-refusal' : undefined}
-          >
+          <SaveBar state={barState(section.id, fields)} disabled={saving || retrying || oidcTesting}>
             <div className="space-y-6">
               {content}
               {/* What the row's save answered, directly above its bar. The
@@ -1791,8 +1301,6 @@ export function SetupScreen({
                     {errors[section.id]}
                   </Banner>
                 )}
-                {knowledge && moveQuestion}
-                {knowledge && connectionRefusal && <p>{connectionRefusal}</p>}
               </div>
             </div>
           </SaveBar>
@@ -1830,9 +1338,7 @@ export function SetupScreen({
           <>
             <h1 className="text-display font-semibold text-ink">Set up this deployment</h1>
             <p className="mt-2 max-w-[62ch] text-lede text-ink-muted">
-              {repository
-                ? 'One thing is needed before anyone can use it: somewhere to keep your knowledge, skills and tools. Choose where below; this deployment can keep it for you. Single sign-on is optional and can wait.'
-                : 'One thing is needed before anyone can use it: somewhere to keep your knowledge, skills and tools. Connect a repository below, test it, and the rest fills itself in. Single sign-on is optional and can wait.'}
+              Nothing here has to be answered before anyone can use it. Single sign-on is optional and can wait.
             </p>
           </>
         )}
@@ -1871,23 +1377,6 @@ export function SetupScreen({
               >
                 {retrying ? 'Initializing…' : 'Retry initialization'}
               </Button>
-            </Banner>
-          )}
-
-          {/* What the save that moved the deployment actually did. */}
-          {repositoryChanged && (
-            <Banner tone="ok" role="status" className="mt-6" data-testid="repository-changed">
-              <p>
-                Saved. This deployment now works on the new repository.
-              </p>
-              {repositoryChanged.choice === 'close' && repositoryChanged.closedChangeRequests > 0 && (
-                <p className="mt-1">
-                  {repositoryChanged.closedChangeRequests === 1
-                    ? '1 change request was closed as “repository replaced”.'
-                    : `${repositoryChanged.closedChangeRequests} change requests were closed as “repository replaced”.`}{' '}
-                  Nothing was deleted.
-                </p>
-              )}
             </Banner>
           )}
 
@@ -1942,29 +1431,14 @@ export function SetupScreen({
             )
           : (rows: ReactNode) => (
               <div className="mt-6 space-y-3" data-testid="deployment-rows">
-                {/* The row a return from GitHub answers is the one that opens: an anchor does not open another. */}
-                <RowArrival.Provider value={backFromGitHub}>
-                  {rows}
-                  <MarketplaceSection variant={variant} />
-                  {trailingRows}
-                </RowArrival.Provider>
+                {rows}
+                <MarketplaceSection variant={variant} />
+                {trailingRows}
               </div>
             ))(
         <>
           {sections.map((section) => {
-            const fields = editable.filter(
-              (s) =>
-                s.section === section.id &&
-                // Chosen by its tab, not typed into a field.
-                s.key !== 'gitMode' &&
-                // Chosen from a list, by the panel of its tab.
-                s.key !== 'githubRepository' &&
-                // The address, the token and the name beside it belong to the
-                // one way that reaches a repository by them.
-                (byAddress || !CONNECTION_KEYS.includes(s.key)),
-            );
-            // The ways of having a repository, each on a tab of its own.
-            const repositoryTabs = section.id === 'knowledge-base' ? repository : undefined;
+            const fields = editable.filter((s) => s.section === section.id && FIELDS[s.key] !== undefined);
             // A section whose every field comes from the environment has
             // nothing to offer — the locked list at the bottom already names
             // them, and an empty heading would read as something missing.
@@ -1997,9 +1471,7 @@ export function SetupScreen({
                   </div>
                   )}
                   <p className="mt-1 text-detail text-ink-muted">
-                    {repositoryTabs
-                      ? 'Where everything lives, together in one git repository: knowledge, skills and tools. Choose where that repository is.'
-                      : section.blurb}
+                    {section.blurb}
                   </p>
                   {/* About the deployment's own provider: under the heading
                       when that is all the section holds, inside its tab when
@@ -2058,88 +1530,7 @@ export function SetupScreen({
                 {(!tabbed || signInTab === 'own') && (
                 <SectionFields panel={tabbed ? { group: 'sign-in', id: 'own' } : null}>
                 {tabbed && redirectUri}
-                {repositoryTabs && (
-                  <div role="tablist" aria-label="Where the repository is" className="flex gap-1 border-b border-line">
-                    {repositoryTabs.modes.map((mode) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        role="tab"
-                        id={`repository-tab-${mode}`}
-                        aria-selected={gitTab === mode}
-                        aria-controls={`repository-panel-${mode}`}
-                        // Chosen by the environment, the choice is not the
-                        // screen's: the other ways are shown, as what they
-                        // are, and cannot be opened.
-                        disabled={repositoryTabs.pinned !== undefined && mode !== gitTab}
-                        onClick={() => setGitTab(mode)}
-                        className={`-mb-px border-b-2 px-3 py-2 text-detail font-medium disabled:cursor-not-allowed disabled:opacity-50 ${
-                          gitTab === mode
-                            ? 'border-accent text-ink'
-                            : 'border-transparent text-ink-muted hover:text-ink'
-                        }`}
-                      >
-                        {GIT_MODE_LABEL[mode]}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {repositoryTabs?.pinned && (
-                  <p className="text-meta text-ink-faint" data-testid="repository-pinned">
-                    Set by the <span className="font-mono">{repositoryTabs.pinned}</span> environment variable. Change it
-                    there.
-                  </p>
-                )}
-                {/* What the open tab asks: nothing, for a repository the
-                    deployment keeps; the address and the token, and the test
-                    that proves them, for one reached by them. */}
-                <SectionFields panel={repositoryTabs ? { group: 'repository', id: gitTab } : null}>
-                {repositoryTabs && movePending && gitTab === chosen && (
-                  <Banner tone="wait" role="status" data-testid="move-pending">
-                    A restart is pending. This deployment is still working on &ldquo;{movingFrom}&rdquo; and moves
-                    here when it is restarted. To stay where it is, open &ldquo;{movingFrom}&rdquo; and save.
-                  </Banner>
-                )}
-                {repositoryTabs && savingMoves && gitTab !== inEffect && (
-                  <Banner tone="wait" role="status" data-testid="moves-repository">
-                    Saving moves this deployment to another repository, which starts without what the
-                    current one holds. Nothing is deleted: the current repository is left as it is, and
-                    this deployment&rsquo;s working copies of it are set aside. You are asked to confirm
-                    before anything moves.
-                  </Banner>
-                )}
-                {repositoryTabs && savingMoves && gitTab === inEffect && (
-                  <Banner tone="wait" role="status" data-testid="move-taken-back">
-                    Saving takes the move back: this deployment stays on the repository it is working on.
-                  </Banner>
-                )}
-                {repositoryTabs && gitTab === 'github-app' && (
-                  <GitHubRepositoryPanel
-                    repository={resolved('githubRepository')}
-                    onChoose={(name) => set('githubRepository', name)}
-                    problem={problems.githubRepository}
-                    // On the Deployment page the reason sits above the row's Save bar.
-                    problemShownAt={variant === 'setup' ? undefined : 'githubRepository-problem'}
-                    disabled={saving}
-                    // The browser is about to leave for GitHub, and the page
-                    // that comes back is a new one.
-                    onLeaving={() => keepDraft(draft, isSecret)}
-                  />
-                )}
-                {repositoryTabs && gitTab === 'managed' && (
-                  <div className="space-y-2" data-testid="managed-repository">
-                    <p className="text-detail text-ink">
-                      This deployment keeps the repository itself. There is nothing to connect and
-                      nothing to enter.
-                    </p>
-                    <p className="text-meta text-ink-muted">
-                      Everything is versioned as it is with any repository: every change is a commit,
-                      and changes are reviewed as change requests. The repository is stored with this
-                      deployment&rsquo;s backups, so backing those up backs it up. You can move to a
-                      repository of your own later.
-                    </p>
-                  </div>
-                )}
+                <SectionFields panel={null}>
                 {fields
                   .filter(
                     (f) =>
@@ -2156,54 +1547,9 @@ export function SetupScreen({
                     .filter((f) => !FIELDS[f.key]?.advanced && !OIDC_KEYS.includes(f.key))
                     .map((f) => renderField(f))}
 
-                {/* Immediately under the two fields it proves, and above the
-                    Advanced block it fills in — the middle of the sequence
-                    someone actually performs. It used to sit after every
-                    section, so the answer to "did I type the token right?"
-                    was below the identity-provider questions and, once the
-                    page grew, below the fold entirely. */}
-                {section.id === 'knowledge-base' && byAddress && (
-                  <Surface tone="sunken" radius="md" className="p-4">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => void runTest()}
-                        // Also while SAVING: a save may be asking the remote
-                        // itself, and a second test racing it would overwrite
-                        // both the result and the versions derived from it.
-                        disabled={testing || saving || retrying}
-                      >
-                        {testing ? 'Checking…' : 'Test connection'}
-                      </Button>
-                      <span className="text-meta text-ink-faint">
-                        Checks the address and token against the host, looks for the folders below,
-                        and fills in the versions.
-                      </span>
-                    </div>
-                    {test && (
-                      <p
-                        role="status"
-                        className={`mt-3 text-detail ${test.ok ? 'text-ok' : 'text-danger'}`}
-                      >
-                        {test.ok
-                          ? test.empty
-                            ? 'Connected. The repository is empty; it will be set up for you on first use, and the version fields below are filled in with the standard name.'
-                            : `Connected. Found ${test.branches?.length ?? 0} branch${
-                                test.branches?.length === 1 ? '' : 'es'
-                              }.`
-                          : test.error}
-                      </p>
-                    )}
-                  </Surface>
-                )}
                 </SectionFields>
 
-                {/* The layout: the three root folders, in the main section,
-                    directly under the test whose listing they are checked
-                    against — the connection fields above it stay next to the
-                    button that proves them. */}
+                {/* The layout: the three root folders, in the main section. */}
                 {fields.filter((f) => isLayoutKey(f.key)).map((f) => renderField(f))}
 
                 {/* Everything a normal setup never touches, out of the way but
@@ -2328,20 +1674,9 @@ export function SetupScreen({
             left and what is moved to. Nothing is stored and nothing is set
             aside while it stands; the draft is still on screen, and
             answering re-sends it. */}
-        {variant === 'setup' && moveQuestion}
         {variant === 'setup' && (
-        <div className={`${moveAsked ? 'mt-4' : 'mt-10'} flex flex-wrap items-center justify-end gap-3`}>
-          {connectionRefusal}
-          <Button
-            type="submit"
-            form="setup-settings-form"
-            variant="primary"
-            // While the question stands, its own buttons are the way on.
-            disabled={saving || testing || retrying || oidcTesting || connectionRejected || moveAsked !== null}
-            // Described by the refusal, so a reader who lands on a button
-            // that will not move is told why rather than left guessing.
-            aria-describedby={connectionRejected ? 'connection-refusal' : undefined}
-          >
+        <div className="mt-10 flex flex-wrap items-center justify-end gap-3">
+          <Button type="submit" form="setup-settings-form" variant="primary" disabled={saving || retrying || oidcTesting}>
             {saving ? 'Saving…' : 'Save and continue'}
           </Button>
         </div>
