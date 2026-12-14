@@ -200,6 +200,67 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles.writeMany and id numbering', () => {
     });
   });
 
+  describe('writeMany in a space kept in the database', () => {
+    it('keeps the earlier text of each changed file as a version, and none for an unchanged or new one', async () => {
+      const space = await newSpace();
+      await files.writeMany(space, [{ path: 'a.txt', content: 'a1' }, { path: 'b.txt', content: 'b1' }], null);
+      const a = (await files.at(space, 'a.txt'))!;
+      const b = (await files.at(space, 'b.txt'))!;
+      expect(
+        await files.writeMany(space, [{ path: 'a.txt', content: 'a2' }, { path: 'b.txt', content: 'b1' }, { path: 'c.txt', content: 'c1' }], null),
+      ).toEqual([
+        { created: false, changed: true },
+        { created: false, changed: false },
+        { created: true, changed: true },
+      ]);
+      const kept = await versions.list(a.id);
+      expect(kept).toHaveLength(1);
+      expect(await versions.get(a.id, kept[0]!.version)).toMatchObject({ content: 'a1', deleted: false });
+      expect(await versions.list(b.id)).toEqual([]);
+      expect(await versions.list((await files.at(space, 'c.txt'))!.id)).toEqual([]);
+    });
+
+    it('writes all or none: a refusal in the transaction leaves the earlier files of the call unwritten, and tells nobody', async () => {
+      const space = await newSpace();
+      await files.write(space, 'keep.txt', 'keep', null);
+      await files.makeFolder(space, 'docs', null);
+      told.length = 0;
+      expect(
+        await refusal(files.writeMany(space, [{ path: 'keep.txt', content: 'changed' }, { path: 'new/n.txt', content: 'n' }, { path: 'docs', content: 'x' }], null)),
+      ).toMatchObject({ status: 409, kind: 'space-path-is-folder' });
+      expect(
+        await refusal(files.writeMany(space, [{ path: 'keep.txt', content: 'changed' }, { path: 'keep.txt/in.txt', content: 'x' }], null)),
+      ).toMatchObject({ status: 409, kind: 'space-path-is-file' });
+      expect((await files.at(space, 'keep.txt'))!.content).toBe('keep');
+      expect(await files.at(space, 'new')).toBeNull();
+      expect(await files.at(space, 'new/n.txt')).toBeNull();
+      expect(await versions.list((await files.at(space, 'keep.txt'))!.id)).toEqual([]);
+      expect(told).toEqual([]);
+    });
+
+    it('a later file at the path of an earlier one wins; the result is one per file given', async () => {
+      const space = await newSpace();
+      const results = await files.writeMany(space, [{ path: 'd.txt', content: 'one' }, { path: 'd.txt', content: 'two' }], null);
+      expect(results).toHaveLength(2);
+      expect(results[0]).toEqual({ created: true, changed: true });
+      expect(results[1]!.changed).toBe(true);
+      expect((await files.at(space, 'd.txt'))!.content).toBe('two');
+      expect((await files.list(space, '')).map((n) => n.path)).toEqual(['d.txt']);
+    });
+
+    it('gives a Markdown file its id at its first save, and keeps one it carries', async () => {
+      const space = await newSpace();
+      const name = `fresh-${hex()}`;
+      const own = `own-${hex()}`;
+      await files.writeMany(space, [{ path: `${name}.md`, content: '# Fresh\n' }, { path: 'carries.md', content: `---\nid: ${own}\n---\n# Own\n` }, { path: 'plain.txt', content: 'no id' }], null);
+      const fresh = (await files.at(space, `${name}.md`))!;
+      expect(fresh.publicId).toBe(name);
+      expect(fresh.content).toBe(`---\nid: ${name}\n---\n# Fresh\n`);
+      expect((await files.at(space, 'carries.md'))!.publicId).toBe(own);
+      expect((await files.at(space, 'plain.txt'))!).toMatchObject({ publicId: null, content: 'no id' });
+    });
+  });
+
   describe('a Markdown id', () => {
     it('is given from the file name on the first save, in the text, the node and the queued item', async () => {
       const repo = await newRepository();
