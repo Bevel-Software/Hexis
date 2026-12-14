@@ -159,7 +159,7 @@ import { OPEN_COMPARISON_EVENT } from '../../../../core/events';
 import { AppRegistryContext, makeRegistry, type FileRendererDef } from '../../../../core/registry';
 import { Dialog } from '../../../../shared/components';
 import type { FileRendererProps } from '../renderers';
-import { configureSpaces, firstSpaces } from '../../../../__tests__/space-addresses';
+import { configureSpaces, firstSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
 
 let injectPendingFromTest: ((value?: string) => void) | null = null;
 
@@ -1773,6 +1773,43 @@ describe('FileViewer: nothing open', () => {
    * scope to — the whole tree is the knowledge, and reading none of it because
    * a folder is missing would be the wrong answer.
    */
+  /**
+   * A space kept in a repository of its own is that whole repository: a page
+   * at its top sits in the checkout's own folder, whose name is no place a
+   * reader knows, so it is shown with no folder beside it (057a024fd).
+   */
+  it('labels no folder for a page at the top of a space that is its whole repository', async () => {
+    const SALES = '~sales~main';
+    spacesByBranch.set(SALES, [
+      spaceFixture({ id: 'sp-sales', name: 'Sales', folder: '', source: 'hexis', repositoryKey: 'sales', defaultBranch: SALES }),
+    ]);
+    render(
+      <ViewerHarness
+        filePath={null}
+        branch={SALES}
+        fileTree={workspace({
+          name: 'knowledge-base',
+          relativePath: 'knowledge-base',
+          type: 'directory',
+          children: [
+            { name: 'About us.md', relativePath: 'knowledge-base/About us.md', type: 'file' },
+            {
+              name: 'Customers',
+              relativePath: 'knowledge-base/Customers',
+              type: 'directory',
+              children: [{ name: 'Acme.md', relativePath: 'knowledge-base/Customers/Acme.md', type: 'file' }],
+            },
+          ],
+        })}
+      />,
+    );
+    const top = await screen.findByRole('button', { name: /About us/ });
+    expect(top).toHaveTextContent(/^About us$/);
+    expect(top).not.toHaveTextContent('knowledge-base');
+    // One folder down, the folder is still said.
+    expect(screen.getByRole('button', { name: /Acme/ })).toHaveTextContent('Customers');
+  });
+
   it('suggests no page that lies in no space: it has no address to open', async () => {
     // The spaces here are the three named roots. A page beside them is in none.
     render(
@@ -1876,6 +1913,7 @@ describe('FileViewer: the starter-pack question', () => {
       pages: 6,
       skills: 37,
       summary: 'Added 6 pages and 37 skills for Sales.',
+      spaces: ['Sales', 'Sales Skills and Tools'],
     });
     render(<ViewerHarness filePath={null} authUser={admin()} workspaceBranch={DEFAULT} />);
 
@@ -1884,6 +1922,40 @@ describe('FileViewer: the starter-pack question', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Added 6 pages and 37 skills for Sales.');
     expect(screen.getByRole('heading', { name: /Open a page/ })).toBeInTheDocument();
     expect(screen.queryByText('What does your team do?')).toBeNull();
+  });
+
+  // A pack lands in spaces of its own (D126): the person goes on in its Knowledge space.
+  it("after a choice, opens the pack's Knowledge space, by its name in the address", async () => {
+    starterPacksMock.fetchStarterPacks
+      .mockResolvedValueOnce({ offered: true, chosen: null, packs: PACKS, chosenPack: null })
+      .mockResolvedValue({ offered: false, chosen: 'sales', packs: PACKS, chosenPack: null });
+    starterPacksMock.chooseStarterPack.mockResolvedValue({
+      id: 'sales',
+      name: 'Sales',
+      pages: 2,
+      skills: 0,
+      summary: 'Added 2 pages for Sales.',
+      spaces: ['Sales & Ops', 'Sales & Ops Skills and Tools'],
+    });
+    render(<ViewerHarness filePath={null} authUser={admin()} workspaceBranch={DEFAULT} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Sales' }));
+
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe(`/knowledge/${encodeURIComponent('Sales & Ops')}`));
+  });
+
+  it('stays where it is after a skip, which made no space', async () => {
+    starterPacksMock.fetchStarterPacks
+      .mockResolvedValueOnce({ offered: true, chosen: null, packs: PACKS, chosenPack: null })
+      .mockResolvedValue({ offered: false, chosen: 'none', packs: PACKS, chosenPack: null });
+    starterPacksMock.chooseStarterPack.mockResolvedValue({ id: 'none', name: null, pages: 0, skills: 0, summary: '', spaces: [] });
+    render(<ViewerHarness filePath={null} authUser={admin()} workspaceBranch={DEFAULT} />);
+    const before = (await screen.findByTestId('location')).textContent;
+
+    await userEvent.click(await screen.findByRole('button', { name: /Skip/ }));
+
+    expect(await screen.findByRole('heading', { name: /Open a page/ })).toBeInTheDocument();
+    expect(screen.getByTestId('location').textContent).toBe(before);
   });
 });
 

@@ -835,8 +835,9 @@ describe('LibraryRoutes: spaces', () => {
   const PLUGINS_SPACE = firstSpace({ id: 'sp-plugins', name: 'Plugins', folder: 'Plugins' });
   const OF_KNOWLEDGE = firstSpace({ id: 'sp-kb', app: 'knowledge', name: 'KnowledgeBase', folder: 'KnowledgeBase' });
 
-  function renderWithSpaces(path: string, spaces: ReachableSpace[], mayManage = false, fileTree?: FileTreeEntry) {
-    const state: SpacesState = { spaces, personal: [], mayManage, loading: false, known: true, refresh: async () => {}, put: () => {} };
+  /** `known`: whether the list was read (D114); an unread list draws the sidebar of before spaces. */
+  function renderWithSpaces(path: string, spaces: ReachableSpace[], mayManage = false, fileTree?: FileTreeEntry, known = true) {
+    const state: SpacesState = { spaces, personal: [], mayManage, loading: false, known, refresh: async () => {}, put: () => {} };
     // As the spaces provider does with each list: these are the spaces an address can name.
     configureSpaces(spaces);
     return render(
@@ -882,14 +883,26 @@ describe('LibraryRoutes: spaces', () => {
     expect(within(nav()).queryByRole('button', { name: 'New space' })).toBeNull();
   });
 
-  it('keeps the groups in the sidebar, and no group filter, when there are no spaces', async () => {
-    renderWithSpaces('/skills-and-tools', [OF_KNOWLEDGE], true);
+  it('keeps the groups in the sidebar, and no group filter, when the list of spaces could not be read', async () => {
+    renderWithSpaces('/skills-and-tools', [], true, undefined, false);
     await screen.findByRole('heading', { name: 'Everything', level: 1 });
     expect(within(nav()).getByRole('tablist', { name: 'Sidebar view' })).toBeInTheDocument();
     expect(await within(nav()).findByRole('button', { name: /GTM Team/ })).toBeInTheDocument();
     expect(within(nav()).queryByTestId('space-list')).toBeNull();
     expect(screen.queryByRole('combobox', { name: 'Group' })).toBeNull();
     expect(within(main()).queryByRole('region', { name: 'Spaces' })).toBeNull();
+  });
+
+  // A new deployment starts with no space (D114): the list, read and empty,
+  // is drawn, since that is where the first space is made.
+  it('draws the list of spaces with nothing in it once the list is read and holds no space of this app', async () => {
+    renderWithSpaces('/skills-and-tools', [OF_KNOWLEDGE], true);
+    await screen.findByRole('heading', { name: 'Everything', level: 1 });
+    const list = within(nav()).getByTestId('space-list');
+    expect(list.querySelectorAll('[data-space-row]')).toHaveLength(0);
+    expect(within(list).queryByText('KnowledgeBase')).toBeNull();
+    expect(within(nav()).getAllByRole('button', { name: 'New space' }).length).toBeGreaterThan(0);
+    expect(within(nav()).queryByRole('tablist', { name: 'Sidebar view' })).toBeNull();
   });
 
   it('filters Everything by group, beside the search box', async () => {

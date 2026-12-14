@@ -1,5 +1,4 @@
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
-import { SpacesContext } from '../../spaces';
+import { SpacesContext, type SpacesState } from '../../spaces';
 import { firstSpaces } from '../../../__tests__/space-addresses';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
@@ -87,7 +86,7 @@ function LocationProbe() {
 
 function providers(
   children: ReactNode,
-  options: { admin?: Partial<AdminContextValue>; library?: Partial<LibraryContextValue> } = {},
+  options: { admin?: Partial<AdminContextValue>; library?: Partial<LibraryContextValue>; spaces?: Partial<SpacesState> } = {},
 ) {
   return (
     <AuthContext.Provider
@@ -101,7 +100,7 @@ function providers(
       })}
     >
       <AdminContext.Provider value={admin(options.admin)}>
-        <SpacesContext.Provider value={{ spaces: firstSpaces(), personal: [], mayManage: true, loading: false, known: true, refresh: async () => {}, put: () => {} }}>
+        <SpacesContext.Provider value={{ spaces: firstSpaces(), personal: [], mayManage: true, loading: false, known: true, refresh: async () => {}, put: () => {}, ...options.spaces }}>
         <WorkspaceContext.Provider value={makeWorkspaceFixture()}>
           <LibraryContext.Provider value={library(options.library)}>
             <LibraryToastProvider>{children}</LibraryToastProvider>
@@ -118,6 +117,8 @@ interface WelcomeOptions {
   filter?: LibraryFilter;
   admin?: Partial<AdminContextValue>;
   library?: Partial<LibraryContextValue>;
+  /** The spaces as the provider says them; the first spaces of an older deployment, read, unless said. */
+  spaces?: Partial<SpacesState>;
 }
 
 /**
@@ -159,6 +160,14 @@ const ROADMAP_SKILL: LibraryContextValue['items'][number] = {
   path: 'Skills/roadmap',
 };
 
+const PERSONAL_SKILL = {
+  repoRelativePath: 'weekly-report/SKILL.md',
+  workspacePath: '',
+  branch: '',
+  direct: true,
+  address: '/personal/skills/weekly-report/SKILL.md',
+};
+
 const isCreatorWelcome = () => screen.queryByText(/Build the shared library/) !== null;
 const isGallery = () => screen.queryByRole('heading', { name: 'Everything', level: 1 }) !== null;
 
@@ -167,12 +176,8 @@ beforeEach(() => {
   serviceMocks.createPlugin.mockReset();
   serviceMocks.createPlugin.mockResolvedValue({ folder: 'Design', name: 'design' });
   serviceMocks.createEmptySkill.mockReset();
-  serviceMocks.createEmptySkill.mockResolvedValue({
-    repoRelativePath: 'Plugins/personal-u1/weekly-report/SKILL.md',
-    workspacePath: 'knowledge-base/Plugins/personal-u1/weekly-report/SKILL.md',
-    branch: DEFAULT_BRANCH,
-    direct: true,
-  });
+  // A personal skill lands in the personal Skills and Tools space (D121), on no branch.
+  serviceMocks.createEmptySkill.mockResolvedValue(PERSONAL_SKILL);
 });
 
 describe('creator welcome: the empty state of Skills & Tools', () => {
@@ -248,6 +253,44 @@ describe('creator welcome: the empty state of Skills & Tools', () => {
   });
 });
 
+/**
+ * A new deployment starts with no space (D114), and a plugin lives in a
+ * space: while there is no Skills and Tools space, the first step offered
+ * is the space.
+ */
+describe('creator welcome on a deployment with no space', () => {
+  const NO_SPACE: Partial<SpacesState> = { spaces: [], known: true };
+
+  it('offers "Create a space" in place of "Create a plugin"', () => {
+    renderWelcome({ spaces: NO_SPACE });
+    expect(screen.getByRole('heading', { name: 'Create a space' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create a space' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create a plugin' })).toBeNull();
+    // The other door stays: a skill of one's own needs no space of the team.
+    expect(screen.getByRole('button', { name: 'Create a skill' })).toBeInTheDocument();
+  });
+
+  it('counts only Skills and Tools spaces: a Knowledge space is no place for a plugin', () => {
+    renderWelcome({ spaces: { spaces: firstSpaces().filter((space) => space.app === 'knowledge'), known: true } });
+    expect(screen.getByRole('button', { name: 'Create a space' })).toBeInTheDocument();
+  });
+
+  it('offers "Create a plugin" while the list is not known: an unread list is not an empty one', () => {
+    renderWelcome({ spaces: { spaces: [], known: false } });
+    expect(screen.getByRole('button', { name: 'Create a plugin' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create a space' })).toBeNull();
+  });
+
+  it('opens the dialog for a new space of Skills and Tools', async () => {
+    const user = userEvent.setup();
+    renderWelcome({ spaces: NO_SPACE });
+    await user.click(screen.getByRole('button', { name: 'Create a space' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('New space');
+    expect(dialog).toHaveTextContent('Skills');
+  });
+});
+
 describe('creator welcome actions', () => {
   it('creates a plugin through the shared dialog and refreshes both indexes', async () => {
     const data = library();
@@ -291,15 +334,15 @@ describe('creator welcome actions', () => {
         userName: 'Juan Viera',
       }),
     );
-    // The skill's canonical address is its file's, in its space, not the
-    // by-name `skills/:name` route, which is only a redirect. The dialog
+    // The skill's canonical address is its file's, in the personal space,
+    // not the by-name `skills/:name` route, which is only a redirect. The dialog
     // owns this navigation, so the welcome page inherits whatever the rest of
     // the Library does, which is the point of routing through it. Waited for,
     // not asserted immediately: navigation is the last link of the create
     // chain and racing its microtasks is what made this test flake in CI.
     await waitFor(() =>
       expect(screen.getByLabelText('pathname')).toHaveTextContent(
-        '/skills-and-tools/Plugins/personal-u1/weekly-report/SKILL.md',
+        '/personal/skills/weekly-report/SKILL.md',
       ),
     );
     expect(data.reload).toHaveBeenCalledOnce();
@@ -314,12 +357,7 @@ describe('creator welcome actions', () => {
       () =>
         new Promise((resolve) => {
           release = () =>
-            resolve({
-              repoRelativePath: 'Plugins/personal-u1/weekly-report/SKILL.md',
-              workspacePath: 'knowledge-base/Plugins/personal-u1/weekly-report/SKILL.md',
-              branch: DEFAULT_BRANCH,
-              direct: true,
-            });
+            resolve(PERSONAL_SKILL);
         }),
     );
     const user = userEvent.setup();
@@ -336,7 +374,7 @@ describe('creator welcome actions', () => {
     release();
     await waitFor(() =>
       expect(screen.getByLabelText('pathname')).toHaveTextContent(
-        '/skills-and-tools/Plugins/personal-u1/weekly-report/SKILL.md',
+        '/personal/skills/weekly-report/SKILL.md',
       ),
     );
   });
