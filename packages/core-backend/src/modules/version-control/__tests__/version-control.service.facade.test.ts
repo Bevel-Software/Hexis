@@ -1610,7 +1610,7 @@ describe('VersionControlService.mergeBranch — an agent merges branches, never 
       primaryWorkspaceId('alice/feat'),
       PROTECTED,
       primaryBranch('alice/feat'),
-      expect.objectContaining({ subject: `Merge ${PROTECTED} into alice/feat` }),
+      expect.objectContaining({ subject: `Merge ${PROTECTED.replace(/^~primary~/, '')} into alice/feat` }),
       expect.objectContaining({ email: 'alice@example.com' }),
       // The unshared-edits refusal is the merge's own, inside its reservation.
       expect.objectContaining({ requireCleanTarget: true }),

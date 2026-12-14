@@ -1,3 +1,4 @@
+import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { SpacesContext } from '../../spaces';
 import { firstSpaces } from '../../../__tests__/space-addresses';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -169,7 +170,7 @@ beforeEach(() => {
   serviceMocks.createEmptySkill.mockResolvedValue({
     repoRelativePath: 'Plugins/personal-u1/weekly-report/SKILL.md',
     workspacePath: 'knowledge-base/Plugins/personal-u1/weekly-report/SKILL.md',
-    branch: 'dev',
+    branch: DEFAULT_BRANCH,
     direct: true,
   });
 });
@@ -316,7 +317,7 @@ describe('creator welcome actions', () => {
             resolve({
               repoRelativePath: 'Plugins/personal-u1/weekly-report/SKILL.md',
               workspacePath: 'knowledge-base/Plugins/personal-u1/weekly-report/SKILL.md',
-              branch: 'dev',
+              branch: DEFAULT_BRANCH,
               direct: true,
             });
         }),

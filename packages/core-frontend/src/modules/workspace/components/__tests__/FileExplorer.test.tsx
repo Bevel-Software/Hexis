@@ -734,7 +734,7 @@ describe('FileExplorer right-click: Download menu (per-path access)', () => {
     await openMenuOn('brief.md');
 
     expect(accessCalls()).toHaveLength(1);
-    expect(accessCalls()[0]).toContain(`/api/workspace/ws-1/access?path=${encodeURIComponent(kbPath('brief.md'))}`);
+    expect(accessCalls()[0]).toContain(`/api/workspace/~primary~ws-1/access?path=${encodeURIComponent(kbPath('brief.md'))}`);
     expect(accessCalls()[0]).toContain('kind=file');
     const item = screen.getByRole('menuitem', { name: 'Download' });
     expect(item).not.toHaveAttribute('aria-disabled');
@@ -947,7 +947,7 @@ describe('FileExplorer right-click: Download menu (per-path access)', () => {
 
     expect(downloadCalls()).toHaveLength(1);
     const url = downloadCalls()[0];
-    expect(url).toContain('/api/workspace/ws-1/file/raw');
+    expect(url).toContain('/api/workspace/~primary~ws-1/file/raw');
     expect(url).toContain(`path=${encodeURIComponent(kbPath('brief.md'))}`);
     expect(url).toContain('download=1');
     expect(createObjectURL).toHaveBeenCalled();
@@ -990,7 +990,7 @@ describe('FileExplorer right-click: Download menu (per-path access)', () => {
 
       expect(downloadCalls()).toHaveLength(1);
       const url = downloadCalls()[0];
-      expect(url).toContain('/api/workspace/ws-1/folder/zip');
+      expect(url).toContain('/api/workspace/~primary~ws-1/folder/zip');
       expect(url).toContain(`path=${encodeURIComponent(kbPath('reports'))}`);
       expect(url).toContain('download=1');
       expect(anchorDownloadValues).toContain('reports.zip');
@@ -4513,7 +4513,7 @@ describe('FileExplorer: a document the server could not read', () => {
   });
 
   function renderWithBus() {
-    const workspace = makeWorkspaceFixture({ fileTree: inCheckout(TREE) });
+    const workspace = makeWorkspaceFixture({ workspaceId: primaryBranch('ws-1'), fileTree: inCheckout(TREE) });
     render(
       <MemoryRouter>
         <AuthContext.Provider value={makeAuth()}>

@@ -34,7 +34,7 @@ const KB_DIR = 'knowledge-base';
 const DRAFT = primaryBranch('ann/draft');
 const WS = encodeURIComponent(DRAFT);
 const ME = { id: 'u1', email: 'mem@x.io', name: 'Mem', role: 'member' };
-const BRANCH_MODEL = { defaultBranch: primaryBranch('main'), protectedBranches: [primaryBranch('main')] };
+const BRANCH_MODEL = { defaultBranch: 'main', protectedBranches: ['main'] };
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
@@ -220,7 +220,7 @@ describe('the history tools on a draft with no checkout', () => {
     expect(JSON.stringify(fromStore.notesMainToDraft.body)).toContain('+# notes v3');
     expect(JSON.stringify(fromStore.mainToDraft.body)).toContain('+# v3');
     expect(fromStore.status.body).toMatchObject({ branch: DRAFT.replace(/^~primary~/, ''), uncommittedPaths: [], forkBase: 'main' });
-    expect(fromStore.statusAgainstMain.body).toMatchObject({ base: primaryBranch('main') });
+    expect(fromStore.statusAgainstMain.body).toMatchObject({ base: 'main' });
     expect((fromStore.statusAgainstMain.body as { changedPaths: string[] }).changedPaths.sort()).toEqual(['New.md', 'Notes.md', 'Page.md']);
 
     // The same draft checked out: every answer the same.

@@ -67,7 +67,7 @@ async function startPlatform(seeded: Record<string, string> = {}) {
   const seed = join(root, 'seed');
   await cp(defaultKbTemplateDir(), seed, { recursive: true });
   await writeFile(join(seed, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
-  await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '# Guide\n');
+  await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '---\nid: guide\n---\n# Guide\n');
   for (const [file, text] of Object.entries(seeded)) {
     await mkdir(dirname(join(seed, file)), { recursive: true });
     await writeFile(join(seed, file), text);
@@ -172,12 +172,12 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
       const knowledge = spaces.find((s) => s.name === 'KnowledgeBase')!;
       const nodes = new DbNodeStore(p.core.db);
       const page = await eventually('the node of the seeded page', () => nodes.byPath(knowledge.id, 'Guide.md'));
-      expect(page).toMatchObject({ kind: 'page', content: '# Guide\n' });
+      expect(page).toMatchObject({ kind: 'page', publicId: 'guide', content: '---\nid: guide\n---\n# Guide\n' });
 
       // And they follow a save: the page an agent changes is the node's content once its commit is made.
       const saved = await p.tool('write_file', { branch: 'main', path: `${KB}/KnowledgeBase/Guide.md`, content: '# Guide\n\nRead me first.\n', mode: 'overwrite' });
       expect(saved.status, JSON.stringify(saved.body)).toBe(200);
-      // The page has no id, so the platform writes one into it (D87): the node carries the text and that id.
+      // The node keeps the page's id through the save (D87).
       const changed = await eventually('the node of the changed page, with its id', async () => {
         const node = await nodes.byPath(knowledge.id, 'Guide.md');
         return node?.content?.includes('Read me first.') && node.publicId ? node : null;

@@ -1722,7 +1722,7 @@ describe('FileViewer: nothing open', () => {
    */
   it('does not offer to open on the branch it is switching away from', async () => {
     render(
-      <ViewerHarness filePath={null} fileTree={TREE} branch={primaryBranch("alice/draft")} routeBranch="main" />,
+      <ViewerHarness filePath={null} fileTree={TREE} branch={primaryBranch("alice/draft")} routeBranch={primaryBranch('main')} />,
     );
     expect(await screen.findByRole('button', { name: /Handbook/ })).toBeDisabled();
   });
