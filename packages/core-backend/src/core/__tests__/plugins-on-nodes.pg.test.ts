@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
 import { DbChangeQueue } from '../../modules/change-queue/index.js';
+import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { startPersonalPlatform, KB, ADMIN_EMAIL, type Answer, type PersonalPlatform } from './personal-platform.js';
 
 /**
@@ -277,5 +278,43 @@ describe.skipIf(!PG_ADMIN_URL)('plugins, tools and personal folders on the nodes
     const entries = (await entriesAfter(0)).filter((entry) => entry.message?.endsWith('an id of its own'));
     expect(entries).toEqual([{ author: email, name: 'Bevel Workflow', madeBy: null, message: subject, items: [expect.stringMatching(/^write KnowledgeBase\/Twin (One|Two)\.md$/)] }]);
     expect(await status()).toBe('');
+  }, PG_TEST_TIMEOUT);
+});
+
+describe.skipIf(!PG_ADMIN_URL)('the first-run note after a starter pack, read from the nodes', () => {
+  let p: PersonalPlatform;
+  beforeAll(async () => {
+    p = await startPersonalPlatform({ existing: false });
+  }, PG_TEST_TIMEOUT);
+  afterAll(async () => {
+    await p?.stop();
+    await dropScratchDatabases();
+  }, PG_TEST_TIMEOUT);
+
+  it('answers the pack, gives the note at once from the nodes, commits the pages into clean trees, and drops the note once a page is the person\'s', async () => {
+    const mark = ((await p.core.db.execute(sql`select coalesce(max(id), 0)::int as n from change_queue`)).rows[0] as { n: number }).n;
+    const pack = ok(await p.admin.call('POST', '/onboarding/starter-pack', { id: 'sales' }));
+    expect(pack).toMatchObject({ id: 'sales', pages: 6, skills: 36, spaces: ['Sales', 'Sales Skills and Tools'] });
+    // At once, whatever git has yet: the pages are the space's nodes, untouched starter pages.
+    const first = ok(await p.admin.tool('start_session', {}));
+    expect(first.firstRun).toEqual(expect.stringContaining('the space \`Sales/\` holds the Sales starter pages'));
+    // The pack's changes are queued, and the runner commits them all.
+    const entries = ((await p.core.db.execute(sql`select id, status from change_queue where id > ${mark} order by id`)).rows as Array<{ id: number }>).length;
+    expect(entries).toBeGreaterThan(0);
+    await eventually('every queued change applied', async () =>
+      ((await p.core.db.execute(sql`select count(*)::int as n from change_queue where status <> 'applied'`)).rows[0] as { n: number }).n === 0,
+    );
+    for (const key of ['sales', 'sales-skills-and-tools']) {
+      const dir = join(await p.core.workspaceService.getWorkspacePath(workspaceIdForBranch(p.core.kb.defaultBranchOfRepository(key))), KB);
+      const tree = (await run('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: dir })).stdout;
+      expect(tree, key).toBe('');
+      const files = (await run('git', ['ls-files'], { cwd: dir })).stdout.split('\n').filter(Boolean);
+      expect(files.length, key).toBeGreaterThan(0);
+    }
+    // Still the note after git has the pages: nothing of the person's is there yet.
+    expect(ok(await p.admin.tool('start_session', {})).firstRun).toEqual(expect.any(String));
+    // A page of the person's: the knowledge base is no longer new, at once.
+    ok(await p.admin.tool('write_file', { branch: 'main', path: 'Sales/Our notes.md', content: '---\nid: our-notes\n---\n# Our notes\n' }));
+    expect(ok(await p.admin.tool('start_session', {})).firstRun).toBeUndefined();
   }, PG_TEST_TIMEOUT);
 });
