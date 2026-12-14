@@ -160,6 +160,7 @@ import { AppRegistryContext, makeRegistry, type FileRendererDef } from '../../..
 import { Dialog } from '../../../../shared/components';
 import type { FileRendererProps } from '../renderers';
 import { configureSpaces, firstSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
+import { SpacesContext, type SpacesState } from '../../../spaces';
 
 let injectPendingFromTest: ((value?: string) => void) | null = null;
 
@@ -250,6 +251,7 @@ function ViewerHarness({
   onSaveFile,
   routeSearch,
   renderers,
+  spacesState,
 }: {
   initialContent?: string;
   /** What git reports about itself; the history views need `'ready'`. */
@@ -295,6 +297,8 @@ function ViewerHarness({
   routeSearch?: string;
   /** Renderers a deployment registers, as the enterprise overlay's `.html` one. */
   renderers?: FileRendererDef[];
+  /** The spaces as the provider says them; with none given, no provider (the list not known). */
+  spacesState?: Partial<SpacesState>;
 }) {
   branch = branch && !branch.startsWith('~') ? primaryBranch(branch) : branch;
 
@@ -440,7 +444,15 @@ function ViewerHarness({
                   <button type="button" onClick={() => setPendingFileContent(pendingValue)}>
                     Inject pending
                   </button>
-                  <FileViewer />
+                  {spacesState ? (
+                    <SpacesContext.Provider
+                      value={{ spaces: [], personal: [], mayManage: false, loading: false, known: true, refresh: async () => {}, put: () => {}, ...spacesState }}
+                    >
+                      <FileViewer />
+                    </SpacesContext.Provider>
+                  ) : (
+                    <FileViewer />
+                  )}
                   <LocationEcho />
                 </OpenChangeRequestsContext.Provider>
             </ReviewContext.Provider>
@@ -1841,6 +1853,73 @@ describe('FileViewer: nothing open', () => {
  * as long as the server offers it, and hands back to the empty state with a
  * line saying what was added.
  */
+/**
+ * No Knowledge space yet (D114, b34e9d7a8): once the list of spaces was read
+ * and Knowledge has none, the empty pane says to make the first one, with the
+ * button for whoever may make one. With a Knowledge space, or a list not
+ * read, the pane is as before.
+ */
+describe('FileViewer: Knowledge with no space', () => {
+  it('says "Create your first space." with a New space button that opens the dialog for Knowledge', async () => {
+    render(<ViewerHarness filePath={null} spacesState={{ spaces: [], known: true, mayManage: true }} />);
+    expect(await screen.findByRole('heading', { name: 'Create your first space.' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /Open a page/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'New space' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('This space is added to Knowledge.');
+  });
+
+  it('tells someone who may not make a space to ask an admin, with no button', async () => {
+    render(<ViewerHarness filePath={null} spacesState={{ spaces: [], known: true, mayManage: false }} />);
+    expect(await screen.findByRole('heading', { name: 'Create your first space.' })).toBeInTheDocument();
+    expect(screen.getByText(/Ask an admin/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New space' })).toBeNull();
+  });
+
+  it('counts only Knowledge spaces: a Skills and Tools space is no place to read', async () => {
+    render(
+      <ViewerHarness
+        filePath={null}
+        spacesState={{ spaces: firstSpaces().filter((space) => space.app === 'skills'), known: true, mayManage: true }}
+      />,
+    );
+    expect(await screen.findByRole('heading', { name: 'Create your first space.' })).toBeInTheDocument();
+  });
+
+  it('leaves the pane to the starter-pack question while it is asked', async () => {
+    starterPacksMock.fetchStarterPacks.mockResolvedValue({
+      offered: true,
+      chosen: null,
+      packs: [{ id: 'sales', name: 'Sales', description: 'What you sell.', order: 1 }],
+      chosenPack: null,
+    });
+    try {
+      render(
+        <ViewerHarness
+          filePath={null}
+          authUser={{ id: 'u-admin', email: 'ada@example.com', name: 'Ada' }}
+          workspaceBranch={primaryBranch('target-company-state')}
+          spacesState={{ spaces: [], known: true, mayManage: true }}
+        />,
+      );
+      expect(await screen.findByRole('heading', { name: 'What does your team do?' })).toBeInTheDocument();
+      expect(screen.queryByText('Create your first space.')).toBeNull();
+    } finally {
+      starterPacksMock.fetchStarterPacks.mockReset().mockResolvedValue({ offered: false, chosen: null, packs: [], chosenPack: null });
+    }
+  });
+
+  it('is the ordinary empty pane with a Knowledge space, and when the list could not be read', async () => {
+    const { unmount } = render(<ViewerHarness filePath={null} spacesState={{ spaces: firstSpaces(), known: true, mayManage: true }} />);
+    expect(await screen.findByRole('heading', { name: /Open a page/ })).toBeInTheDocument();
+    expect(screen.queryByText('Create your first space.')).toBeNull();
+    unmount();
+    render(<ViewerHarness filePath={null} spacesState={{ spaces: [], known: false, mayManage: true }} />);
+    expect(await screen.findByRole('heading', { name: /Open a page/ })).toBeInTheDocument();
+    expect(screen.queryByText('Create your first space.')).toBeNull();
+  });
+});
+
 describe('FileViewer: the starter-pack question', () => {
   // A fresh sign-in per test: the starter answer is kept per signed-in user.
   const admin = () => ({ id: 'u-admin', email: 'ada@example.com', name: 'Ada' });
