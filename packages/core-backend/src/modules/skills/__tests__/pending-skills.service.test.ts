@@ -122,8 +122,7 @@ describe('PendingSkillsService', () => {
     expect(pending.map((p) => p.name)).toEqual(['weekly-newsletter']);
   });
 
-  // Fault: a proposal into another repository is read at `origin/~key~<draft>` (the reference, not the git name), which git cannot read, so it is dropped.
-  test.fails('surfaces a skill proposed into the default branch of a second repository, read in that repository', async () => {
+  test('surfaces a skill proposed into the default branch of a second repository, read in that repository', async () => {
     const kb = testKbContext();
     kb.applyRepositories(new Map([['second', 'main']]));
     const SECOND = '~second~main';
@@ -139,8 +138,8 @@ describe('PendingSkillsService', () => {
   test('takes a change request into the default branch of a second repository as a proposal, and one into a draft as none', async () => {
     const kb = testKbContext();
     kb.applyRepositories(new Map([['second', 'main']]));
-    // Read as the fake of the suite reads (any ref spelling), to judge only which change requests count.
-    const files = { '~second~agent/weekly-newsletter:Plugins/Kit/weekly-newsletter/SKILL.md': SKILL_MD };
+    // Read at the branch's git name, as git reads it; this judges only which change requests count.
+    const files = { 'agent/weekly-newsletter:Plugins/Kit/weekly-newsletter/SKILL.md': SKILL_MD };
     const into = (base: string) =>
       harness({
         kb,

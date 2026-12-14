@@ -1016,8 +1016,7 @@ describe('WorkspaceItemRoute', () => {
       expect(screen.queryByLabelText('skill-page')).not.toBeInTheDocument();
     });
 
-    // Fault: the tree witness reads the context workspace (the first repository) for a space of another repository.
-    it.fails('is not judged by a folder of the same path in the first repository', async () => {
+    it('is not judged by a folder of the same path in the first repository', async () => {
       dataMock.useLibraryData.mockReturnValue({ ...CATALOG, skills: [] });
       // The first repository's checkout has `Plugins/Sales/create-sales-deck/` with no SKILL.md in it;
       // the second repository's folder of that path is a skill the catalogue has not caught up with.

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import { useWorkspace, asksForFilePage, useAddressedFile } from '../../workspace';
-import { folderHolds, pathBelowKbDir, useSpaceLocation } from '../../spaces';
+import { folderHolds, inSameRepository, pathBelowKbDir, useSpaceLocation } from '../../spaces';
 import { useLibrary } from '../state/library-data';
 import type { PluginSummary } from '../services/plugins.api';
 import { pluginHoldingPath } from '../utils/plugin-summary';
@@ -164,8 +164,8 @@ export function WorkspaceItemRoute() {
   const tail = catalogue.slice(below.length + 1).split('/');
   const last = tail[tail.length - 1]!;
   // The workspace tree, asked with a catalogue path.
-  // Only a tree of the space's own branch can witness: another repository's tree says nothing of it.
-  const ownTree = workspaceId === encodeURIComponent(here.space.defaultBranch) ? fileTree : null;
+  // Only a tree of the space's own repository can witness: another repository's tree says nothing of it.
+  const ownTree = workspaceId !== null && inSameRepository(decodeURIComponent(workspaceId), here.space.defaultBranch) ? fileTree : null;
   const witness = (folder: string) =>
     folderHasSkillMd(ownTree, kbDirName ? `${kbDirName}/${[here.space.folder, folder.slice(here.space.name.length + 1)].filter(Boolean).join('/')}` : null);
 

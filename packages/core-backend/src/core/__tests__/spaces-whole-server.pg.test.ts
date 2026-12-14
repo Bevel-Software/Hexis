@@ -588,8 +588,7 @@ describe.skipIf(!PG_ADMIN_URL)('branches of a space kept in a repository of its 
     PG_TEST_TIMEOUT,
   );
 
-  // Fault: the history tools answer `path` from the repository's root (`Welcome.md`), not as the space path an agent passes back (`Team Handbook/Welcome.md`).
-  it.fails(
+  it(
     'answers the path of list_file_changes of a page of the space as its space path',
     async () => {
       const p = await startPlatform();
@@ -609,8 +608,7 @@ describe.skipIf(!PG_ADMIN_URL)('branches of a space kept in a repository of its 
     PG_TEST_TIMEOUT,
   );
 
-  // Fault: branch_status answers `forkBase` as a storage reference (`~team-handbook~main`): the answer walk turns no `forkBase` outward.
-  it.fails(
+  it(
     'answers branch_status of a draft of the space with no storage reference in it',
     async () => {
       const p = await startPlatform();
