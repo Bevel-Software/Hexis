@@ -1,6 +1,7 @@
 import type { ChangeRequest, IVersionControlService } from '@bevel-software/platform-shared';
 import type { WorkspaceService } from '../modules/workspace/workspace.service.js';
 import type { KbContext } from './kb-context.js';
+import { workspaceIdForBranch } from './workspace-id.js';
 import type { IAccessControl } from '../modules/access/access-control.interface.js';
 import { canonicalEmail, hashEmail } from './email-identity.js';
 import { printable } from './printable.js';
@@ -34,8 +35,8 @@ export interface ProposalSources {
   workspaceService: Pick<WorkspaceService, 'ensureRemotesFetched' | 'readFileAtRef'>;
   accessControl: Pick<IAccessControl, 'canWriteBatch'>;
   versionControl: Pick<IVersionControlService, 'listChangeRequests'>;
-  /** Which branch is the released one, and its clone. */
-  kb: Pick<KbContext, 'defaultBranch' | 'defaultWorkspaceId'>;
+  /** Which branch of each repository is the released one. */
+  kb: Pick<KbContext, 'isDefaultBranch'>;
 }
 
 /** One file an open change request proposes, already read at that request's branch. */
@@ -75,14 +76,14 @@ export async function visibleProposedFiles(
 
   let crs: ChangeRequest[];
   try {
-    // Open, and aimed at the DEFAULT BRANCH. Everything downstream is written
-    // in terms of that branch — the released set that decides "added", and the
-    // access tree that decides who may review — so a request targeting some
-    // other branch is not a proposal these surfaces can speak about: merging it
-    // puts nothing in the catalog, and the card would never resolve.
-    const defaultBranch = sources.kb.defaultBranch;
+    // Open, and aimed at the DEFAULT BRANCH of its repository. Everything
+    // downstream is written in terms of that branch — the released set that
+    // decides "added", and the access tree that decides who may review — so a
+    // request targeting some other branch is not a proposal these surfaces can
+    // speak about: merging it puts nothing in the catalog, and the card would
+    // never resolve.
     crs = (await sources.versionControl.listChangeRequests()).filter(
-      (c) => c.state === 'open' && c.base === defaultBranch,
+      (c) => c.state === 'open' && sources.kb.isDefaultBranch(c.base),
     );
   } catch {
     return [];
@@ -94,24 +95,19 @@ export async function visibleProposedFiles(
   );
   if (candidates.length === 0) return [];
 
-  const wsId = sources.kb.defaultWorkspaceId();
   const authorHash = hashEmail(email);
-
-  // One access load for every candidate, resolved on the DEFAULT branch — see
-  // the note on {@link ProposalSources}.
-  const writable = await sources.accessControl
-    .canWriteBatch(
-      wsId,
-      email,
-      candidates.map((c) => c.path),
-    )
-    .catch(() => new Map<string, boolean>());
-
-  // The branch copies are read through the default branch's clone at
-  // `origin/<branch>`, so a proposal never needs a clone of its own. Refresh
-  // first, best-effort: a request pushed seconds ago is worth one fetch, and a
-  // failed fetch should degrade to "read what we have".
-  await sources.workspaceService.ensureRemotesFetched(wsId).catch(() => undefined);
+  // One access load per target, resolved on that DEFAULT branch — see the
+  // note on {@link ProposalSources} — and one refresh of its clone: the
+  // branch copies are read through it at `origin/<branch>`, so a proposal
+  // never needs a clone of its own. Best-effort: a failed fetch degrades to
+  // "read what we have".
+  const writableIn = new Map<string, Map<string, boolean>>();
+  for (const base of new Set(candidates.map((c) => c.cr.base))) {
+    const wsId = workspaceIdForBranch(base);
+    const paths = candidates.filter((c) => c.cr.base === base).map((c) => c.path);
+    writableIn.set(base, await sources.accessControl.canWriteBatch(wsId, email, paths).catch(() => new Map<string, boolean>()));
+    await sources.workspaceService.ensureRemotesFetched(wsId).catch(() => undefined);
+  }
 
   const out: ProposedFile[] = [];
   for (const { cr, path } of candidates) {
@@ -119,9 +115,9 @@ export async function visibleProposedFiles(
     // Fail closed, matching the catalog: only an explicit `true` admits a
     // reviewer. A missing entry (the batch skipped the path, the tree could not
     // be read) means denied, never shown.
-    if (!isAuthor && writable.get(path) !== true) continue;
+    if (!isAuthor && writableIn.get(cr.base)?.get(path) !== true) continue;
 
-    const content = await readAt(sources.workspaceService, wsId, cr.branch, path);
+    const content = await readAt(sources.workspaceService, workspaceIdForBranch(cr.base), cr.branch, path);
     // Nothing to describe: the request touched the path but the file is gone at
     // its head (proposed then withdrawn within the branch), or unreadable.
     if (content === null) continue;

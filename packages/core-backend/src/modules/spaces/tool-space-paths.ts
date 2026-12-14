@@ -44,7 +44,7 @@ export const ANSWERED_PATH_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /** The inputs of the version-control tools that name a branch. */
-const BRANCH_INPUTS = ['branch', 'sourceBranch', 'targetBranch', 'base', 'from', 'source', 'target'] as const;
+const BRANCH_INPUTS = ['branch', 'sourceBranch', 'targetBranch', 'base', 'head', 'from', 'source', 'target'] as const;
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/i;
 

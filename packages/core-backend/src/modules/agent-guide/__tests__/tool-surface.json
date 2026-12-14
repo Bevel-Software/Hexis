@@ -253,6 +253,7 @@
       "body.head",
       "body.page",
       "body.per_page",
+      "body.space",
       "body.state: open | closed | all"
     ]
   },

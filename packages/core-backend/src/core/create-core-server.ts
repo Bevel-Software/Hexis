@@ -530,7 +530,7 @@ export async function createCoreServer(
   // The five read tools over change requests. Separate from the version-control tools
   // because they are the only ones that gate their whole payload on the
   // caller's read access, so they take the access service and nothing else.
-  registerChangeRequestReadTools(core.toolRegistry, toolsRouter, ta, th, core.accessControl, core.kb);
+  registerChangeRequestReadTools(core.toolRegistry, toolsRouter, ta, th, core.accessControl, core.kb, core.spaces.directory);
   const workspaceTools = registerWorkspaceTools(core.toolRegistry, toolsRouter, ta, th, core.docExtractService, core.accessControl, core.kb, agentAccessGate, core.routineWritePolicy, core.sessionSink, allowedToolsChecker, core.changeGate, core.agentUploadStore, core.agentGuideStart, core.agentDownloadStore, core.starterPackService, core.disk, core.patternMatcher, core.spaces.directory, core.nodeKinds, createAccessTools({
     accessControl: core.accessControl,
     mutation: core.accessMutation,

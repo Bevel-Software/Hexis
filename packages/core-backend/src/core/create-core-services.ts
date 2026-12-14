@@ -2367,7 +2367,7 @@ async function buildCoreServices(
       // the environment value, empty on a deployment that took the default or
       // named it in setup, and every path the embed builds starts with it.
       config: { ...config, kbDirName },
-      kb,
+      places: releasedPlaces,
       workspaceService,
       accessControl,
       authService,

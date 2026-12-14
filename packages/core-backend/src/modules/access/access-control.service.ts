@@ -618,6 +618,20 @@ export class AccessControlService implements IAccessControl {
     return declarationsUnder(at.model, at.path).map((d) => ({ ...d, governs: at.outward(d.governs) }));
   }
 
+  /** The roles, groups and named people of the deployment: the same in every repository. */
+  async principals(): Promise<{ roles: string[]; groups: string[]; people: { name: string; email: string }[] }> {
+    const rules = await this.rules();
+    // Each role once through its `role/` key, each group through its `group/` key.
+    const roles = [EVERYONE_DISPLAY];
+    const groups: string[] = [];
+    for (const [key, principal] of rules.base.roles.byCanonical) {
+      if (key.startsWith(ROLE_TOKEN_PREFIX)) roles.push(principal.displayName);
+      else if (key.startsWith(GROUP_TOKEN_PREFIX) && principal.kind === 'group') groups.push(principal.displayName);
+    }
+    const people = [...this.namedPeople(rules)].map(([email, name]) => ({ name: name || email.split('@')[0]!, email }));
+    return { roles, groups, people };
+  }
+
   async kbPrincipals(workspaceId: string): Promise<{
     roles: string[];
     groups: string[];
@@ -626,13 +640,7 @@ export class AccessControlService implements IAccessControl {
   }> {
     const rules = await this.rules();
     const repositoryKey = repositoryKeyOfWorkspaceId(workspaceId);
-    // Each role once through its `role/` key, each group through its `group/` key.
-    const roles = [EVERYONE_DISPLAY];
-    const groups: string[] = [];
-    for (const [key, principal] of rules.base.roles.byCanonical) {
-      if (key.startsWith(ROLE_TOKEN_PREFIX)) roles.push(principal.displayName);
-      else if (key.startsWith(GROUP_TOKEN_PREFIX) && principal.kind === 'group') groups.push(principal.displayName);
-    }
+    const { roles, groups, people } = await this.principals();
     // The plugins of this repository. A personal plugin is nobody's to grant to.
     const spaces = new Map(this.deps.spaces().map((space) => [space.id, space] as const));
     const plugins = new Map<string, string>();
@@ -642,7 +650,6 @@ export class AccessControlService implements IAccessControl {
       if (plugin.path.split('/').some(isPersonalPluginFolder)) continue;
       if (!plugins.has(plugin.plugin)) plugins.set(plugin.plugin, join(space.folder, plugin.path));
     }
-    const people = [...this.namedPeople(rules)].map(([email, name]) => ({ name: name || email.split('@')[0]!, email }));
     return {
       roles,
       groups,

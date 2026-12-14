@@ -572,32 +572,6 @@ export class PendingCommitsService {
   }
 
   /**
-   * Is a LIVE row — `pending` or `running`, the statuses the worker will
-   * still drive — queued for `(workspaceId, branch, path)`? A
-   * `needs_attention` row deliberately does NOT count: its ladder has
-   * escalated to a human and nothing will retry it, so a caller asking
-   * "is my landed-but-unpushed commit going to be published?" must hear no.
-   * Backs `IVersionControlService.hasQueuedCommit` and the
-   * coordination-release discard guard.
-   */
-  async hasLiveRowFor(rawWorkspaceId: string, branch: string, path: string): Promise<boolean> {
-    const workspaceId = canonicalWorkspaceId(rawWorkspaceId);
-    const rows = await this.db
-      .select({ id: pendingCommits.id })
-      .from(pendingCommits)
-      .where(
-        and(
-          eq(pendingCommits.workspaceId, workspaceId),
-          eq(pendingCommits.branch, branch),
-          eq(pendingCommits.path, path),
-          inArray(pendingCommits.status, ['pending', 'running']),
-        ),
-      )
-      .limit(1);
-    return rows.length > 0;
-  }
-
-  /**
    * Is there ANY row (regardless of status) for this workspace? Used by the
    * git status path to tell an EXPECTED dirty working tree (files saved to
    * disk whose commits are still queued/running/stuck) apart from a genuinely

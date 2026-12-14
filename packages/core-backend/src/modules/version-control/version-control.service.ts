@@ -995,7 +995,6 @@ export class VersionControlService implements IVersionControlService {
    * the deployment does not have does not exist.
    */
   private defaultBranchFor(branch: string): string {
-    if (repositoryKeyOfBranch(branch) === PRIMARY_REPOSITORY_KEY) return this.kb.defaultBranch;
     const own = this.kb.defaultBranchOf(branch);
     if (!own) throw new BranchNotFoundError(branch);
     return own;
@@ -1828,13 +1827,13 @@ export class VersionControlService implements IVersionControlService {
     branch: string,
     rawPath: string,
     user: AuthUser,
-    opts?: { coordination?: boolean; withFolder?: boolean },
+    opts?: { withFolder?: boolean },
   ): Promise<AcquireLockResult> {
     const targetPath = canonicalFileIdentity(rawPath);
     // An `access.md` is written by Hexis from the access rules. A person or an
     // agent does not write, move or delete one, on any branch. It goes only
     // with its whole folder (`withFolder`): a folder's delete or move.
-    if (!opts?.coordination && !opts?.withFolder && isAccessFile(targetPath)) {
+    if (!opts?.withFolder && isAccessFile(targetPath)) {
       throw new AccessFileNotEditedError(targetPath);
     }
     // **Permission check at lock acquisition, not at commit time.** Under the
@@ -1856,20 +1855,9 @@ export class VersionControlService implements IVersionControlService {
     // added, and a write grant only implies read: a nearer `deny read` can
     // take the read away while the write stands. The one exception is in
     // `access-model/change-gate.ts`.
-    //
-    // **Coordination acquires skip both gates** (see the interface doc): the
-    // caller wants only mutual exclusion with the path's writer, and will
-    // never write the path. Gating those on write permission would make a
-    // pure serialization hold impossible for a path the caller may not
-    // write. (Nothing in core takes one today.) No write
-    // authority flows from the hold: the mode is persisted on the lock row
-    // and `commitFileWhileLocked` / `releaseLock` refuse to treat a
-    // coordination hold as write possession (see those methods).
-    if (!opts?.coordination) {
-      if (this.kb.isProtectedBranch(branch)) await this.assertCanWriteAtPath(workspaceId, user.email, targetPath);
-      await this.changeGate.assertMayChange(workspaceId, user.email, targetPath, 'file');
-    }
-    const result = await this.fileLocks.acquire(workspaceId, branch, targetPath, user, opts);
+    if (this.kb.isProtectedBranch(branch)) await this.assertCanWriteAtPath(workspaceId, user.email, targetPath);
+    await this.changeGate.assertMayChange(workspaceId, user.email, targetPath, 'file');
+    const result = await this.fileLocks.acquire(workspaceId, branch, targetPath, user);
     if (result.acquired) {
       lockLog.info(
         `ACQUIRE ws=${workspaceId} branch=${branch} path=${targetPath} user=${user.id} → acquired`,
@@ -1936,17 +1924,6 @@ export class VersionControlService implements IVersionControlService {
       throw new VersionControlValidationError(
         `Cannot commit "${targetPath}": you don't hold the lock.`,
         { kind: 'lock-not-held', branch, path: targetPath },
-      );
-    }
-    // A coordination hold is NOT write possession (see `acquireLock`): it was
-    // acquired past the write-authorization gate on the promise that nothing
-    // gets written under it. Treating it like an edit lock here would let the
-    // holder checkpoint bytes onto a path whose write rule they never
-    // passed.
-    if (lock.mode === 'coordination') {
-      throw new VersionControlValidationError(
-        `Cannot commit "${targetPath}": the lock is a coordination hold, which grants no write authority.`,
-        { kind: 'coordination-hold', branch, path: targetPath },
       );
     }
     // A draft with no checkout: each save is already held as the holder's, and
@@ -2080,24 +2057,6 @@ export class VersionControlService implements IVersionControlService {
       throw new VersionControlValidationError(
         `Cannot release lock on "${targetPath}": not held by you (or no longer exists).`,
         { kind: 'lock-not-held', branch, path: targetPath },
-      );
-    }
-    // Releasing a coordination hold must NEVER enqueue a commit: the hold was
-    // granted past the write-authorization gate (see `acquireLock`) on the
-    // promise that nothing gets written under it, so a release commit would
-    // publish whatever bytes are on disk — an unauthorized route write, a
-    // prior save's still-queued work — under this caller's name. Refusing
-    // (rather than silently degrading) surfaces the caller bug loudly; the
-    // sanctioned releases for a coordination hold are `releaseLockNoCommit`
-    // and `releaseLockUntouched`. Worst case a refused caller strands the
-    // row until its TTL.
-    if (lock.mode === 'coordination') {
-      lockLog.warn(
-        `RELEASE refused ws=${workspaceId} branch=${branch} path=${targetPath} user=${user.id} → coordination hold (no commit may be enqueued)`,
-      );
-      throw new VersionControlValidationError(
-        `Cannot release lock on "${targetPath}" with a commit: it is a coordination hold. Use releaseLockNoCommit.`,
-        { kind: 'coordination-hold', branch, path: targetPath },
       );
     }
     // Order matters here:
@@ -2570,29 +2529,9 @@ export class VersionControlService implements IVersionControlService {
     // acquirer under the wrong author. The system's invariant is now:
     // every release leaves the working tree clean. If we're not
     // committing the bytes, we're throwing them away.
-    //
-    // One refinement for COORDINATION holds: the holder never legitimately
-    // wrote the path (the write paths refuse coordination possession), so
-    // anything dirty there is either bytes smuggled in around version control —
-    // which the discard rightly wipes — or a PRIOR save's work whose commit
-    // is still queued. Only the queue can tell those apart: when a live
-    // pending-commit row exists for the path, the dirty bytes are that
-    // queued save's and the discard would silently destroy a landed edit,
-    // so we skip it and let the worker publish them.
     // A draft with no checkout has no working tree: a write to it is one save,
     // recorded whole or not at all, so a failed one left nothing to discard.
-    let skipDiscard = await this.writesToStore(workspaceId);
-    if (!skipDiscard && lock.mode === 'coordination') {
-      try {
-        skipDiscard = await this.pendingCommits.hasLiveRowFor(workspaceId, branch, targetPath);
-      } catch (err) {
-        // Queue unreadable — fall back to the discard (the strict default:
-        // never let a coordination hold end with publishable stray bytes).
-        log.warn(`pending-commit lookup failed for workspace=${workspaceId} path=${targetPath}; discarding:`, {
-          err,
-        });
-      }
-    }
+    const skipDiscard = await this.writesToStore(workspaceId);
     let discarded = false;
     if (!skipDiscard) {
       try {
@@ -2619,8 +2558,8 @@ export class VersionControlService implements IVersionControlService {
     });
     // The disk just changed (revert / removal). Tell anyone watching so
     // their open tabs refresh to the post-discard state — but only when the
-    // discard actually RAN: a skipped one (coordination hold shielding a
-    // queued save's bytes) or a failed one left the disk exactly as it was,
+    // discard actually RAN: a skipped one (a draft with no checkout) or a
+    // failed one left the disk exactly as it was,
     // and announcing a change would trigger refresh/invalidation for nothing.
     if (discarded) {
       this.events?.emit({
@@ -2674,12 +2613,6 @@ export class VersionControlService implements IVersionControlService {
     });
     // No `file-changed` here on purpose — unlike the no-commit release,
     // nothing on disk moved.
-  }
-
-  hasQueuedCommit(workspaceId: string, branch: string, rawPath: string): Promise<boolean> {
-    // The row was stored under the canonical identity (`releaseLock`), so the
-    // question is asked under it too — whatever spelling the caller has.
-    return this.pendingCommits.hasLiveRowFor(workspaceId, branch, canonicalFileIdentity(rawPath));
   }
 
   hasUnpushedCommits(workspaceId: string): Promise<boolean> {
@@ -4485,8 +4418,7 @@ export class VersionControlService implements IVersionControlService {
       live = new Set();
       // Every repository's branches, each listed from its own default branch.
       // One that cannot be listed closes nothing anywhere, as before.
-      const others = this.kb.defaultBranches().filter((ref) => ref !== this.kb.defaultBranch);
-      for (const defaultBranch of [this.kb.defaultBranch, ...others]) {
+      for (const defaultBranch of this.kb.defaultBranches()) {
         const branches = await this.git.listBranches(workspaceIdForBranch(defaultBranch), {
           freshFetch: true,
           // The list is used to PROVE absence, and the listing's normal

@@ -83,7 +83,7 @@ export interface ToolBranchPort {
 }
 
 /** The arguments that name a branch: turned from plain names into references before a tool runs. */
-const BRANCH_INPUTS = ['branch', 'sourceBranch', 'targetBranch', 'from', 'base'] as const;
+const BRANCH_INPUTS = ['branch', 'sourceBranch', 'targetBranch', 'from', 'base', 'head'] as const;
 
 /** The answer keys whose string value is a branch: turned into plain names before an answer leaves. */
 const BRANCH_OUTPUTS: ReadonlySet<string> = new Set(['branch', 'sourceBranch', 'targetBranch', 'base', 'from', 'into', 'baseBranch', 'headBranch']);

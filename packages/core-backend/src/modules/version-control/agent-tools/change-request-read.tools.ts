@@ -10,6 +10,7 @@ import { ToolError, type ToolContext, type ToolHandler, toolDef } from '../../to
 import type { ToolHandlerFactory } from '../../tool-helpers/index.js';
 import type { KbContext } from '../../../shared/kb-context.js';
 import type { IAccessControl } from '../../access/index.js';
+import { withBranchesInSpace, type ISpaceDirectory } from '../../spaces/index.js';
 import { readablePaths as readablePathsIn, workspaceInRepositoryOf } from '../read-on-branch.js';
 import {
   PER_PAGE_DEFAULT,
@@ -101,6 +102,8 @@ export function registerChangeRequestReadTools(
   toolHandler: ToolHandlerFactory,
   accessControl: Pick<IAccessControl, 'canReadBatch'>,
   kb: Pick<KbContext, 'defaultWorkspaceId'>,
+  /** The spaces: where the branches a listing filters by are. Absent: taken as they come. */
+  spaces?: Pick<ISpaceDirectory, 'resolve'>,
 ): void {
   /**
    * Mount one read tool. Every one of them is keyed by a change-request number
@@ -236,6 +239,7 @@ export function registerChangeRequestReadTools(
         state: { type: 'string', enum: ['open', 'closed', 'all'], description: 'Default `open`. `closed` covers applied and declined alike; the answer says which.' },
         head: { type: 'string', description: 'Source branch — list only requests coming FROM it.' },
         base: { type: 'string', description: 'Target branch — list only requests going INTO it.' },
+        space: { type: 'string', minLength: 1, description: 'The space `head` and `base` are in: their names are read in its repository.' },
         author: { type: 'string', description: "The author's email, or their `author.login`." },
         ...pagingInputs,
       },
@@ -262,8 +266,9 @@ export function registerChangeRequestReadTools(
           400,
         );
       }
-      const head = typeof args.head === 'string' ? args.head : undefined;
-      const base = typeof args.base === 'string' ? args.base : undefined;
+      const placed = spaces ? withBranchesInSpace(spaces, args) : args;
+      const head = typeof placed.head === 'string' ? placed.head : undefined;
+      const base = typeof placed.base === 'string' ? placed.base : undefined;
       const author = typeof args.author === 'string' ? args.author : undefined;
       const { perPage, page } = pagingOf(args);
 
