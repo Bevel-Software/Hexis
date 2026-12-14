@@ -10,7 +10,7 @@ const space = (over: Partial<ReachableSpace>): ReachableSpace =>
     id: 'id',
     app: 'skills',
     name: 'Skills',
-    source: 'first',
+    source: 'hexis',
     repositoryKey: 'primary',
     defaultBranch: 'main',
     folder: 'Skills',

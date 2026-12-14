@@ -15,7 +15,7 @@ import { ToolRegistry } from '../../tool-registry/index.js';
 import { ToolDescriptionNotes } from '../agent-access.gate.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
-import { STARTER_GUIDE_FILE, firstRunNote } from '../first-run.js';
+import { STARTER_GUIDE_FILE } from '../first-run.js';
 import { RoutineWritePolicyService } from '../routine-write-policy.js';
 import { registerWorkspaceTools } from '../workspace.tools.js';
 
@@ -133,8 +133,8 @@ describe('start_session names the default branch', () => {
     expect(await call(base)).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
   });
 
-  // The note names the knowledge folder by its space path, as the guide tells agents to (90d60151f).
-  it('answers firstRun beside them while the knowledge base is empty', async () => {
+  // A deployment older than spaces, with an empty knowledge folder and no starter pack chosen, is not new: no note.
+  it('answers no firstRun on an older deployment whose knowledge folder holds only the starter guide', async () => {
     wsDir = await mkdtemp(join(tmpdir(), 'bevel-start-session-'));
     await mkdir(join(wsDir, KB_DIR, 'KnowledgeBase'), { recursive: true });
     await writeFile(join(wsDir, KB_DIR, 'KnowledgeBase', STARTER_GUIDE_FILE), '# How to get started\n');
@@ -143,7 +143,6 @@ describe('start_session names the default branch', () => {
       sessionId: 'thread-xyz',
       defaultBranch: 'target-company-state',
       connectedAs: null,
-      firstRun: firstRunNote('KnowledgeBase'),
     });
   });
 

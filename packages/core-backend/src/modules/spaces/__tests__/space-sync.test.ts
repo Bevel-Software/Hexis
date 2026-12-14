@@ -137,14 +137,14 @@ describe('the exchange between a repository and its host', () => {
 
   // The first repository is exchanged with its host by the deployment's own
   // sync (D113): the five-minute check leaves it alone, however its row is synced.
-  it('skips the first repository in the five-minute check, however its row is synced', async () => {
+  it('exchanges the first repository in the five-minute check, like any repository on a host edited on both sides', async () => {
     const table = [
       repository({ key: 'primary', source: 'external', url: 'https://git.example.com/acme/kb', syncDirection: 'both' }),
       repository({ key: 'shared', syncDirection: 'both' }),
     ];
-    const h = harness({ '~shared~main': { branch: '~shared~main', outcome: 'up-to-date', to: 'c' } }, table);
+    const h = harness({ '~primary~main': { branch: '~primary~main', outcome: 'up-to-date', to: 'b' }, '~shared~main': { branch: '~shared~main', outcome: 'up-to-date', to: 'c' } }, table);
     await h.sync.checkAll();
-    expect(h.asked).toEqual(['~shared~main']);
+    expect(h.asked).toEqual(['~primary~main', '~shared~main']);
   });
 
   it('brings the mirrored pull requests along after each exchange, whatever came of the sync, and survives their failure', async () => {

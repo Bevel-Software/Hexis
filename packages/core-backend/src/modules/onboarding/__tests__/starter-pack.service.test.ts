@@ -35,9 +35,9 @@ const SALES_SKILLS_WS = workspaceIdForBranch(SALES_SKILLS_BRANCH);
 
 /** The spaces a deployment older than spaces has: its first repository's folders. */
 const FIRST_SPACES: StarterPackSpace[] = [
-  { name: 'KnowledgeBase', app: 'knowledge', source: 'first', defaultBranch: '~primary~target-company-state' },
-  { name: 'Skills', app: 'skills', source: 'first', defaultBranch: '~primary~target-company-state' },
-  { name: 'Plugins', app: 'skills', source: 'first', defaultBranch: '~primary~target-company-state' },
+  { name: 'KnowledgeBase', app: 'knowledge', source: 'hexis', defaultBranch: '~primary~target-company-state' },
+  { name: 'Skills', app: 'skills', source: 'hexis', defaultBranch: '~primary~target-company-state' },
+  { name: 'Plugins', app: 'skills', source: 'hexis', defaultBranch: '~primary~target-company-state' },
 ];
 
 let packsDir = '';
@@ -270,32 +270,29 @@ describe('who is asked', () => {
     }
   });
 
-  it('an admin of a deployment older than spaces whose knowledge folder holds only the starter guide', async () => {
+  it('nobody on a deployment older than spaces, even while its knowledge folder holds only the starter guide', async () => {
     const { svc } = harness({ spaces: await olderDeployment() });
-    expect((await svc.status(ADMIN)).offered).toBe(true);
-  });
-
-  it('still asks an admin who may not read the one page there is: it is not theirs to know of', async () => {
-    const { svc, unreadable } = harness({ spaces: await olderDeployment() });
-    await put(firstRepo(), 'KnowledgeBase/Leadership/Plan.md', '# Plan\n');
-    unreadable.add('KnowledgeBase/Leadership');
-    expect((await svc.status(ADMIN)).offered).toBe(true);
-    unreadable.clear();
     expect((await svc.status(ADMIN)).offered).toBe(false);
+    await expect(svc.choose(ADMIN, 'sales')).rejects.toMatchObject({
+      status: 409,
+      message: 'This deployment already has a space, so starter pages are no longer offered.',
+    });
   });
 
-  it('nobody who may not read the knowledge folder itself, admin or not', async () => {
+  it('nobody on an older deployment, whatever the admin may read of its knowledge folder', async () => {
     const { svc, unreadable } = harness({ spaces: await olderDeployment() });
     unreadable.add('KnowledgeBase');
     expect((await svc.status(ADMIN)).offered).toBe(false);
-    await expect(svc.choose(ADMIN, 'sales')).rejects.toMatchObject({ status: 409 });
   });
 
-  it('nobody once the knowledge folder of an older deployment has a page', async () => {
-    const spaces = await olderDeployment();
-    await put(firstRepo(), 'KnowledgeBase/Team/Roadmap.md', '# Roadmap\n');
-    const { svc } = harness({ spaces });
-    expect((await svc.status(ADMIN)).offered).toBe(false);
+  it("an admin while the only team spaces carry a name a pack gives its own: an interrupted try's spaces do not count", async () => {
+    const { svc } = harness({
+      spaces: [
+        { name: 'Sales', app: 'knowledge', source: 'hexis', defaultBranch: SALES_BRANCH },
+        { name: "Ada's Knowledge", app: 'knowledge', source: 'database', defaultBranch: null },
+      ],
+    });
+    expect((await svc.status(ADMIN)).offered).toBe(true);
   });
 
   it('nobody once the question was answered, skip included', async () => {

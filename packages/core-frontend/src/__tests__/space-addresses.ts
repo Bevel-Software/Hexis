@@ -22,7 +22,7 @@ export function spaceFixture(over: Partial<ReachableSpace> & Pick<ReachableSpace
     description: '',
     owned: false,
     kind: 'space',
-    source: 'first',
+    source: 'hexis',
     repositoryKey: 'primary',
     defaultBranch: DEFAULT_BRANCH,
     folder: over.name,
