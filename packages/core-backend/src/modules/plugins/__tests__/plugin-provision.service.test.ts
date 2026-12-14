@@ -53,7 +53,7 @@ async function makeHarness() {
   // A default branch is written through its nodes and git follows (7ee4d0d26):
   // the service writes and deletes through the workspace, one change each, and
   // drives no commit of its own. This fake keeps the files on disk.
-  const deleteFile = vi.fn(async (_id: string, rel: string, _author?: unknown) => {
+  const deleteFile = vi.fn(async (_id: string, rel: string) => {
     await fs.rm(path.join(dir, rel), { recursive: true, force: true });
   });
   const listFilesUnder = vi.fn(async (_id: string, rel: string) => {
@@ -118,7 +118,7 @@ async function makeHarness() {
  * and the call hangs until `refuse`, which puts it back and fails the delete.
  */
 function holdDelete(h: { dir: string; deleteFile: ReturnType<typeof vi.fn> }): { refuse: (err: Error) => void } {
-  const held = { refuse: (_err: Error) => {} };
+  const held: { refuse: (err: Error) => void } = { refuse: () => {} };
   h.deleteFile.mockImplementationOnce(async (_id: string, rel: string) => {
     const at = path.join(h.dir, rel);
     const aside = path.join(h.dir, 'held-by-the-test');
