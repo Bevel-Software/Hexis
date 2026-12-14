@@ -8,6 +8,7 @@ const record = (over: Partial<RepositoryRecord> & { key: string }): RepositoryRe
   source: 'external',
   url: `https://github.com/acme/${over.key}.git`,
   credentialSealed: `sealed:tok-${over.key}`,
+  username: null,
   defaultBranch: 'main',
   syncDirection: 'hexis',
   crMirror: null,
@@ -41,7 +42,8 @@ describe('RepositoryRegistry', () => {
     const { kb, registry } = build([record({ key: 'primary', source: 'external' }), record({ key: 'docs', defaultBranch: 'trunk' })]);
     await registry.load();
     expect(registry.otherKeys()).toEqual(['docs']);
-    expect(registry.byKey('primary')).toBeNull();
+    // The first repository is a row like the others: left out of `others` only.
+    expect(registry.byKey('primary')).toMatchObject({ key: 'primary', source: 'external' });
     expect(kb.isDefaultBranch('~docs~trunk')).toBe(true);
     expect(kb.isProtectedBranch('~docs~trunk')).toBe(true);
   });
@@ -145,5 +147,83 @@ describe('gitUsernameForUrl', () => {
     expect(gitUsernameForUrl('https://dev.azure.com/acme/_git/docs')).toBe('x-access-token');
     expect(gitUsernameForUrl(null)).toBe('x-access-token');
     expect(gitUsernameForUrl('/data/x.git')).toBe('x-access-token');
+  });
+
+  describe('the first repository (`primary`), a row like any other', () => {
+    const connected = (url: string) =>
+      url.startsWith('https://github.com/')
+        ? { username: () => 'app-user', token: () => 'app-token', prepare: async () => {} }
+        : null;
+    const buildWith = (rows: RepositoryRecord[]) => {
+      const kb = testKbContext({ branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } });
+      return new RepositoryRegistry({
+        store: { list: async () => rows },
+        kb,
+        managedUrl: (key) => `/backups/managed-repository/${key}/knowledge-base.git`,
+        unseal,
+        connectedCredentials: connected,
+      });
+    };
+
+    it('answers a managed first repository by the folder it is kept in, with no token', async () => {
+      const registry = buildWith([record({ key: 'primary', source: 'managed', url: null, credentialSealed: null })]);
+      await registry.load();
+      expect(registry.byKey('primary')).toMatchObject({ key: 'primary', source: 'managed' });
+      expect(registry.urlOf('primary')).toBe('/backups/managed-repository/primary/knowledge-base.git');
+      expect(registry.credentialsOf('primary').token()).toBeNull();
+      expect(registry.otherKeys()).toEqual([]);
+    });
+
+    it('answers an external first repository by its address, its sealed token and its own username', async () => {
+      const registry = buildWith([
+        record({ key: 'primary', url: 'https://git.example/acme/kb.git', credentialSealed: 'sealed:tok-first', username: 'deploy-bot' }),
+      ]);
+      await registry.load();
+      expect(registry.urlOf('primary')).toBe('https://git.example/acme/kb.git');
+      const credentials = registry.credentialsOf('primary');
+      expect(credentials.token()).toBe('tok-first');
+      expect(credentials.username()).toBe('deploy-bot');
+    });
+
+    it('falls back to the username the address implies when the row has none', async () => {
+      const registry = buildWith([record({ key: 'primary', url: 'https://gitlab.com/acme/kb.git', credentialSealed: 'sealed:tok-first', username: null })]);
+      await registry.load();
+      expect(registry.credentialsOf('primary').username()).toBe('oauth2');
+    });
+
+    it("gives an external first repository with no token the GitHub connection's, where it reaches it", async () => {
+      const registry = buildWith([record({ key: 'primary', url: 'https://github.com/acme/kb.git', credentialSealed: null })]);
+      await registry.load();
+      const credentials = registry.credentialsOf('primary');
+      expect(credentials.token()).toBe('app-token');
+      expect(credentials.username()).toBe('app-user');
+    });
+
+    it('has nothing to give an external first repository with no token that the connection does not reach', async () => {
+      const registry = buildWith([record({ key: 'primary', url: 'https://git.example/acme/kb.git', credentialSealed: null })]);
+      await registry.load();
+      expect(registry.credentialsOf('primary').token()).toBeNull();
+    });
+
+    it('a token in the row wins over the GitHub connection', async () => {
+      const registry = buildWith([
+        record({ key: 'primary', url: 'https://github.com/acme/kb.git', credentialSealed: 'sealed:tok-first', username: 'deploy-bot' }),
+      ]);
+      await registry.load();
+      expect(registry.credentialsOf('primary').token()).toBe('tok-first');
+      expect(registry.credentialsOf('primary').username()).toBe('deploy-bot');
+    });
+
+    it('takes the token the row gains at the next read, through credentials already handed out', async () => {
+      const rows = [record({ key: 'primary', url: 'https://git.example/acme/kb.git', credentialSealed: null })];
+      const registry = buildWith(rows);
+      await registry.load();
+      const credentials = registry.credentialsOf('primary');
+      expect(credentials.token()).toBeNull();
+      rows[0] = { ...rows[0], credentialSealed: 'sealed:tok-later', username: 'later-bot' };
+      await registry.changed();
+      expect(credentials.token()).toBe('tok-later');
+      expect(credentials.username()).toBe('later-bot');
+    });
   });
 });
