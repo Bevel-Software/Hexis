@@ -1,6 +1,6 @@
 import { withRecordedChanges } from '../../../__tests__/recorded-changes.js';
 import { primaryBranch } from '../../../__tests__/branch-refs.js';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';

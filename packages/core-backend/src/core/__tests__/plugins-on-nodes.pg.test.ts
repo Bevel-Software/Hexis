@@ -297,7 +297,7 @@ describe.skipIf(!PG_ADMIN_URL)('the first-run note after a starter pack, read fr
     expect(pack).toMatchObject({ id: 'sales', pages: 6, skills: 36, spaces: ['Sales', 'Sales Skills and Tools'] });
     // At once, whatever git has yet: the pages are the space's nodes, untouched starter pages.
     const first = ok(await p.admin.tool('start_session', {}));
-    expect(first.firstRun).toEqual(expect.stringContaining('the space \`Sales/\` holds the Sales starter pages'));
+    expect(first.firstRun).toEqual(expect.stringContaining('the space `Sales/` holds the Sales starter pages'));
     // The pack's changes are queued, and the runner commits them all.
     const entries = ((await p.core.db.execute(sql`select id, status from change_queue where id > ${mark} order by id`)).rows as Array<{ id: number }>).length;
     expect(entries).toBeGreaterThan(0);
