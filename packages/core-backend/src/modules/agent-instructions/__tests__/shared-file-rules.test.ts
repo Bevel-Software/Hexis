@@ -92,21 +92,6 @@ describe('the shared file rules are one text, in two places', () => {
     }
   });
 
-  /**
-   * The guide is no file: it is reached by one name at the KB root and by one
-   * tool, on every deployment. The first rule says so, and names the
-   * organisation's own conventions file beside it — which is what a
-   * `read_file` of that name serves first.
-   */
-  it('tells an agent to call get_agent_guide first, and that AGENTS.md answers with that start after the organisation\'s own', () => {
-    const rule = sharedFileRules(DEFAULT_KB_LAYOUT).find((r) => r.id === 'agent-guide')!.body;
-    expect(rule).toContain("call `get_agent_guide`: it answers the guide's start, which names the default branch");
-    expect(rule).toContain('read_file on `AGENTS.md` at the KB root answers with that start');
-    expect(rule).toContain("after the organisation's own conventions file of that name");
-    // The pre-rename name is still offered, for a knowledge base that kept one.
-    expect(rule).toContain('`CLAUDE.md`');
-  });
-
   it('names one guide on every deployment, whatever name a deployment once saved for the written one', () => {
     const layout = { ...DEFAULT_KB_LAYOUT, agentsFile: 'HEXIS.md' };
     const section = sharedFileRulesSection(layout, '');
@@ -267,4 +252,12 @@ describe('the handshake text stays inside the length it pins', () => {
     expect(out.preamble).toBe('We sell permits.');
     expect(out.instructions).toBe(`${out.header}\n\nWe sell permits.`);
   });
+});
+
+it('names a space conventions file as an ordinary file to read', () => {
+  const rule = sharedFileRulesSection(DEFAULT_KB_LAYOUT, '');
+  expect(rule).toContain('call `get_agent_guide`');
+  expect(rule).toContain('A space may hold an `AGENTS.md` at its root, written by its people');
+  expect(rule).toContain('before you work in a space, read it if it exists, and follow it');
+  expect(rule).not.toContain('read_file on `AGENTS.md` at the KB root');
 });
