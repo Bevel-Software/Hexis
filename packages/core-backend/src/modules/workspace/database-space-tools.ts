@@ -54,6 +54,8 @@ export interface DatabaseSpaceToolsDeps {
   decideWrite(mode: 'create' | 'overwrite' | 'update', path: string, exists: boolean): 'created' | 'replaced' | 'updated';
   /** Whether `branch`, a branch reference, is the default branch of its repository. */
   isDefaultBranch(branch: string): boolean;
+  /** The default branch of the repository with this key, as a branch reference; `''` when it is not known here. */
+  defaultBranchOf(repositoryKey: string): string;
   /** The workspace of a branch: what the access rules of a repository path are asked by. */
   workspaceIdOf(branch: string): string;
   /** The read and write rules of a repository path. */
@@ -247,26 +249,60 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     };
   };
 
-  const grep = async (args: Record<string, unknown>, at: Placed, ctx: ToolContext): Promise<unknown> => {
-    await assertMayRead(at, ctx);
-    let pattern: RegExp;
+  type GrepMatch = { path: string; line: number; text: string };
+
+  const grepPatternOf = (args: Record<string, unknown>): RegExp => {
     try {
-      pattern = new RegExp(String(args.pattern), args.ignore_case === true ? 'i' : '');
+      return new RegExp(String(args.pattern), args.ignore_case === true ? 'i' : '');
     } catch (err) {
       throw new ToolError(`The pattern is not a regular expression: ${err instanceof Error ? err.message : String(err)}`, 400);
     }
+  };
+  const grepMaxOf = (args: Record<string, unknown>): number =>
+    typeof args.max_results === 'number' ? Math.min(args.max_results, GREP_MAX_MATCHES) : GREP_MAX_MATCHES;
+
+  /** The matching lines of the files at and below `at`, added to `matches`; false when `max` was reached and more is left. */
+  const grepInto = async (matches: GrepMatch[], max: number, pattern: RegExp, at: Placed, ctx: ToolContext): Promise<boolean> => {
     const searched = (await isFolderAt(at, 'Nothing to search')) ? await files.filesBelow(at.space.id, at.path) : [await fileAt(at)];
-    const max = typeof args.max_results === 'number' ? Math.min(args.max_results, GREP_MAX_MATCHES) : GREP_MAX_MATCHES;
-    const matches: Array<{ path: string; line: number; text: string }> = [];
     for (const node of searched) {
       // A file with no text in its node holds nothing to search here.
       if (node.content === null || !(await mayRead(at, ctx, repoPathOf(at, node)))) continue;
       const lines = node.content.split('\n');
       for (let i = 0; i < lines.length; i++) {
         if (!pattern.test(lines[i]!)) continue;
-        if (matches.length === max) return { matches, truncated: true };
+        if (matches.length === max) return false;
         matches.push({ path: pathOf(at.space, node.path!), line: i + 1, text: lines[i]!.slice(0, GREP_LINE_CHARS) });
       }
+    }
+    return true;
+  };
+
+  const grep = async (args: Record<string, unknown>, at: Placed, ctx: ToolContext): Promise<unknown> => {
+    await assertMayRead(at, ctx);
+    const matches: GrepMatch[] = [];
+    const whole = await grepInto(matches, grepMaxOf(args), grepPatternOf(args), at, ctx);
+    return { matches, truncated: !whole };
+  };
+
+  /**
+   * A search of the root: every space the caller may read, each as its
+   * default branch holds it, in the order of their names. A draft holds
+   * changes to the spaces of one repository; to search it, the call names
+   * one of those spaces.
+   */
+  const grepEverySpace = async (args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> => {
+    const pattern = grepPatternOf(args);
+    const max = grepMaxOf(args);
+    const matches: GrepMatch[] = [];
+    const everywhere = [...spaces.spaces()].sort((a, b) => a.name.localeCompare(b.name));
+    for (const space of everywhere) {
+      const defaultBranch = space.repositoryKey === null ? String(args.branch) : deps.defaultBranchOf(space.repositoryKey);
+      if (!defaultBranch) continue;
+      const at = placeOf(`${kbDirName}/${space.name}`, defaultBranch);
+      if (at === null) continue;
+      // Somebody else's personal space, or a space the caller may not read at its top, is not there for them.
+      if (at.inRepository === null ? !isOwn(space, ctx) : !(await mayRead(at, ctx))) continue;
+      if (!(await grepInto(matches, max, pattern, at, ctx))) return { matches, truncated: true };
     }
     return { matches, truncated: false };
   };
@@ -466,6 +502,8 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
   return {
     answer(tool, args, ctx) {
       const branch = typeof args.branch === 'string' ? args.branch : '';
+      // A search that names no place, or the root, is a search of every space.
+      if (tool === 'grep' && (args.path === undefined || args.path === '' || args.path === kbDirName)) return grepEverySpace(args, ctx);
       const placed = new Map<string, Placed | null>();
       const values: unknown[] = PATH_INPUTS.map((key) => args[key]);
       if (Array.isArray(args.files)) {

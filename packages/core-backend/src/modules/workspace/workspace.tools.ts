@@ -2157,6 +2157,7 @@ export function registerWorkspaceTools(
           modeOf,
           decideWrite,
           isDefaultBranch: (branch) => kb.isDefaultBranch(branch),
+          defaultBranchOf: (repositoryKey) => kb.defaultBranchOfRepository(repositoryKey),
           workspaceIdOf: workspaceIdForBranch,
           access: accessControl,
           assertTextWritable: (path) => assertNotDocumentEdit(readers, path),
@@ -3027,7 +3028,7 @@ export function registerWorkspaceTools(
         properties: {
           branch: BRANCH_INPUT,
           pattern: str('Regular expression, RE2-style (ripgrep): no look-around, no backreferences.'),
-          path: str(`Subtree to search, or a single file to search on its own, with or without a leading slash — a path without the \`${kbDirName}/\` prefix is placed under \`${kbDirName}/\` (default: the whole repository, \`${kbDirName}/\`) — or a \`__tmp__/…\` ref to one staged file.`),
+          path: str(`Subtree to search, or a single file to search on its own, with or without a leading slash — a path without the \`${kbDirName}/\` prefix is placed under \`${kbDirName}/\` (default: every space, as its default branch holds it) — or a \`__tmp__/…\` ref to one staged file.`),
           ignore_case: { type: 'boolean', description: 'Case-insensitive match.' },
           max_results: { type: 'integer', minimum: 1, maximum: 1000, description: 'Cap on matches (default 200).' },
           sessionId: SESSION_ID_INPUT,
