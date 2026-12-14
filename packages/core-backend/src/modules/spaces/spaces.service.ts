@@ -341,13 +341,14 @@ export class SpacesService {
   }
 
   /**
-   * The spaces a deployment that had one repository starts with: its
-   * knowledge, skills and plugins folders, and its dashboards folder when
-   * there is one. Each is named after its folder, so every path written
-   * before spaces existed still leads where it led. Run at every start:
-   * the first repository's row is brought in step with the settings each
-   * time, and the spaces are made only while no space exists. Does nothing
-   * before the first repository has a default branch.
+   * The spaces a deployment that had one repository before spaces existed
+   * starts with: those of its knowledge, skills, plugins and dashboards
+   * folders that are there. Each is named after its folder, so every path
+   * written before spaces existed still leads where it led. A new deployment
+   * has none of the folders, and so starts with no space (D114). Run at every
+   * start: the first repository's row is brought in step with the settings
+   * each time, and the spaces are made only while no space exists. Does
+   * nothing before the first repository has a default branch.
    */
   async seedFirstSpaces(): Promise<void> {
     const facts = this.deps.first.facts();
@@ -356,12 +357,15 @@ export class SpacesService {
     if ((await this.deps.spaces.list({ includeDeleted: true })).length > 0) return;
     const folders = this.deps.first.folders();
     const rootNames = new Set(await this.deps.first.rootNames());
-    const wanted: Array<{ app: SpaceApp; folder: string }> = [
-      { app: 'knowledge', folder: folders.knowledge },
-      { app: 'skills', folder: folders.skills },
-      { app: 'skills', folder: folders.plugins },
-    ];
-    if (rootNames.has(folders.dashboards)) wanted.push({ app: 'knowledge', folder: folders.dashboards });
+    const wanted = (
+      [
+        { app: 'knowledge', folder: folders.knowledge },
+        { app: 'skills', folder: folders.skills },
+        { app: 'skills', folder: folders.plugins },
+        { app: 'knowledge', folder: folders.dashboards },
+      ] satisfies Array<{ app: SpaceApp; folder: string }>
+    ).filter(({ folder }) => rootNames.has(folder));
+    if (wanted.length === 0) return;
     try {
       await this.deps.transact(async (tx) => {
         for (const { app, folder } of wanted) {

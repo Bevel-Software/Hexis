@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button } from '../../../shared/components';
 import { useWorkspace } from '../../workspace';
+import { useSpaces } from '../../spaces';
 import { useStarterPacks } from '../state/starter-packs';
 import { SKIP_STARTER_PACK, type StarterPackApplied, type StarterPackSummary } from '../services/starter-packs.api';
 
@@ -31,6 +32,7 @@ export function StarterPackCard({
 }) {
   const { choose } = useStarterPacks();
   const { refreshFileTree } = useWorkspace();
+  const { refresh: refreshSpaces } = useSpaces();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,8 +41,9 @@ export function StarterPackCard({
     setBusy(id);
     setError(null);
     try {
+      // A pack lands in spaces of its own: the lists of spaces first, then the tree on screen.
       const applied = await choose(id, (added) =>
-        added.pages + added.skills > 0 ? refreshFileTree() : Promise.resolve(null),
+        added.pages + added.skills > 0 ? Promise.all([refreshSpaces(), refreshFileTree()]) : Promise.resolve(null),
       );
       onDone(applied);
     } catch (err) {

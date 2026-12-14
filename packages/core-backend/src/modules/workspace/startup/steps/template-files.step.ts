@@ -31,10 +31,10 @@ const PRE_RENAME_AGENTS_FILE = 'CLAUDE.md';
  *
  * Two kinds:
  *  - {@link requiredFiles}: repo-root files added when the file is missing.
- *  - Reserved root dirs (core's two plus a distribution's `extraRootDirs`):
+ *  - Reserved root dirs (a distribution's `extraRootDirs`; core has none):
  *    when a dir is entirely absent it's created by adding its `<dir>/.gitkeep`.
  *    Keyed on the *directory's* existence, not the `.gitkeep` file — so a
- *    branch that already has content under `KnowledgeBase/` never gets a
+ *    branch that already has content under the root never gets a
  *    pointless placeholder.
  *
  * The agent guide is in neither, any more: it is served from code (see
@@ -55,24 +55,16 @@ export function requiredFiles(_layout: Required<KbLayout>): readonly string[] {
 }
 
 /**
- * The three roots CORE gives a knowledge base: the ontologies, the shared
- * skills, and the plugins that hold tools and link the skills.
+ * CORE gives a repository no folder of its own (D114). A new deployment
+ * starts with no space, and content goes into the spaces people make, each
+ * with a repository of its own. The knowledge, skills and plugins folders a
+ * deployment had before spaces existed are its first spaces while they are
+ * there, and one that is gone is not made again.
  *
- * `Data/`, `Agents/` and `Workflows/` are deliberately absent. They scaffold
- * the agentic execution layer, which is not part of this platform — a core
- * deployment that created them would be handing every operator three empty
- * folders it has no feature to fill. A distribution that DOES own that layer
- * passes them as `extraRootDirs` (and ships a template carrying their
- * READMEs); the names stay reserved in `kb-layout.ts` either way, so a KB
- * that has them still renders them as roots rather than folding them into
- * Knowledge.
- *
- * A function of the layout: the three names are deployment-configurable, and
- * a module-scope array would snapshot the defaults before configuration.
+ * A distribution that owns more (`Data/`, `Agents/` and `Workflows/` of the
+ * agentic execution layer) passes those as `extraRootDirs`, and ships a
+ * template carrying their READMEs.
  */
-function coreRequiredDirs(layout: Required<KbLayout>): readonly string[] {
-  return [layout.knowledgeBaseDir, layout.skillsDir, layout.pluginsDir];
-}
 
 /**
  * A reserved root must be ONE path segment — `Data`, not `Data/x`, `../x` or
@@ -99,7 +91,7 @@ function assertRootSegment(dir: string): void {
 }
 
 /**
- * Core's guaranteed roots plus a distribution's extras, validated once at
+ * The roots a distribution reserves, validated once at
  * composition time: every entry is joined onto the repo root and onto
  * `<dir>/.gitkeep`, so a separator or a `..` would write outside the repo
  * being maintained, and a bad value should fail at boot beside the rest of
@@ -118,7 +110,7 @@ export function reservedRootDirs(extraRootDirs: readonly string[], layout: Requi
       throw new Error(`Reserved KB root "${dir}" collides with a required file of the same name`);
     }
   }
-  return [...coreRequiredDirs(layout), ...extraRootDirs];
+  return [...extraRootDirs];
 }
 
 /**
@@ -144,8 +136,8 @@ export class TemplateFilesStep implements OnServerStart {
   readonly name = 'template-files';
 
   /**
-   * @param extraRootDirs Additional root folders this distribution reserves,
-   *                      on top of core's two. Their `.gitkeep` is written
+   * @param extraRootDirs The root folders this distribution reserves.
+   *                      Their `.gitkeep` is written
    *                      directly rather than copied, so a distribution can
    *                      claim a root without also shipping a template entry
    *                      for it.

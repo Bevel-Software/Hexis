@@ -17,7 +17,7 @@ import { useGit } from '../../git';
 import { LayoutContext } from '../../layout';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { fileHasAddress, useAddressedFile, useCanonicalFileUrl, useFileNav } from '../routing/kb-routes';
-import { useSpaceLocation } from '../../spaces';
+import { SPACE_APP_ROOT, useSpaceLocation } from '../../spaces';
 import { PullNeededBanner } from '../../git/components/PullNeededBanner';
 import { GitSyncFailedBanner } from '../../git/components/GitSyncFailedBanner';
 import { ManageAccessDialog } from '../../access/components/ManageAccessDialog';
@@ -1189,7 +1189,15 @@ export function FileViewer() {
         <div className="flex-1 flex items-center justify-center px-6">
           {starterOffer.length > 0 ? (
             <div className="w-full max-w-md">
-              <StarterPackCard packs={starterOffer} onDone={(applied) => setStarterNote(applied.summary || null)} />
+              <StarterPackCard
+                packs={starterOffer}
+                onDone={(applied) => {
+                  setStarterNote(applied.summary || null);
+                  // A pack's pages are in the space it made: that is where the person goes on.
+                  const space = applied.spaces[0];
+                  if (space) navigate(`${SPACE_APP_ROOT.knowledge}/${encodeURIComponent(space)}`);
+                }}
+              />
             </div>
           ) : starterPending ? null : (
             <div className="w-full max-w-md text-center">
@@ -1212,7 +1220,10 @@ export function FileViewer() {
               {suggestions.length > 0 && (
                 <div className="flex flex-col gap-2 text-left">
                   {suggestions.map((page) => {
-                    const folder = parentFolder(page.relativePath);
+                    // At the top of a space that is its whole repository the "folder" is the
+                    // checkout's own name, which is not a place a reader knows: said as nothing.
+                    const parent = parentFolder(page.relativePath);
+                    const folder = parent === kbDirName ? '' : parent;
                     return (
                       <Surface
                         key={page.relativePath}
