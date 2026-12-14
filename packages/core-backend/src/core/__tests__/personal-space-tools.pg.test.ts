@@ -43,17 +43,17 @@ describe.skipIf(!PG_ADMIN_URL)('the file tools over a personal space', () => {
     const made = ok(await fay.tool('write_file', { branch: 'main', path: `${top}/w/one.md`, content: '# One\n', mode: 'create' }));
     expect(made).toMatchObject({ path: `${top}/w/one.md`, outcome: 'created' });
     expect(String(made.note)).toContain('no drafts');
-    expect((await nodeAt('w/one.md'))!.content).toBe('# One\n');
+    expect((await nodeAt('w/one.md'))!.content).toBe('---\nid: one\n---\n# One\n');
 
     // A draft named changes nothing: it applies at once.
     const replaced = ok(await fay.tool('write_file', { branch: 'fay/some-draft', path: `${top}/w/one.md`, content: '# One again\n', mode: 'overwrite' }));
     expect(replaced).toMatchObject({ outcome: 'replaced' });
-    expect((await nodeAt('w/one.md'))!.content).toBe('# One again\n');
+    expect((await nodeAt('w/one.md'))!.content).toBe('---\nid: one\n---\n# One again\n');
 
     // `create` over a file that is there is refused, and the text stays.
     const refused = await write('w/one.md', 'other', 'create');
     expect(refused.status).toBeGreaterThanOrEqual(400);
-    expect((await nodeAt('w/one.md'))!.content).toBe('# One again\n');
+    expect((await nodeAt('w/one.md'))!.content).toBe('---\nid: one\n---\n# One again\n');
 
     // The earlier text is a version.
     const node = (await nodeAt('w/one.md'))!;
@@ -65,7 +65,7 @@ describe.skipIf(!PG_ADMIN_URL)('the file tools over a personal space', () => {
     ok(await write('r/sub/deep.md', 'needle down here\n'));
 
     const read = ok(await fay.tool('read_file', { branch: 'main', path: `${top}/r/page.md` }));
-    expect(read).toMatchObject({ path: `${top}/r/page.md`, content: 'alpha\nbeta needle\ngamma\n' });
+    expect(read).toMatchObject({ path: `${top}/r/page.md`, content: '---\nid: page\n---\nalpha\nbeta needle\ngamma\n' });
 
     const listing = ok(await fay.tool('list_files', { branch: 'main', path: `${top}/r` }));
     expect((listing.entries as Array<{ name: string; type: string }>).map((e) => [e.name, e.type])).toEqual([
@@ -81,8 +81,8 @@ describe.skipIf(!PG_ADMIN_URL)('the file tools over a personal space', () => {
 
     const found = ok(await fay.tool('grep', { branch: 'main', path: `${top}/r`, pattern: 'needle' }));
     expect(found.matches).toEqual([
-      { path: `${top}/r/page.md`, line: 2, text: 'beta needle' },
-      { path: `${top}/r/sub/deep.md`, line: 1, text: 'needle down here' },
+      { path: `${top}/r/page.md`, line: 5, text: 'beta needle' },
+      { path: `${top}/r/sub/deep.md`, line: 4, text: 'needle down here' },
     ]);
   }, PG_TEST_TIMEOUT);
 
@@ -92,7 +92,7 @@ describe.skipIf(!PG_ADMIN_URL)('the file tools over a personal space', () => {
     // Not unique: refused unless replace_all.
     expect((await fay.tool('edit_file', { branch: 'main', path: `${top}/e/edit.md`, old_string: 'two', new_string: '2' })).status).toBe(400);
     expect(ok(await fay.tool('edit_file', { branch: 'main', path: `${top}/e/edit.md`, old_string: 'two', new_string: '2', replace_all: true }))).toMatchObject({ replaced: 2 });
-    expect((await nodeAt('e/edit.md'))!.content).toBe('ONE 2 2\n');
+    expect((await nodeAt('e/edit.md'))!.content).toBe('---\nid: edit\n---\nONE 2 2\n');
   }, PG_TEST_TIMEOUT);
 
   it('mkdir, move_file, delete_file and delete_folder change it', async () => {
@@ -130,16 +130,24 @@ describe.skipIf(!PG_ADMIN_URL)('the file tools over a personal space', () => {
     expect(await nodeAt('stay.md')).not.toBeNull();
   }, PG_TEST_TIMEOUT);
 
-  it('refuses any other file tool with code database_space', async () => {
+  // copy_file and write_files are answered over nodes since d9817426e.
+  it('copy_file and write_files change it at once', async () => {
     ok(await write('other.md', 'o'));
-    const copy = await fay.tool('copy_file', { branch: 'main', src: `${top}/other.md`, dest: `${top}/copy.md` });
-    expect(copy.status).toBe(400);
-    expect(copy.body).toMatchObject({ code: 'database_space', path: `${top}/other.md` });
-    const many = await fay.tool('write_files', { branch: 'main', files: [{ path: `${top}/many.md`, content: 'm' }], mode: 'overwrite' });
-    expect(many.status).toBe(400);
-    expect(many.body).toMatchObject({ code: 'database_space' });
-    expect(await nodeAt('copy.md')).toBeNull();
-    expect(await nodeAt('many.md')).toBeNull();
+    const copy = ok(await fay.tool('copy_file', { branch: 'main', src: `${top}/other.md`, dest: `${top}/copy.md` }));
+    expect(copy).toEqual({ src: `${top}/other.md`, dest: `${top}/copy.md`, copied: true });
+    // The copy carries the id of its source, taken: it gets the next number.
+    expect((await nodeAt('copy.md'))!.content).toBe('---\nid: other2\n---\no');
+    const many = ok(await fay.tool('write_files', { branch: 'main', files: [{ path: `${top}/many.md`, content: 'm' }], mode: 'overwrite' }));
+    expect(many).toEqual({ count: 1, files: [{ path: `${top}/many.md`, outcome: 'created' }] });
+    expect((await nodeAt('many.md'))!.content).toBe('---\nid: many\n---\nm');
+  }, PG_TEST_TIMEOUT);
+
+  it('refuses any other file tool with code database_space', async () => {
+    ok(await write('z.md', 'z'));
+    const unzip = await fay.tool('unzip', { branch: 'main', path: `${top}/z.zip`, destination: `${top}/out` });
+    expect(unzip.status).toBe(400);
+    expect(unzip.body).toMatchObject({ code: 'database_space', path: `${top}/z.zip` });
+    expect(await nodeAt('out')).toBeNull();
   }, PG_TEST_TIMEOUT);
 
   it("shows the owner their own spaces at the root, and nobody else's", async () => {
@@ -213,7 +221,7 @@ describe.skipIf(!PG_ADMIN_URL)('the file tools over a personal space', () => {
         const there = await caller.tool(tool, { branch: 'main', ...args(at) });
         expect(shape(there, at), tool).toEqual(notFound(tool));
       }
-      expect((await nodeAt('private/secret.md'))!.content).toBe('the secret\n');
+      expect((await nodeAt('private/secret.md'))!.content).toBe('---\nid: secret\n---\nthe secret\n');
       expect(await nodeAt('private/new-folder')).toBeNull();
       expect(await nodeAt('private/secret.md-moved')).toBeNull();
     }, PG_TEST_TIMEOUT);

@@ -35,14 +35,15 @@ describe.skipIf(!PG_ADMIN_URL)('the files of a personal space over HTTP', () => 
   };
   const q = (path: string) => `path=${encodeURIComponent(path)}`;
 
+  // Since f47a75533 a Markdown file is saved with its id (`withItsId`), in a personal space too.
   it('saves, lists and reads a file, and keeps the earlier text as a version', async () => {
     expect(ok(await gus.call('PUT', `${base}/file`, { path: 'notes/a.md', content: 'first' }))).toEqual({ created: true, changed: true });
     const top = ok(await gus.call('GET', `${base}/files`));
     expect(top).toMatchObject({ path: '', entries: [{ name: 'notes', path: 'notes', type: 'directory', size: null }] });
     const inside = ok(await gus.call('GET', `${base}/files?${q('notes')}`));
-    expect(inside.entries).toEqual([expect.objectContaining({ name: 'a.md', path: 'notes/a.md', type: 'file', size: 5 })]);
+    expect(inside.entries).toEqual([expect.objectContaining({ name: 'a.md', path: 'notes/a.md', type: 'file', size: 19 })]);
     const read = ok(await gus.call('GET', `${base}/file?${q('notes/a.md')}`));
-    expect(read).toMatchObject({ path: 'notes/a.md', content: 'first' });
+    expect(read).toMatchObject({ path: 'notes/a.md', content: '---\nid: a\n---\nfirst' });
 
     expect(ok(await gus.call('PUT', `${base}/file`, { path: 'notes/a.md', content: 'second' }))).toEqual({ created: false, changed: true });
     const versions = ok(await gus.call('GET', `${base}/versions?${q('notes/a.md')}`));
@@ -50,7 +51,7 @@ describe.skipIf(!PG_ADMIN_URL)('the files of a personal space over HTTP', () => 
     expect(list).toHaveLength(1);
     expect(versions.current).toBeGreaterThan(list[0]!.version);
     const old = ok(await gus.call('GET', `${base}/versions/${list[0]!.version}?${q('notes/a.md')}`));
-    expect(old).toMatchObject({ path: 'notes/a.md', version: list[0]!.version, content: 'first' });
+    expect(old).toMatchObject({ path: 'notes/a.md', version: list[0]!.version, content: '---\nid: a\n---\nfirst' });
     expect((await gus.call('GET', `${base}/versions/999?${q('notes/a.md')}`)).body).toMatchObject({ kind: 'space-version-not-found' });
   }, PG_TEST_TIMEOUT);
 
@@ -58,7 +59,7 @@ describe.skipIf(!PG_ADMIN_URL)('the files of a personal space over HTTP', () => 
     ok(await gus.call('PUT', `${base}/file`, { path: 'm/one.md', content: '1' }));
     expect(ok(await gus.call('POST', `${base}/folder`, { path: 'archive' }), 201)).toEqual({ path: 'archive' });
     expect(ok(await gus.call('POST', `${base}/move`, { from: 'm/one.md', to: 'archive/one.md' }))).toEqual({ from: 'm/one.md', to: 'archive/one.md' });
-    expect(ok(await gus.call('GET', `${base}/file?${q('archive/one.md')}`))).toMatchObject({ content: '1' });
+    expect(ok(await gus.call('GET', `${base}/file?${q('archive/one.md')}`))).toMatchObject({ content: '---\nid: one\n---\n1' });
     expect((await gus.call('GET', `${base}/file?${q('m/one.md')}`)).status).toBe(404);
     expect(ok(await gus.call('DELETE', `${base}/file?${q('archive')}`))).toEqual({ path: 'archive', removed: 1 });
     expect((await gus.call('GET', `${base}/files?${q('archive')}`)).body).toMatchObject({ kind: 'space-folder-not-found' });
@@ -115,7 +116,7 @@ describe.skipIf(!PG_ADMIN_URL)('the files of a personal space over HTTP', () => 
           expect(res.body).toEqual({ error: 'There is no such space.', kind: 'space-not-found' });
         }
       }
-      expect(ok(await gus.call('GET', `${base}/file?path=secret.md`))).toMatchObject({ content: 'the secret' });
+      expect(ok(await gus.call('GET', `${base}/file?path=secret.md`))).toMatchObject({ content: '---\nid: secret\n---\nthe secret' });
       expect((await gus.call('GET', `${base}/file?path=moved.md`)).status).toBe(404);
       expect((await gus.call('GET', `${base}/files?path=theirs`)).status).toBe(404);
     }, PG_TEST_TIMEOUT);

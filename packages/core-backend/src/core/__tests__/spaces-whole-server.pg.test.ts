@@ -303,7 +303,8 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
       expect(loaded.status, JSON.stringify(loaded.body)).toBe(200);
       expect(JSON.stringify(loaded.body)).toContain('Bring the checklist.');
       const read = await p.tool('read_file', { branch: 'main', path: `${KB}/${found.path}/SKILL.md` });
-      expect(read.body.content).toBe(skillMd);
+      // Written over nodes, a Markdown file carries its id from its first save (f47a75533).
+      expect(read.body.content).toBe(skillMd.replace('---\n', '---\nid: site-visit\n'));
     },
     PG_TEST_TIMEOUT,
   );
