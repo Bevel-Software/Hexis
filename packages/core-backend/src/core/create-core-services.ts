@@ -2081,6 +2081,12 @@ async function buildCoreServices(
     const key = repositoryKeyOfBranch(defaultBranch);
     await nodeProjection.projectRepository(key).then(afterProjection(key));
   });
+  // Every file is in a space: once the spaces are known here, the workspace
+  // service refuses a path of a repository that no space holds. (Before
+  // that, at the start, nothing a person asks for is answered yet.)
+  spaceDirectory.onLoaded(() =>
+    workspaceService.onlyInSpaces((workspaceId, repositoryPath) => spaceDirectory.spacePathOf(repositoryKeyOfWorkspaceId(workspaceId), repositoryPath) !== null),
+  );
   const releasedPlaces = new ReleasedPlaces(kb, spaceDirectory);
   // Roles are the deployment's, whatever repositories it has.
   const managesSpaces = (email: string): Promise<boolean> => accessControl.holdsCapability(email, 'manage-spaces');

@@ -2513,7 +2513,21 @@ export class WorkspaceService implements IWorkspaceService {
     const relativePath = normalizeWorkspacePath(wsPath, this.kbDirName);
     const absolutePath = path.resolve(workspaceDir, relativePath);
     assertWithinDirectory(absolutePath, this.repoRoot(workspaceDir));
+    // Every file is in a space: what a repository holds beside its spaces'
+    // folders is not there for anyone. The repository's own folder is the
+    // one place with no space, where the spaces are listed from.
+    const inRepository = relativePath.startsWith(`${this.kbDirName}/`) ? relativePath.slice(this.kbDirName.length + 1) : '';
+    if (inRepository !== '' && this.inSpace && !this.inSpace(workspaceId, inRepository)) throw new PathNotFoundError(wsPath);
     return { workspaceDir, relativePath, absolutePath };
+  }
+
+  /**
+   * Late-bound by the composition root: whether a path from a repository's
+   * root, in the repository of this workspace, lies in a space.
+   */
+  private inSpace: ((workspaceId: string, repositoryPath: string) => boolean) | null = null;
+  onlyInSpaces(inSpace: (workspaceId: string, repositoryPath: string) => boolean): void {
+    this.inSpace = inSpace;
   }
 
   /**

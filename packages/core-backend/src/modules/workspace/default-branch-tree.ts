@@ -40,10 +40,10 @@ const absent = (abs: string): Error => Object.assign(new Error(`ENOENT: no such 
  * large text) has its bytes in git: they are read from the repository's
  * objects by the name the node keeps, or from the working copy when the
  * node names none.
- * Everything else (the workspace folder, what lies beside the repository, a
- * path of the repository in no space) is read from the working copy, as
- * before. The folders that lead down to a space are there even when the
- * working copy does not have them yet.
+ * A path of the repository in no space is not there: every file is in a
+ * space. The folders that lead down to a space are there, whatever the
+ * working copy holds, and the repository's own folder lists them. What lies
+ * outside the repository (the workspace folder) is read from the disk.
  *
  * It answers what a branch's files answer to whoever lists or scans them
  * (the app's tree, the skill, tool and plugin catalogues), and is walked by
@@ -94,9 +94,12 @@ export class DefaultBranchTree implements ITreeWalker, IFsProbe {
     }
     const repoPath = this.inRepository(abs);
     if (repoPath === null) return this.disk.listDir(abs);
-    // Above the spaces: the working copy's listing, with each folder that leads to a space.
-    const listed = (await this.disk.listDir(abs)) ?? [];
-    const names = new Set(listed.map((entry) => entry.name));
+    // Above the spaces: the folders that lead to a space, and nothing else.
+    // Every file is in a space, so what the repository holds beside them is
+    // not listed.
+    if (repoPath !== '' && !this.leadsToSpace(abs)) return null;
+    const listed: WalkedEntry[] = [];
+    const names = new Set<string>();
     const below = repoPath === '' ? '' : `${repoPath}/`;
     for (const space of this.spaces) {
       if (!space.folder.startsWith(below) || space.folder === repoPath) continue;
@@ -114,12 +117,14 @@ export class DefaultBranchTree implements ITreeWalker, IFsProbe {
       const kind = await at.space.kind(at.inside);
       return kind === null ? null : kind === 'dir' ? folderStat : fileStat;
     }
-    return this.leadsToSpace(abs) ? folderStat : this.disk.lstatOrNull(abs);
+    if (this.leadsToSpace(abs)) return folderStat;
+    // In the repository and in no space: not there. Outside the repository: the workspace folder's own.
+    return this.inRepository(abs) === null ? this.disk.lstatOrNull(abs) : null;
   }
 
   /** A space holds no links: what a path is, is what it is. */
   statOrNull(abs: string): Promise<EntryStat | null> {
-    return this.spaceAt(abs) || this.leadsToSpace(abs) ? this.lstatOrNull(abs) : this.disk.statOrNull(abs);
+    return this.inRepository(abs) === null ? this.disk.statOrNull(abs) : this.lstatOrNull(abs);
   }
 
   async exists(abs: string): Promise<boolean> {
