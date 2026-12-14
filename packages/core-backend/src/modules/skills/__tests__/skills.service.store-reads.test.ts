@@ -185,8 +185,8 @@ describe('the skills of a draft with no checkout', () => {
     });
   };
 
-  // Fault: since 23900bee4 a space whose objects cannot be read is left out, so get_skill answers not_found for an unreadable repository.
-  it.fails('say a failed read of the repository, never taking it for a missing file', async () => {
+  // Fixed in 11a159d75: the scan's SKILL.md read skips only absence, and raises anything else.
+  it('say a failed read of the repository, never taking it for a missing file', async () => {
     const broken = { now: false };
     const { ws, skills } = services(flakyRunner(broken));
     await ws.getOrCreateForBranch('main');

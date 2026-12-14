@@ -192,8 +192,8 @@ describe('get_access and set_access', () => {
     expect(JSON.stringify((await get(OLIVE, `${KB}/Sales/Deal.md`)).body.denied)).not.toMatch(/deny\s+</);
   });
 
-  // Fault: the holders spell an unnamed person "bob <email>" while the denials keep the spelling the grant was given ("Bob <email>").
-  it.fails('spells a person alike in the holders and the denials', async () => {
+  // Fixed in 11a159d75: both spell a person from the roster's directory name, else the part of the address before the @.
+  it('spells a person alike in the holders and the denials', async () => {
     t = await toolWorld();
     await set(OLIVE, `${KB}/Sales`, 'grant', 'write', BOB);
     await set(OLIVE, `${KB}/Sales/Deal.md`, 'deny', 'read', BOB);

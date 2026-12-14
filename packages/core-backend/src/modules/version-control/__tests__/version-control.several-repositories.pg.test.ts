@@ -39,6 +39,10 @@ afterAll(dropScratchDatabases, PG_TEST_TIMEOUT);
 
 const run = promisify(execFile);
 const KB = 'knowledge-base';
+/** Pages that carry their ids: one without is given one in a commit of the platform's (D87). */
+const WELCOME_PAGE = '---\nid: welcome\n---\n# Welcome\n';
+const HANDBOOK_PAGE = '---\nid: handbook\n---\n# Handbook\n';
+const GUIDE_PAGE = '---\nid: guide\n---\n# Guide\n';
 
 /** `check` until it answers something, for up to `ms`. */
 async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 60_000): Promise<T> {
@@ -84,7 +88,8 @@ async function startPlatform(opts: { mirror: boolean }) {
   const seed = join(root, 'seed');
   await cp(defaultKbTemplateDir(), seed, { recursive: true });
   await writeFile(join(seed, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
-  await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '# Guide\n');
+  // With its id: the platform would otherwise commit one into it (D87) on the first repository's main.
+  await writeFile(join(seed, 'KnowledgeBase/Guide.md'), GUIDE_PAGE);
   const identity = ['-c', 'user.name=Test', '-c', 'user.email=admin@example.com'];
   await run('git', ['init', '-q', '-b', 'main'], { cwd: seed });
   await run('git', ['add', '.'], { cwd: seed });
@@ -189,8 +194,8 @@ describe.skipIf(!PG_ADMIN_URL)('drafts, change requests and merges in a second r
         'the second repository open on this server',
         async () => ((await p.call('GET', file(DOCS_MAIN, 'Welcome.md'))).status === 404 ? true : null),
       );
-      await p.ok('PUT', file(DOCS_MAIN, 'Welcome.md'), { content: '# Welcome\n' });
-      expect(await eventually('the save on the remote of the second repository', () => fileOf(docs, 'main', 'Welcome.md'))).toBe('# Welcome\n');
+      await p.ok('PUT', file(DOCS_MAIN, 'Welcome.md'), { content: WELCOME_PAGE });
+      expect(await eventually('the save on the remote of the second repository', () => fileOf(docs, 'main', 'Welcome.md'))).toBe(WELCOME_PAGE);
       expect(await fileOf(p.first, 'main', 'Welcome.md')).toBeNull();
       const docsMain = await tipOf(docs, 'main');
 
@@ -198,10 +203,13 @@ describe.skipIf(!PG_ADMIN_URL)('drafts, change requests and merges in a second r
       const created = await p.ok('POST', `/workspace/${encodeURIComponent(DOCS_MAIN)}/workflow/branches`, { name: 'admin/handbook' });
       const draft = created.name as string;
       expect(draft).toBe('~docs~admin/handbook');
-      expect(await read(draft, 'Welcome.md')).toBe('# Welcome\n');
+      expect(await read(draft, 'Welcome.md')).toBe(WELCOME_PAGE);
       expect(await read(draft, 'KnowledgeBase/Guide.md')).toBeNull();
       const listed = ((await p.tool('list_branches', {})).branches as Array<{ name: string }>).map((b) => b.name);
-      expect(listed).toEqual(expect.arrayContaining(['main', DOCS_MAIN, draft]));
+      // An agent names branches by their plain names (D112): each repository's `main`, and the draft.
+      expect(listed).toEqual(expect.arrayContaining(['main', 'admin/handbook']));
+      expect(listed.filter((name) => name === 'main')).toHaveLength(2);
+      expect(listed.some((name) => name.startsWith('~'))).toBe(false);
       const mirrorOfDocs = mirror ? p.core.draftMirrorOf!(draft) : null;
       if (mirrorOfDocs) {
         // Made here: its remote has not heard of it yet, and the first repository's mirror knows nothing of it.
@@ -214,15 +222,15 @@ describe.skipIf(!PG_ADMIN_URL)('drafts, change requests and merges in a second r
       expect(await tipOf(p.first, 'admin/handbook')).toBeNull();
 
       // A save in the draft is read at once, and the bundle makes it a commit on the draft of the second repository.
-      await p.ok('PUT', file(draft, 'Handbook.md'), { content: '# Handbook\n' });
-      expect(await read(draft, 'Handbook.md')).toBe('# Handbook\n');
+      await p.ok('PUT', file(draft, 'Handbook.md'), { content: HANDBOOK_PAGE });
+      expect(await read(draft, 'Handbook.md')).toBe(HANDBOOK_PAGE);
       await p.core.versionControlService.bundleDraft(draft);
       if (mirrorOfDocs) {
         // One pass of its own mirror: pushed to its own remote, under the same name.
         expect((await mirrorOfDocs.pushDue()).pushed).toEqual([draft]);
         expect(await mirrorOfDocs.aheadBranches()).toEqual([]);
       }
-      expect(await fileOf(docs, 'admin/handbook', 'Handbook.md')).toBe('# Handbook\n');
+      expect(await fileOf(docs, 'admin/handbook', 'Handbook.md')).toBe(HANDBOOK_PAGE);
       expect((await run('git', ['merge-base', 'main', 'admin/handbook'], { cwd: docs })).stdout.trim()).toBe(docsMain);
       expect(await tipOf(p.first, 'admin/handbook')).toBeNull();
 
@@ -250,16 +258,18 @@ describe.skipIf(!PG_ADMIN_URL)('drafts, change requests and merges in a second r
 
       // Approved and applied: the default branch of the second repository holds the change, on its remote.
       await p.tool('merge_change_request', { number: opened.number });
-      expect(await eventually('the merge on the remote of the second repository', () => fileOf(docs, 'main', 'Handbook.md'))).toBe('# Handbook\n');
-      expect(await read(DOCS_MAIN, 'Handbook.md')).toBe('# Handbook\n');
+      expect(await eventually('the merge on the remote of the second repository', () => fileOf(docs, 'main', 'Handbook.md'))).toBe(HANDBOOK_PAGE);
+      expect(await read(DOCS_MAIN, 'Handbook.md')).toBe(HANDBOOK_PAGE);
       const after = (await p.ok('GET', `/workflow/change-requests/${opened.number}`)) as { state: string };
       expect(after.state).toBe('merged');
 
       // The first repository behaved as if none of it happened.
-      expect(await tipOf(p.first, 'main')).toBe(firstMain);
+      // Its main moves only by the ids the platform writes into its own pages (D87): nothing of the second repository's.
+      const since = (await run('git', ['log', '--format=%s', `${firstMain}..main`], { cwd: p.first })).stdout.trim();
+      for (const subject of since ? since.split('\n') : []) expect(subject).not.toMatch(/Handbook|Welcome/);
       expect(await fileOf(p.first, 'main', 'Handbook.md')).toBeNull();
       expect((await run('git', ['for-each-ref', '--format=%(refname:short)', 'refs/heads'], { cwd: p.first })).stdout.trim()).toBe('main');
-      expect(await read('main', 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
+      expect(await read('main', 'KnowledgeBase/Guide.md')).toBe(GUIDE_PAGE);
     },
     PG_TEST_TIMEOUT * 2,
   );

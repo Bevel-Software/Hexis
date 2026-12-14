@@ -286,8 +286,8 @@ describe('PluginIndexService', () => {
     expect((await svc().catalog()).every((g) => g.brokenLinks === 0)).toBe(true);
   });
 
-  // Fault: since a9fb2045a the catalogue reads the link index twice per build (roots, then counts); an incomplete read is built twice.
-  test.fails('reads the link index once per catalogue build', async () => {
+  // Fixed in 11a159d75: the catalogue reads membership once.
+  test('reads the link index once per catalogue build', async () => {
     await pluginDir('GTM');
     const membership = vi.fn(async () => ({ bySkill: new Map(), byPlugin: new Map() }));
     await svc({ links: { membership } as unknown as PluginLinkIndex }).catalog();

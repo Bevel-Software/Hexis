@@ -545,6 +545,14 @@ describe.skipIf(!PG_ADMIN_URL)('branches of a space kept in a repository of its 
       const proposed = await p.tool('open_change_request', { sourceBranch: name, targetBranch: 'main', space: 'Team Handbook', title: 'Edit the welcome' });
       expect(proposed.status, JSON.stringify(proposed.body)).toBe(200);
       expect(JSON.stringify(proposed.body)).not.toContain('~team-handbook~');
+      // Listed by its plain head and base, read in the space (a24ccda5b).
+      const listedCrs = await p.tool('list_change_requests', { head: name, base: 'main', space: 'Team Handbook' });
+      expect(listedCrs.status, JSON.stringify(listedCrs.body)).toBe(200);
+      expect(JSON.stringify(listedCrs.body)).toContain('Edit the welcome');
+      expect(JSON.stringify(listedCrs.body)).not.toContain('~team-handbook~');
+      // The same base in the first repository's space lists none of it.
+      const inFirst = await p.tool('list_change_requests', { base: 'main', space: 'KnowledgeBase' });
+      expect(JSON.stringify(inFirst.body)).not.toContain('Edit the welcome');
 
       // A draft name is taken in one repository only.
       const twice = await p.tool('create_branch', { branch: 'main', name: 'admin/handbook-edit' });

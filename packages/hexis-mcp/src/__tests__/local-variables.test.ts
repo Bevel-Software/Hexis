@@ -73,8 +73,8 @@ describe('fetchLocalOnlyManuals', () => {
     );
   });
 
-  // Fault: since 6ed8ae057 a row with no slug is dropped, where it fell back to the name.
-  it.fails('falls back to the name against a deployment that predates `slug`', async () => {
+  // Fixed in 11a159d75: a row with no slug falls back to the name.
+  it('falls back to the name against a deployment that predates `slug`', async () => {
     // Old build, same `.tool` semantics — name and slug coincide there, so
     // falling back keeps this server working instead of resolving nothing.
     vi.stubGlobal(

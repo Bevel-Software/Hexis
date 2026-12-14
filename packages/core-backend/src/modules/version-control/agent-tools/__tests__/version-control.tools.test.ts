@@ -121,7 +121,11 @@ const workspaceService = {
   openForReading: async (b: string) => ({ id: b }),
   // Repo-global tools resolve any existing clone instead of cloning a named branch.
   findAnyWorkspaceId: async () => 'existing-ws',
+  // The branches of that name in other repositories: create_branch refuses a draft name taken there.
+  branchesNamed: async (name: string) => takenElsewhere.get(name) ?? [],
 } as never;
+/** Draft names another repository already has, as their references. */
+const takenElsewhere = new Map<string, string[]>();
 const versionControlService = {
   listBranches: async (ws: string) => {
     calls.push(['listBranches', ws]);
@@ -1048,6 +1052,23 @@ describe('registerVersionControlTools', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ branch: { name: 'named/by-the-service' } });
     expect(calls).toContainEqual(['createBranch', WS, 'named/by-the-service']);
+  });
+
+  it('create_branch refuses a draft name another repository has, 409 branch-name-taken, and makes nothing; the same repository is not "another"', async () => {
+    takenElsewhere.set('me/shared-name', ['~second~me/shared-name']);
+    try {
+      const base = await start();
+      const res = await post(`${base}/api/agent/tools/create_branch`, writeTok(), { name: 'me/shared-name', branch: WS });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ kind: 'branch-name-taken' });
+      expect(calls.some((c) => c[0] === 'createBranch')).toBe(false);
+      // Known only in the base's own repository: not taken elsewhere.
+      takenElsewhere.set('me/shared-name', ['me/shared-name']);
+      const again = await post(`${base}/api/agent/tools/create_branch`, writeTok(), { name: 'me/shared-name', branch: WS });
+      expect(again.status).toBe(200);
+    } finally {
+      takenElsewhere.clear();
+    }
   });
 
   it('create_branch rejects `branch` naming the draft being created with a 400, not a clone 500', async () => {

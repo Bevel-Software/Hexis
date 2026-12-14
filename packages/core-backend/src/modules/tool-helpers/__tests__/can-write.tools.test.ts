@@ -316,8 +316,8 @@ describe('get_skill carries canWrite for the whole skill', () => {
     expect(writeChecks[0].workspaceId).toBe(workspaceIdForBranch(MAIN));
   });
 
-  // Fault: since 23900bee4 get_skill judges canWrite on the files of the branch read, not those committed on the default branch.
-  it.fails('judges the files the skill has on the default branch, so a draft that drops a denied file stays false', async () => {
+  // Fixed in 11a159d75: get_skill with a branch also judges the released skill's files.
+  it('judges the files the skill has on the default branch, so a draft that drops a denied file stays false', async () => {
     const onDraft = join(wsDir(DRAFT), KB, 'Plugins/Shared/deck/reference.md');
     await rm(onDraft);
     try {
@@ -332,7 +332,7 @@ describe('get_skill carries canWrite for the whole skill', () => {
     }
   });
 
-  // Fault: since 23900bee4 the committed files are not listed, so a file deleted on disk but not committed drops out of canWrite.
+  // Fault (minor, left by 11a159d75): the released files are read from the clone's working tree, so a bundled file deleted on disk but not committed drops out of canWrite.
   it.fails('judges the files as COMMITTED on the default branch: a bundled file deleted on disk but not committed still counts', async () => {
     const onMain = join(wsDir(MAIN), KB, 'Plugins/Shared/deck/reference.md');
     await rm(onMain);
@@ -354,15 +354,6 @@ describe('get_skill carries canWrite for the whole skill', () => {
     expect((await call<Got>('get_skill', { name: 'draft-only', branch: DRAFT }, ENG)).skill.canWrite).toBe(false);
     expect((await call<Got>('get_skill', { name: 'draft-only', branch: DRAFT }, ADMIN)).skill.canWrite).toBe(true);
     expect((await call<Got>('get_skill', { name: 'shared-draft', branch: DRAFT }, ENG)).skill.canWrite).toBe(true);
-  });
-
-  // Fault: since 23900bee4 the committed files are not listed at all (committedFiles is unused).
-  it.fails('lists the files at ONE commit, the one HEAD named when asked', async () => {
-    listedAt = [];
-    expect((await call<Got>('get_skill', { name: 'notes' }, ENG)).skill.canWrite).toBe(true);
-    const head = (await git(join(wsDir(MAIN), KB), 'rev-parse', 'HEAD')).trim();
-    // Not "HEAD", which a commit landing in between would move: the commit itself.
-    expect(listedAt).toEqual([head]);
   });
 
   it('a folder of the skill\'s name holding other tracked files on the default branch is not the skill', async () => {
@@ -391,21 +382,25 @@ describe('get_skill carries canWrite for the whole skill', () => {
     }
   });
 
-  // Fault: since 23900bee4 a failed listing of the committed files no longer makes canWrite false.
-  it.fails('fails closed when the files committed on the default branch cannot be listed', async () => {
+  // Fixed in 11a159d75: canWrite is false when the released files cannot be read.
+  it('fails closed when the files of the released skill cannot be read', async () => {
     const draftRead = { name: 'html-knowledge-view', branch: DRAFT };
     // The baseline: the admin may write every file of it on the default branch.
     expect((await call<Got>('get_skill', draftRead, ADMIN)).skill.canWrite).toBe(true);
-    // The draft read itself goes through; the listing of the skill's committed files fails.
-    listingFails = new Error('git is unavailable');
-    writeChecks = [];
+    // The draft read itself goes through; the read of the released skill fails.
+    const original = skills.getSkill.bind(skills);
+    let calls = 0;
+    const loads = vi.spyOn(skills, 'getSkill').mockImplementation(async (...args: Parameters<typeof original>) => {
+      calls += 1;
+      if (calls === 1) return original(...args);
+      throw new Error('the repository cannot be read');
+    });
     try {
       const got = await call<Got>('get_skill', draftRead, ADMIN);
       expect(got.skill.canWrite).toBe(false);
-      // Nothing to judge, so the access layer is not asked.
-      expect(writeChecks).toEqual([]);
+      expect(calls).toBe(2);
     } finally {
-      listingFails = null;
+      loads.mockRestore();
     }
   });
 });

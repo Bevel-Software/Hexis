@@ -448,32 +448,23 @@ describe('the personal plugin, found by the id', () => {
     });
   });
 
-  // Fault: since 23900bee4 the legacy Plugins/personal-<id> folder is not looked for, so a second plugin with the same id is made.
-  it.fails('is found at the legacy path when the move left it there', async () => {
+  // The legacy `Plugins/personal-<id>` is not looked for: the start-up migration moves those folders.
+  it('makes the folder at the new path, and does not look for a legacy Plugins/personal-<id>', async () => {
     const legacy = await harness({
       'Plugins/personal-u1-abcd/plugin.json': JSON.stringify({ name: 'personal-u1-abcd', displayName: 'My kit' }),
       'Plugins/personal-u1-abcd/access.md': privateTo(ALI),
     });
-    expect(await legacy.svc.ensurePersonalPlugin(ALI)).toEqual({
-      folder: 'Plugins/personal-u1-abcd',
-      path: 'Plugins/personal-u1-abcd',
-      skillsDir: 'Plugins/personal-u1-abcd/skills',
-      name: 'personal-u1-abcd',
-      displayName: 'My kit',
-      created: false,
-    });
-    expect(legacy.writeFile).not.toHaveBeenCalled();
-    await legacy.expectPrivateTo(ALI.email, 'Plugins/personal-u1-abcd');
+    expect(await legacy.svc.ensurePersonalPlugin(ALI)).toMatchObject({ path: 'Plugins/personal/ali-u1-abcd', created: true });
+    await legacy.expectPrivateTo(ALI.email, 'Plugins/personal/ali-u1-abcd');
   });
 
-  // Fault: since 23900bee4 a plugin at Plugins/personal is not checked for, so the personal plugin is made inside it and listed nowhere.
-  it.fails('is made at the legacy path when a plugin already claims Plugins/personal, never inside it', async () => {
+  it('is refused with 409 when a plugin holds Plugins/personal, and nothing is made inside it', async () => {
     const h = await harness({
       'Plugins/personal/plugin.json': JSON.stringify({ name: 'personal-tools' }),
       'Plugins/personal/access.md': '---\n---\nread:\n  - everyone\n',
     });
-    expect(await h.svc.ensurePersonalPlugin(ALI)).toMatchObject({ path: 'Plugins/personal-u1-abcd', created: true });
-    await h.expectPrivateTo(ALI.email, 'Plugins/personal-u1-abcd');
+    await expect(h.svc.ensurePersonalPlugin(ALI)).rejects.toMatchObject({ status: 409 });
+    expect(await h.exists('Plugins/personal/ali-u1-abcd')).toBe(false);
   });
 });
 
