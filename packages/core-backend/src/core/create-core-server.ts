@@ -727,6 +727,10 @@ export async function createCoreServer(
         return 'user' in acting ? acting.user : acting;
       }
       return req.userId ? ((await core.authService.getUserById(req.userId)) ?? null) : null;
+    }, async (user) => {
+      const had = await core.spaces.service.personalOf(user.id, 'knowledge');
+      const space = had ?? (await core.spaces.service.ensurePersonal({ userId: user.id, email: user.email, fullName: user.name ?? '' }, 'knowledge'));
+      return { name: space.name, created: had === null };
     }),
   );
 
