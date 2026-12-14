@@ -1,18 +1,22 @@
 /**
- * Spaces kept in the database, at the edge of the file tools.
+ * The file tools over nodes (build note 22).
  *
- * A personal space has no repository (D33): its files are nodes. The file
- * tools still read and write them, so an agent works with the tools it has.
- * A call whose path leads into such a space is answered here, before the
- * space paths are translated and before any handler runs, in the tool's
- * usual shape.
+ * What a space holds on its default branch is its nodes, and the nodes are
+ * the truth (D16, D21). A call whose path leads into a space, on that
+ * space's default branch, is answered here: read from the nodes, and
+ * changed through `SpaceFiles`, which queues the change for git when the
+ * space is in a repository. A call on a draft is not answered here: a draft
+ * is a git branch (D20), and the tool's own handler reads and writes it.
  *
- * Such a space has no branch and no draft. Whatever branch a call names, a
- * change applies at once, and the answer says so. What a file was before is
- * kept as a version.
+ * A space kept in the database only (a personal space, D33) has no branch
+ * and no draft: whatever branch a call names, a change applies at once, and
+ * the answer says so. It is its owner's alone (D118). To anyone else a path
+ * into it answers as a path to nothing does: it is not said to exist.
  *
- * A personal space is its owner's alone (D118). To anyone else a path into
- * it answers as a path to nothing does: it is not said to exist.
+ * A space in a repository asks the read and write rules of the path, as the
+ * handlers do. A file whose content a node does not keep (a document, an
+ * image, anything not text, a text above 4 MiB) is read by the tool's own
+ * handler from git: {@link IN_GIT}.
  */
 import { FOLDER_NODE_KIND } from '../node-projection/index.js';
 import type { NodeRecord } from '../nodes/index.js';
@@ -46,7 +50,22 @@ export interface DatabaseSpaceToolsDeps {
   modeOf(args: Record<string, unknown>): 'create' | 'overwrite' | 'update';
   /** `write_file`'s mode gate, as the tool applies it to a file. */
   decideWrite(mode: 'create' | 'overwrite' | 'update', path: string, exists: boolean): 'created' | 'replaced' | 'updated';
+  /** Whether `branch`, a branch reference, is the default branch of its repository. */
+  isDefaultBranch(branch: string): boolean;
+  /** The workspace of a branch: what the access rules of a repository path are asked by. */
+  workspaceIdOf(branch: string): string;
+  /** The read and write rules of a repository path. */
+  access: {
+    canRead(workspaceId: string, userEmail: string, repoPath: string): Promise<boolean>;
+    canWrite(workspaceId: string, userEmail: string, repoPath: string): Promise<boolean>;
+  };
 }
+
+/**
+ * The answer for a file whose content is not kept in its node: the tool's
+ * own handler reads it from git.
+ */
+export const IN_GIT = Symbol('the content is in git, not in the node');
 
 export interface DatabaseSpaceTools {
   /**
@@ -64,7 +83,10 @@ export interface DatabaseSpaceTools {
 interface Placed {
   readonly value: string;
   readonly space: SpaceView;
+  /** The path inside the space. */
   readonly path: string;
+  /** For a space in a repository: where its rules are asked. Null for a space kept in the database. */
+  readonly inRepository: { readonly workspaceId: string; readonly path: string } | null;
 }
 
 export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): DatabaseSpaceTools {
@@ -73,7 +95,10 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
   const isOwn = (space: SpaceView, ctx: ToolContext): boolean =>
     space.kind === 'personal' && space.ownerUserId != null && space.ownerUserId === ctx.user.id;
 
-  /** Where `value` leads, when that is a space kept in the database; null for any other path. */
+  /**
+   * Where `value` leads, when that is a space on its default branch (any
+   * branch, for a space kept in the database); null for any other path.
+   */
   const placeOf = (value: unknown, branch: string): Placed | null => {
     if (typeof value !== 'string' || !value.startsWith(`${kbDirName}/`)) return null;
     let address;
@@ -83,8 +108,37 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
       // A path the resolver refuses is the handler's to refuse, in its own words.
       return null;
     }
-    return address.space !== null && address.repositoryKey === null ? { value, space: address.space, path: address.path } : null;
+    const { space } = address;
+    if (space === null) return null;
+    if (address.repositoryKey === null) return { value, space, path: address.path, inRepository: null };
+    // A draft is a git branch: the tool's own handler answers it.
+    if (!deps.isDefaultBranch(address.branch)) return null;
+    // The resolver answers the path from the repository's root; the nodes are kept by the path inside the space.
+    const inside = space.folder === '' ? address.path : address.path === space.folder ? '' : address.path.slice(space.folder.length + 1);
+    return { value, space, path: inside, inRepository: { workspaceId: deps.workspaceIdOf(address.branch), path: address.path } };
   };
+
+  /** Who changes a space in a repository: the commit's author. */
+  const changeBy = (ctx: ToolContext) => ({
+    author: { name: ctx.user.name, email: ctx.user.email },
+    ...(ctx.user.madeBy ? { madeBy: ctx.user.madeBy } : {}),
+  });
+
+  /** What the answer adds for a space that has no drafts. */
+  const noteOf = (at: Placed): { note?: string } => (at.inRepository === null ? { note: APPLIED_AT_ONCE } : {});
+
+  const mayRead = async (at: Placed, ctx: ToolContext, repoPath = at.inRepository?.path): Promise<boolean> =>
+    at.inRepository === null || (await deps.access.canRead(at.inRepository.workspaceId, ctx.user.email, repoPath!));
+  const mayWrite = async (at: Placed, ctx: ToolContext, repoPath = at.inRepository?.path): Promise<boolean> =>
+    at.inRepository === null || (await deps.access.canWrite(at.inRepository.workspaceId, ctx.user.email, repoPath!));
+  const assertMayRead = async (at: Placed, ctx: ToolContext): Promise<void> => {
+    if (!(await mayRead(at, ctx))) throw new ToolError(`You don't have permission to read "${at.value}".`, 403);
+  };
+  const assertMayWrite = async (at: Placed, ctx: ToolContext): Promise<void> => {
+    if (!(await mayWrite(at, ctx))) throw new ToolError(`You don't have permission to write "${at.value}".`, 403);
+  };
+  /** The repository path of a node of the place's space. */
+  const repoPathOf = (at: Placed, node: NodeRecord): string => (at.space.folder === '' ? node.path! : `${at.space.folder}/${node.path!}`);
 
   const pathOf = (space: SpaceView, path: string): string => `${kbDirName}/${space.name}${path === '' ? '' : `/${path}`}`;
 
@@ -111,20 +165,34 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     return node.kind === FOLDER_NODE_KIND;
   };
 
-  const list = async (at: Placed): Promise<unknown> => {
+  const list = async (at: Placed, ctx: ToolContext): Promise<unknown> => {
+    await assertMayRead(at, ctx);
     if (!(await isFolderAt(at, 'Nothing to list'))) throw notFound(at.value, 'Nothing to list');
-    return { path: at.value, entries: (await files.list(at.space.id, at.path)).map(entryOf) };
+    const nodes = await files.list(at.space.id, at.path);
+    if (at.inRepository === null) return { path: at.value, entries: nodes.map(entryOf) };
+    // A folder is always named, as in a listing from git; a file only to who may read it.
+    const entries = [];
+    for (const node of nodes) {
+      const repoPath = repoPathOf(at, node);
+      if (node.kind !== FOLDER_NODE_KIND && !(await mayRead(at, ctx, repoPath))) continue;
+      entries.push({ ...entryOf(node), canWrite: await mayWrite(at, ctx, repoPath) });
+    }
+    return { path: at.value, entries };
   };
 
   const read = async (args: Record<string, unknown>, at: Placed, ctx: ToolContext): Promise<unknown> => {
+    await assertMayRead(at, ctx);
     const node = await fileAt(at);
+    if (node.content === null) return IN_GIT;
     await deps.beforeRead(ctx, args.branch as string, at.value);
     const offset = typeof args.offset === 'number' ? args.offset : undefined;
     const limit = typeof args.limit === 'number' ? args.limit : undefined;
-    return { path: at.value, content: sliceContent(node.content ?? '', offset, limit), canWrite: true };
+    return { path: at.value, content: sliceContent(node.content, offset, limit), canWrite: await mayWrite(at, ctx) };
   };
 
   const stat = async (at: Placed): Promise<unknown> => {
+    // What a repository path's rules, locks and kind say is the handler's own answer.
+    if (at.inRepository !== null) return IN_GIT;
     const access = { read: true, write: true, download: true, owner: true };
     if (await isFolderAt(at)) {
       const top = at.path === '';
@@ -144,7 +212,8 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     };
   };
 
-  const grep = async (args: Record<string, unknown>, at: Placed): Promise<unknown> => {
+  const grep = async (args: Record<string, unknown>, at: Placed, ctx: ToolContext): Promise<unknown> => {
+    await assertMayRead(at, ctx);
     let pattern: RegExp;
     try {
       pattern = new RegExp(String(args.pattern), args.ignore_case === true ? 'i' : '');
@@ -155,7 +224,9 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     const max = typeof args.max_results === 'number' ? Math.min(args.max_results, GREP_MAX_MATCHES) : GREP_MAX_MATCHES;
     const matches: Array<{ path: string; line: number; text: string }> = [];
     for (const node of searched) {
-      const lines = (node.content ?? '').split('\n');
+      // A file with no text in its node holds nothing to search here.
+      if (node.content === null || !(await mayRead(at, ctx, repoPathOf(at, node)))) continue;
+      const lines = node.content.split('\n');
       for (let i = 0; i < lines.length; i++) {
         if (!pattern.test(lines[i]!)) continue;
         if (matches.length === max) return { matches, truncated: true };
@@ -168,16 +239,20 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
   const write = async (args: Record<string, unknown>, at: Placed, ctx: ToolContext): Promise<unknown> => {
     if (typeof args.content !== 'string') throw new ToolError('`content` must be text.', 400);
     if (at.path === '') throw new ToolError(`"${at.value}" is a space, not a file.`, 400, { code: 'is_directory', path: at.value });
+    await assertMayWrite(at, ctx);
     const there = await files.at(at.space.id, at.path);
     const outcome = deps.decideWrite(deps.modeOf(args), at.value, there !== null);
     await deps.beforeWrite(ctx, args.branch as string, at.value);
-    await files.write(at.space.id, at.path, args.content, ctx.user.id);
-    return { path: at.value, bytes: Buffer.byteLength(args.content, 'utf-8'), outcome, note: APPLIED_AT_ONCE };
+    await files.write(at.space.id, at.path, args.content, ctx.user.id, changeBy(ctx));
+    return { path: at.value, bytes: Buffer.byteLength(args.content, 'utf-8'), outcome, ...noteOf(at) };
   };
 
   const edit = async (args: Record<string, unknown>, at: Placed, ctx: ToolContext): Promise<unknown> => {
+    await assertMayWrite(at, ctx);
     await deps.beforeRead(ctx, args.branch as string, at.value);
-    const current = (await fileAt(at)).content ?? '';
+    const node = await fileAt(at);
+    if (node.content === null) throw new ToolError(`"${at.value}" is not a text file, so it cannot be edited as text.`, 400, { kind: 'binary_not_writable', path: at.value });
+    const current = node.content;
     const oldStr = String(args.old_string ?? '');
     const newStr = String(args.new_string ?? '');
     // `split`/`join`, as `edit_file` edits a file: `String.replace` would read `$&` in `new_string` as a pattern.
@@ -188,21 +263,33 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
       throw new ToolError(`old_string appears ${count} times — add more context to make it unique, or set replace_all.`, 400);
     }
     await deps.beforeWrite(ctx, args.branch as string, at.value);
-    await files.write(at.space.id, at.path, pieces.join(newStr), ctx.user.id);
-    return { path: at.value, replaced: count, note: APPLIED_AT_ONCE };
+    await files.write(at.space.id, at.path, pieces.join(newStr), ctx.user.id, changeBy(ctx));
+    return { path: at.value, replaced: count, ...noteOf(at) };
   };
 
   const removeFile = async (args: Record<string, unknown>, at: Placed, ctx: ToolContext): Promise<unknown> => {
+    await assertMayWrite(at, ctx);
     await fileAt(at);
     await deps.beforeWrite(ctx, args.branch as string, at.value);
-    await files.remove(at.space.id, at.path);
-    return { path: at.value, deleted: true, note: APPLIED_AT_ONCE };
+    await files.remove(at.space.id, at.path, changeBy(ctx));
+    return { path: at.value, deleted: true, ...noteOf(at) };
+  };
+
+  /** Every file of a folder must be the caller's to write, or none of it goes. */
+  const assertMayWriteAll = async (at: Placed, ctx: ToolContext, inside: readonly NodeRecord[]): Promise<void> => {
+    await assertMayWrite(at, ctx);
+    for (const node of inside) {
+      if (!(await mayWrite(at, ctx, repoPathOf(at, node)))) {
+        throw new ToolError(`You don't have permission to write "${pathOf(at.space, node.path!)}", which is in "${at.value}".`, 403);
+      }
+    }
   };
 
   const removeFolder = async (args: Record<string, unknown>, at: Placed, ctx: ToolContext): Promise<unknown> => {
     if (at.path === '') throw new ToolError('A space is removed in its settings, not with delete_folder.', 400, { code: 'is_space', path: at.value });
     if (!(await isFolderAt(at))) throw new ToolError(`"${at.value}" is a file. Delete it with delete_file.`, 400, { code: 'not_a_directory', path: at.value });
     const inside = await files.filesBelow(at.space.id, at.path);
+    await assertMayWriteAll(at, ctx, inside);
     const impact = {
       path: at.value,
       kind: 'folder',
@@ -216,30 +303,36 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
       return { ...impact, confirmationRequired: true, message: 'Nothing was deleted: the folder is not empty. Call again with `confirm: true`.' };
     }
     await deps.beforeWrite(ctx, args.branch as string, at.value);
-    await files.remove(at.space.id, at.path);
-    return { ...impact, deleted: true, message: `Deleted the folder and ${inside.length} file(s). ${APPLIED_AT_ONCE}` };
+    await files.remove(at.space.id, at.path, changeBy(ctx));
+    const said = at.inRepository === null ? ` ${APPLIED_AT_ONCE}` : '';
+    return { ...impact, deleted: true, message: `Deleted the folder and ${inside.length} file(s).${said}` };
   };
 
   const move = async (args: Record<string, unknown>, from: Placed, to: Placed | null, ctx: ToolContext): Promise<unknown> => {
     if (to === null || to.space.id !== from.space.id) {
-      throw new ToolError('A file of a personal space moves inside that space only. To put it elsewhere, write it there and delete it here.', 400, {
+      throw new ToolError('A file moves inside its space only. To put it in another space, write it there and delete it here.', 400, {
         code: 'cross_space_move',
         path: from.value,
       });
     }
     if (from.path === '' || to.path === '') throw new ToolError('A space is renamed in its settings, not moved.', 400, { code: 'is_space', path: from.value });
     const folder = await isFolderAt(from);
-    const descendants = folder ? (await files.filesBelow(from.space.id, from.path)).length : 1;
-    const impact = { src: from.value, dest: to.value, kind: folder ? 'folder' : 'file', descendants, accessChanges: false, allowed: true };
+    const inside = folder ? await files.filesBelow(from.space.id, from.path) : [];
+    await assertMayWriteAll(from, ctx, inside);
+    await assertMayWrite(to, ctx);
+    const impact = { src: from.value, dest: to.value, kind: folder ? 'folder' : 'file', descendants: folder ? inside.length : 1, accessChanges: false, allowed: true };
     if (args.dryRun === true) return { ...impact, dryRun: true, message: 'Nothing was moved: this was a dry run.' };
     await deps.beforeWrite(ctx, args.branch as string, from.value);
     await deps.beforeWrite(ctx, args.branch as string, to.value);
-    await files.move(from.space.id, from.path, to.path, ctx.user.id);
-    return { ...impact, moved: true, message: `Moved. Links to it are not rewritten in a personal space. ${APPLIED_AT_ONCE}` };
+    await files.move(from.space.id, from.path, to.path, ctx.user.id, changeBy(ctx));
+    const said = from.inRepository === null ? ` ${APPLIED_AT_ONCE}` : '';
+    // A link by id still leads to it; a link by path does not, and is not rewritten.
+    return { ...impact, moved: true, message: `Moved. Links that name its old path are not rewritten.${said}` };
   };
 
   const mkdir = async (args: Record<string, unknown>, at: Placed, ctx: ToolContext): Promise<unknown> => {
     if (at.path !== '') {
+      await assertMayWrite(at, ctx);
       await deps.beforeWrite(ctx, args.branch as string, at.value);
       await files.makeFolder(at.space.id, at.path, ctx.user.id);
     }
@@ -267,13 +360,15 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
       return (async () => {
         // Somebody else's personal space answers as nothing does: with the
         // tool's own words for a missing place, or the answer says it is there.
-        for (const at of placed.values()) if (at !== null && !isOwn(at.space, ctx)) throw notFound(at.value, MISSING_LEAD[tool]);
+        for (const at of placed.values()) {
+          if (at !== null && at.inRepository === null && !isOwn(at.space, ctx)) throw notFound(at.value, MISSING_LEAD[tool]);
+        }
         const at = of('path');
         if (at !== null) {
-          if (tool === 'list_files') return list(at);
+          if (tool === 'list_files') return list(at, ctx);
           if (tool === 'read_file') return read(args, at, ctx);
           if (tool === 'file_stat') return stat(at);
-          if (tool === 'grep') return grep(args, at);
+          if (tool === 'grep') return grep(args, at, ctx);
           if (tool === 'write_file') return write(args, at, ctx);
           if (tool === 'edit_file') return edit(args, at, ctx);
           if (tool === 'delete_file') return removeFile(args, at, ctx);
@@ -282,6 +377,8 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
         }
         const from = of('src');
         if (tool === 'move_file' && from !== null) return move(args, from, of('dest'), ctx);
+        // A tool not written over nodes yet, in a space that has git: its own handler.
+        if (here.inRepository !== null) return IN_GIT;
         throw new ToolError(
           `"${here.value}" is in a personal space, which is kept in the database. Use read_file, list_files, file_stat, grep, ` +
             'write_file, edit_file, mkdir, move_file, delete_file or delete_folder there.',

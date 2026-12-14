@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { ChangeAuthor, ChangeQueueItem, IChangeQueue } from '../change-queue/index.js';
 import type { DbExecutor } from '../database/index.js';
-import { FOLDER_NODE_KIND, fileNodeInput } from '../node-projection/index.js';
+import { FOLDER_NODE_KIND, fileNodeInput, withItsId } from '../node-projection/index.js';
 import {
   NodeRefusedError,
   assertNodePath,
@@ -130,8 +130,10 @@ export class SpaceFiles {
    * Make the file at `path` hold `content`. The folders it lies in are made
    * when they are not there. What the file held before is kept as a version.
    */
-  async write(spaceId: string, path: string, content: string, by: string | null, as?: ChangeBy): Promise<SpaceFileWrite> {
+  async write(spaceId: string, path: string, text: string, by: string | null, as?: ChangeBy): Promise<SpaceFileWrite> {
     assertNodePath(path);
+    // A Markdown file carries its id from its first save (D87), so no commit of its own follows to give it one.
+    const content = withItsId(path, text);
     const size = Buffer.byteLength(content, 'utf-8');
     if (size > SPACE_FILE_MAX_BYTES) refuse(`"${path}" is larger than ${SPACE_FILE_MAX_BYTES / (1024 * 1024)} MiB.`, 'space-file-too-large', 413);
     if (content.includes('\0')) refuse(`"${path}" is not text: it holds a NUL character.`, 'space-file-not-text');
