@@ -39,6 +39,21 @@ export function catalogueFileOf(
 }
 
 /**
+ * A catalogue path that lies in the person's own personal Skills & Tools
+ * space: the space, and the path inside it. Null for every other path. Such
+ * an item is on no branch: it is read, saved and removed through the
+ * space's own routes, and shown on the personal space's page.
+ */
+export function personalCataloguePlaceOf(cataloguePath: string): { spaceId: string; inside: string } | null {
+  for (const space of currentSpaceAddresses().personal) {
+    if (space.app !== 'skills') continue;
+    if (cataloguePath === space.name) return { spaceId: space.id, inside: '' };
+    if (cataloguePath.startsWith(`${space.name}/`)) return { spaceId: space.id, inside: cataloguePath.slice(space.name.length + 1) };
+  }
+  return null;
+}
+
+/**
  * Where a catalogue path is kept, or null when no space holds it.
  * The spaces are the ones an address can name (`configureSpaceAddresses`):
  * one list, said by the provider that loads them.

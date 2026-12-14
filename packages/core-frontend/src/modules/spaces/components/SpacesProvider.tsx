@@ -79,8 +79,8 @@ export function SpacesProvider({ children }: { children: ReactNode }) {
     configureOtherRepositoryDefaults(loaded.spaces.map((space) => space.defaultBranch ?? ''));
     // And which spaces there are, for every address built or read below and
     // for where a catalogue path is kept: one list for both.
-    configureSpaceAddresses({ spaces: loaded.spaces });
-  }, [loaded.spaces]);
+    configureSpaceAddresses({ spaces: loaded.spaces, personal: loaded.personal });
+  }, [loaded.spaces, loaded.personal]);
 
   const value = useMemo<SpacesState>(
     () => ({ spaces: loaded.spaces, personal: loaded.personal, mayManage: loaded.mayManage, loading, refresh, put }),
