@@ -480,6 +480,34 @@ export const CORE_SETTINGS: SettingDef[] = [
 
   {
     /**
+     * What an admin tells every connected agent about this deployment: the
+     * text sent after the platform's own header at the start of each session
+     * (`modules/agent-instructions`). It belongs to the deployment and to no
+     * space, so it is kept here (D17). Written by the admin route of that
+     * module alone. A blank clears it. The composer cuts what it sends at
+     * its own cap; this bound only keeps a row from holding a whole file
+     * someone pasted by mistake.
+     */
+    key: 'agentDescription',
+    section: 'knowledge-base',
+    internal: true,
+    blankMeansDefault: true,
+    validate: (v) => (v.length > 100_000 ? 'The description is too long.' : null),
+  },
+  {
+    /**
+     * Set once, at the first start on a version that keeps the description
+     * above in the database: a deployment that had written it into
+     * `mcp-description.md` at the root of its repository has that text copied
+     * then, and never again, so a description cleared later stays cleared.
+     */
+    key: 'agentDescriptionImported',
+    section: 'knowledge-base',
+    internal: true,
+  },
+
+  {
+    /**
      * Which starter pack the first admin chose for a new knowledge base — a
      * pack's id, or `none` for "I'll start from scratch" — written once, by
      * the deployment, when the choice landed (see

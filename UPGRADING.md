@@ -60,6 +60,17 @@ connection are on the admin's **Deployment** page.
 If you copied a compose file from an earlier release, take this release's:
 it still passes the variables above through, which the first start needs.
 
+### The description for agents moves out of the repository (next release)
+
+What an admin tells every connected agent about the deployment was kept in
+`mcp-description.md` at the root of the repository. It is kept in the
+database now, and edited where it always was: on the **External agent
+access** page, under "What agents are told".
+
+At the first start the file's text is copied over, once. After that the
+file is no longer read: editing it in git changes nothing, and you can
+delete it.
+
 ### Staged files move to the backups volume (next release)
 
 Chat attachments and saved tool results belong to the person who staged

@@ -2,8 +2,8 @@
  * What a connected agent is told at the start of an MCP session, composed
  * from three layers: a platform header the code owns, the rules every file tool
  * shares (`shared-file-rules.ts`, the same text the managed guide carries), and
- * the deployment preamble an admin writes in `mcp-description.md` at the
- * repository root.
+ * the deployment's own description, which an admin writes on the External
+ * agent access page (`description.ts`).
  *
  * Two channels carry the result. The full text goes out as `instructions` on
  * the initialize handshake, which Claude Code, Claude Desktop and Cursor place

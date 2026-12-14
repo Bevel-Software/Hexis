@@ -94,7 +94,7 @@ import type { AuthUser } from '@bevel-software/platform-shared';
 import { GIT_SHA } from '../version.js';
 import { publicConfig } from './public-config.js';
 import { createReadiness } from './readiness.js';
-import { createAgentInstructionsRoutes } from '../modules/agent-instructions/index.js';
+import { createAgentDescriptionRoutes, createAgentInstructionsRoutes } from '../modules/agent-instructions/index.js';
 import type { CoreServices } from './create-core-services.js';
 import { createWriteAccessRoutes, createWriteGateMiddleware } from '../modules/write-access/write-access.js';
 import { createEmbedRoutes, createEmbedLinkRoutes } from '../modules/embed/embed.routes.js';
@@ -1002,8 +1002,15 @@ export async function createCoreServer(
       (work) => core.state.locks.run(LOCKS.setupSave, ['deployment'], work),
     ),
   );
-  // Connecting a repository on GitHub through a GitHub App: the round trips
-  // to GitHub the setup screen starts, behind the same sign-in.
+  // The admin's editor of what every connected agent is told about this
+  // deployment, behind the application's sign-in.
+  app.use(
+    '/api',
+    core.authMiddleware,
+    createAgentDescriptionRoutes({ isAdmin: (email) => core.adminAccess.isAdmin(email), description: core.agentDescription }),
+  );
+  // Connecting GitHub through a GitHub App: the round trips to GitHub the
+  // Deployment page starts, behind the same sign-in.
   app.use(
     '/api',
     core.authMiddleware,

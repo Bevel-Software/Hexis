@@ -237,7 +237,7 @@ import { ManualInHand } from '../modules/mcp/manual-in-hand.js';
 import { registerCallable } from '@utcp/direct-call';
 import { AgentAuditService, retentionDaysFrom } from '../modules/audit/agent-audit.service.js';
 import { isUuid } from '../modules/audit/audit.contract.js';
-import { readAgentPreamble, type AgentPreambleReader } from '../modules/agent-instructions/index.js';
+import { AgentDescription, readFormerDescriptionFile, type AgentPreambleReader } from '../modules/agent-instructions/index.js';
 import {
   agentGuideSections,
   joinGuideSections,
@@ -380,11 +380,13 @@ export interface CoreServices {
   toolManualService: ToolManualService;
   pendingToolsService: PendingToolsService;
   /**
-   * Reads the admin's `mcp-description.md` on the default branch with
-   * platform rights: the one reader behind every MCP session's instructions
-   * and `GET /api/agent/instructions`. See modules/agent-instructions.
+   * Reads the admin's own description of the deployment: the one reader
+   * behind every MCP session's instructions and `GET /api/agent/instructions`.
+   * See modules/agent-instructions.
    */
   readAgentPreamble: AgentPreambleReader;
+  /** The description itself, for the admin's editor. */
+  agentDescription: AgentDescription;
   /**
    * Composes the platform's agent guide for the layout in effect, through
    * the distribution's hook when it passed one: what `get_agent_guide`
@@ -2534,12 +2536,19 @@ async function buildCoreServices(
     stateSecret: config.jwtSecret,
     publicFrontendUrl: config.publicFrontendUrl,
   });
-  // What every connected agent is told at initialize: the admin's preamble
-  // at the repository root, read as the platform (the root is default-deny
-  // for readers, and the preamble is a broadcast). One reader, two consumers:
-  // the proxy below composes in-process per request; the agent-facing route
-  // serves the same composition to the local bridge and the frontend card.
-  const readPreamble: AgentPreambleReader = () => readAgentPreamble(workspaceService, kb, disk);
+  // What every connected agent is told at initialize: the admin's own
+  // description of the deployment, kept in its settings (D17). One reader,
+  // two consumers: the proxy below composes in-process per request; the
+  // agent-facing route serves the same composition to the local bridge and
+  // the frontend card.
+  const agentDescription = new AgentDescription(settings);
+  const readPreamble: AgentPreambleReader = agentDescription.reader;
+  // A deployment that wrote it into `mcp-description.md` at the root of its
+  // repository has that text copied over, once. Not waited for: until it
+  // lands, agents get the platform's text alone, as on a deployment with none.
+  void agentDescription
+    .importOnce(() => readFormerDescriptionFile(workspaceService, kb, disk))
+    .catch((err: unknown) => logger('agent-instructions').warn('the agent description could not be copied from its former file:', { err }));
   // The guide every agent is told to read first, composed when asked for —
   // the layout and the default branch are read per call, so a name the setup
   // save applies lands without a restart, and the distribution's hook sees
@@ -3290,6 +3299,7 @@ async function buildCoreServices(
     toolManualService,
     pendingToolsService,
     readAgentPreamble: readPreamble,
+    agentDescription,
     agentGuide,
     agentGuideSections: agentGuideSectionsReader,
     pluginIndexService,

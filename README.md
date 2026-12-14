@@ -350,8 +350,8 @@ narrow the field, `get_skill` returns one skill at call time.
 
 Every MCP session starts with instructions: a fixed platform header that says
 what Hexis is and to search the knowledge base before answering from memory,
-followed by `mcp-description.md` from the root of your repository, where an
-admin describes what the knowledge base holds and when to consult it. Clients
+followed by your own description, where an admin says what the knowledge
+base holds and when to consult it. Clients
 that read the handshake (Claude Code, Claude Desktop, Cursor) put it in the
 system prompt; for the ones that do not, the first line is also shown on the
 four core tools. The External agent access page shows everyone exactly what agents get, under "What agents are told" at the foot of its Connect your agent card; an admin edits the description there.

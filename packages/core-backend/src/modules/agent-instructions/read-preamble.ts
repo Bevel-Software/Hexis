@@ -6,21 +6,18 @@ import { gitBranchOf } from '../../shared/workspace-id.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import { PREAMBLE_FILE } from './compose.js';
 
-/** The one reader both the hosted proxy and the agent-facing route call. */
-export type AgentPreambleReader = () => Promise<string | null>;
-
 /** The two workspace operations the reader needs, so a test can stand in for the service. */
 export type PreambleWorkspace = Pick<WorkspaceService, 'getOrCreateForBranch' | 'getWorkspacePath'>;
 
 /**
- * The raw content of `mcp-description.md` on the default branch, read with
- * PLATFORM privileges: the root is default-deny for reads, and the preamble is
- * a broadcast the admin writes for every connected agent, so it is never read
- * as the caller. `null` only for an ABSENT file (the disk's own definition of
+ * FOR THE ONE COPY AT UPGRADE ONLY (`AgentDescription.importOnce`): the
+ * description is kept in the database now, and nothing else reads this file.
+ *
+ * The raw content of `mcp-description.md` at the root of the repository a
+ * deployment had before spaces, on its default branch, read with PLATFORM
+ * privileges. `null` only for an ABSENT file (the disk's own definition of
  * absence); any other failure throws, so a disk fault never masquerades as
- * "no preamble". The workspace is
- * created first when it does not exist yet, exactly as the plugin archive
- * route does.
+ * "no description".
  *
  * SYMLINKS ARE REFUSED, the same rule the plugin archive applies. This file is
  * read as the platform and sent to every agent, so a link at this name (they
@@ -41,7 +38,7 @@ export type PreambleWorkspace = Pick<WorkspaceService, 'getOrCreateForBranch' | 
  * path is `<kbDirName>/mcp-description.md`, the same shape `SkillService` and
  * the archive route use.
  */
-export async function readAgentPreamble(
+export async function readFormerDescriptionFile(
   workspace: PreambleWorkspace,
   kb: Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'defaultWorkspaceId'>,
   disk: IFsProbe,

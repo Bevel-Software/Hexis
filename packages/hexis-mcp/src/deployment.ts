@@ -298,7 +298,7 @@ function mcpUrlFromConfig(config: HexisMcpConfig, body: { mcpUrl?: unknown }): s
 
 /**
  * What every connected agent is told at session start, as the deployment
- * composes it: the platform header plus the admin's `mcp-description.md`.
+ * composes it: the platform header plus the admin's own description.
  * Passed verbatim as this server's own `instructions`, so a client connected
  * here receives exactly what one connected to the hosted endpoint receives.
  *

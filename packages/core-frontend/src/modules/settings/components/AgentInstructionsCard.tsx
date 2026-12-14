@@ -1,12 +1,10 @@
 import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { Pencil } from 'lucide-react';
 import { AdminContext } from '../../admin';
-import { WorkspaceContext } from '../../workspace';
 import { Button } from '../../../shared/components';
 import { Markdown } from '../../../shared/markdown/Markdown';
 import {
   PREAMBLE_CAP,
-  PREAMBLE_FILE,
   TOOL_PREFIX_CAP,
   fetchEditableAgentDescription,
   fetchAgentInstructions,
@@ -57,16 +55,15 @@ const DESCRIPTION_MARKDOWN =
  * (beside the text itself the status would say it twice). Spacing is the
  * card's (`className`).
  *
- * Both contexts are read WITHOUT their hooks' provider guard: the page renders
- * in tests and in shells that mount no admin or workspace provider, and a
- * card that throws there would take the whole page with it. Absent admin
- * context means no Edit action; absent `kbDirName` means no Edit action yet.
+ * The admin context is read WITHOUT its hook's provider guard: the page
+ * renders in tests and in shells that mount no admin provider, and a card
+ * that throws there would take the whole page with it. Absent admin context
+ * means no Edit action.
  */
 export function AgentInstructionsCard({ className }: { className?: string }) {
   /** The row is named by its title alone: the status is what it says, not what it is. */
   const titleId = useId();
   const isAdmin = useContext(AdminContext)?.isAdmin ?? false;
-  const kbDirName = useContext(WorkspaceContext)?.kbDirName ?? null;
   const [state, setState] = useState<State>({ status: 'loading' });
   const [editor, setEditor] = useState<(EditableAgentDescription & { value: string }) | null>(null);
   const [editBusy, setEditBusy] = useState<'loading' | 'saving' | null>(null);
@@ -111,17 +108,14 @@ export function AgentInstructionsCard({ className }: { className?: string }) {
     };
   }, [loadInstructions]);
 
-  // The editor is offered only once the KB dir name is known: the save path
-  // otherwise has a missing segment and cannot safely target the source file.
-  // Any falsy name, not just null, so the offer matches `beginEdit`'s guard.
-  const canEdit = isAdmin && Boolean(kbDirName);
+  const canEdit = isAdmin;
 
   const beginEdit = async () => {
-    if (!kbDirName || editBusy) return;
+    if (editBusy) return;
     setEditError(null);
     setEditBusy('loading');
     try {
-      const editable = await fetchEditableAgentDescription(kbDirName);
+      const editable = await fetchEditableAgentDescription();
       setEditor({ ...editable, value: editable.description });
     } catch (err) {
       setEditError(err instanceof Error ? err.message : "Couldn't load the description editor.");
@@ -131,11 +125,11 @@ export function AgentInstructionsCard({ className }: { className?: string }) {
   };
 
   const saveEdit = async () => {
-    if (!kbDirName || !editor || editBusy) return;
+    if (!editor || editBusy) return;
     setEditError(null);
     setEditBusy('saving');
     try {
-      await saveAgentDescription(editor.workspaceId, kbDirName, editor.source, editor.value);
+      await saveAgentDescription(editor.source, editor.value);
     } catch (err) {
       setEditError(err instanceof Error ? err.message : "Couldn't save the description.");
       setEditBusy(null);
@@ -256,7 +250,7 @@ export function AgentInstructionsCard({ className }: { className?: string }) {
                 from agents.{' '}
                 {canEdit
                   ? 'Open the editor and save: the comment is closed for you, and the text below is sent as it stands.'
-                  : `An admin can close it from this page, or with --> in ${PREAMBLE_FILE} in the repository.`}
+                  : 'An admin can close it from this page.'}
               </p>
             )}
             {state.status === 'ready' && state.data.toolPrefixTruncated && (
