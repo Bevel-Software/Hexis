@@ -1706,41 +1706,88 @@ describe.skipIf(!PG_ADMIN_URL).each([
       const locked = await wes.call('POST', `${route()}/workflow/locks`, { branch, path: target });
       expect(locked.status, JSON.stringify(locked.body)).toBe(200);
       expect(locked.body.acquired).toBe(true);
-      const entries = await queueEntries();
       const copied = await p.admin.tool('copy_file', { branch: 'main', src: `${top}/Held/src.png`, dest: `${top}/Held/dest.png` });
       console.log('DBLFS copy onto a held path', copied.status, JSON.stringify(copied.body).slice(0, 300));
-      const facts = { status: copied.status, node: await nodeAt('Held/dest.png'), entries: (await queueEntries()) - entries };
+      // Only what touches the held path: the access.md the grant above writes is queued beside it.
+      const touching = (await p.core.db.execute(sql`select count(*)::int as n from change_queue_items where path = ${`${s.prefix}Held/dest.png`}`)) as unknown as { rows: Array<{ n: number }> };
+      const facts = { status: copied.status, node: await nodeAt('Held/dest.png'), entries: touching.rows[0]!.n };
       await wes.call('DELETE', `${route()}/workflow/locks`, { branch, path: target });
       expect(facts.status).toBeGreaterThanOrEqual(400);
       expect(facts.node).toBeNull();
       expect(facts.entries).toBe(0);
     }, PG_TEST_TIMEOUT);
 
-    // PINNED (test/tools-over-nodes): the node handlers (database-space-tools.ts: write_file, edit_file, delete_file,
-    // move_file, delete_folder, write_files, copy_file of text) never ask for the editor lock. Before f47a75533 the
-    // lock refused a tool change of a file another person was editing; now write_file and move_file of a held file
-    // answer 200 and change the node under the holder.
-    it.fails('write_file and move_file of a file another person holds the editor lock of are refused, and the nodes stay', async () => {
+    /** Wes takes the editor lock of each file; `run` runs; the locks are released whatever happens. */
+    const whileWesHolds = async <T,>(files: string[], run: () => Promise<T>): Promise<T> => {
+      const branch = s.workspaceId;
+      for (const file of files) {
+        const locked = await wes.call('POST', `${route()}/workflow/locks`, { branch, path: `${KB}/${s.prefix}${file}` });
+        expect(locked.body.acquired, JSON.stringify(locked.body)).toBe(true);
+      }
+      try {
+        return await run();
+      } finally {
+        for (const file of files) await wes.call('DELETE', `${route()}/workflow/locks`, { branch, path: `${KB}/${s.prefix}${file}` });
+      }
+    };
+
+    // Was pinned: the node handlers did not ask the editor lock (fixed in ec124f186).
+    it('write_file and move_file of a file another person holds the editor lock of answer 409 path-held, and the nodes stay', async () => {
       ok(await p.admin.tool('mkdir', { branch: 'main', path: `${top}/Held2` }));
       await grant('Held2', 'write', WES);
       await upload('Held2/held.png', PNG);
       ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/Held2/held.txt`, content: 'held\n' }));
       await settled();
-      const branch = s.workspaceId;
-      for (const file of ['Held2/held.png', 'Held2/held.txt']) {
-        const locked = await wes.call('POST', `${route()}/workflow/locks`, { branch, path: `${KB}/${s.prefix}${file}` });
-        expect(locked.body.acquired).toBe(true);
+      const entries = await queueEntries();
+      const [moved, written, edited, deleted] = await whileWesHolds(['Held2/held.png', 'Held2/held.txt'], async () => [
+        await p.admin.tool('move_file', { branch: 'main', src: `${top}/Held2/held.png`, dest: `${top}/Held2/away.png` }),
+        await p.admin.tool('write_file', { branch: 'main', path: `${top}/Held2/held.txt`, content: 'over a held file\n', mode: 'overwrite' }),
+        await p.admin.tool('edit_file', { branch: 'main', path: `${top}/Held2/held.txt`, old_string: 'held', new_string: 'taken' }),
+        await p.admin.tool('delete_file', { branch: 'main', path: `${top}/Held2/held.txt` }),
+      ]);
+      for (const res of [moved, written, edited, deleted]) {
+        expect(res!.status, JSON.stringify(res!.body)).toBe(409);
+        expect(res!.body).toMatchObject({ kind: 'path-held' });
       }
-      const moved = await p.admin.tool('move_file', { branch: 'main', src: `${top}/Held2/held.png`, dest: `${top}/Held2/away.png` });
-      const written = await p.admin.tool('write_file', { branch: 'main', path: `${top}/Held2/held.txt`, content: 'over a held file\n', mode: 'overwrite' });
-      const facts = {
-        moveRefused: moved.status >= 400,
-        pngStays: (await nodeAt('Held2/held.png')) !== null,
-        writeRefused: written.status >= 400,
-        textStays: (await nodeAt('Held2/held.txt'))!.content === 'held\n',
-      };
-      for (const file of ['Held2/held.png', 'Held2/held.txt']) await wes.call('DELETE', `${route()}/workflow/locks`, { branch, path: `${KB}/${s.prefix}${file}` });
-      expect(facts).toEqual({ moveRefused: true, pngStays: true, writeRefused: true, textStays: true });
+      expect(await nodeAt('Held2/held.png')).not.toBeNull();
+      expect(await nodeAt('Held2/away.png')).toBeNull();
+      expect((await nodeAt('Held2/held.txt'))!.content).toBe('held\n');
+      expect(await queueEntries()).toBe(entries);
+    }, PG_TEST_TIMEOUT);
+
+    it('delete_folder and move_file of a folder holding a file another person is editing: 409 path-held, nothing changed', async () => {
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/HeldDir/free.txt`, content: 'free\n' }));
+      ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/HeldDir/deep/busy.txt`, content: 'busy\n' }));
+      await grant('HeldDir', 'write', WES);
+      await settled();
+      const entries = await queueEntries();
+      const [deleted, moved] = await whileWesHolds(['HeldDir/deep/busy.txt'], async () => [
+        await p.admin.tool('delete_folder', { branch: 'main', path: `${top}/HeldDir`, confirm: true }),
+        await p.admin.tool('move_file', { branch: 'main', src: `${top}/HeldDir`, dest: `${top}/HeldDirMoved` }),
+      ]);
+      for (const res of [deleted, moved]) {
+        expect(res!.status, JSON.stringify(res!.body)).toBe(409);
+        expect(res!.body).toMatchObject({ kind: 'path-held' });
+      }
+      expect((await nodeAt('HeldDir/free.txt'))!.content).toBe('free\n');
+      expect((await nodeAt('HeldDir/deep/busy.txt'))!.content).toBe('busy\n');
+      expect(await nodeAt('HeldDirMoved')).toBeNull();
+      expect(await queueEntries()).toBe(entries);
+    }, PG_TEST_TIMEOUT);
+
+    it("the caller's own editor lock does not stop their own tool change", async () => {
+      ok(await p.admin.tool('mkdir', { branch: 'main', path: `${top}/Own` }));
+      await grant('Own', 'write', WES);
+      ok(await wes.tool('write_file', { branch: 'main', path: `${top}/Own/mine.txt`, content: 'mine\n' }));
+      ok(await wes.tool('write_file', { branch: 'main', path: `${top}/Own/Dir/in.txt`, content: 'in\n' }));
+      await settled();
+      await whileWesHolds(['Own/mine.txt', 'Own/Dir/in.txt'], async () => {
+        ok(await wes.tool('edit_file', { branch: 'main', path: `${top}/Own/mine.txt`, old_string: 'mine', new_string: 'still mine' }));
+        ok(await wes.tool('move_file', { branch: 'main', src: `${top}/Own/Dir`, dest: `${top}/Own/Moved` }));
+      });
+      expect((await nodeAt('Own/mine.txt'))!.content).toBe('still mine\n');
+      expect((await nodeAt('Own/Moved/in.txt'))!.content).toBe('in\n');
+      await eventually('the edit in git', async () => (await committed('Own/mine.txt')) === 'still mine\n');
     }, PG_TEST_TIMEOUT);
 
     it('a path in no space keeps the old behaviour: no queue entry, the old commit', async () => {
