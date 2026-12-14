@@ -443,6 +443,13 @@ export interface DefaultBranchContent {
   place(workspaceId: string, wsPath: string): DefaultBranchPlace | null;
   /** The file's text; `absent` when nothing is at the place; `not-text` when its node keeps no text (git holds its bytes). */
   read(place: DefaultBranchPlace): Promise<{ text: string } | 'absent' | 'not-text'>;
+  /**
+   * The bytes of the file at the place, text or not; `absent` when no file
+   * is there; null when its node names no bytes (the working copy has them).
+   */
+  bytes(place: DefaultBranchPlace): Promise<Buffer | 'absent' | null>;
+  /** Write a file whatever its bytes are: text as text, anything else kept in git (D29). Git follows. */
+  writeBytes(place: DefaultBranchPlace, bytes: Uint8Array, author: DraftAuthor): Promise<void>;
   /** What is at the place: a file, a folder (the space itself is one), or nothing. */
   kind(place: DefaultBranchPlace): Promise<'file' | 'dir' | null>;
   /**
@@ -2573,6 +2580,13 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   async readFileBinary(workspaceId: string, wsPath: string): Promise<Buffer> {
+    // A space's default branch: the bytes the node holds or names, before git's working copy has them.
+    const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    if (inNodes) {
+      const now = await this.defaultContent!.bytes(inNodes);
+      if (now === 'absent') throw Object.assign(new Error(`ENOENT: no such file or directory, open '${wsPath}'`), { code: 'ENOENT' });
+      if (now !== null) return now;
+    }
     const at = await this.readLocated(workspaceId, wsPath);
     await this.guardRead(at);
     return at.view ? at.view.readBytes(at.absolutePath) : fs.readFile(at.absolutePath);
@@ -2584,6 +2598,8 @@ export class WorkspaceService implements IWorkspaceService {
    * mint), on a file that may be hundreds of megabytes.
    */
   async isFile(workspaceId: string, wsPath: string): Promise<boolean> {
+    const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    if (inNodes) return (await this.defaultContent!.kind(inNodes)) === 'file';
     const at = await this.readLocated(workspaceId, wsPath);
     await this.guardRead(at);
     const { absolutePath } = at;
@@ -3567,6 +3583,9 @@ export class WorkspaceService implements IWorkspaceService {
 
   async writeFileBinary(workspaceId: string, wsPath: string, data: Uint8Array, author?: DraftAuthor): Promise<void> {
     const who = this.authorOf(author);
+    // A space's default branch: the node is written, and git follows.
+    const inNodes = who ? (this.defaultContent?.place(workspaceId, wsPath) ?? null) : null;
+    if (inNodes && inNodes.path !== '') return this.defaultContent!.writeBytes(inNodes, data, who!);
     const inStore = who ? await this.storeWriteAt(workspaceId, wsPath) : null;
     if (inStore) return this.writeToStore(inStore, Buffer.from(data), who!);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);

@@ -15,6 +15,11 @@ export interface WalkedSpace {
   list(inside: string): Promise<Array<{ name: string; folder: boolean }> | null>;
   /** The text of the file at `inside`; null when there is none, or its node keeps no text. */
   text(inside: string): Promise<string | null>;
+  /**
+   * The bytes of a file whose node keeps no text, from the repository's
+   * objects; null when nothing names them, and the working copy is read.
+   */
+  bytes?(inside: string): Promise<Buffer | null>;
 }
 
 const folderStat: EntryStat = { isFile: () => false, isDirectory: () => true, isSymbolicLink: () => false };
@@ -30,7 +35,9 @@ const absent = (abs: string): Error => Object.assign(new Error(`ENOENT: no such 
  * Inside the folder a space shows, what is there is what the space's nodes
  * say: a file written a moment ago is there before git has it, and one
  * removed is gone. A file whose node keeps no text (a document, an image, a
- * large text) has its bytes in git, and is read from the working copy.
+ * large text) has its bytes in git: they are read from the repository's
+ * objects by the name the node keeps, or from the working copy when the
+ * node names none.
  * Everything else (the workspace folder, what lies beside the repository, a
  * path of the repository in no space) is read from the working copy, as
  * before. The folders that lead down to a space are there even when the
@@ -138,7 +145,8 @@ export class DefaultBranchTree implements ITreeWalker, IFsProbe {
     const text = await at.space.text(at.inside);
     if (text !== null) return Buffer.from(text, 'utf-8');
     if ((await at.space.kind(at.inside)) !== 'file') throw absent(abs);
-    return fs.readFile(abs);
+    // The node names the bytes: an upload made a moment ago is read before git's working copy has it.
+    return (await at.space.bytes?.(at.inside)) ?? fs.readFile(abs);
   }
 
   readJsonObject(abs: string): Promise<Record<string, unknown> | null> {
