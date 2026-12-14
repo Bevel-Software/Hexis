@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLogger } from '../../../shared/logging.js';
-import type { ILogger, LogFields } from '../../../shared/logger.contract.js';
+import type { ILogger } from '../../../shared/logger.contract.js';
 import { IdRepair, type IdRepairDeps } from '../index.js';
 
 /**
@@ -10,14 +10,24 @@ import { IdRepair, type IdRepairDeps } from '../index.js';
  * fails is logged while the others go on.
  */
 
-/** Files by `<space>:<path>`, ids taken by nodes, and what was written. */
-function world(files: Record<string, string>, takenIds: string[]) {
+/**
+ * Files by `<space>:<path>`, ids taken by nodes, and what was written.
+ * `heldBy` names the file whose own node has an id (`<space>:<path>`): that
+ * file's node does not count as a holder when that file asks (b9c99e07e).
+ */
+function world(files: Record<string, string>, takenIds: string[], heldBy: Record<string, string> = {}) {
   const store = new Map(Object.entries(files));
   const taken = new Set(takenIds);
+  /** Every ask, as `<id> for <space>:<path>`. */
+  const asked: string[] = [];
   const writes: Array<{ at: string; text: string }> = [];
   let failWritesOf: string | null = null;
   const deps: IdRepairDeps = {
-    taken: async (id) => taken.has(id),
+    taken: async (id, file) => {
+      const at = `${file.spaceId}:${file.path}`;
+      asked.push(`${id} for ${at}`);
+      return taken.has(id) && heldBy[id] !== at;
+    },
     read: async (spaceId, path) => store.get(`${spaceId}:${path}`) ?? null,
     write: async (spaceId, path, text) => {
       const at = `${spaceId}:${path}`;
@@ -28,6 +38,7 @@ function world(files: Record<string, string>, takenIds: string[]) {
   };
   return {
     repair: new IdRepair(deps),
+    asked,
     writes,
     store,
     failWrites: (at: string) => {
@@ -44,7 +55,7 @@ function capturing(): { logger: ILogger; warned: string[] } {
   const logger: ILogger = {
     debug: () => {},
     info: () => {},
-    warn: (message: string, _fields?: LogFields) => {
+    warn: (message: string) => {
       warned.push(message);
     },
     error: () => {},
@@ -125,5 +136,19 @@ describe('IdRepair', () => {
       { spaceId: 's2', path: 'b.md', id: 'dup' },
     ]);
     expect([store.get('s1:a.md'), store.get('s2:b.md')].map((t) => /id: (\S+)/.exec(t!)![1])).toEqual(['dup2', 'dup3']);
+  });
+
+  it('gives a file with no id back the id its own node had: that node is no holder of it', async () => {
+    const w = world({ 's1:Guide.md': '# Guide\n' }, ['guide'], { guide: 's1:Guide.md' });
+    await w.repair.repair([{ spaceId: 's1', path: 'Guide.md', id: 'guide', missing: true }]);
+    expect(w.asked).toEqual(['guide for s1:Guide.md']);
+    expect(w.store.get('s1:Guide.md')).toBe('---\nid: guide\n---\n# Guide\n');
+  });
+
+  it('still numbers the id when another file\'s node holds it, asking with the file it repairs', async () => {
+    const w = world({ 's1:Guide.md': '# Guide\n' }, ['guide'], { guide: 's2:Other.md' });
+    await w.repair.repair([{ spaceId: 's1', path: 'Guide.md', id: 'guide', missing: true }]);
+    expect(w.asked).toEqual(['guide for s1:Guide.md', 'guide2 for s1:Guide.md']);
+    expect(w.store.get('s1:Guide.md')).toContain('id: guide2');
   });
 });

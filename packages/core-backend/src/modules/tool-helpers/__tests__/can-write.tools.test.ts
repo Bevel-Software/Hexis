@@ -93,10 +93,6 @@ let writeChecks: { method: string; workspaceId: string; ref?: string; paths: str
 /** A deployment's read hook: refuses the reads this matches; every read it is asked about is noted. */
 let refuseRead: ((branch: string, wsPath: string) => boolean) | null = null;
 let readsNoted: { branch: string; wsPath: string }[] = [];
-/** Set, the listing of a skill's committed files fails with it — the git behind `get_skill`'s verdict going away. */
-let listingFails: Error | null = null;
-/** The refs the skill's committed files were listed at, in order. */
-let listedAt: string[] = [];
 const hooks = new VersionControlHooks();
 hooks.onAgentRead(async ({ branch, wsPath = '' }) => {
   readsNoted.push({ branch, wsPath });

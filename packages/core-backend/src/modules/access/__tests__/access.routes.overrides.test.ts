@@ -2,17 +2,13 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import type { FileTreeEntry } from '@bevel-software/platform-shared';
 
 import type { IAccessControl } from '../access-control.interface.js';
-import type { WorkspaceService } from '../../workspace/index.js';
 import type { AuthService } from '../../auth/index.js';
-import type { VersionControlService } from '../../version-control/index.js';
 import type { VersionControlEventBus } from '../../version-control/index.js';
 import { createAccessRoutes } from '../access.routes.js';
 import { usersDbDouble } from './users-db-double.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
-import { realDisk } from '../../../__tests__/real-disk.js';
 
 /**
  * HTTP contract for `GET /access/overrides`. The scan itself is covered in
@@ -24,29 +20,6 @@ import { realDisk } from '../../../__tests__/real-disk.js';
 const USER = { id: 'u-1', email: 'alice@bevel.software', name: 'Alice' };
 const WS = 'main';
 const KB = 'knowledge-base';
-
-function buildTree(paths: string[]): FileTreeEntry {
-  const root: FileTreeEntry = { name: '', relativePath: '', type: 'directory', children: [] };
-  for (const wsPath of paths) {
-    const segments = wsPath.split('/');
-    let node = root;
-    segments.forEach((segment, i) => {
-      const isLeaf = i === segments.length - 1;
-      let child = node.children?.find((c) => c.name === segment);
-      if (!child) {
-        child = {
-          name: segment,
-          relativePath: segments.slice(0, i + 1).join('/'),
-          type: isLeaf ? 'file' : 'directory',
-          ...(isLeaf ? {} : { children: [] }),
-        };
-        node.children?.push(child);
-      }
-      node = child;
-    });
-  }
-  return root;
-}
 
 /** The rules below the folder, as the access service answers them. */
 const ROWS = [
@@ -72,7 +45,6 @@ async function makeHarness(opts: {
   /** Per-row read verdict on `governs`. Defaults to readable. */
   rowReadable?: (repoRelPath: string) => boolean;
 }): Promise<Harness> {
-  const files = opts.files ?? {};
 
   const canRead = vi.fn(async (_w: string, _e: string, p: string) =>
     opts.canRead ? opts.canRead(p) : true,
@@ -85,25 +57,7 @@ async function makeHarness(opts: {
 
   const accessControl = { canRead, canReadBatch, rulesUnder: async () => ROWS } as unknown as IAccessControl;
 
-  const workspaceService = {
-    // The entry at the path, as the service's own folder listing answers it.
-    listFilesUnder: vi.fn(async (_id: string, wsPath: string) =>
-      wsPath
-        .split('/')
-        .filter(Boolean)
-        .reduce<FileTreeEntry | null>((node, segment) => node?.children?.find((c) => c.name === segment) ?? null, buildTree(Object.keys(files))),
-    ),
-    readFile: vi.fn(async (_id: string, wsRel: string) => {
-      const text = files[wsRel];
-      if (text === undefined) throw new Error(`ENOENT ${wsRel}`);
-      return text;
-    }),
-    withPathTurn: async (_id: string, _p: string, op: () => Promise<unknown>) => op(),
-    getOrCreateForBranch: vi.fn(async () => ({ id: WS, name: WS, kbDirName: KB })),
-  } as unknown as WorkspaceService;
-
   const authService = { getUserById: vi.fn(async () => USER) } as unknown as AuthService;
-  const versionControlService = {} as unknown as VersionControlService;
   const eventBus = { emit: vi.fn() } as unknown as VersionControlEventBus;
   const db = usersDbDouble();
 

@@ -7,12 +7,9 @@ import express from 'express';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type { SQL } from 'drizzle-orm';
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { realDisk } from '../../../__tests__/real-disk.js';
 import { rolesGroupsOf } from '../../../__tests__/roles-groups.js';
 
-import type { WorkspaceService } from '../../workspace/index.js';
 import { realAuthService, noBotAddresses } from '../../../__tests__/real-auth.js';
-import type { VersionControlService } from '../../version-control/index.js';
 import type { VersionControlEventBus } from '../../version-control/index.js';
 import { accessOverMemory } from '../../../__tests__/real-access.js';
 import type { AccessMutationService } from '../access-mutation.service.js';
@@ -47,14 +44,8 @@ async function makeHarness(opts: { isAdmin?: boolean } = {}): Promise<{ server: 
   const rolesGroups = await rolesGroupsOf({
     roles: { Admin: ['razvan@bevel.software', 'juan@bevel.software'], Sales: ['felix@example.com'] },
   });
-  const workspaceService = {
-    getOrCreateForBranch: vi.fn(async () => ({})),
-    getWorkspacePath: vi.fn(async () => workspaceDir),
-    readFile: vi.fn(async (_id: string, wsRel: string) => fs.readFile(path.join(workspaceDir, wsRel), 'utf-8')),
-  } as unknown as WorkspaceService;
   // The real access model over the same roles: the routes' admin gate is its `isAdmin`.
   const { access: accessControl, rules } = accessOverMemory(rolesGroups);
-  const versionControlService = {} as unknown as VersionControlService;
 
   const eventBus = { emit: vi.fn() } as unknown as VersionControlEventBus;
   const users = usersDbDouble([{ email: 'off@example.com', deactivatedAt: new Date('2026-09-01T00:00:00Z') }, 'on@example.com']);

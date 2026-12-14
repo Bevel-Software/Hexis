@@ -21,8 +21,12 @@ import { externalApiKeys } from '../../database/index.js';
  * domain logic on top of drizzle; integration coverage of the migration
  * shape lives with the route tests later.
  */
-function makeFakeDb(queue: any[]) {
-  const calls: Record<string, any[][]> = {
+/** An argument a statement was called with, as the service passed it: a row, a predicate, a table. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the assertions read each argument as the type the service gave it.
+type Arg = any;
+
+function makeFakeDb(queue: unknown[]) {
+  const calls: Record<string, Arg[][]> = {
     insert: [],
     select: [],
     update: [],
@@ -39,9 +43,9 @@ function makeFakeDb(queue: any[]) {
 
   function nextChain() {
     const result = queue.shift();
-    const chain: any = {};
+    const chain: Record<string, unknown> = {};
     const passthrough = (name: string) =>
-      vi.fn((...args: any[]) => {
+      vi.fn((...args: unknown[]) => {
         calls[name].push(args);
         return chain;
       });
@@ -53,31 +57,31 @@ function makeFakeDb(queue: any[]) {
     chain.innerJoin = passthrough('innerJoin');
     chain.from = passthrough('from');
     chain.returning = passthrough('returning');
-    chain.then = (onF: any, onR: any) =>
+    chain.then = (onF?: (value: unknown) => unknown, onR?: (reason: unknown) => unknown) =>
       Promise.resolve(result).then(onF, onR);
     return chain;
   }
 
   const db = {
-    insert: vi.fn((...args: any[]) => {
+    insert: vi.fn((...args: unknown[]) => {
       calls.insert.push(args);
       return nextChain();
     }),
-    select: vi.fn((...args: any[]) => {
+    select: vi.fn((...args: unknown[]) => {
       calls.select.push(args);
       return nextChain();
     }),
-    update: vi.fn((...args: any[]) => {
+    update: vi.fn((...args: unknown[]) => {
       calls.update.push(args);
       return nextChain();
     }),
-    delete: vi.fn((...args: any[]) => {
+    delete: vi.fn((...args: unknown[]) => {
       calls.delete.push(args);
       return nextChain();
     }),
     // Transactions run the callback against the same fake db, so queued
     // results are consumed in order just like a non-transactional call.
-    transaction: vi.fn((fn: (tx: any) => Promise<unknown>) => fn(db)),
+    transaction: vi.fn((fn: (tx: Database) => Promise<unknown>) => fn(db)),
   } as unknown as Database;
 
   return { db, calls };
@@ -193,7 +197,7 @@ describe('ExternalApiKeyService', () => {
       await expect(service.mint('user-1', '   \n\t  ')).rejects.toBeInstanceOf(
         InvalidTokenLabelError,
       );
-      expect((db as any).insert).not.toHaveBeenCalled();
+      expect(vi.mocked(db.insert)).not.toHaveBeenCalled();
     });
 
     it('rejects oversized labels (>200 chars) without touching the DB', async () => {
@@ -203,7 +207,7 @@ describe('ExternalApiKeyService', () => {
       await expect(
         service.mint('user-1', 'a'.repeat(201)),
       ).rejects.toBeInstanceOf(InvalidTokenLabelError);
-      expect((db as any).insert).not.toHaveBeenCalled();
+      expect(vi.mocked(db.insert)).not.toHaveBeenCalled();
     });
   });
 
@@ -237,8 +241,8 @@ describe('ExternalApiKeyService', () => {
 
       expect(await service.verifyAndLoadUser('eyJhbGciOiJIUzI1NiJ9')).toBeNull();
       expect(await service.verifyAndLoadUser('')).toBeNull();
-      expect(await service.verifyAndLoadUser(null as any)).toBeNull();
-      expect((db as any).select).not.toHaveBeenCalled();
+      expect(await service.verifyAndLoadUser(null as never)).toBeNull();
+      expect(vi.mocked(db.select)).not.toHaveBeenCalled();
     });
 
     it('returns null when no matching un-revoked row exists', async () => {
@@ -257,15 +261,15 @@ describe('ExternalApiKeyService', () => {
         avatarUrl: null,
       };
       // Queue: SELECT returns the row; UPDATE rejects.
-      const queue: any[] = [[row]];
+      const queue: unknown[] = [[row]];
       const { db } = makeFakeDb(queue);
       // Replace the update chain with one that rejects on await, so the
       // service's fire-and-forget `.catch` handler runs.
-      (db as any).update = vi.fn(() => {
-        const chain: any = {};
+      (db as unknown as { update: unknown }).update = vi.fn(() => {
+        const chain: Record<string, unknown> = {};
         chain.set = vi.fn().mockReturnValue(chain);
         chain.where = vi.fn().mockReturnValue(chain);
-        chain.then = (_onF: any, onR: any) =>
+        chain.then = (_onF: unknown, onR: (reason: unknown) => unknown) =>
           Promise.resolve().then(() => onR(new Error('connection lost')));
         return chain;
       });
@@ -444,7 +448,7 @@ describe('ExternalApiKeyService', () => {
       expect(calls.set[0][0].revokedAt).toBeInstanceOf(Date);
       // Recorded as the admin's doing, so the owner's page can say so.
       expect(calls.set[0][0].revokedBy).toBe('admin');
-      expect((db as any).select).not.toHaveBeenCalled();
+      expect(vi.mocked(db.select)).not.toHaveBeenCalled();
       // The fake DB ignores predicates, so render the one the UPDATE was
       // given: it must pin the id and the not-yet-revoked state, and must NOT
       // carry a user_id — that scope is what makes this the admin path. The
@@ -494,7 +498,7 @@ describe('ExternalApiKeyService', () => {
       expect(setArgs.revokedAt).toBeInstanceOf(Date);
       expect(setArgs.revokedBy).toBe('owner');
       // No follow-up SELECT — the UPDATE found a row.
-      expect((db as any).select).not.toHaveBeenCalled();
+      expect(vi.mocked(db.select)).not.toHaveBeenCalled();
     });
 
     it('is idempotent on already-revoked tokens: returns silently without throwing', async () => {
@@ -532,10 +536,10 @@ describe('ExternalApiKeyService', () => {
       // delete: the Audit log's events hang off this row, and a key's owner
       // deleting it must not erase what it did. Only a revoked, not-yet-
       // deleted row of the owner's is marked.
-      expect((db as any).select).toHaveBeenCalledTimes(1);
-      expect((db as any).delete).not.toHaveBeenCalled();
-      expect((db as any).update).toHaveBeenCalledTimes(1);
-      expect((db as any).update).toHaveBeenCalledWith(externalApiKeys);
+      expect(vi.mocked(db.select)).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(db.delete)).not.toHaveBeenCalled();
+      expect(vi.mocked(db.update)).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(db.update)).toHaveBeenCalledWith(externalApiKeys);
       expect(calls.set[0]![0].deletedAt).toBeInstanceOf(Date);
       const mark = renderSql(calls.where[1]![0]).sql;
       expect(mark).toMatch(/"api_tokens"."user_id" = \$2/);
@@ -550,7 +554,7 @@ describe('ExternalApiKeyService', () => {
       const service = new ExternalApiKeyService(db, 'bevel_');
       await expect(service.remove('tok-1', 'user-1')).rejects.toBeInstanceOf(TokenNotFoundError);
       expect(renderSql(calls.where[0]![0]).sql).toMatch(/"api_tokens"."deleted_at" is null/);
-      expect((db as any).update).not.toHaveBeenCalled();
+      expect(vi.mocked(db.update)).not.toHaveBeenCalled();
     });
 
     it('throws TokenStillActiveError when the token exists but was never disconnected', async () => {
@@ -561,7 +565,7 @@ describe('ExternalApiKeyService', () => {
       await expect(service.remove('tok-1', 'user-1')).rejects.toBeInstanceOf(
         TokenStillActiveError,
       );
-      expect((db as any).delete).not.toHaveBeenCalled();
+      expect(vi.mocked(db.delete)).not.toHaveBeenCalled();
     });
 
     it('throws TokenNotFoundError when the token does not exist or belongs to another user', async () => {
@@ -572,7 +576,7 @@ describe('ExternalApiKeyService', () => {
       await expect(service.remove('tok-x', 'user-1')).rejects.toBeInstanceOf(
         TokenNotFoundError,
       );
-      expect((db as any).delete).not.toHaveBeenCalled();
+      expect(vi.mocked(db.delete)).not.toHaveBeenCalled();
     });
   });
 });

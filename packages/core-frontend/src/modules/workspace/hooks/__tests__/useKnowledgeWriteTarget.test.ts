@@ -301,3 +301,37 @@ describe('useKnowledgeWriteTarget on a draft branch', () => {
     expect(result.current.folder).toBeNull();
   });
 });
+
+/**
+ * A page of no space (b34e9d7a8): no Knowledge folder on screen, so nothing is
+ * asked and the answer is known at once, nowhere, even when an answer about
+ * the space just left named a folder.
+ */
+describe('useKnowledgeWriteTarget with no Knowledge folder on screen', () => {
+  it('is settled at once with no folder, asking nothing', () => {
+    show({ openFilePath: null });
+    const { result } = renderHook(() => useKnowledgeWriteTarget(null));
+    expect(result.current.settled).toBe(true);
+    expect(result.current.folder).toBeNull();
+    expect(batch).not.toHaveBeenCalled();
+  });
+
+  it('drops the folder an earlier answer named once the page on screen is in no space', async () => {
+    writable = new Set(['KnowledgeBase']);
+    show();
+    const { result, rerender } = renderHook(({ root }: { root: string | null }) => useKnowledgeWriteTarget(root), {
+      initialProps: { root: ROOT as string | null },
+    });
+    await waitFor(() => expect(result.current.folder).toBe(ROOT));
+    rerender({ root: null });
+    expect(result.current.settled).toBe(true);
+    expect(result.current.folder).toBeNull();
+  });
+
+  it('is not settled before the workspace is known', () => {
+    show({ kbDirName: null as unknown as string });
+    const { result } = renderHook(() => useKnowledgeWriteTarget(null));
+    expect(result.current.folder).toBeNull();
+    expect(result.current.settled).toBe(false);
+  });
+});

@@ -37,7 +37,6 @@ describe('GroupsAdminService', () => {
     await fs.mkdir(path.dirname(path.join(repo, rel)), { recursive: true });
     await fs.writeFile(path.join(repo, rel), text);
   };
-  const read = (rel: string) => fs.readFile(path.join(repo, rel), 'utf-8');
 
   const build = async (seed: RolesGroupsSeed = SEED) => {
     ({ rolesGroups, store } = await seededRolesGroups(seed));
