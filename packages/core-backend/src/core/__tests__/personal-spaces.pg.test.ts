@@ -170,7 +170,8 @@ describe.skipIf(!PG_ADMIN_URL)('personal spaces through the whole server', () =>
     }, PG_TEST_TIMEOUT);
 
     it('still asks Create Spaces for a space that is not personal', async () => {
-      const first = ((await bob.call('GET', '/spaces')).body.spaces as Space[]).find((s) => s.name === 'KnowledgeBase')!;
+      // Found by an Admin: a space is listed only for whoever may read its folder (c4fe85ba9).
+      const first = ((await p.admin.call('GET', '/spaces')).body.spaces as Space[]).find((s) => s.name === 'KnowledgeBase')!;
       const refused = await bob.call('PATCH', `/spaces/${first.id}`, { description: 'x' });
       expect(refused.status).toBe(403);
       expect(refused.body).toMatchObject({ kind: 'space-role-missing' });

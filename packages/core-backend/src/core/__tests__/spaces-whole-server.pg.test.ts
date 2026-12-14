@@ -177,7 +177,8 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
       const spaces = res.body.spaces as Space[];
       expect(spaces.map((s) => `${s.app}:${s.name}`).sort()).toEqual(['knowledge:KnowledgeBase', 'skills:Plugins', 'skills:Skills']);
       for (const space of spaces) {
-        expect(space).toMatchObject({ source: 'first', repositoryKey: 'primary', defaultBranch: '~primary~main', folder: space.name });
+        // Ordinary spaces of the repository they come from (c4fe85ba9): its mirror.
+        expect(space).toMatchObject({ source: 'mirror', repositoryKey: 'primary', defaultBranch: '~primary~main', folder: space.name });
       }
       // The nodes follow: the seeded page is a node of the knowledge space.
       const knowledge = spaces.find((s) => s.name === 'KnowledgeBase')!;
@@ -199,7 +200,8 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
       const spaces = res.body.spaces as Space[];
       expect(spaces.map((s) => `${s.app}:${s.name}`).sort()).toEqual(['knowledge:KnowledgeBase', 'skills:Plugins', 'skills:Skills']);
       for (const space of spaces) {
-        expect(space).toMatchObject({ source: 'first', repositoryKey: 'primary', defaultBranch: '~primary~main', folder: space.name });
+        // Ordinary spaces of the repository they come from (c4fe85ba9): its mirror.
+        expect(space).toMatchObject({ source: 'mirror', repositoryKey: 'primary', defaultBranch: '~primary~main', folder: space.name });
       }
       // The nodes follow: the seeded page is a node of the knowledge space.
       const knowledge = spaces.find((s) => s.name === 'KnowledgeBase')!;
