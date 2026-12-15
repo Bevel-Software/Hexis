@@ -855,17 +855,16 @@ export class KbStartupRunner {
       }
       return h;
     };
-    // A draft with no working copy is served from the repository (see
-    // `startupFs`): a boot reads it there instead of checking it out. A draft
-    // that has one is read from it, as before, so work queued against it and
-    // commits it holds unpushed stay exactly as they were. Protected branches
-    // keep their checkouts: they are the ones a running server works in.
+    // A draft is served from the repository (see `startupFs`): a boot reads
+    // it there and never checks it out, whatever an earlier release left at
+    // its path (a working copy `foldInDraftWorkingCopies` could not push
+    // stays there, and is not read). Protected branches keep their
+    // checkouts: they are the ones a running server works in.
     const draftFor = async (branch: string): Promise<PhaseBranch> => {
       const known = handles.get(branch);
       if (known) return known;
       const startupFs = this.opts.startupFs;
-      const checkout = path.join(this.opts.workspacesRoot, workspaceIdForBranch(branch), this.opts.kbDirName);
-      if (!startupFs || !objects || (await workingCopyShape(checkout)) !== 'none') return handleFor(branch);
+      if (!startupFs || !objects) return handleFor(branch);
       const h = new StoreBranchHandle(branch, startupFs, () => this.openStoreTree(branch, objects));
       handles.set(branch, h);
       return h;

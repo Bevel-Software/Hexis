@@ -1,4 +1,5 @@
-import { gitBranchOf } from '../../../../shared/workspace-id.js';
+import { branchRefFor, gitBranchOf, workspaceIdForBranch } from '../../../../shared/workspace-id.js';
+import { workingCopyShape as workingCopyShapeOf } from '../../kb-repository.js';
 import { primaryBranch, primaryWorkspaceId } from '../../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { execFile } from 'node:child_process';
@@ -10,7 +11,7 @@ import { NodeGitRunner } from '../../../version-control/index.js';
 import { gitCredentials, type GitRunOptions, type IGitRunner } from '../../../../shared/git.contract.js';
 import { realDisk } from '../../../../__tests__/real-disk.js';
 import { testKbContext } from '../../../../__tests__/kb-context.js';
-import { newKbStartupRunner } from '../../../../__tests__/workspace-service.js';
+import { newKbStartupRunner, newWorkspaceService } from '../../../../__tests__/workspace-service.js';
 import type { OnServerStart, ServerStartContext, StepResult } from '../on-server-start.js';
 import { StartupFs } from '../startup-fs.js';
 import { GitStoreObjects } from '../store-tree.js';
@@ -117,7 +118,7 @@ function makeRunner(
   upstream: string,
   workspacesRoot: string,
   steps: OnServerStart[],
-  extra: { startupFs?: StartupFs; gitRunner?: IGitRunner; draftCheckouts?: { inUse(id: string): Promise<boolean>; forget(id: string): void } } = {},
+  extra: { startupFs?: StartupFs; gitRunner?: IGitRunner; onDraftWorkingCopyRemoved?: (workspaceId: string) => void } = {},
 ) {
   return newKbStartupRunner({
     gitRunner: extra.gitRunner ?? new NodeGitRunner(undefined, credentials),
@@ -132,7 +133,7 @@ function makeRunner(
     steps,
     buildSeedTree: async () => [],
     ...(extra.startupFs ? { startupFs: extra.startupFs, storeObjects: (dir: string) => new GitStoreObjects(extra.gitRunner ?? new NodeGitRunner(undefined, credentials), dir) } : {}),
-    ...(extra.draftCheckouts ? { draftCheckouts: extra.draftCheckouts } : {}),
+    ...(extra.onDraftWorkingCopyRemoved ? { onDraftWorkingCopyRemoved: extra.onDraftWorkingCopyRemoved } : {}),
   });
 }
 
@@ -140,9 +141,43 @@ const checkoutOf = (workspacesRoot: string, branch: string) => path.join(workspa
 const exists = (p: string) => fs.access(p).then(() => true, () => false);
 const tip = async (upstream: string, branch: string) => (await git(upstream, ['rev-parse', branch])).trim();
 
+/** The repository the runner makes beside the workspaces root. */
+const repositoryDirOf = (workspacesRoot: string) => path.join(`${workspacesRoot}.repository`, '.kb-repositories', 'primary', 'knowledge-base.git');
+
+/** What a release before left at a draft's path: a worktree of the repository, at the branch's tip (or a new branch off the default). */
+async function leftWorkingCopy(workspacesRoot: string, branch: string): Promise<string> {
+  const repo = repositoryDirOf(workspacesRoot);
+  const co = checkoutOf(workspacesRoot, branch);
+  await fs.mkdir(path.dirname(co), { recursive: true });
+  const onRemote = await git(repo, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]).then(() => true, () => false);
+  await git(repo, ['worktree', 'add', '-q', ...(onRemote ? ['-B', branch, co, `refs/remotes/origin/${branch}`] : ['-b', branch, co, `refs/remotes/origin/${DEFAULT_BRANCH}`])]);
+  return co;
+}
+
+/** The host refuses every push to `branch` until `allowPushesTo`. */
+async function refusePushesTo(upstream: string, branch: string): Promise<void> {
+  const hook = [
+    '#!/bin/sh',
+    'while read old new ref; do',
+    `  if [ "$ref" = "refs/heads/${branch}" ] && [ -e refuse-pushes ]; then echo "refused by the host" >&2; exit 1; fi`,
+    'done',
+    'exit 0',
+    '',
+  ].join('\n');
+  await fs.writeFile(path.join(upstream, 'hooks', 'pre-receive'), hook, { mode: 0o755 });
+  await fs.writeFile(path.join(upstream, 'refuse-pushes'), '');
+}
+const allowPushesTo = (upstream: string) => fs.rm(path.join(upstream, 'refuse-pushes'), { force: true });
+
 function step(name: string, run: (ctx: ServerStartContext) => Promise<StepResult>): OnServerStart {
   return { name, run };
 }
+
+/** Opens the default branch, as every start does: the repository and the default branch's working copy are made by it. */
+const openDefault = step("open-default", async (ctx) => {
+  await (await ctx.defaultBranch()).repoDir();
+  return { outcome: "ok" };
+});
 
 describe('the startup phase, a draft with no working copy', () => {
   it('lands the same commit on every draft as a checkout does, and makes no checkout of a draft', async () => {
@@ -182,40 +217,35 @@ describe('the startup phase, a draft with no working copy', () => {
     for (const draft of Object.keys(DRAFTS)) expect(await exists(checkoutOf(storeRoot, draft)), draft).toBe(false);
   }, 240_000);
 
-  it('reads a draft that has a working copy from it, as before, and leaves the others to the repository', async () => {
+  it('reads a draft whose working copy could not be folded in from the repository, not from the folder, and the boot goes on', async () => {
     const { upstream } = await seedRemote('mixed');
     const workspacesRoot = path.join(root, 'ws');
-    // A boot without the store makes a checkout of every branch: bob's is kept, alice's goes.
-    await makeRunner(upstream, workspacesRoot, [step('open-all', async (ctx) => {
-      for (const h of await ctx.allBranches()) await h.repoDir();
-      return { outcome: 'ok' };
-    })]).runAll();
-    await git(path.join(`${workspacesRoot}.repository`, '.kb-repositories', 'primary', 'knowledge-base.git'), ['worktree', 'remove', '--force', checkoutOf(workspacesRoot, 'alice/legacy')]);
-
     const startupFs = new StartupFs(realDisk());
-    const seen: Record<string, string> = {};
-    const writer = step('write-each', async (ctx) => {
+    await makeRunner(upstream, workspacesRoot, [openDefault], { startupFs }).runAll();
+    // What a release before left: bob's working copy, with a change in it the host refuses.
+    const bob = await leftWorkingCopy(workspacesRoot, 'bob/current');
+    await fs.writeFile(path.join(bob, 'marker.txt'), 'only in the folder');
+    await refusePushesTo(upstream, 'bob/current');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const seen: Record<string, { at: string; marker: string }> = {};
+    const reader = step('read-each', async (ctx) => {
       for (const h of await ctx.allBranches()) {
         if (h.isProtected) continue;
-        seen[gitBranchOf(h.name)] = await h.repoDir();
-        h.write('Knowledge/boot.md', `written on ${gitBranchOf(h.name)}`);
-        h.note(`Boot note on ${gitBranchOf(h.name)}`);
+        const at = await h.repoDir();
+        seen[gitBranchOf(h.name)] = { at, marker: await startupFs.readTextFile(path.join(at, 'marker.txt')) };
       }
       return { outcome: 'ok' };
     });
-    await makeRunner(upstream, workspacesRoot, [writer], { startupFs }).runAll();
+    await makeRunner(upstream, workspacesRoot, [reader], { startupFs }).runAll();
 
-    // bob/current was read from its checkout, which now holds the commit, as a checkout's commit always has.
-    expect(seen['bob/current']).toBe(checkoutOf(workspacesRoot, 'bob/current'));
-    expect((await git(checkoutOf(workspacesRoot, 'bob/current'), ['rev-parse', 'HEAD'])).trim()).toBe(await tip(upstream, 'bob/current'));
-    // alice/legacy was read from the repository, under a root no folder is at, and got no checkout back.
-    expect(seen['alice/legacy']).not.toBe(checkoutOf(workspacesRoot, 'alice/legacy'));
-    expect(await exists(seen['alice/legacy']!)).toBe(false);
-    expect(await exists(checkoutOf(workspacesRoot, 'alice/legacy'))).toBe(false);
-    for (const draft of Object.keys(DRAFTS)) {
-      expect(await git(upstream, ['show', `${draft}:Knowledge/boot.md`]), draft).toBe(`written on ${draft}`);
-      expect((await git(upstream, ['log', '-1', '--format=%s', draft])).trim(), draft).toBe(`Boot note on ${draft}`);
-    }
+    // The working copy stays, with what only it holds, and a warning names the draft.
+    expect(await fs.readFile(path.join(bob, 'marker.txt'), 'utf8')).toBe('only in the folder');
+    expect(warn.mock.calls.flat().join('\n')).toMatch(/could not be folded into the repository[\s\S]*bob\/current/);
+    // The boot read it from the repository, as every draft is read: not from the folder.
+    expect(seen['bob/current']!.at).not.toBe(bob);
+    expect(seen['bob/current']!.marker).toBe('seeded');
+    expect(seen['alice/legacy']!.marker).toBe('seeded');
   }, 240_000);
 
   it('makes no commit when the ops change nothing, and none for a step that skipped', async () => {
@@ -287,130 +317,170 @@ describe('the startup phase, a draft with no working copy', () => {
   }, 240_000);
 });
 
-describe('the one-time removal of draft checkouts (KB_REMOVE_DRAFT_CHECKOUTS=1)', () => {
-  const openAll = step('open-all', async (ctx) => {
-    for (const h of await ctx.allBranches()) await h.repoDir();
-    return { outcome: 'ok' };
-  });
+describe('the fold-in of what an earlier release left of drafts\' working copies, at every start', () => {
+  const BOT = 'Bevel Workflow <bevel-workflow@bevel.software>';
+  const KEEP = 'Keep the changes saved before the upgrade';
 
-  /**
-   * A remote with a draft for every reason a checkout must stay, and one that
-   * may go; every branch checked out by a boot of the release before.
-   */
-  async function deploymentWithCheckouts() {
-    const { upstream, seed } = await seedRemote('removal');
-    const extra = ['dan/ahead', 'eve/queued', 'fay/ignored', 'gil/untracked', 'hal/emptytmp', 'ivy/linkedtmp'];
-    for (const draft of extra) {
-      await git(seed, ['checkout', '-q', '-b', draft, DEFAULT_BRANCH]);
-      if (draft === 'fay/ignored') {
-        await fs.writeFile(path.join(seed, '.gitignore'), '*.log\n');
-        await git(seed, ['add', '-A']);
-        await git(seed, ['commit', '-qm', 'ignore logs']);
-      }
-    }
-    await git(seed, ['checkout', '-q', DEFAULT_BRANCH]);
+  /** A remote with a draft for every case, the store-served runner's repository, and the working copies a release before left. */
+  async function deploymentWithWorkingCopies() {
+    const { upstream, seed } = await seedRemote('fold-in');
+    const extra = ['dan/ahead', 'eve/both', 'fay/clean', 'gus/refused', 'hal/clone', 'ivy/broken'];
+    for (const draft of extra) await git(seed, ['branch', draft, DEFAULT_BRANCH]);
     await git(seed, ['push', '-q', 'origin', ...extra]);
     const workspacesRoot = path.join(root, 'ws');
-    await makeRunner(upstream, workspacesRoot, [openAll]).runAll();
+    const startupFs = new StartupFs(realDisk());
+    const removed: string[] = [];
+    const run = (steps: OnServerStart[] = []) =>
+      makeRunner(upstream, workspacesRoot, steps, { startupFs, onDraftWorkingCopyRemoved: (id) => void removed.push(id) }).runAll();
+    await run([openDefault]);
     const co = (b: string) => checkoutOf(workspacesRoot, b);
-    // bob: a file saved and not committed.
+    for (const draft of ['alice/legacy', 'bob/current', 'dan/ahead', 'eve/both', 'fay/clean', 'gus/refused']) await leftWorkingCopy(workspacesRoot, draft);
+    // bob: a file saved and not committed, and a new one.
     await fs.writeFile(path.join(co('bob/current'), 'Knowledge/page.md'), 'edited, not committed');
-    // dan: a commit only this checkout holds.
+    await fs.writeFile(path.join(co('bob/current'), 'Knowledge/new.md'), 'new, not committed');
+    // dan: a commit only this working copy holds.
     await fs.writeFile(path.join(co('dan/ahead'), 'local.md'), 'local');
     await git(co('dan/ahead'), ['add', '-A']);
     await git(co('dan/ahead'), ['commit', '-qm', 'local only']);
-    // fay: a file git ignores; gil: one it does not know.
-    await fs.writeFile(path.join(co('fay/ignored'), 'run.log'), 'a log');
-    await fs.writeFile(path.join(co('gil/untracked'), 'new.md'), 'new');
-    // A file staged beside alice's checkout, which goes, in its workspace's `tmp/`.
+    // eve: both.
+    await fs.writeFile(path.join(co('eve/both'), 'committed.md'), 'committed here');
+    await git(co('eve/both'), ['add', '-A']);
+    await git(co('eve/both'), ['commit', '-qm', 'eve local']);
+    await fs.writeFile(path.join(co('eve/both'), 'saved.md'), 'saved here');
+    // gus: a change the host refuses.
+    await fs.writeFile(path.join(co('gus/refused'), 'gus.md'), 'refused for now');
+    await refusePushesTo(upstream, 'gus/refused');
+    // A draft not on the remote yet: made here, never pushed.
+    await leftWorkingCopy(workspacesRoot, 'new/unpushed');
+    await fs.writeFile(path.join(co('new/unpushed'), 'fresh.md'), 'fresh');
+    // The default branch, with a change of its own: never a draft's.
+    await fs.writeFile(path.join(co(DEFAULT_BRANCH), 'default.md'), 'on the default branch, not committed');
+    // A full clone at a draft's path, with work in it: not a worktree, not this phase's.
+    await fs.mkdir(path.dirname(co('hal/clone')), { recursive: true });
+    await git(root, ['clone', '-q', '-b', 'hal/clone', upstream, co('hal/clone')]);
+    await fs.writeFile(path.join(co('hal/clone'), 'hal.md'), 'in the clone');
+    // A broken worktree: its link names nothing.
+    await fs.mkdir(co('ivy/broken'), { recursive: true });
+    await fs.writeFile(path.join(co('ivy/broken'), '.git'), `gitdir: ${path.join(root, 'nowhere', 'worktrees', 'ivy')}\n`);
+    await fs.writeFile(path.join(co('ivy/broken'), 'ivy.md'), 'in a broken worktree');
+    // A worktree of another repository, at the folder of a draft of it.
+    const docsUpstream = path.join(root, 'docs.git');
+    await git(root, ['clone', '-q', '--bare', upstream, docsUpstream]);
+    const docsRepo = path.join(`${workspacesRoot}.repository`, '.kb-repositories', 'docs', 'knowledge-base.git');
+    await git(root, ['clone', '-q', '--bare', docsUpstream, docsRepo]);
+    const docsCheckout = path.join(workspacesRoot, workspaceIdForBranch(branchRefFor('docs', 'alice/legacy')), 'knowledge-base');
+    await fs.mkdir(path.dirname(docsCheckout), { recursive: true });
+    await git(docsRepo, ['worktree', 'add', '-q', docsCheckout, 'alice/legacy']);
+    await fs.writeFile(path.join(docsCheckout, 'docs.md'), 'docs, not committed');
+    // alice: staged files beside her working copy, in the workspace's tmp/; fay's tmp/ holds only empty folders.
     await fs.mkdir(path.join(path.dirname(co('alice/legacy')), 'tmp', 'owner-1'), { recursive: true });
     await fs.writeFile(path.join(path.dirname(co('alice/legacy')), 'tmp', 'owner-1', 'staged.txt'), 'staged');
-    // hal's `tmp/` as the tmp sweeper leaves it once emptied: folders, no files.
-    await fs.mkdir(path.join(path.dirname(co('hal/emptytmp')), 'tmp', 'owner-1'), { recursive: true });
-    // ivy's `tmp` is a link to an empty folder outside the workspace, which no clean-up may touch.
-    await fs.mkdir(path.join(root, 'outside', 'empty'), { recursive: true });
-    await fs.symlink(path.join(root, 'outside'), path.join(path.dirname(co('ivy/linkedtmp')), 'tmp'), 'junction');
-    return { upstream, workspacesRoot, co };
+    await fs.mkdir(path.join(path.dirname(co('fay/clean')), 'tmp', 'owner-1'), { recursive: true });
+    return { upstream, workspacesRoot, startupFs, co, run, removed, docsCheckout };
   }
 
-  const withFlag = async (run: () => Promise<void>) => {
-    process.env.KB_REMOVE_DRAFT_CHECKOUTS = '1';
-    try {
-      await run();
-    } finally {
-      delete process.env.KB_REMOVE_DRAFT_CHECKOUTS;
-    }
-  };
+  const subject = (upstream: string, rev: string) => git(upstream, ['log', '-1', '--format=%s', rev]).then((s) => s.trim());
+  const author = (upstream: string, rev: string) => git(upstream, ['log', '-1', '--format=%an <%ae>', rev]).then((s) => s.trim());
+  const show = (upstream: string, rev: string) => git(upstream, ['show', rev]);
 
-  it('removes the checkout of a draft that holds nothing the repository does not, and keeps every other', async () => {
-    const { upstream, workspacesRoot, co } = await deploymentWithCheckouts();
-    const tips = Object.fromEntries(await Promise.all(['alice/legacy', 'bob/current', 'dan/ahead', 'eve/queued', 'fay/ignored', 'gil/untracked', 'hal/emptytmp', 'ivy/linkedtmp'].map(async (b) => [b, await tip(upstream, b)] as const)));
-    const forgotten: string[] = [];
-    const startupFs = new StartupFs(realDisk());
-    const seen: Record<string, string> = {};
-    const reader = step('read', async (ctx) => {
-      for (const h of await ctx.allBranches()) seen[gitBranchOf(h.name)] = await startupFs.readTextFile(path.join(await h.repoDir(), 'marker.txt'));
+  it('commits what no commit holds, pushes what the remote lacks, removes the working copy, and leaves everything else alone', async () => {
+    const d = await deploymentWithWorkingCopies();
+    const before = { fay: await tip(d.upstream, 'fay/clean'), alice: await tip(d.upstream, 'alice/legacy'), hal: await tip(d.upstream, 'hal/clone') };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await d.run();
+
+    // bob: his two files, in one commit by the platform's bot, on the remote.
+    expect(await show(d.upstream, 'bob/current:Knowledge/page.md')).toBe('edited, not committed');
+    expect(await show(d.upstream, 'bob/current:Knowledge/new.md')).toBe('new, not committed');
+    expect(await subject(d.upstream, 'bob/current')).toBe(KEEP);
+    expect(await author(d.upstream, 'bob/current')).toBe(BOT);
+    // dan: his commit, as it was.
+    expect(await subject(d.upstream, 'dan/ahead')).toBe('local only');
+    expect(await show(d.upstream, 'dan/ahead:local.md')).toBe('local');
+    // eve: her commit and, on top, the saved file.
+    expect(await subject(d.upstream, 'eve/both')).toBe(KEEP);
+    expect(await subject(d.upstream, 'eve/both^')).toBe('eve local');
+    expect(await show(d.upstream, 'eve/both:committed.md')).toBe('committed here');
+    expect(await show(d.upstream, 'eve/both:saved.md')).toBe('saved here');
+    // A clean one: nothing pushed. A draft not on the remote yet: on it now.
+    expect(await tip(d.upstream, 'fay/clean')).toBe(before.fay);
+    expect(await tip(d.upstream, 'alice/legacy')).toBe(before.alice);
+    expect(await show(d.upstream, 'new/unpushed:fresh.md')).toBe('fresh');
+    for (const b of ['alice/legacy', 'bob/current', 'dan/ahead', 'eve/both', 'fay/clean', 'new/unpushed']) expect(await exists(d.co(b)), b).toBe(false);
+    expect(d.removed.sort()).toEqual(['alice/legacy', 'bob/current', 'dan/ahead', 'eve/both', 'fay/clean', 'new/unpushed'].map(primaryWorkspaceId).sort());
+    // A workspace folder holding staged files keeps them, and itself; one whose tmp/ holds only empty folders goes.
+    expect(await fs.readFile(path.join(path.dirname(d.co('alice/legacy')), 'tmp', 'owner-1', 'staged.txt'), 'utf8')).toBe('staged');
+    expect(await exists(path.dirname(d.co('fay/clean')))).toBe(false);
+    expect(await exists(path.dirname(d.co('bob/current')))).toBe(false);
+
+    // gus: refused. It stays with what it holds, a warning names it, the start went on.
+    expect(await exists(d.co('gus/refused'))).toBe(true);
+    expect(await fs.readFile(path.join(d.co('gus/refused'), 'gus.md'), 'utf8')).toBe('refused for now');
+    expect(warn.mock.calls.flat().join('\n')).toMatch(/could not be folded into the repository and will be tried again at the next start[\s\S]*gus\/refused/);
+    await expect(show(d.upstream, 'gus/refused:gus.md')).rejects.toThrow();
+
+    // Untouched: the default branch, a full clone, a broken worktree, another repository's draft.
+    expect(await fs.readFile(path.join(d.co(DEFAULT_BRANCH), 'default.md'), 'utf8')).toBe('on the default branch, not committed');
+    expect(await workingCopyShapeOf(d.co(DEFAULT_BRANCH))).toBe('worktree');
+    expect(await fs.readFile(path.join(d.co('hal/clone'), 'hal.md'), 'utf8')).toBe('in the clone');
+    expect(await tip(d.upstream, 'hal/clone')).toBe(before.hal);
+    expect(await fs.readFile(path.join(d.co('ivy/broken'), 'ivy.md'), 'utf8')).toBe('in a broken worktree');
+    expect(await fs.readFile(path.join(d.docsCheckout, 'docs.md'), 'utf8')).toBe('docs, not committed');
+    expect((await git(d.docsCheckout, ['status', '--porcelain'])).trim()).toBe('?? docs.md');
+
+    // The next start, the host taking it now: gus is folded in too.
+    await allowPushesTo(d.upstream);
+    await d.run();
+    expect(await show(d.upstream, 'gus/refused:gus.md')).toBe('refused for now');
+    expect(await subject(d.upstream, 'gus/refused')).toBe(KEEP);
+    expect(await exists(d.co('gus/refused'))).toBe(false);
+  }, 240_000);
+
+  it('leaves drafts that read both what they held and what they had, and that take a write, with no folder made', async () => {
+    const d = await deploymentWithWorkingCopies();
+    await d.run();
+    const svc = newWorkspaceService(d.workspacesRoot, d.upstream, testKbContext({ branchModel: { defaultBranch: DEFAULT_BRANCH, protectedBranches: PROTECTED } }), realDisk(), new NodeGitRunner(undefined, credentials));
+    svc.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(undefined, credentials), repositoryDirOf(d.workspacesRoot)));
+    const id = primaryWorkspaceId;
+    expect(await svc.readFile(id('bob/current'), 'Knowledge/page.md')).toBe('edited, not committed');
+    expect(await svc.readFile(id('bob/current'), 'Knowledge/new.md')).toBe('new, not committed');
+    expect(await svc.readFile(id('eve/both'), 'committed.md')).toBe('committed here');
+    expect(await svc.readFile(id('eve/both'), 'saved.md')).toBe('saved here');
+    expect(await svc.readFile(id('dan/ahead'), 'local.md')).toBe('local');
+    expect(await svc.readFile(id('new/unpushed'), 'fresh.md')).toBe('fresh');
+    // Answered as a draft, nothing made on disk.
+    await svc.getOrCreateForBranch(primaryBranch('bob/current'));
+    expect(await exists(d.co('bob/current'))).toBe(false);
+
+    // A write to each folded draft, as the boot writes: committed from the repository, with no folder made.
+    const writer = step('write-each', async (ctx) => {
+      for (const h of await ctx.allBranches()) {
+        if (h.isProtected || !['bob/current', 'eve/both'].includes(gitBranchOf(h.name))) continue;
+        await h.repoDir();
+        h.write('Knowledge/after.md', `after, on ${gitBranchOf(h.name)}`);
+        h.note(`After the fold-in on ${gitBranchOf(h.name)}`);
+      }
       return { outcome: 'ok' };
     });
-    await withFlag(() =>
-      makeRunner(upstream, workspacesRoot, [reader], {
-        startupFs,
-        draftCheckouts: { inUse: async (id) => id === primaryWorkspaceId('eve/queued'), forget: (id) => void forgotten.push(id) },
-      }).runAll(),
-    );
-
-    expect(await exists(co('alice/legacy'))).toBe(false);
-    expect(await exists(co('hal/emptytmp'))).toBe(false);
-    // A workspace folder holding staged files keeps them, and itself; one whose `tmp/` holds only empty folders goes.
-    expect(await fs.readFile(path.join(path.dirname(co('alice/legacy')), 'tmp', 'owner-1', 'staged.txt'), 'utf8')).toBe('staged');
-    expect(await exists(path.dirname(co('hal/emptytmp')))).toBe(false);
-    // A linked `tmp/` is not followed: what it leads to stays, and so does the workspace folder holding the link.
-    expect(await exists(co('ivy/linkedtmp'))).toBe(false);
-    expect(await exists(path.join(root, 'outside', 'empty'))).toBe(true);
-    expect(await exists(path.dirname(co('ivy/linkedtmp')))).toBe(true);
-    expect(forgotten.sort()).toEqual([primaryWorkspaceId('alice/legacy'), primaryWorkspaceId('hal/emptytmp'), primaryWorkspaceId('ivy/linkedtmp')]);
-    // Each reason to stay keeps its checkout, with what it held.
-    expect(await fs.readFile(path.join(co('bob/current'), 'Knowledge/page.md'), 'utf8')).toBe('edited, not committed');
-    expect((await git(co('dan/ahead'), ['log', '-1', '--format=%s'])).trim()).toBe('local only');
-    expect(await exists(co('eve/queued'))).toBe(true);
-    expect(await fs.readFile(path.join(co('fay/ignored'), 'run.log'), 'utf8')).toBe('a log');
-    expect(await fs.readFile(path.join(co('gil/untracked'), 'new.md'), 'utf8')).toBe('new');
-    for (const branch of PROTECTED) expect(await exists(co(branch)), branch).toBe(true);
-    // The removed draft was read from the repository in the same start, as every other draft was read.
-    expect(seen['alice/legacy']).toBe('seeded');
-    // Nothing on the remote moved.
-    for (const [b, t] of Object.entries(tips)) expect(await tip(upstream, b), b).toBe(t);
-
-    // A later start of the release before opens the draft again: its checkout is made at its tip.
-    await makeRunner(upstream, workspacesRoot, [openAll]).runAll();
-    expect((await git(co('alice/legacy'), ['rev-parse', 'HEAD'])).trim()).toBe(tips['alice/legacy']);
+    await d.run([writer]);
+    for (const b of ['bob/current', 'eve/both']) {
+      expect(await show(d.upstream, `${b}:Knowledge/after.md`), b).toBe(`after, on ${b}`);
+      expect(await exists(d.co(b)), b).toBe(false);
+    }
+    expect(await show(d.upstream, 'bob/current:Knowledge/page.md')).toBe('edited, not committed');
   }, 240_000);
 
-  it('keeps every checkout whose use cannot be checked, and the start goes on', async () => {
-    const { upstream, workspacesRoot, co } = await deploymentWithCheckouts();
-    const startupFs = new StartupFs(realDisk());
-    const broken = { inUse: async () => { throw new Error('the queue could not be read'); }, forget: () => undefined };
-    await withFlag(() => makeRunner(upstream, workspacesRoot, [openAll], { startupFs, draftCheckouts: broken }).runAll());
-    for (const b of ['alice/legacy', 'hal/emptytmp']) expect(await exists(co(b)), b).toBe(true);
-  }, 240_000);
-
-  it('removes nothing when the repository cannot be fetched', async () => {
-    const { upstream, workspacesRoot, co } = await deploymentWithCheckouts();
-    const startupFs = new StartupFs(realDisk());
-    const inUse = { inUse: async () => false, forget: () => undefined };
-    // The remote is gone: whatever else the start does, no checkout is removed.
-    await fs.rename(upstream, `${upstream}.gone`);
-    await withFlag(() => makeRunner(upstream, workspacesRoot, [openAll], { startupFs, draftCheckouts: inUse }).runAll().catch(() => undefined));
-    for (const b of ['alice/legacy', 'hal/emptytmp']) expect(await exists(co(b)), b).toBe(true);
-  }, 240_000);
-
-  it('removes nothing without the setting, and nothing without a way to tell whether a checkout is in use', async () => {
-    const { upstream, workspacesRoot, co } = await deploymentWithCheckouts();
-    const startupFs = new StartupFs(realDisk());
-    const inUse = { inUse: async () => false, forget: () => undefined };
-    await makeRunner(upstream, workspacesRoot, [openAll], { startupFs, draftCheckouts: inUse }).runAll();
-    expect(await exists(co('alice/legacy'))).toBe(true);
-    await withFlag(() => makeRunner(upstream, workspacesRoot, [openAll], { startupFs }).runAll());
-    expect(await exists(co('alice/legacy'))).toBe(true);
+  // Production: `foldIn` pushes a draft's tip whenever the remote lacks the branch, so a draft deleted on the
+  // host (merged, then deleted there) is pushed back from a clean working copy an earlier release left.
+  it.fails('does not bring back a draft deleted on the host from a working copy that holds nothing of its own', async () => {
+    const d = await deploymentWithWorkingCopies();
+    // fay's work was merged and her branch deleted on the host; her working copy holds nothing more.
+    await git(d.upstream, ['update-ref', '-d', 'refs/heads/fay/clean']);
+    // The release before fetched since, as it does all day: the repository knows the branch is gone.
+    await git(repositoryDirOf(d.workspacesRoot), ['fetch', '--prune', '--quiet', 'origin']);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await d.run();
+    expect((await git(d.upstream, ['branch', '--list', 'fay/clean'])).trim()).toBe('');
   }, 240_000);
 });

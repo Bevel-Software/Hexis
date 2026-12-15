@@ -1073,6 +1073,9 @@ describe('KbStartupRunner redaction', () => {
 });
 
 describe('KbStartupRunner credentials', () => {
+  // The suite's default branch is this file's: a branch of the workspace
+  // service that is not its default is a draft, which has no working copy.
+  const credentialsKb = () => testKbContext({ branchModel: { defaultBranch: DEFAULT_BRANCH, protectedBranches: [DEFAULT_BRANCH] } });
   // The phase clones the default branch into the very directory
   // `WorkspaceService` adopts, and `GitService.push` later runs a bare
   // `git push` from it. Position of the credential config is what decides
@@ -1132,7 +1135,7 @@ describe('KbStartupRunner credentials', () => {
     await git(repo, ['config', '--add', 'credential.helper',
       '!f() { echo "username=stale-user"; echo "password=$GITHUB_TOKEN"; }; f']);
 
-    const ws = newWorkspaceService(workspacesRoot, upstream, testKbContext(), new NodeFs(), new NodeGitRunner(undefined, credentials));
+    const ws = newWorkspaceService(workspacesRoot, upstream, credentialsKb(), new NodeFs(), new NodeGitRunner(undefined, credentials));
     await ws.getOrCreateForBranch(primaryBranch(DEFAULT_BRANCH));
 
     const all = (await git(repo, ['config', '--local', '--get-all', 'credential.helper'])).trim();
@@ -1150,14 +1153,14 @@ describe('KbStartupRunner credentials', () => {
     const repo = await materializeDefaultBranchClone();
     await git(repo, ['config', '--add', 'credential.helper', 'cache --timeout=300']);
 
-    const ws = newWorkspaceService(workspacesRoot, upstream, testKbContext(), new NodeFs(), new NodeGitRunner(undefined, credentials));
+    const ws = newWorkspaceService(workspacesRoot, upstream, credentialsKb(), new NodeFs(), new NodeGitRunner(undefined, credentials));
     await ws.getOrCreateForBranch(primaryBranch(DEFAULT_BRANCH)); // stamp with token
     let all = (await git(repo, ['config', '--local', '--get-all', 'credential.helper'])).trim();
     expect(all).toContain('cache --timeout=300');
     expect(all).toContain('password=$GITHUB_TOKEN');
 
     token = null;
-    const ws2 =newWorkspaceService(workspacesRoot, upstream, testKbContext(), new NodeFs(), new NodeGitRunner(undefined, credentials));
+    const ws2 =newWorkspaceService(workspacesRoot, upstream, credentialsKb(), new NodeFs(), new NodeGitRunner(undefined, credentials));
     await ws2.getOrCreateForBranch(primaryBranch(DEFAULT_BRANCH)); // unset OUR helper only
     all = (await git(repo, ['config', '--local', '--get-all', 'credential.helper'])).trim();
     expect(all).toContain('cache --timeout=300');
@@ -1173,7 +1176,7 @@ describe('KbStartupRunner credentials', () => {
     const repo = await materializeDefaultBranchClone(); // stamped
     token = null;
 
-    const ws = newWorkspaceService(workspacesRoot, upstream, testKbContext(), new NodeFs(), new NodeGitRunner(undefined, credentials));
+    const ws = newWorkspaceService(workspacesRoot, upstream, credentialsKb(), new NodeFs(), new NodeGitRunner(undefined, credentials));
     await ws.getOrCreateForBranch(primaryBranch(DEFAULT_BRANCH));
 
     await expect(git(repo, ['config', '--local', '--get', 'credential.helper']))
@@ -1188,7 +1191,7 @@ describe('KbStartupRunner credentials', () => {
     await populatedUpstream();
     const repo = await materializeDefaultBranchClone(); // no helper
 
-    const ws = newWorkspaceService(workspacesRoot, upstream, testKbContext(), new NodeFs(), new NodeGitRunner(undefined, credentials));
+    const ws = newWorkspaceService(workspacesRoot, upstream, credentialsKb(), new NodeFs(), new NodeGitRunner(undefined, credentials));
     await ws.getOrCreateForBranch(primaryBranch(DEFAULT_BRANCH)); // adopt, tokenless
     token = 'ghp_late';
     await ws.getOrCreateForBranch(primaryBranch(DEFAULT_BRANCH)); // cached fast path

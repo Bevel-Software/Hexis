@@ -47,26 +47,31 @@ async function fixture() {
 }
 
 describe('old checkout folder names at startup', () => {
-  it('renames and repairs real worktrees and is safe to run again', async () => {
+  it('renames and repairs real worktrees, folds the draft\'s into the repository, and is safe to run again', async () => {
     const f = await fixture();
     const tip = await git(f.old('alice/a'), 'rev-parse', 'HEAD');
     await fs.writeFile(path.join(f.old('alice/a'), 'unsaved.md'), 'Not lost');
+    await fs.writeFile(path.join(f.old('main'), 'unsaved.md'), 'Not lost on main');
     await f.run();
-    for (const name of ['main', 'alice/a']) {
+    // The draft's working copy, renamed and repaired, was folded in: its change is on the host, and it went.
+    for (const at of [f.old('alice/a'), f.qualified('alice/a')]) await expect(fs.stat(at)).rejects.toThrow();
+    expect(await git(upstream, 'show', 'alice/a:unsaved.md')).toBe('Not lost');
+    expect(await git(upstream, 'rev-parse', 'alice/a^')).toBe(tip);
+    for (const name of ['main']) {
       await expect(fs.stat(f.old(name))).rejects.toThrow();
       expect(await git(f.qualified(name), 'rev-parse', 'HEAD')).toBe(tip);
       expect(await git(f.qualified(name), 'branch', '--show-current')).toBe(name);
       const gitdir = await git(f.qualified(name), 'rev-parse', '--absolute-git-dir');
       expect((await fs.readFile(path.join(gitdir, 'gitdir'), 'utf8')).trim()).toBe(path.join(f.qualified(name), '.git'));
     }
-    expect(await f.repository.listWorktrees()).toEqual(expect.arrayContaining(['main', 'alice/a'].map(f.qualified)));
+    expect(await f.repository.listWorktrees()).toEqual(expect.arrayContaining([f.qualified('main')]));
     const entries = (await fs.readdir(workspacesRoot)).sort();
     await f.run();
     expect((await fs.readdir(workspacesRoot)).sort()).toEqual(entries);
-    expect(await fs.readFile(path.join(f.qualified('alice/a'), 'unsaved.md'), 'utf8')).toBe('Not lost');
-    await git(f.qualified('alice/a'), 'add', 'unsaved.md');
-    await git(f.qualified('alice/a'), '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'Still works');
-    expect(await git(f.qualified('alice/a'), 'show', 'HEAD:unsaved.md')).toBe('Not lost');
+    expect(await fs.readFile(path.join(f.qualified('main'), 'unsaved.md'), 'utf8')).toBe('Not lost on main');
+    await git(f.qualified('main'), 'add', 'unsaved.md');
+    await git(f.qualified('main'), '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'Still works');
+    expect(await git(f.qualified('main'), 'show', 'HEAD:unsaved.md')).toBe('Not lost on main');
   });
 
   it('leaves both folders when the qualified name is already taken', async () => {

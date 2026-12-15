@@ -52,7 +52,8 @@ describe('DiffService on a worktree', () => {
     await git(seed, ['push', '-q', upstream, 'alice/draft']);
 
     const workspacesRoot = path.join(root, 'workspaces');
-    const workspaces = newWorkspaceService(workspacesRoot, upstream, testKbContext(), new NodeFs());
+    // The repository's default branch: only it has a working copy (a draft is read from the repository).
+    const workspaces = newWorkspaceService(workspacesRoot, upstream, testKbContext({ branchModel: { defaultBranch: 'alice/draft', protectedBranches: ['alice/draft'] } }), new NodeFs());
     const diff = new DiffService(
       workspaces,
       new WorkspaceMutex(),

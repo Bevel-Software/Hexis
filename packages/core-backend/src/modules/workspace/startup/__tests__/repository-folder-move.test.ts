@@ -52,7 +52,9 @@ const checkout = (name: string) => path.join(workspacesRoot, primaryWorkspaceId(
 /**
  * A deployment as a release before left it: the repository at `former`, the
  * checkouts of `main` and `alice/a` its worktrees, an unsaved change in
- * `alice/a`.
+ * each. `main` is the default branch, the one kind that keeps a working
+ * copy; `alice/a` is a draft, whose working copy the start folds into the
+ * repository once it can reach it.
  */
 async function oldLayout(override?: string) {
   const gitRunner = new NodeGitRunner();
@@ -63,6 +65,7 @@ async function oldLayout(override?: string) {
   for (const name of ['main', 'alice/a']) await old.addWorktree(primaryBranch(name), checkout(name));
   await fs.writeFile(path.join(checkout('alice/a'), 'page.md'), 'Edited, not committed');
   await fs.writeFile(path.join(checkout('alice/a'), 'unsaved.md'), 'Not lost');
+  await fs.writeFile(path.join(checkout('main'), 'main-unsaved.md'), 'Not lost either');
   const repository = new KbRepository({ dir: now, kbRepoUrl: () => upstream, gitRunner });
   const run = () =>
     newKbStartupRunner({
@@ -78,16 +81,22 @@ async function oldLayout(override?: string) {
 const gitfileOf = async (dir: string) => (await fs.readFile(path.join(dir, '.git'), 'utf8')).replace(/^gitdir: /, '').trim();
 
 async function expectWorkingAt(repositoryDir: string) {
-  for (const name of ['main', 'alice/a']) {
-    expect(await git(checkout(name), 'branch', '--show-current')).toBe(name);
-    expect(path.relative(repositoryDir, await gitfileOf(checkout(name))).startsWith('..')).toBe(false);
-    const gitdir = await git(checkout(name), 'rev-parse', '--absolute-git-dir');
-    expect(await fs.realpath(path.dirname(path.dirname(gitdir)))).toBe(await fs.realpath(repositoryDir));
-  }
-  expect(await git(checkout('main'), 'status', '--porcelain')).toBe('');
-  expect((await git(checkout('alice/a'), 'status', '--porcelain')).split('\n').sort()).toEqual(['?? unsaved.md', 'M page.md']);
-  expect(await fs.readFile(path.join(checkout('alice/a'), 'page.md'), 'utf8')).toBe('Edited, not committed');
-  expect(await fs.readFile(path.join(checkout('alice/a'), 'unsaved.md'), 'utf8')).toBe('Not lost');
+  // The default branch's working copy, repaired to the repository's place, its unsaved change kept.
+  expect(await git(checkout('main'), 'branch', '--show-current')).toBe('main');
+  expect(path.relative(repositoryDir, await gitfileOf(checkout('main'))).startsWith('..')).toBe(false);
+  const gitdir = await git(checkout('main'), 'rev-parse', '--absolute-git-dir');
+  expect(await fs.realpath(path.dirname(path.dirname(gitdir)))).toBe(await fs.realpath(repositoryDir));
+  expect(await git(checkout('main'), 'status', '--porcelain')).toBe('?? main-unsaved.md');
+  expect(await fs.readFile(path.join(checkout('main'), 'main-unsaved.md'), 'utf8')).toBe('Not lost either');
+  await expectDraftFoldedIn();
+}
+
+/** The draft's working copy, repaired and folded in: its unsaved change on the host, the working copy gone. */
+async function expectDraftFoldedIn() {
+  expect(await there(checkout('alice/a'))).toBe(false);
+  expect(await git(upstream, 'show', 'alice/a:page.md')).toBe('Edited, not committed');
+  expect(await git(upstream, 'show', 'alice/a:unsaved.md')).toBe('Not lost');
+  expect(await git(upstream, 'log', '-1', '--format=%s', 'alice/a')).toBe('Keep the changes saved before the upgrade');
 }
 
 describe('where the first repository is', () => {
@@ -120,12 +129,14 @@ describe('the start-up phase moves the first repository from where a release bef
     expect(await there(f.former)).toBe(false);
     expect(await there(path.join(f.now, 'HEAD'))).toBe(true);
     await expectWorkingAt(f.now);
-    expect(await git(checkout('alice/a'), 'rev-parse', 'HEAD')).toBe(tip);
-    expect(await f.repository.listWorktrees()).toEqual(expect.arrayContaining(['main', 'alice/a'].map(checkout)));
-    // A commit in the repaired checkout lands in the repository at its new place.
-    await git(checkout('alice/a'), 'add', '.');
-    await git(checkout('alice/a'), '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'After the move');
-    expect(await git(f.now, 'show', `refs/heads/alice/a:unsaved.md`)).toBe('Not lost');
+    // The draft's change was committed on top of where its working copy was.
+    expect(await git(upstream, 'rev-parse', 'alice/a^')).toBe(tip);
+    expect(await f.repository.listWorktrees()).toEqual(expect.arrayContaining([checkout('main')]));
+    expect(await f.repository.listWorktrees()).not.toContain(checkout('alice/a'));
+    // A commit in the repaired checkout of the default branch lands in the repository at its new place.
+    await git(checkout('main'), 'add', '.');
+    await git(checkout('main'), '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'After the move');
+    expect(await git(f.now, 'show', `refs/heads/main:main-unsaved.md`)).toBe('Not lost either');
   });
 
   it('moves the folder from .kb-repository under the override, and takes the empty folder away', async () => {
@@ -143,7 +154,7 @@ describe('the start-up phase moves the first repository from where a release bef
     await f.run();
     const snapshot = async () => ({
       repositoryRoot: (await fs.readdir(`${workspacesRoot}.repository`, { recursive: true })).filter((p) => !p.includes('objects')).sort(),
-      gitfiles: await Promise.all(['main', 'alice/a'].map((name) => gitfileOf(checkout(name)))),
+      gitfiles: await Promise.all(['main'].map((name) => gitfileOf(checkout(name)))),
       workspaces: (await fs.readdir(workspacesRoot)).sort(),
     });
     const before = await snapshot();
@@ -170,16 +181,17 @@ describe('the start-up phase moves the first repository from where a release bef
     // A folder at the new place too: made by hand, or a copy someone started.
     const beside = new KbRepository({ dir: f.now, kbRepoUrl: () => upstream, gitRunner: f.gitRunner });
     await beside.ensure();
-    const gitfiles = await Promise.all(['main', 'alice/a'].map((name) => gitfileOf(checkout(name))));
+    const gitfile = await gitfileOf(checkout('main'));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await f.run();
     expect(warn.mock.calls.flat().join('\n')).toContain(`the repository folder "${f.former}" was not moved`);
     expect(await there(path.join(f.former, 'HEAD'))).toBe(true);
-    expect(await Promise.all(['main', 'alice/a'].map((name) => gitfileOf(checkout(name))))).toEqual(gitfiles);
-    // The checkouts, and the unsaved change, are where they were.
-    expect(await fs.readFile(path.join(checkout('alice/a'), 'page.md'), 'utf8')).toBe('Edited, not committed');
-    expect(await fs.readFile(path.join(checkout('alice/a'), 'unsaved.md'), 'utf8')).toBe('Not lost');
-    expect(await git(checkout('alice/a'), 'status', '--porcelain')).toContain('unsaved.md');
+    // The default branch's checkout, and its unsaved change, are where they were.
+    expect(await gitfileOf(checkout('main'))).toBe(gitfile);
+    expect(await fs.readFile(path.join(checkout('main'), 'main-unsaved.md'), 'utf8')).toBe('Not lost either');
+    expect(await git(checkout('main'), 'status', '--porcelain')).toBe('?? main-unsaved.md');
+    // The draft's working copy, a worktree of the folder that was not moved, is folded in all the same: its change is on the host.
+    await expectDraftFoldedIn();
   });
 
   it('leaves a checkout of another repository alone', async () => {

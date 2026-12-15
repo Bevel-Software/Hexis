@@ -107,6 +107,23 @@ function service(storeReads = true): WorkspaceService {
 
 const checkoutDir = () => path.join(root, 'workspaces', WS, 'knowledge-base');
 const exists = (p: string) => fs.access(p).then(() => true, () => false);
+
+/**
+ * The same tree read from a working copy, to compare with: a service whose
+ * DEFAULT branch the draft's branch is (only a default branch has a working
+ * copy), under a root of its own, with what is staged beside the draft copied
+ * beside it, and `edit` made in its working copy.
+ */
+async function workingCopyOfTheSameTree(edit?: (dir: string) => Promise<void>): Promise<WorkspaceService> {
+  const wsRoot = path.join(root, 'working-copy');
+  const svc = newWorkspaceService(wsRoot, upstream, { kbDirName: 'knowledge-base', defaultBranch: DRAFT }, realDisk(), new NodeGitRunner());
+  const staged = path.join(root, 'workspaces', WS, 'tmp');
+  if (await exists(staged)) await fs.cp(staged, path.join(wsRoot, WS, 'tmp'), { recursive: true });
+  await svc.getOrCreateForBranch(DRAFT);
+  expect(await exists(path.join(wsRoot, WS, 'knowledge-base', '.git'))).toBe(true);
+  await edit?.(path.join(wsRoot, WS, 'knowledge-base'));
+  return svc;
+}
 /** Hides every path under `KnowledgeBase/Team/beta.md` from the caller: a read filter, as the routes pass one. */
 const denyBeta = async (rels: string[]) => new Map(rels.map((r) => [r, !r.endsWith('beta.md')]));
 
@@ -137,7 +154,7 @@ async function everyRead(svc: WorkspaceService) {
 }
 
 describe('the workspace service reads a draft with no checkout from the repository', () => {
-  it('answers every read exactly as the checkout answers it, and makes no checkout', async () => {
+  it('answers every read exactly as a working copy of the same tree answers it, and makes no checkout', async () => {
     const svc = service();
     // A file staged beside the checkout, in the workspace's tmp/, as the chat stages one.
     await fs.mkdir(path.join(root, 'workspaces', WS, 'tmp', 'owner-1'), { recursive: true });
@@ -146,10 +163,12 @@ describe('the workspace service reads a draft with no checkout from the reposito
     const fromStore = await everyRead(svc);
     expect(await exists(checkoutDir())).toBe(false);
 
-    // The same draft, checked out as a write would check it out: every read the same.
+    // Opened as a write opens it: still no checkout, every read the same.
     await svc.getOrCreateForBranch(DRAFT);
-    expect(await exists(checkoutDir())).toBe(true);
-    const fromCheckout = await everyRead(svc);
+    expect(await exists(checkoutDir())).toBe(false);
+    expect(await everyRead(svc)).toEqual(fromStore);
+    // The same tree in a working copy: every read the same.
+    const fromCheckout = await everyRead(await workingCopyOfTheSameTree());
     expect(fromStore).toEqual(fromCheckout);
 
     // And what the record holds is what a reader expects, not two equally wrong answers.
@@ -188,35 +207,33 @@ describe('the workspace service reads a draft with no checkout from the reposito
     expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide, saved again\n');
     rows[0] = { ...rows[0]!, blobId: await put('# Guide, saved\n'), saveId: 's5' };
 
-    // The same edits on the draft's checkout: every read the same.
+    // Opened as a write opens it: the saves still read, no checkout made.
     await svc.getOrCreateForBranch(DRAFT);
-    await fs.writeFile(path.join(checkoutDir(), 'KnowledgeBase/Guide.md'), '# Guide, saved\n');
-    await fs.writeFile(path.join(checkoutDir(), 'KnowledgeBase/Team/New.md'), '# New\n');
-    await fs.rm(path.join(checkoutDir(), 'KnowledgeBase/Team/beta.md'));
-    expect(fromStore).toEqual(await everyRead(svc));
+    expect(await exists(checkoutDir())).toBe(false);
+    expect(await everyRead(svc)).toEqual(fromStore);
+    // The same edits in a working copy of the same tree: every read the same.
+    const edited = await workingCopyOfTheSameTree(async (dir) => {
+      await fs.writeFile(path.join(dir, 'KnowledgeBase/Guide.md'), '# Guide, saved\n');
+      await fs.writeFile(path.join(dir, 'KnowledgeBase/Team/New.md'), '# New\n');
+      await fs.rm(path.join(dir, 'KnowledgeBase/Team/beta.md'));
+    });
+    expect(fromStore).toEqual(await everyRead(edited));
   }, 120_000);
 
-  it('makes the saves of a draft its commits before a checkout is made of it, and makes none when that fails', async () => {
+  it('opens a draft with saves as it is: nothing bundled, nothing made on disk, the saves still read', async () => {
     const rows: Array<{ path: string; blobId: string | null; mode: string | null; saveId: string }> = [];
     const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), new NodeGitRunner());
     svc.readCheckoutlessFromStore(realDisk(), storeObjects(), { savesOf: async (id) => (id === WS ? rows : []) });
     await svc.listFiles(WS);
     rows.push({ path: 'KnowledgeBase/Guide.md', blobId: await new GitDraftStore(new NodeGitRunner(), repositoryDir()).putContent(Buffer.from('# saved\n')), mode: '100644', saveId: 's1' });
-    // A bundle that fails: no checkout is made.
-    svc.bundleSavesBeforeCheckoutWith(async () => {
-      throw new Error('the remote refused the bundle');
-    });
-    await expect(svc.getOrCreateForBranch(DRAFT)).rejects.toThrow(/refused the bundle/);
-    expect(await exists(checkoutDir())).toBe(false);
-    // A bundle that lands (here, it says so): asked before the checkout is made, with the draft's saves still held.
-    const asked: Array<[string, string, number]> = [];
-    svc.bundleSavesBeforeCheckoutWith(async (id, branch) => {
-      asked.push([id, branch, rows.length]);
-      rows.length = 0;
-    });
-    await svc.getOrCreateForBranch(DRAFT);
-    expect(asked).toEqual([[WS, DRAFT, 1]]);
-    expect(await exists(checkoutDir())).toBe(true);
+    const asked: string[] = [];
+    svc.bundleSavesBeforeCheckoutWith(async (id) => void asked.push(id));
+    const opened = await svc.getOrCreateForBranch(DRAFT);
+    expect(opened).toMatchObject({ id: WS, name: DRAFT });
+    expect(asked).toEqual([]);
+    expect(rows).toHaveLength(1);
+    expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# saved\n');
+    expect(await exists(path.join(root, 'workspaces', WS))).toBe(false);
   }, 120_000);
 
   it('answers the same with nothing of the workspace on disk at all, as after the clean-up', async () => {
@@ -229,16 +246,15 @@ describe('the workspace service reads a draft with no checkout from the reposito
     expect(fromStore).toEqual(await everyRead(svc));
   }, 120_000);
 
-  it('gives the git-folder guard no folder to follow for a draft with no checkout, and the checkout once there is one', async () => {
+  it('gives the git-folder guard no folder to follow for a draft, opened or not, and refuses to name one', async () => {
     const svc = service();
     expect(await svc.checkoutDirToGuard(WS)).toBeNull();
     expect(await exists(checkoutDir())).toBe(false);
     await svc.getOrCreateForBranch(DRAFT);
-    expect(await svc.checkoutDirToGuard(WS)).toBe(await svc.getWorkspacePath(WS));
-    // Off: the guard's folder is the checkout, made as before.
-    await fs.rm(path.join(root, 'workspaces'), { recursive: true, force: true });
-    expect(await service(false).checkoutDirToGuard(WS)).toBe(path.join(root, 'workspaces', WS));
-    expect(await exists(checkoutDir())).toBe(true);
+    expect(await svc.checkoutDirToGuard(WS)).toBeNull();
+    // A caller asking for a draft's folder is at fault: it is said, and nothing is made.
+    await expect(svc.getWorkspacePath(WS)).rejects.toThrow('"ann/draft" is a draft: it has no working copy on disk');
+    expect(await exists(path.join(root, 'workspaces', WS))).toBe(false);
   }, 120_000);
 
   it('reads the same draft under either spelling of its id, as a route decodes it and as a tool sends it', async () => {
@@ -305,16 +321,16 @@ describe('the workspace service reads a draft with no checkout from the reposito
     expect(await svc.holdsBranch('')).toBe(false);
     expect(await exists(checkoutDir())).toBe(false);
     expect(await exists(path.join(root, 'workspaces', encodeURIComponent(primaryBranch('ann/never-pushed'))))).toBe(false);
-    // A service that reads no branch from the repository holds only what has a checkout.
+    // A service that reads no branch from the repository holds only what has a checkout: never a draft.
     const diskOnly = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), new NodeGitRunner());
     expect(await diskOnly.holdsBranch(WS)).toBe(false);
-    // Once there is a checkout, the checkout is why.
+    // Opened, a draft is still held from the repository, and still has no checkout.
     await svc.getOrCreateForBranch(DRAFT);
-    expect(await svc.hasBootstrappedWorkspace(WS)).toBe(true);
+    expect(await svc.hasBootstrappedWorkspace(WS)).toBe(false);
     expect(await svc.holdsBranch(WS)).toBe(true);
-    // Found on disk under either spelling, by a service that has not opened the branch itself.
-    expect(await diskOnly.holdsBranch(WS)).toBe(true);
-    expect(await diskOnly.holdsBranch(DRAFT)).toBe(true);
+    expect(await svc.holdsBranch(DRAFT)).toBe(true);
+    expect(await diskOnly.holdsBranch(WS)).toBe(false);
+    expect(await exists(path.join(root, 'workspaces', WS))).toBe(false);
   }, 120_000);
 
   it('does not hold a draft when the repository cannot say, and makes no checkout to find out', async () => {
@@ -474,46 +490,35 @@ describe('the workspace service reads a draft with no checkout from the reposito
     expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);
 
-  it('lets whatever is at the path of the checkout decide: a full clone of an earlier release is read, not the repository', async () => {
-    // A clone where the draft's checkout goes, with a change it has not committed.
+  it('reads a draft from the repository whatever an earlier release left at its path: a full clone with a change of its own is not read', async () => {
+    // A clone where the draft's checkout went, with a change it has not committed.
     await fs.mkdir(path.dirname(checkoutDir()), { recursive: true });
     await git(root, ['clone', '-q', '-b', DRAFT, upstream, checkoutDir()]);
     await fs.writeFile(path.join(checkoutDir(), 'KnowledgeBase/Guide.md'), '# Guide, only in the clone\n');
-    expect(await service().readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide, only in the clone\n');
-  }, 120_000);
-
-  it('lets a broken checkout decide too: it is made again, never read past', async () => {
-    // A worktree whose link to the repository leads nowhere.
-    await fs.mkdir(checkoutDir(), { recursive: true });
-    await fs.writeFile(path.join(checkoutDir(), '.git'), 'gitdir: /nowhere/at/all\n');
     const svc = service();
     expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
-    // Made again as a working copy of the repository.
-    expect((await git(checkoutDir(), ['rev-parse', '--abbrev-ref', 'HEAD'])).trim()).toBe(gitBranchOf(DRAFT));
+    expect(JSON.stringify(await svc.listFiles(WS))).toContain('Alpha.md');
+    await svc.getOrCreateForBranch(DRAFT);
+    expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
+    // The clone is left as it was.
+    expect(await fs.readFile(path.join(checkoutDir(), 'KnowledgeBase/Guide.md'), 'utf8')).toBe('# Guide, only in the clone\n');
   }, 120_000);
 
-  it('takes a checkout that a write made while the refs were being read', async () => {
-    const real = new NodeGitRunner();
-    // The service the racing write goes through, made once the runner exists.
-    const at: { svc?: WorkspaceService } = {};
-    let made = false;
-    const racing = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
-      run: (async (cwd: string, args: string[], opts?: unknown) => {
-        const out = await (real.run as (...a: unknown[]) => Promise<unknown>)(cwd, args, opts);
-        // While the tip's tree is being asked for, a write makes the checkout and saves into it.
-        if (args[0] === 'rev-parse' && String(args[1]).endsWith('^{tree}') && !made) {
-          made = true;
-          await at.svc!.getOrCreateForBranch(DRAFT);
-          await fs.writeFile(path.join(checkoutDir(), 'KnowledgeBase/Guide.md'), '# Guide, just written\n');
-        }
-        return out;
-      }) as NodeGitRunner['run'],
-    });
-    const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), racing);
-    at.svc = svc;
-    svc.readCheckoutlessFromStore(realDisk(), storeObjects());
-    expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide, just written\n');
-    expect(made).toBe(true);
+  it('reads a draft from the repository past a worktree left at its path, and past a broken one, and makes nothing again', async () => {
+    // A worktree of the repository an earlier release made, with a change in it the fold-in could not push.
+    const svc = service();
+    await svc.listFiles(WS);
+    await fs.mkdir(path.dirname(checkoutDir()), { recursive: true });
+    await git(repositoryDir(), ['worktree', 'add', '-q', '-B', DRAFT, checkoutDir(), `refs/remotes/origin/${DRAFT}`]);
+    await fs.writeFile(path.join(checkoutDir(), 'KnowledgeBase/Guide.md'), '# Guide, only in the folder\n');
+    expect(await service().readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
+    expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
+    // A worktree whose link to the repository leads nowhere: read past, never made again.
+    await fs.rm(checkoutDir(), { recursive: true, force: true });
+    await fs.mkdir(checkoutDir(), { recursive: true });
+    await fs.writeFile(path.join(checkoutDir(), '.git'), 'gitdir: /nowhere/at/all\n');
+    expect(await service().readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
+    expect(await fs.readFile(path.join(checkoutDir(), '.git'), 'utf8')).toBe('gitdir: /nowhere/at/all\n');
   }, 120_000);
 
   it('says a failed fetch, as making the checkout would, rather than reading refs from before it', async () => {
@@ -525,13 +530,12 @@ describe('the workspace service reads a draft with no checkout from the reposito
     expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);
 
-  it('makes the checkout for a write, and reads from it from then on', async () => {
+  it('makes no checkout for a write: a write that is no save (no author, no saves table) is refused, and nothing lands on disk', async () => {
     const svc = service();
     expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
-    expect(await exists(checkoutDir())).toBe(false);
-    await svc.writeFile(WS, 'KnowledgeBase/Guide.md', '# Guide, edited\n');
-    expect(await exists(checkoutDir())).toBe(true);
-    expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide, edited\n');
+    await expect(svc.writeFile(WS, 'KnowledgeBase/Guide.md', '# Guide, edited\n')).rejects.toThrow('is a draft: it has no working copy on disk');
+    expect(await exists(path.join(root, 'workspaces', WS))).toBe(false);
+    expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
   }, 120_000);
 
   it('reads what the remote holds now: a later service, after a push, reads the new commit', async () => {
@@ -567,26 +571,23 @@ describe('the workspace service reads a draft with no checkout from the reposito
     const opened = await svc.openForReading(DRAFT);
     expect(opened).toMatchObject({ id: WS, name: DRAFT, kbDirName: 'knowledge-base' });
     expect(await exists(checkoutDir())).toBe(false);
-    // The same record a checkout's opening gives.
-    const checkedOut = await service().getOrCreateForBranch(DRAFT);
-    expect(opened).toEqual(checkedOut);
-    // A branch the remote does not have: the same refusal.
+    // The same record getOrCreateForBranch gives, which makes nothing either.
+    const opening = await service().getOrCreateForBranch(DRAFT);
+    expect(opened).toEqual(opening);
+    expect(await exists(path.join(root, 'workspaces', WS))).toBe(false);
+    // A draft the remote does not have: the same refusal, BranchNotFoundError.
     const why = (p: Promise<unknown>) => p.then(() => 'opened', (e: Error) => `${e.name}: ${e.message}`);
-    expect(await why(service().openForReading('nobody/missing'))).toBe(await why(service().getOrCreateForBranch('nobody/missing')));
-    // Off: opening checks the draft out, as before.
-    await fs.rm(path.join(root, 'workspaces'), { recursive: true, force: true });
-    expect(await exists(checkoutDir())).toBe(false);
-    expect(await service(false).openForReading(DRAFT)).toEqual(checkedOut);
-    expect(await exists(checkoutDir())).toBe(true);
+    const missing = primaryBranch('nobody/missing');
+    expect(await why(service().getOrCreateForBranch(missing))).toBe('BranchNotFoundError: There is no branch named nobody/missing.');
+    expect(await why(service().openForReading(missing))).toBe(await why(service().getOrCreateForBranch(missing)));
+    expect(await exists(path.join(root, 'workspaces', encodeURIComponent(missing)))).toBe(false);
   }, 120_000);
 
-  it('answers a branch the remote does not have as it always has, and reads nothing from the repository when it is off', async () => {
-    const withStore = await service().readFile(encodeURIComponent('nobody/missing'), 'roles.yaml').then(() => 'read', (e: Error) => e.message);
-    const without = await service(false).readFile(encodeURIComponent('nobody/missing'), 'roles.yaml').then(() => 'read', (e: Error) => e.message);
-    expect(withStore).toBe(without);
-    // Off: the read checks the draft out, as before.
-    expect(await service(false).readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
-    expect(await exists(checkoutDir())).toBe(true);
+  it('answers a draft the remote does not have with no branch, and never with a folder of its own', async () => {
+    const missing = encodeURIComponent(primaryBranch('nobody/missing'));
+    const read = await service().readFile(missing, 'roles.yaml').then(() => 'read', (e: Error) => `${e.name}: ${e.message}`);
+    expect(read).not.toBe('read');
+    expect(await exists(path.join(root, 'workspaces', missing))).toBe(false);
   }, 120_000);
 });
 
@@ -734,16 +735,15 @@ describe("a person's writes to a draft with no checkout", () => {
     expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);
 
-  it('goes to the checkout, as before, for a write with no author', async () => {
+  it('refuses a write with no author, makes no checkout for it, and the next write by a person is a save', async () => {
     const { svc, saved } = writingService();
-    await svc.writeFile(WS, 'KnowledgeBase/Guide.md', '# On disk\n');
-    expect(await exists(checkoutDir())).toBe(true);
-    expect(await fs.readFile(path.join(checkoutDir(), 'KnowledgeBase/Guide.md'), 'utf-8')).toBe('# On disk\n');
+    await expect(svc.writeFile(WS, 'KnowledgeBase/Guide.md', '# On disk\n')).rejects.toThrow('is a draft: it has no working copy on disk');
+    expect(await exists(path.join(root, 'workspaces', WS))).toBe(false);
     expect(await saved()).toEqual([]);
-    // And from then on every write goes there, author or not.
-    expect(await svc.writesToStore(WS)).toBe(false);
-    await svc.writeFile(WS, 'KnowledgeBase/Guide.md', '# On disk again\n', { author: ANN });
-    expect(await fs.readFile(path.join(checkoutDir(), 'KnowledgeBase/Guide.md'), 'utf-8')).toBe('# On disk again\n');
-    expect(await saved()).toEqual([]);
+    expect(await svc.writesToStore(WS)).toBe(true);
+    await svc.writeFile(WS, 'KnowledgeBase/Guide.md', '# Saved\n', { author: ANN });
+    expect(await saved()).toEqual([{ path: 'KnowledgeBase/Guide.md', removed: false, by: ANN.email }]);
+    expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Saved\n');
+    expect(await exists(path.join(root, 'workspaces', WS))).toBe(false);
   }, 120_000);
 });

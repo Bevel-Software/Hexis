@@ -18,6 +18,7 @@ import type { IAdminAccessService } from '../../admin/index.js';
 import type { ICreatorAccess } from '../../access-model/index.js';
 import { createWorkspaceRoutes } from '../workspace.routes.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 
 /**
@@ -53,11 +54,11 @@ interface Harness {
 
 async function makeHarness(): Promise<Harness> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'paths-inside-repo-'));
-  const workspaceId = workspaceIdForBranch('feature-paths');
+  const workspaceId = workspaceIdForBranch(primaryBranch('main'));
   const workspaceDir = path.join(root, workspaceId);
   // The inner `.git` lets the service accept the workspace without cloning.
   await fs.mkdir(path.join(workspaceDir, KB, '.git'), { recursive: true });
-  const workspaceService = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB }), realDisk());
+  const workspaceService = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } }), realDisk());
   await workspaceService.getWorkspacePath(workspaceId);
 
   const asked: string[] = [];
@@ -109,7 +110,7 @@ async function makeHarness(): Promise<Harness> {
       versionControlService,
       { emit: vi.fn() } as unknown as VersionControlEventBus,
       accessControl,
-      testKbContext({ kbDirName: KB }),
+      testKbContext({ kbDirName: KB, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } }),
       stubCreatorAccess,
       { isAdmin: async () => false } as unknown as IAdminAccessService,
       realDisk(),

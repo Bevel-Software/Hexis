@@ -6,6 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { WorkspaceService, type ReadTreeFilter } from '../workspace.service.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 
 const KB = 'knowledge-base';
@@ -31,7 +32,7 @@ describe('WorkspaceService.listFiles — read filter', () => {
 
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-ws-rf-'));
-    workspaceId = workspaceIdForBranch('target-company-state');
+    workspaceId = workspaceIdForBranch(primaryBranch('target-company-state'));
     workspaceDir = path.join(root, workspaceId);
     // The inner `<kbDir>/.git` makes resolveWorkspaceDir accept the workspace
     // without cloning.
