@@ -74,6 +74,8 @@ export interface DatabaseSpaceToolsDeps {
    * make, ran out. `path` starts with `kbDirName` and is the repository's.
    */
   documentText?(ctx: ToolContext, branch: string, path: string, budget: { left: number }): Promise<string | null | 'later'>;
+  /** Whether a file of this name is a document (a Word, PDF or email file): read and searched as its extraction. */
+  isDocument?(path: string): boolean;
 }
 
 /** How many documents one search may extract: the ones extracted before cost nothing. */
@@ -242,7 +244,8 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
   const read = async (args: Record<string, unknown>, at: Placed, ctx: ToolContext): Promise<unknown> => {
     await assertMayRead(at, ctx);
     const node = await fileAt(at);
-    if (node.content === null) return IN_GIT;
+    // A document is read as its extraction, by the tool's own handler, whatever its node keeps (an email file is text).
+    if (node.content === null || (at.inRepository !== null && deps.isDocument?.(at.value))) return IN_GIT;
     await deps.beforeRead(ctx, args.branch as string, at.value);
     const offset = typeof args.offset === 'number' ? args.offset : undefined;
     const limit = typeof args.limit === 'number' ? args.limit : undefined;
@@ -289,14 +292,14 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     for (const node of searched) {
       if (!(await mayRead(at, ctx, repoPathOf(at, node)))) continue;
       let text = node.content;
-      if (deps.documentText && at.inRepository !== null) {
-        // A document of a space in a repository is searched by its extraction, as read_file shows it, whatever its node keeps.
-        const found = await deps.documentText(ctx, branchForWorkspaceId(at.inRepository.workspaceId), `${kbDirName}/${repoPathOf(at, node)}`, docs);
-        if (found === 'later') {
-          docs.later++;
-          continue;
-        }
-        if (found !== null) text = found;
+      const repoPath = `${kbDirName}/${repoPathOf(at, node)}`;
+      if (deps.documentText && at.inRepository !== null && deps.isDocument?.(repoPath)) {
+        // A document of a space in a repository is searched by its extraction, as read_file shows it, whatever its node
+        // keeps. One that cannot be read holds nothing to search: its raw bytes are never searched as text.
+        const found = await deps.documentText(ctx, branchForWorkspaceId(at.inRepository.workspaceId), repoPath, docs);
+        if (found === 'later') docs.later++;
+        if (found === null || found === 'later') continue;
+        text = found;
       }
       // No text in its node, and no document: nothing to search.
       if (text === null) continue;
@@ -407,7 +410,8 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
       throw new ToolError(`old_string appears ${count} times — add more context to make it unique, or set replace_all.`, 400);
     }
     await guardWrite(ctx, args.branch as string, at);
-    await files.write(at.space.id, at.path, pieces.join(newStr), ctx.user.id, changeBy(ctx));
+    // Only over the text the edit was made from: a change that landed since (another edit, a move that rewrote a link) is not written over.
+    await files.write(at.space.id, at.path, pieces.join(newStr), ctx.user.id, changeBy(ctx), { content: current });
     return { path: at.value, replaced: count, ...noteOf(at) };
   };
 

@@ -5231,7 +5231,10 @@ export class VersionControlService implements IVersionControlService {
         const stillOpen = await this.openChangeRequestOn(sourceBranch);
         if (stillOpen !== null) return;
 
-        const targetWs = await this.workspaceService.getOrCreateForBranch(baseBranch);
+        // The deletion runs in a working copy of the repository. A draft
+        // target has none, so its repository's default branch serves.
+        const anchor = this.kb.isDefaultBranch(baseBranch) ? baseBranch : this.kb.defaultBranchOf(baseBranch) || baseBranch;
+        const targetWs = await this.workspaceService.getOrCreateForBranch(anchor);
         // The remote-tracking ref must be current, or deleteBranch's
         // "does origin still have it?" probe skips the remote delete.
         await this.workspaceService.ensureRemotesFetched(targetWs.id).catch(() => {});
