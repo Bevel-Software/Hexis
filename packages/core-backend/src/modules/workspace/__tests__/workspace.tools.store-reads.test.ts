@@ -9,7 +9,7 @@ import path from 'node:path';
 import express from 'express';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
-import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import { oneDefaultBranch, newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import { AccessControlService, createToolContextResolver, createToolHandlerFactory, VersionControlHooks } from '../../../__tests__/tool-wiring.js';
 import { ToolRegistry } from '../../tool-registry/index.js';
 import { realDisk } from '../../../__tests__/real-disk.js';
@@ -181,7 +181,7 @@ async function start(
 }
 
 function workspaces(saves?: DraftSaveRows): WorkspaceService {
-  const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: primaryBranch('main') }, realDisk(), new NodeGitRunner());
+  const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, ...oneDefaultBranch(primaryBranch('main')) }, realDisk(), new NodeGitRunner());
   svc.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(root, 'workspaces.repository', '.kb-repositories', 'primary', 'knowledge-base.git')), saves);
   return svc;
 }

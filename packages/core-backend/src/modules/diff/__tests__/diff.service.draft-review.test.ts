@@ -10,7 +10,7 @@ import { realDisk } from '../../../__tests__/real-disk.js';
 import { WorkspaceMutex } from '../../kb-fs/index.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import { DraftWriter, FloatingReads, GitDraftStore, GitStoreObjects, type DraftReviewSink, type DraftSaveRecord } from '../../workspace/index.js';
-import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import { oneDefaultBranch, newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import { DiffService, type DraftReviewRows } from '../diff.service.js';
 import { isDiffable } from '../diff.config.js';
 
@@ -155,7 +155,7 @@ function tables() {
 function services(kept: ReturnType<typeof tables>) {
   const runner = new NodeGitRunner();
   const workspacesRoot = path.join(root, 'workspaces');
-  const ws = newWorkspaceService(workspacesRoot, upstream, { kbDirName: KB_DIR, defaultBranch: primaryBranch('main') }, realDisk(), runner);
+  const ws = newWorkspaceService(workspacesRoot, upstream, { kbDirName: KB_DIR, ...oneDefaultBranch(primaryBranch('main')) }, realDisk(), runner);
   ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(runner, repositoryDir()), kept.saves);
   const deps = { store: new GitDraftStore(runner, repositoryDir()), saves: kept.saves, pluginsDir: 'Plugins', review: kept.review };
   ws.writeDraftsToStoreWith(deps);

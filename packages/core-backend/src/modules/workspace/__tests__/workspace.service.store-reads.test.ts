@@ -14,7 +14,7 @@ import { NodeGitRunner } from '../../version-control/index.js';
 import { GitDraftStore, GitStoreObjects, type DraftSaveRecord } from '../index.js';
 import { GitRunError } from '../../../shared/git.contract.js';
 import { gitBlobSha } from '../../../shared/git-blob-sha.js';
-import { newWorkspaceService, testStagedFilesRoot } from '../../../__tests__/workspace-service.js';
+import { oneDefaultBranch, newWorkspaceService, testStagedFilesRoot } from '../../../__tests__/workspace-service.js';
 import type { WorkspaceService } from '../workspace.service.js';
 
 /**
@@ -24,7 +24,7 @@ import type { WorkspaceService } from '../workspace.service.js';
  */
 
 const execFileAsync = promisify(execFile);
-const KB = { kbDirName: 'knowledge-base', defaultBranch: primaryBranch('main') };
+const KB = { kbDirName: 'knowledge-base', ...oneDefaultBranch(primaryBranch('main')) };
 const DRAFT = primaryBranch('ann/draft');
 const WS = encodeURIComponent(DRAFT);
 
@@ -115,7 +115,7 @@ const exists = (p: string) => fs.access(p).then(() => true, () => false);
  */
 async function workingCopyOfTheSameTree(edit?: (dir: string) => Promise<void>): Promise<WorkspaceService> {
   const wsRoot = path.join(root, 'working-copy');
-  const svc = newWorkspaceService(wsRoot, upstream, { kbDirName: 'knowledge-base', defaultBranch: DRAFT }, realDisk(), new NodeGitRunner());
+  const svc = newWorkspaceService(wsRoot, upstream, { kbDirName: 'knowledge-base', ...oneDefaultBranch(DRAFT) }, realDisk(), new NodeGitRunner());
   const staged = path.join(root, 'workspaces', WS, 'tmp');
   if (await exists(staged)) await fs.cp(staged, path.join(wsRoot, WS, 'tmp'), { recursive: true });
   await svc.getOrCreateForBranch(DRAFT);

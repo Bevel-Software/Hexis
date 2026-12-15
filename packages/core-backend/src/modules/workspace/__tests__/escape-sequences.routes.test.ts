@@ -366,18 +366,18 @@ describe('what the write tools tell an agent about escape sequences', () => {
     // a SHARED rule: stated in the handshake instructions and in the managed
     // agent guide, and repeated in no tool description — a description that
     // carried it was long enough for a client to cut the end off.
-    const rule = sharedFileRules(testKbContext().layout, testKbContext().defaultBranch).find((r) => r.id === 'escape-sequences')!;
+    const rule = sharedFileRules(testKbContext().layout, testKbContext().defaultBranchName).find((r) => r.id === 'escape-sequences')!;
     expect(rule.body).toContain('some clients decode escape sequences in arguments before sending');
     // The way out is the upload route, which the rule after it spells out by
     // the names of the tools this deployment serves.
     expect(rule.body).toContain('by upload (see below), which lands it unchanged');
-    const upload = sharedFileRules(testKbContext().layout, testKbContext().defaultBranch).find((r) => r.id === 'upload-route')!;
+    const upload = sharedFileRules(testKbContext().layout, testKbContext().defaultBranchName).find((r) => r.id === 'upload-route')!;
     expect(upload.body).toContain('`request_file_upload`');
     expect(upload.body).toContain('`apply_file_upload`');
     // It names the three tools it is about, so an agent reading the section
     // knows where it applies.
     for (const name of ['write_file', 'write_files', 'edit_file']) expect(rule.body, name).toContain(name);
-    expect(sharedFileRulesSection(testKbContext().layout, testKbContext().defaultBranch)).toContain(rule.body);
+    expect(sharedFileRulesSection(testKbContext().layout, testKbContext().defaultBranchName)).toContain(rule.body);
 
     const carrying = Object.entries(served)
       .filter(([, d]) => d.includes('decode escape sequences in arguments before sending') || d.includes('some clients decode them in arguments'))

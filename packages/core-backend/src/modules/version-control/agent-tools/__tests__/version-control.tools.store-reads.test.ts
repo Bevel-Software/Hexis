@@ -10,7 +10,7 @@ import express from 'express';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { realDisk } from '../../../../__tests__/real-disk.js';
 import { testKbContext } from '../../../../__tests__/kb-context.js';
-import { newWorkspaceService } from '../../../../__tests__/workspace-service.js';
+import { oneDefaultBranch, newWorkspaceService } from '../../../../__tests__/workspace-service.js';
 import { realGitService, realVersionControlHooks } from '../../../../__tests__/real-version-control.js';
 import { AccessControlService, createToolContextResolver, createToolHandlerFactory } from '../../../../__tests__/tool-wiring.js';
 import { ToolRegistry, createManualRoutes } from '../../../tool-registry/index.js';
@@ -107,7 +107,7 @@ const checkoutDir = () => path.join(root, 'workspaces', WS, KB_DIR);
 const exists = (p: string) => fs.access(p).then(() => true, () => false);
 
 function services(): { ws: WorkspaceService; gitService: GitService } {
-  const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: primaryBranch('main') }, realDisk(), new NodeGitRunner());
+  const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, ...oneDefaultBranch(primaryBranch('main')) }, realDisk(), new NodeGitRunner());
   ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), repositoryDir()));
   const gitService = realGitService(ws, realVersionControlHooks(), testKbContext({ kbDirName: KB_DIR, branchModel: BRANCH_MODEL }));
   gitService.readCheckoutlessFromStore();

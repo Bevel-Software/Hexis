@@ -178,7 +178,7 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
     const status = await p.tool('branch_status', { branch: 'main' });
     expect(status.status, JSON.stringify(status.body)).toBe(200);
     expect(status.body).toMatchObject({ branch: 'main', isProtected: true, hasRemote: true });
-    expect(p.core.kb.defaultBranch).toBe('~primary~main');
+    expect(p.core.kb.landingBranch).toBe('~primary~main');
     // The service accepts references, not the plain name the tool caller used.
     await expect(p.core.workspaceService.getOrCreateForBranch('main')).rejects.toThrow();
     expect((await p.core.workspaceService.getOrCreateForBranch('~primary~main')).id).toBe('~primary~main');

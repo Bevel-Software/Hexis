@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { realDisk } from '../../../../__tests__/real-disk.js';
 import { NodeGitRunner } from '../node-git-runner.js';
-import { newWorkspaceService } from '../../../../__tests__/workspace-service.js';
+import { oneDefaultBranch, newWorkspaceService } from '../../../../__tests__/workspace-service.js';
 import { realGitService, realVersionControlHooks } from '../../../../__tests__/real-version-control.js';
 import { testKbContext } from '../../../../__tests__/kb-context.js';
 import { GitStoreObjects, type WorkspaceService } from '../../../workspace/index.js';
@@ -96,7 +96,7 @@ async function world(name: string, draft: Files, main: Files) {
 
   const workspacesRoot = path.join(root, 'workspaces');
   const repository = path.join(`${workspacesRoot}.repository`, '.kb-repositories', 'primary', 'knowledge-base.git');
-  const ws: WorkspaceService = newWorkspaceService(workspacesRoot, upstream, { kbDirName: KB_DIR, defaultBranch: primaryBranch('main') }, realDisk(), new NodeGitRunner());
+  const ws: WorkspaceService = newWorkspaceService(workspacesRoot, upstream, { kbDirName: KB_DIR, ...oneDefaultBranch(primaryBranch('main')) }, realDisk(), new NodeGitRunner());
   ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), repository));
   const hooks = realVersionControlHooks();
   const landed: string[][] = [];

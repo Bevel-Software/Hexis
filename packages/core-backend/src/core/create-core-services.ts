@@ -1091,18 +1091,12 @@ async function buildCoreServices(
   // A draft's saves not in a commit yet, read over its commit by every read of a branch with no checkout.
   // Kept in the one change queue (D35): a draft's entries. A default branch's entries are the runner's.
   const draftSaves = new DraftSavesService(db, (workspaceId) => !kb.isDefaultBranch(branchForWorkspaceId(workspaceId)));
-  const draftStore = new GitDraftStore(gitRunner, kbRepository.dir);
-  const storeObjects = new GitStoreObjects(gitRunner, kbRepository.dir, { trees: 20_000, blobBytes: 64 * 1024 * 1024 });
-  // Each is over ONE repository's folder. The two above are the first
-  // repository's; a branch of another repository is read and written through
-  // that repository's own, made when first asked for.
-  const draftStoreOf = perRepository(kbRepositories, (repository) =>
-    repository === kbRepository ? draftStore : new GitDraftStore(gitRunner, repository.dir),
-  );
-  const storeObjectsOf = perRepository(kbRepositories, (repository) =>
-    repository === kbRepository
-      ? storeObjects
-      : new GitStoreObjects(gitRunner, repository.dir, { trees: 20_000, blobBytes: 64 * 1024 * 1024 }),
+  // Each is over ONE repository's folder: a branch is read and written
+  // through its own repository's, made when first asked for.
+  const draftStoreOf = perRepository(kbRepositories, (repository) => new GitDraftStore(gitRunner, repository.dir));
+  const storeObjectsOf = perRepository(
+    kbRepositories,
+    (repository) => new GitStoreObjects(gitRunner, repository.dir, { trees: 20_000, blobBytes: 64 * 1024 * 1024 }),
   );
   workspaceService.readCheckoutlessFromStore(disk, storeObjectsOf, draftSaves);
   // The review of a draft with no checkout: a row per file an agent changed, holding what it was before.
