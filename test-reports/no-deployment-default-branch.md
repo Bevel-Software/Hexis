@@ -22,17 +22,28 @@ Updated to the new rule (old-rule asserts):
 - `app-saves-without-checkout` builds the server with `boot: false`, so nothing clones the first repository before the first call. `inward('main')` then finds no repository and the call answers 404 "There is no branch named main.". Before this commit the name mapped to `~primary~main` without a clone. The harness now opens the landing branch first, as boot does. Production boots before it serves.
 - `branch-declaration` is redone on the CI session's harness, which is wired as the composition root. See the pin below.
 
-Pinned (`it.fails`):
-- `open_page` answers `branch: ''`. Its description and output schema say `branch` is "the branch the page was rendered from — the default branch" (`embed.tools.ts:117`). Call: `open_page { path: 'knowledge-base/Data/Thing.md' }`. Answer: `{ ..., branch: '' }`.
-- `branch-declaration` (3 tests): a tool declared `'defaults-to-default-branch'` and called with no branch answers 503 `default-branch-unset`, "This deployment has no default branch configured: pass `branch` to name the one to use.", on every deployment. No core tool declares it. An overlay may (`ToolSurfaceCtx`, `create-core-server.ts:113`).
+Pins (`it.fails`):
+- `open_page` answering `branch: ''` and the 503 for `'defaults-to-default-branch'`: answered on the head ("a defaulted branch and open_page's answer..."). Both are unpinned, and `embed.tools` wires `branchOf` as the composition root does.
+- Still pinned: `open_page` of a path in no space. `open_page { path: 'knowledge-base/roles.yaml' }` on a deployment from before spaces answers 400 `{"kind":"branch-required","error":"\`branch\` is required: pass the branch (draft) you are working on."}`, though open_page takes no `branch`. `branchOf` gives '' and read_file's check refuses it. Before 61efda926: 404 `space-not-found`, which `read_file { branch: 'main' }` still answers (`no-deployment-default-branch.pg.test.ts`).
 
 Moved into a space: the embed test of `roles.yaml` at the repository root. A page in no space is placed by `ReleasedPlaces.of` on workspace `''` (before: the first repository's default), so a save would go to workspace `''`.
 
-Still open from part 2 (next): personal-space-catalogue, plugins-on-nodes MCP edits (404 "No such tool."), tools-over-nodes catalogue (`{"tools":[]}`), tool-document-not-kept, allowed-email-domains-live.
+Part 2 after the merges:
+- personal-space-catalogue, plugins-on-nodes (MCP) and tools-over-nodes (catalogue) all came from one cause. `scanDisk` opened `getOrCreateForBranch('')`, so the released catalogue was empty. My `fix:` (`landingBranch`) gave way to the head's fix (no workspace for the released scan); both turn these green.
+- tool-document-not-kept and allowed-email-domains-live: not reproduced as caused by this commit; left to the CI session.
 
 ## 3. New tests
-Catalogue drop rule, in `catalog-cache-invalidation.test.ts`. It drops for a Skills space and not for a Knowledge space, in the first repository and in `docs`. It drops nothing on a draft, nothing for a path in no space, and nothing for `Skills/` in a repository where that folder is no space.
-Still to come: single-repository calls naming `main`, several repositories, `~primary~main` for another repository's path, root listing.
+- Catalogue drop rule (`catalog-cache-invalidation.test.ts`). It drops for a Skills space and not for a Knowledge space, in the first repository and in `docs`. It drops nothing on a draft, nothing for a path in no space, and nothing for `Skills/` in a repository where that folder is no space.
+- `core/__tests__/no-deployment-default-branch.pg.test.ts` (whole server, 14 tests, green):
+  - On a deployment from before spaces and on a new one: a released `.tool` is listed by `list_tool_setup` with no branch, with `main`, and on a draft. A tool only on the draft is under `onBranchOnly`. `GET /api/tools` lists it and `GET /api/tools/:slug` answers it. (`/tools/:slug/manual` serves inline manuals only, so an http `.tool` is a 404 there by design.)
+  - The root lists the spaces on `main`. With no branch, `list_files` of the root answers 400 `branch-required` on both kinds of deployment.
+  - One repository: `list_branches`, `create_branch` from `main`, `branch_status main` and `open_change_request` into `main` work with no space.
+  - Several repositories: `create_branch` and `branch_status` naming `main` with no space answer 404 `{"kind":"branch-not-found","branch":"main","error":"There is no branch named main."}`. Unclear: it does not say that `space` is needed. With `space` both work. `open_change_request` needs no space, because its source draft places it.
+  - `read_file { branch: '~primary~main' }` of a path in a space kept by Hexis reads that repository's default.
+- Sweep of `getOrCreateForBranch`, `getWorkspacePath` and `workspaceIdForBranch` fed '':
+  - The new '' sources are the handler default (fixed on the head), `scanDisk` (fixed on the head), `ReleasedPlaces.of`, and open_page (pinned above).
+  - `ReleasedPlaces.of` gives '' for a path in no space. `ask`/`judge` catch the failure and answer closed. Embed's `placeOf` then targets workspace ''.
+  - The rest use `landingBranch` (`create-core-server.ts:808`, `kb-context.ts:159`, `workspace.service.ts:1868`). That is '' only with no repository at all, as before.
 
 ## 4. Where `primary` is still special, seen from outside
 - The `create_branch` description lists the protected names as git names joined by " / ". It now lists every repository's default, so two repositories on `main` read "`main` / `main`" (`version-control.tools.ts:47`).
