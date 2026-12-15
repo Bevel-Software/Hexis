@@ -167,6 +167,9 @@ describe.skipIf(!PG_ADMIN_URL)('POST /mcp records the harness a key names, read 
       // the row to land rather than assuming it is there after the answer.
       const read = async (): Promise<{ name: string; version: string } | null> => {
         const events = await fetch(`${baseUrl}/api/audit/principals/key/${keyId}/events`);
+        // Fail on the status first: a 404 or 500 must not surface as a
+        // TypeError from parsing a body that holds no events.
+        expect(events.status).toBe(200);
         const body = (await events.json()) as {
           events: Array<{ name: string; client: { name: string; version: string } | null }>;
         };

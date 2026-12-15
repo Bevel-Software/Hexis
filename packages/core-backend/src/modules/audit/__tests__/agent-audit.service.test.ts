@@ -292,6 +292,10 @@ describe('AgentAuditService — the last reported client on a principal', () => 
     expect(where.sql).toContain('"api_tokens"."last_client_name" is distinct from');
     expect(where.sql).toContain('"api_tokens"."last_client_version" is distinct from');
     expect(where.params).toContain('claude-code');
+    // The two clauses join with OR: a version-only change differs from the
+    // stored client on one clause and must still write. An AND would refuse
+    // it and freeze the stored version forever.
+    expect(where.sql).toMatch(/last_client_name" is distinct from \$2 or/);
   });
 
   it('overwrites a changed client', async () => {

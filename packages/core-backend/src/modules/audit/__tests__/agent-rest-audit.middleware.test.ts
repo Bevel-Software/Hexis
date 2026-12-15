@@ -177,12 +177,30 @@ describe('the REST recorder — the client behind a call', () => {
     expect(noted).toEqual([['conn-1', { name: 'claude-code', version: '2.1.332' }]]);
   });
 
-  it('records no client when the request names none', async () => {
+  it('records the client the request names, from that request alone: a later call without one records none', async () => {
     const { app, events } = makeApp(EXCHANGED_GRANT);
     const base = await listen(app);
-    await post(base, 'read_file', { path: 'a.md' });
+    await post(base, 'read_file', { path: 'a.md' }, { 'x-bevel-client': 'claude-code/2.1.3' });
+    await post(base, 'read_file', { path: 'b.md' });
     await settle();
-    expect(events[0].client).toBeNull();
+    // The connection reported a client on the first call; the second call
+    // names none, and the last reported client is never copied into it.
+    expect(events.map((e) => e.client)).toEqual([{ name: 'claude-code', version: '2.1.3' }, null]);
+  });
+
+  it('prefers the header over a User-Agent that also names a harness, on the event and in the report', async () => {
+    const noted: Array<[string, { name: string; version: string | null }]> = [];
+    const { app, events } = makeApp(EXCHANGED_GRANT, [], {
+      noteLastClient: (connectionId, client) => void noted.push([connectionId, client]),
+    });
+    const base = await listen(app);
+    await post(base, 'read_file', { path: 'a.md' }, {
+      'x-bevel-client': 'pi/0.52.0',
+      'user-agent': 'claude-code/2.1.332 (sdk-cli, agent-sdk/0.3.326)',
+    });
+    await settle();
+    expect(events[0].client).toEqual({ name: 'pi', version: '0.52.0' });
+    expect(noted).toEqual([['conn-1', { name: 'pi', version: '0.52.0' }]]);
   });
 
   it('records no client when the header is unusable, and reports nothing to the connection', async () => {

@@ -91,6 +91,8 @@ function makeRow(overrides: Partial<{
   createdAt: Date;
   lastUsedAt: Date | null;
   revokedAt: Date | null;
+  lastClientName: string | null;
+  lastClientVersion: string | null;
 }> = {}) {
   return {
     id: overrides.id ?? 'tok-1',
@@ -100,6 +102,8 @@ function makeRow(overrides: Partial<{
     createdAt: overrides.createdAt ?? new Date('2026-01-01T00:00:00Z'),
     lastUsedAt: overrides.lastUsedAt ?? null,
     revokedAt: overrides.revokedAt ?? null,
+    lastClientName: overrides.lastClientName ?? null,
+    lastClientVersion: overrides.lastClientVersion ?? null,
   };
 }
 
@@ -353,10 +357,14 @@ describe('ExternalApiKeyService', () => {
           id: 'a',
           createdAt: new Date('2026-03-01T00:00:00Z'),
           lastUsedAt: new Date('2026-03-02T00:00:00Z'),
+          lastClientName: 'claude-code',
+          lastClientVersion: '2.1.3',
         }),
         makeRow({
           id: 'b',
           revokedAt: new Date('2026-02-15T00:00:00Z'),
+          // A version never reported: the name still maps, with no version.
+          lastClientName: 'pi',
         }),
       ];
       const { db, calls } = makeFakeDb([rows]);
@@ -375,9 +383,10 @@ describe('ExternalApiKeyService', () => {
         deletedAt: null,
         agentPath: null,
         botUserId: null,
-        lastClient: null,
+        lastClient: { name: 'claude-code', version: '2.1.3' },
       });
       expect(summaries[1].revokedAt).toBe(rows[1].revokedAt!.getTime());
+      expect(summaries[1].lastClient).toEqual({ name: 'pi', version: null });
       // sanity-check that ordering was requested (we can't introspect the
       // SQL fragment here, but we can confirm the call shape).
       expect(calls.orderBy).toHaveLength(1);

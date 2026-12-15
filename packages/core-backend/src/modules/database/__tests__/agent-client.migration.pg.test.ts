@@ -47,7 +47,7 @@ async function addUser(db: Database): Promise<void> {
   );
 }
 
-/** One person with one recorded page call, written through the columns a 0027 deployment knows. */
+/** One person with one recorded page call, one key and one connection, written through the columns a 0027 deployment knows. */
 async function olderDeployment(): Promise<Database> {
   const db = createDb(await scratchDatabaseUrl('hexis_agent_client'), { piiKey: KEY });
   open.push(db);
@@ -56,9 +56,20 @@ async function olderDeployment(): Promise<Database> {
     migrationsTable: '__drizzle_migrations_core',
   });
   await addUser(db);
+  // One row in each table 0028 touches, so the no-backfill claim covers them
+  // all: an OAuth client with its connection, a key, and an event of both.
+  await db.execute(sql`insert into oauth_clients (client_id) values ('audit-client')`);
   await db.execute(sql`
-    insert into agent_events (user_id, page_path, kind, name, outcome)
-    values ((select id from users limit 1), 'Dashboards/Roadmap.html', 'capability', 'read_file', 'ok')
+    insert into api_tokens (user_id, token_hash, label)
+    values ((select id from users limit 1), 'hash-before-0028', 'CI pipeline')
+  `);
+  await db.execute(sql`
+    insert into agent_connections (user_id, client_id, agent_key)
+    values ((select id from users limit 1), 'audit-client', 'audit-client')
+  `);
+  await db.execute(sql`
+    insert into agent_events (user_id, key_id, kind, name, outcome)
+    values ((select id from users limit 1), (select id from api_tokens limit 1), 'capability', 'read_file', 'ok')
   `);
   return db;
 }
@@ -86,6 +97,24 @@ describe.skipIf(!PG_ADMIN_URL)('migration 0028 (the client columns), on a real P
     await dropScratchDatabases();
   }, PG_TEST_TIMEOUT);
 
+  /** The tables 0028 touches, and the columns it adds to each — the only change it may make to an existing row. */
+  const ADDED_BY_0028 = {
+    agent_events: ['client_name', 'client_version'],
+    agent_connections: ['last_client_name', 'last_client_version'],
+    api_tokens: ['last_client_name', 'last_client_version'],
+  } as const;
+
+  /** Every row of the three tables, ordered by id for a stable comparison. */
+  const snapshot = async (db: Database) =>
+    Object.fromEntries(
+      await Promise.all(
+        (Object.keys(ADDED_BY_0028) as (keyof typeof ADDED_BY_0028)[]).map(async (table) => [
+          table,
+          (await db.execute(sql`select * from ${sql.identifier(table)} order by id`)).rows,
+        ]),
+      ),
+    ) as Record<keyof typeof ADDED_BY_0028, Record<string, unknown>[]>;
+
   it(
     'applies on an empty database: the client columns exist, nullable',
     async () => {
@@ -110,12 +139,26 @@ describe.skipIf(!PG_ADMIN_URL)('migration 0028 (the client columns), on a real P
     async () => {
       const db = await olderDeployment();
       expect(await columns(db)).toEqual([]);
+      const before = await snapshot(db);
+      for (const rows of Object.values(before)) expect(rows).toHaveLength(1);
 
       await runCoreMigrations(db, coreMigrationsDir());
 
       expect(await columns(db)).toHaveLength(6);
-      const rows = await db.execute(sql`select client_name, client_version, name from agent_events`);
-      expect(rows.rows).toEqual([{ client_name: null, client_version: null, name: 'read_file' }]);
+      const after = await snapshot(db);
+      for (const [table, added] of Object.entries(ADDED_BY_0028)) {
+        expect(after[table as keyof typeof ADDED_BY_0028]).toHaveLength(before[table as keyof typeof ADDED_BY_0028].length);
+        // Every pre-existing column keeps its value; the added columns arrive
+        // null — no backfill.
+        expect(
+          after[table as keyof typeof ADDED_BY_0028].map((row) =>
+            Object.fromEntries(Object.entries(row).filter(([column]) => !(added as readonly string[]).includes(column))),
+          ),
+        ).toEqual(before[table as keyof typeof ADDED_BY_0028]);
+        for (const row of after[table as keyof typeof ADDED_BY_0028]) {
+          for (const column of added) expect(row[column]).toBeNull();
+        }
+      }
     },
     PG_TEST_TIMEOUT,
   );
