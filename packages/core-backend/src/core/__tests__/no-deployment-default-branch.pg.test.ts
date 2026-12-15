@@ -127,16 +127,33 @@ describe.skipIf(!PG_ADMIN_URL)('a deployment from before spaces: a call naming m
     expect(got.body.branch).toBe('main');
   }, PG_TEST_TIMEOUT);
 
-  // PIN: open_page takes no `branch`, yet a path in no space (the first
-  // repository's roles.yaml) answers 400 branch-required "\`branch\` is
-  // required: pass the branch (draft) you are working on." `branchOf` gives
-  // '' and read_file's own check refuses it. Before 61efda926 it answered
-  // read_file's 404 space-not-found, which read_file still answers on main.
-  it.fails('PIN: open_page of a path in no space answers space-not-found, as read_file does', async () => {
+  // PIN (head after "roles and groups are read one query at a time; open_page
+  // of a path in no space"): open_page hands `branch || kb.defaultBranchName`,
+  // the PLAIN name `main`, to `readForTool`, the read below the space layer,
+  // so no repository is found for it: 404 branch-not-found "There is no branch
+  // named main. A branch belongs to the repository of a space: ...", on a
+  // deployment with ONE repository. read_file { branch: 'main' } of the same
+  // path answers space-not-found.
+  it.fails('PIN: open_page of a path in no space is refused in read_file\'s own words', async () => {
     const read = await p.admin.tool('read_file', { branch: 'main', path: `${KB}/roles.yaml` });
     expect(read.body.kind).toBe('space-not-found');
     const opened = await p.admin.tool('open_page', { path: `${KB}/roles.yaml` });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(404);
     expect(opened.body.kind).toBe('space-not-found');
+    expect(opened.body.error).toBe(read.body.error);
+  }, PG_TEST_TIMEOUT);
+
+  // PIN: the same for a page of a personal space (kept in the database): 404
+  // branch-not-found for `main`, where the page should be read with branch ''.
+  it.fails('PIN: open_page of a page of a personal space reads it, and answers branch \'\'', async () => {
+    const own = await p.admin.call('POST', '/spaces/personal', { app: 'knowledge' });
+    expect(own.status, JSON.stringify(own.body)).toBeLessThan(300);
+    const space = (own.body.space as { name: string }).name;
+    ok(await p.admin.tool('write_file', { branch: 'main', path: `${KB}/${space}/mine.md`, content: 'my own page\n' }));
+    const opened = await p.admin.tool('open_page', { path: `${KB}/${space}/mine.md` });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+    expect(opened.body.content).toBe('my own page\n');
+    expect(opened.body.branch).toBe('');
   }, PG_TEST_TIMEOUT);
 
   describe('with SEVERAL repositories (a space kept by Hexis added)', () => {

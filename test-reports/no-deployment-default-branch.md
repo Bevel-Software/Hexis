@@ -1,5 +1,12 @@
 # Test report: no deployment default branch (61efda926)
 
+**Status: done. The report owes nothing. Two pins are open, both open_page (below).**
+
+## Open: open_page with no branch to read on (pinned, it.fails)
+The head's `open_page` reads with `branch || kb.defaultBranchName`. That hands the PLAIN name `main` to `readForTool`, the read below the space layer, so no repository is found for it. Seen on a deployment from before spaces with ONE repository (`no-deployment-default-branch.pg.test.ts`):
+- `open_page { path: 'knowledge-base/roles.yaml' }` (a path in no space) answers 404 `{"kind":"branch-not-found","branch":"main","error":"There is no branch named main. A branch belongs to the repository of a space: when several spaces could hold it, name the space (\`space\`) or a file in it."}`. Wanted: `read_file`'s 404 `space-not-found`, which `read_file { branch: 'main' }` of the same path does answer.
+- `open_page` of a page of a personal space (kept in the database) gives the same 404 `branch-not-found` for `main`. Wanted: 200 with the page and `branch: ''`.
+
 ## Callers that can now get branch '' (sweep of getOrCreateForBranch / getWorkspacePath / workspaceIdForBranch)
 Each '' source added by 61efda926, and where it leads:
 1. Tool handler `defaultBranch: () => ''`. Fixed on the head (`kb.landingBranch`); `branch-declaration` covers it.
@@ -7,7 +14,7 @@ Each '' source added by 61efda926, and where it leads:
 3. `ReleasedPlaces.of` for a path in no space gives `{ wsId: '', branch: '' }`:
    - `ask`/`judge` (skills, plugins, secrets-vault, access requests) catch the failure and answer closed. Seen from outside: nothing.
    - Embed `placeOf`: a token for a page in no space reads and saves on workspace ''. A page in no space cannot be opened (see 4), so this cannot be reached from a tool.
-4. `open_page` `branchOf` gives '' for a path in no space and for a database space. For a path in no space it answers 400 branch-required ("`branch` is required: pass the branch (draft) you are working on."); before: 404 space-not-found. **Pinned with it.fails** (`no-deployment-default-branch.pg.test.ts`).
+4. `open_page`: `branchOf` gives '' for a path in no space and for a database space. The head now reads with `main` in that case, which fails differently (see Open above).
 5. Every other caller uses `landingBranch` (`create-core-server.ts:808`, `kb-context.ts:159` `defaultWorkspaceId`, `workspace.service.ts:1868`). That is '' only on a deployment with no repository at all, as before 61efda926. Nothing new.
 
 Branch `test/no-deployment-default-branch`, from `61efda926`, merged with `feat/spaces-and-nodes` at `7b4d2d09a`.
