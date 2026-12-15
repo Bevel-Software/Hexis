@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
@@ -40,6 +40,10 @@ async function startPlatform() {
   const repository = join(root, 'repository');
   await seedNewDeployment(repository);
   await writeFile(join(repository, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
+  // The page the panel is minted for: a file has a place only in a space (the root of a repository is
+  // in none since 61efda926), and the top folder it is in is made a space at the start.
+  await mkdir(join(repository, 'KnowledgeBase'), { recursive: true });
+  await writeFile(join(repository, 'KnowledgeBase', 'Panel.md'), '---\nid: panel\n---\n# Panel\n');
   const git = (args: string[]) => promisify(execFile)('git', args, { cwd: repository });
   await git(['init', '-q', '-b', 'main']);
   await git(['add', '.']);
@@ -71,7 +75,8 @@ async function startPlatform() {
   };
   const core = await createCoreServices(config, { mirrorSharedBindings: false });
   stops.push(() => stopCore(core));
-  const app = await createCoreServer(core, {}, { boot: false });
+  // Booted: the start clones the repository and makes its first spaces, which the panel's page is in.
+  const app = await createCoreServer(core, {});
   server.on('request', app);
 
   const login = await fetch(`${baseUrl}/api/auth/login`, {
@@ -97,7 +102,7 @@ async function startPlatform() {
     const res = await fetch(`${baseUrl}/api/embed/token`, {
       method: 'POST',
       headers: { 'x-embed-secret': EMBED_SECRET, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ accountId: `acct-${email}`, email, reference: 'roles.yaml' }),
+      body: JSON.stringify({ accountId: `acct-${email}`, email, reference: 'KnowledgeBase/Panel.md' }),
     });
     return { status: res.status, body: (await res.json()) as { token?: string; error?: string } };
   };

@@ -1,5 +1,6 @@
 import {
   UNCONFIGURED_BRANCH_MODEL,
+  reservedRootDirNames,
   resolveBranchModel,
   resolveKbLayout,
   validateBranchModel,
@@ -162,5 +163,21 @@ export class KbContext {
   /** The layout in effect: the three roots and the guide's file name, every name trimmed. */
   get layout(): Required<KbLayout> {
     return this.layoutValue;
+  }
+
+  /**
+   * The top folders the platform owns in the repository `ref` is a branch
+   * of. The layout names top folders of the repository a deployment had
+   * before spaces, and of no other: the top of any other repository is a
+   * space's own, and a folder there called `Plugins` is a person's.
+   */
+  reservedRootsOf(ref: string): ReadonlySet<string> {
+    return repositoryKeyOfBranch(ref) === PRIMARY_REPOSITORY_KEY ? reservedRootDirNames(this.layoutValue) : new Set();
+  }
+
+  /** Whether a folder of that repository is the platform's and not content: its root, or one of {@link reservedRootsOf}. */
+  isPlatformFolder(ref: string, repoRelativeDir: string): boolean {
+    const norm = repoRelativeDir.replace(/^\.?\/+/, '').replace(/\/+$/, '');
+    return norm === '' || this.reservedRootsOf(ref).has(norm);
   }
 }

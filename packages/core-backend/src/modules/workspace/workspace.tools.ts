@@ -55,7 +55,6 @@ import {
   folderPlaceholderPath,
   isFolderPlaceholder,
   isPlatformFile,
-  isPlatformFolder,
   platformFileCreationRefusal,
   platformFileRefusal,
   platformFolderRefusal,
@@ -1876,7 +1875,7 @@ export function registerWorkspaceTools(
    * spelling (see `onDiskSpelling`), so an alternate casing on a
    * case-insensitive disk is judged as the item it opens.
    */
-  const managedReason = (path: string, kind: 'file' | 'folder'): string | undefined => {
+  const managedReason = (path: string, kind: 'file' | 'folder', branch: string): string | undefined => {
     const norm = path.replace(/^\.?\/+/, '').replace(/\/+$/, '');
     if (isGitMetadata(norm)) return `"${norm}" is git metadata and cannot be moved or deleted.`;
     if (kind === 'file') {
@@ -1886,7 +1885,7 @@ export function registerWorkspaceTools(
     }
     if (norm === '' || norm === kbDirName) return platformFolderRefusal('');
     const rel = toKbRelative(norm, kbDirName);
-    return rel !== null && isPlatformFolder(rel, kb.layout) ? platformFolderRefusal(rel) : undefined;
+    return rel !== null && kb.isPlatformFolder(branch, rel) ? platformFolderRefusal(rel) : undefined;
   };
 
   /**
@@ -1898,7 +1897,7 @@ export function registerWorkspaceTools(
    */
   const fileDeleteRefusal = (path: string): string | undefined => {
     const norm = path.replace(/^\.?\/+/, '').replace(/\/+$/, '');
-    if (isGitMetadata(norm) || isAccessFile(norm)) return managedReason(norm, 'file');
+    if (isGitMetadata(norm) || isAccessFile(norm)) return managedReason(norm, 'file', '');
     const rel = toKbRelative(norm, kbDirName);
     if (rel === null || !isPlatformFile(rel, kb.layout)) return undefined;
     const name = rel.slice(rel.lastIndexOf('/') + 1);
@@ -2982,7 +2981,7 @@ export function registerWorkspaceTools(
       delete stat.mimeType;
       const kind = stat.type === 'directory' ? 'folder' : 'file';
       const onDisk = await onDiskSpelling(root, p);
-      const managed = managedReason(onDisk, kind) !== undefined;
+      const managed = managedReason(onDisk, kind, branch) !== undefined;
       // A file's delete has its own sentence for a platform file.
       const undeletable = kind === 'file' ? fileDeleteRefusal(onDisk) !== undefined : managed;
       const verdicts = await accessAt(branch, ctx, p);
@@ -3695,7 +3694,7 @@ export function registerWorkspaceTools(
         const content = files.filter((f) => !isFolderPlaceholder(f));
         // A restricted run is judged on what it would actually delete: the files.
         for (const f of files) writePolicy.assertPathWritable(ctx.sessionId, f);
-        const managed = managedReason(await onDiskSpelling(root, path), 'folder');
+        const managed = managedReason(await onDiskSpelling(root, path), 'folder', branch);
         const blocked = managed !== undefined ? [] : await writeBlocked(branch, ctx, [path, ...files]);
         const linked = managed === undefined && links.length > 0 ? linksRefusal(path, links) : undefined;
         const reason = managed ?? linked ?? (blocked.length > 0
@@ -3921,7 +3920,7 @@ export function registerWorkspaceTools(
       // what the caller has to have earned.
       // In a draft, what has access rules of its own stays where it is too.
       const srcManaged =
-        managedReason(await onDiskSpelling(root, src), kind) ??
+        managedReason(await onDiskSpelling(root, src), kind, branch) ??
         (fromRel !== null ? await ruledMoveInDraft(accessControl, kb, workspaceIdForBranch(branch), fromRel) : undefined);
       // A folder move deletes every file under `src` and creates it again under
       // `dest`, so every one of them is judged at both paths — a file its own
@@ -3940,7 +3939,7 @@ export function registerWorkspaceTools(
         : await writeBlocked(branch, ctx, [src, dest, ...srcFiles, ...destFiles]);
       const mayReadDestination = blocked.length === 0;
       const destOnDisk = mayReadDestination ? await onDiskSpelling(root, dest) : dest;
-      const destManaged = mayReadDestination ? managedReason(destOnDisk, kind) : undefined;
+      const destManaged = mayReadDestination ? managedReason(destOnDisk, kind, branch) : undefined;
       const occupiedBy = srcManaged === undefined && mayReadDestination
         ? await existingAt(root, dest, src)
         : null;

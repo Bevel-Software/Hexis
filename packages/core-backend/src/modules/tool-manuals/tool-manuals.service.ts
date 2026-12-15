@@ -450,14 +450,18 @@ export class ToolManualService implements IToolManualService {
     // second place for those rules to drift. A workspace that cannot be opened
     // is an error here, never an empty answer: "no sign-in declared" would be
     // the wrong diagnosis for a server that could not read its files.
-    const { manuals, refused } = await this.readableBy(await this.scanDisk(undefined, 'throw'), userEmail);
+    const scanned = await this.scanDisk(undefined, 'throw');
+    const { manuals, refused } = await this.readableBy(scanned, userEmail);
     const m = manuals.find((x) => x.slug === slug);
     if (!m) {
       // The file is there and says it is this manual, but the parse refused
       // it — e.g. its sign-in names an http:// or private token endpoint. That
       // reason is the answer; "not found" would hide the one thing to fix.
       const r = refused.find((x) => x.slug === slug);
-      return r ? { refused: r.reason } : null;
+      if (r) return { refused: r.reason };
+      // A space that could not be read may be the one that declares it.
+      if (scanned.incomplete) throw new Error('The tool files of a space could not be read, so this sign-in cannot be looked up. Try again.');
+      return null;
     }
     const variable = (m.variables ?? []).find((v) => v.name === varName);
     // Completed by the catalog's own decoration, on this one fresh descriptor.

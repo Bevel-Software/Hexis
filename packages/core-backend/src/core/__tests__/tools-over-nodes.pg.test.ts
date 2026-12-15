@@ -1913,10 +1913,7 @@ describe.skipIf(!PG_ADMIN_URL).each([
     expect((await p.admin.tool('get_skill', { name })).body).toMatchObject({ ok: false, error: 'not_found' });
   }, PG_TEST_TIMEOUT);
 
-  // PINNED (fault of 61efda926): the released tool catalogue is empty. ToolManualService.scanDisk() now defaults its branch to '' and
-  // first calls workspaceService.getOrCreateForBranch(''), which throws on the empty name; the catalogue path answers that as an
-  // empty scan, so no .tool of any Skills & Tools space is listed (GET /tools answers {"tools":[],"invalid":[]}).
-  it.fails('a .tool file written with write_file is listed at once by the tool catalogue', async () => {
+  it('a .tool file written with write_file is listed at once by the tool catalogue', async () => {
     const id = `cat_tool_${sp.suffix}`;
     ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/acme/tools/${id}.tool`, content: TOOL_FILE(id) }));
     const tools = await p.admin.call('GET', '/tools');

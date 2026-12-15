@@ -351,9 +351,15 @@ export function addressOfOldLink(
   hash = '',
   known: SpaceAddresses = current,
 ): string | null {
-  const [, kbDir, top, ...inside] = rest.split('/').filter(Boolean).map(decode);
+  const [branch, kbDir, top, ...inside] = rest.split('/').filter(Boolean).map(decode);
   if (kbDir !== known.kbDirName || !top) return null;
+  // A space named first, as a link to another space is written (D31) and as
+  // the first spaces are named: that reading comes first.
   const space = known.spaces.find((s) => s.name.toLowerCase() === top.toLowerCase());
-  if (!space || !addressable(space)) return null;
-  return `${addressInSpace(space, inside.join('/'))}${search}${hash}`;
+  if (space && addressable(space)) return `${addressInSpace(space, inside.join('/'))}${search}${hash}`;
+  // Otherwise a path from the root of the repository the branch is of: how
+  // an embedded page names the file a relative link leads to, since it
+  // knows no spaces. The space is the one that holds the path there.
+  const held = spaceAddressOf(branch!, [kbDir, top, ...inside].join('/'), known);
+  return held === null ? null : `${held}${search}${hash}`;
 }

@@ -38,7 +38,7 @@ describe('image src in the space form (D31)', () => {
     expect(resolver('knowledge-base/sales/deal.md').current('/knowledge-base/sales/img/a.png')?.path).toBe('knowledge-base/sales/img/a.png');
   });
 
-  it.fails('PIN R1: a space-form root image src loads the file of that space', () => {
+  it('a space-form root image src loads the file of that space', () => {
     expect(resolver('knowledge-base/sales/deal.md').current('/knowledge-base/Sales Team/img/a.png')?.path).toBe(
       'knowledge-base/sales/img/a.png',
     );
@@ -47,9 +47,12 @@ describe('image src in the space form (D31)', () => {
 
 describe('embed host link in the space form (D31)', () => {
   const KB = { kbDirName: 'knowledge-base', branch: 'main' };
-  it.fails('PIN R2: a space-form root link opens the file of that space, not a repository path of that name', () => {
-    expect(resolveToAppUrl('/knowledge-base/Sales Team/deal.md', 'knowledge-base/KnowledgeBase/a.md', KB)).not.toContain(
-      '/workspace/main/knowledge-base/Sales%20Team/',
+  // The embed knows no spaces: it hands its host the branch and the path as
+  // written, and the app's route for that form reads a space name first
+  // (`addressOfOldLink`), so the link opens the file of that space.
+  it('a space-form root link is handed over by branch and path, for the app to read by its space', () => {
+    expect(resolveToAppUrl('/knowledge-base/Sales Team/deal.md', 'knowledge-base/KnowledgeBase/a.md', KB)).toContain(
+      '/workspace/main/knowledge-base/Sales%20Team/deal.md',
     );
   });
 });
