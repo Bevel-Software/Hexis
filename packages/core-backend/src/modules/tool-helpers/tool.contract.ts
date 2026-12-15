@@ -24,6 +24,13 @@ import type { VersionControlEventBus } from '../version-control/index.js';
  */
 export interface ToolContext {
   user: AuthUser;
+  /**
+   * Set by the file tools for a call into a space: a path as the caller
+   * names it (its space first) and as the handler takes it (from the
+   * repository's root), each way. For what a handler reads out of a file
+   * and writes into one, such as the links of a page.
+   */
+  spacePaths?: { inward: (path: string) => string; outward: (path: string) => string };
   scope: 'read' | 'write';
   // `session` (browser JWT) only ever reaches the read-only manual endpoint, not
   // a tool handler, so in practice a built context is always internal/external —

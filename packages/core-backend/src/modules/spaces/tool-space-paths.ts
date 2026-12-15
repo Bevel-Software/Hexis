@@ -86,6 +86,12 @@ export interface WorkspaceArgs {
    */
   readonly outward: (path: string) => string;
   /**
+   * The other way, for a path the call did not pass (one a page's link
+   * names): the workspace path of a path written by its space, when that
+   * space is in the repository the call runs in. Any other path as it came.
+   */
+  readonly inward: (path: string) => string;
+  /**
    * A refusal the handler threw, naming each path as the caller passed it:
    * the handler knows only the path from the repository's root, and an agent
    * that reads that one in a message tries it next.
@@ -127,7 +133,7 @@ export function toWorkspaceArgs(
   options: ToWorkspaceArgsOptions = {},
 ): WorkspaceArgs {
   const given = typeof args.branch === 'string' && args.branch !== '' ? args.branch : null;
-  const untouched: WorkspaceArgs = { args, branch: given, outward: (path) => path, said: (text) => text, refusal: (err) => err, same: true };
+  const untouched: WorkspaceArgs = { args, branch: given, outward: (path) => path, inward: (path) => path, said: (text) => text, refusal: (err) => err, same: true };
   if (given === null) return untouched;
 
   let branch: string | null = null;
@@ -224,7 +230,17 @@ export function toWorkspaceArgs(
     carrier.payload = turned(carrier.payload);
     return err;
   };
-  return { args: out, branch: ran, outward, said, refusal, same: !changed };
+  const inwardPath = (path: string): string => {
+    const spacePath = stripPrefix(path, kbDirName);
+    if (!spacePath) return path;
+    try {
+      const address = directory.resolve(ran, spacePath);
+      return address.space !== null && address.repositoryKey === repositoryKey ? withPrefix(address.path, kbDirName) : path;
+    } catch {
+      return path;
+    }
+  };
+  return { args: out, branch: ran, outward, inward: inwardPath, said, refusal, same: !changed };
 }
 
 /**

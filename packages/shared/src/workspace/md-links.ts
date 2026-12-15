@@ -695,6 +695,23 @@ export interface RewriteMdLinksOptions {
   kbDirName: string | null;
   /** The branch the move happens on: a link (not an image) to another branch's app URL is left alone. */
   branch: string;
+  /**
+   * For a caller whose paths are not the ones a root link is written in (a
+   * repository's own paths, where a root link names the file by its space):
+   * `read` turns a root link's path into the caller's, `write` the other
+   * way. A path `read` does not know is answered as it came.
+   */
+  rooted?: { read: (path: string) => string; write: (path: string) => string };
+}
+
+/** A resolved link in the caller's paths (`RewriteMdLinksOptions.rooted`). */
+function inCallersPaths(resolved: ResolvedMdLink | null, opts: RewriteMdLinksOptions): ResolvedMdLink | null {
+  return resolved && resolved.form === 'root' && opts.rooted ? { ...resolved, path: opts.rooted.read(resolved.path) } : resolved;
+}
+
+/** `target` as a link of `resolved`'s form names it. */
+function asWritten(resolved: ResolvedMdLink, target: string, opts: RewriteMdLinksOptions): string {
+  return resolved.form === 'root' && opts.rooted ? opts.rooted.write(target) : target;
 }
 
 /**
@@ -707,15 +724,15 @@ export function rewriteMdLinks(text: string, opts: RewriteMdLinksOptions): { tex
   const edits: (MdLinkEdit & { start: number; end: number })[] = [];
   for (const span of scanMarkdownLinks(text)) {
     const image = span.kind === 'image';
-    const before = resolveMdLink(span.destination, { basePath: opts.oldPath, kbDirName: opts.kbDirName, image });
+    const before = inCallersPaths(resolveMdLink(span.destination, { basePath: opts.oldPath, kbDirName: opts.kbDirName, image }), opts);
     // A link naming another branch opens that branch, which this move does
     // not touch. An image does not: the web app serves every image from the
     // branch the page is read on, whatever branch its URL names.
     if (!before || (!image && before.branch !== null && before.branch !== opts.branch)) continue;
     const target = opts.mapPath(before.path) ?? before.path;
-    const after = resolveMdLink(span.destination, { basePath: opts.newPath, kbDirName: opts.kbDirName, image });
+    const after = inCallersPaths(resolveMdLink(span.destination, { basePath: opts.newPath, kbDirName: opts.kbDirName, image }), opts);
     if (after && after.path === target) continue;
-    const to = retargetMdDestination(span, before, opts.newPath, target);
+    const to = retargetMdDestination(span, before, opts.newPath, asWritten(before, target, opts));
     if (to === span.destination) continue;
     edits.push({ start: span.start, end: span.end, from: span.destination, to });
   }
@@ -747,10 +764,10 @@ export function htmlLinksAffectedByMove(
     // mangled-path repair, and served from the branch the page is read on
     // whatever branch its address names — so another branch's app URL on an
     // image is a reference to THIS branch and is judged, where a link's is not.
-    const before = resolveMdLink(destination, { basePath: opts.oldPath, kbDirName: opts.kbDirName, image });
+    const before = inCallersPaths(resolveMdLink(destination, { basePath: opts.oldPath, kbDirName: opts.kbDirName, image }), opts);
     if (!before || (!image && before.branch !== null && before.branch !== opts.branch)) continue;
     const target = opts.mapPath(before.path) ?? before.path;
-    const after = resolveMdLink(destination, { basePath: opts.newPath, kbDirName: opts.kbDirName, image });
+    const after = inCallersPaths(resolveMdLink(destination, { basePath: opts.newPath, kbDirName: opts.kbDirName, image }), opts);
     if (!after || after.path !== target) out.push(destination);
   }
   return out;

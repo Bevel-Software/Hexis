@@ -2379,7 +2379,9 @@ export function registerWorkspaceTools(
           }
           try {
             // Awaited here so a refusal is caught; proposable tools never stream.
-            return answered(await spec.handler(normalized, ctx));
+            // With both ways between a space path and the handler's, for what it reads in a page (its links).
+            const inSpace = placed ? { ...ctx, spacePaths: { inward: placed.inward, outward: placed.outward } } : ctx;
+            return answered(await spec.handler(normalized, inSpace));
           } catch (err) {
             // The write denial is made from the handler's refusal, its path
             // among its fields: what it throws is turned, once.
@@ -3972,6 +3974,8 @@ export function registerWorkspaceTools(
           dest,
           branch,
           kbDirName,
+          // A root link names a file by its space (D31); this handler's paths are the repository's.
+          rooted: ctx.spacePaths ? { read: ctx.spacePaths.inward, write: ctx.spacePaths.outward } : undefined,
           allFiles: await (async () => {
             const { files, links } = await filesUnder(fs, kbDirName);
             const symlinks = new Set(links);

@@ -93,6 +93,8 @@ export interface MoveLinksInput {
    * post-move path: why it may not be, or null. Asked for edited pages only.
    */
   writeRefusal: (lockAt: string, path: string) => Promise<string | null>;
+  /** How a root link names a file when that is not by the paths above (see `RewriteMdLinksOptions.rooted`). */
+  rooted?: { read: (path: string) => string; write: (path: string) => string };
 }
 
 /** Whether `path` lies in a `transcripts/` or `probes/` folder. */
@@ -153,7 +155,7 @@ export async function planMoveLinks(input: MoveLinksInput): Promise<MoveLinksPla
     // A file that stays put is only touched by a link that names the moved
     // path, so a page that does not mention it is skipped unparsed.
     if (newPath === oldPath && !mayMention(text, srcName)) continue;
-    const opts = { oldPath, newPath, mapPath, kbDirName, branch };
+    const opts = { oldPath, newPath, mapPath, kbDirName, branch, rooted: input.rooted };
     if (isHtml(oldPath)) {
       const links = htmlLinksAffectedByMove(text, opts);
       if (links.length > 0) htmlReports.push({ lockAt: oldPath, entry: { path: newPath, reason: 'html page', links } });
