@@ -1086,9 +1086,10 @@ describe('EmbedService: who is looking through a token', () => {
 
 describe('EmbedService: a file of the old roles name', () => {
   it('is saved like any other file: its content is not checked', async () => {
-    const ROLES = `${KB}/roles.yaml`;
+    // In a space: a page in none has no repository to be saved in.
+    const ROLES = `${KB}/Data/roles.yaml`;
     const { service, workspaceService } = build({ files: { [ROLES]: 'roles:\n  Admin:\n    - a@x.eu\n' } });
-    const { token } = await service.mintForUser({ userId: USER.id, reference: 'roles.yaml' });
+    const { token } = await service.mintForUser({ userId: USER.id, reference: 'Data/roles.yaml' });
     await service.save(token, 'roles: [oops');
     expect(workspaceService.writeFile).toHaveBeenCalledWith(encodeURIComponent(BRANCH), ROLES, 'roles: [oops');
   });

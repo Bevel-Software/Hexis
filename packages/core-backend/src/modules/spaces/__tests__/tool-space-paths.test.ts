@@ -41,12 +41,15 @@ const KB = 'knowledge-base';
 const run = (args: Record<string, unknown>, skip?: (value: string) => boolean) => toWorkspaceArgs(directory, KB, args, { skip });
 
 describe('toWorkspaceArgs', () => {
-  it('leaves a call in a first space, or at the root, exactly as it is', () => {
-    for (const path of [`${KB}/KnowledgeBase/a.md`, KB]) {
-      const call = run({ branch: '~primary~main', path });
-      expect(call).toMatchObject({ args: { branch: '~primary~main', path }, branch: '~primary~main', same: true });
-      expect(call.outward(path)).toBe(path);
-    }
+  it('leaves a call in a first space exactly as it is, and answers the root on no branch', () => {
+    const inSpace = `${KB}/KnowledgeBase/a.md`;
+    const call = run({ branch: '~primary~main', path: inSpace });
+    expect(call).toMatchObject({ args: { branch: '~primary~main', path: inSpace }, branch: '~primary~main', same: true });
+    expect(call.outward(inSpace)).toBe(inSpace);
+    // The root is in no repository: its answer is the spaces, on no branch.
+    const root = run({ branch: '~primary~main', path: KB });
+    expect(root).toMatchObject({ args: { branch: '', path: KB }, branch: '', same: false });
+    expect(root.outward(KB)).toBe(KB);
   });
 
   it('refuses a path in no space, on the default branch and on a draft of any repository, in every path input', () => {

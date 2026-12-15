@@ -15,7 +15,7 @@ import type { VersionControlEventBus } from '../../version-control/event-bus.js'
 import type { ToolAuth } from '../../tool-auth/tool-auth.middleware.js';
 import type { KbContext } from '../../../shared/kb-context.js';
 import { BRANCH_REQUIRED_MESSAGE } from '../../../shared/domain-errors.js';
-import { isBranchRef, workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { createToolContextResolver } from '../tool-context.js';
 import { createToolHandlerFactory } from '../tool-handler.js';
 import {
@@ -130,11 +130,13 @@ describe('a tool declares how it treats its branch', () => {
       kbDirName: KB_DIR,
       creatorAccess: {} as ICreatorAccess,
     });
-    // Wired exactly as the composition root wires it.
+    // The handler's own rules, on a factory that answers a default branch
+    // (the composition root's answers none: a path's space places a call,
+    // see the whole-server suites).
     const toolHandler = createToolHandlerFactory(resolve, undefined, {
-      defaultBranch: () => '',
+      defaultBranch: () => (defaultBranchUnset ? '' : kb.landingBranch),
       inward: async (name) => {
-        if (isBranchRef(name)) return name;
+        if (name === kb.defaultBranchName) return kb.landingBranch;
         const found = await workspaces.branchesNamed(name);
         return found.length === 1 ? found[0]! : name;
       },
@@ -144,7 +146,7 @@ describe('a tool declares how it treats its branch', () => {
           ? Promise.reject(
               Object.assign(new Error(`EACCES: permission denied, access '${workspacesRoot}/x'`), { code: 'EACCES' }),
             )
-          : Promise.resolve(isBranchRef(branch)).then((ref) => ref && workspaces.isBranchMissing(branch)),
+          : workspaces.isBranchMissing(branch),
     });
 
     const router = express.Router();

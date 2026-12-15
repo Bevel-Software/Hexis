@@ -125,8 +125,8 @@ describe('KbContext.applyRepositories', () => {
     expect(kb.isProtectedBranch('~primary~trunk')).toBe(false);
     expect(kb.defaultBranchOf('~docs~alice/x')).toBe('~docs~trunk');
     expect(kb.isDefaultBranch('~skills~main')).toBe(true);
-    // The first repository's model and its protected set stay its own.
-    expect([...kb.protectedBranches]).toEqual(['~primary~main']);
+    // Every repository's default is protected; the first repository's model stays its own.
+    expect([...kb.protectedBranches]).toEqual(['~primary~main', '~docs~trunk', '~skills~main']);
     expect(kb.branchModel.defaultBranch).toBe('main');
   });
 
@@ -142,7 +142,7 @@ describe('KbContext.applyRepositories', () => {
     expect(kb.defaultBranchOfRepository('primary') !== '').toBe(false);
     expect(kb.defaultBranchOfRepository('primary')).toBe('');
     expect(kb.branchModel).toEqual(UNCONFIGURED_BRANCH_MODEL);
-    expect([...kb.protectedBranches]).toEqual([]);
+    expect([...kb.protectedBranches]).toEqual(['~docs~trunk']);
     expect(kb.isProtectedBranch('~docs~trunk')).toBe(true);
     expect(kb.defaultBranches()).toEqual(['~docs~trunk']);
   });
