@@ -31,14 +31,7 @@ import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import {
   currentBranchModel,
   isProtectedBranch,
-  protectedBranchDisplayName,
   validateFilename,
-  KNOWLEDGE_BASE_DIR,
-  DATA_DIR,
-  PLUGINS_DIR,
-  SKILLS_DIR,
-  AGENTS_DIR,
-  WORKFLOWS_DIR,
   pathUnderRoot,
 } from '@bevel-software/platform-shared';
 import {
@@ -51,7 +44,6 @@ import {
 import { rootAnchoredPath } from '../utils/pasteLink';
 import {
   checkoutRoot,
-  KB_ROOT_DIRS,
   pathExistsInTree,
   subtreeHasVisibleEntries,
   subtreeWithheld,
@@ -68,15 +60,11 @@ import {
 } from '../../change-requests';
 import { cancelPullRequest } from '../../pr';
 import { snapshotEntries } from '../utils/readDroppedEntries';
-import { splitPersonalFolder } from '../utils/personal-folder';
-import { ensurePersonalKnowledgeFolder } from '../services/workspace.api';
-import { AuthContext } from '../../auth';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { CR_FILE_PARAM, CR_PARAM, fileHasAddress, useFileNav } from '../routing/kb-routes';
 import {
   addressInSpace,
   inSameRepository,
-  isFirstRepositoryBranch,
   isInFirstRepository,
   isReachable,
   pathBelowKbDir,
@@ -2533,13 +2521,9 @@ export function FileExplorer({
   lead,
   fileOnScreen = true,
 }: { roots?: readonly string[]; lead?: GivenNode; fileOnScreen?: boolean } = {}) {
-  const { openFilePath, dispatchUpload, kbDirName, workspaceBranch } = useWorkspace();
-  // Read through the context, so a tree drawn without an `AuthContext` (a
-  // host app's, a test's) still draws: nobody signed in has no personal folder.
-  const user = useContext(AuthContext)?.user ?? null;
+  const { openFilePath, kbDirName, workspaceBranch } = useWorkspace();
   const claims = useRootClaims();
   const { openFile, openWorkspacePath } = useFileNav();
-  const [dragOver, setDragOver] = useState(false);
   // Download is a per-path permission (resolved server-side from the access
   // tree's `download:` verb), so there is no global gate here: the menu asks
   // about the entry it was opened on (`useDownloadVerdict`) and disables the
@@ -2572,11 +2556,6 @@ export function FileExplorer({
           ),
     [roots, allSpaces, claims],
   );
-  // The checked-out branch is in another repository than the one the
-  // deployment was set up with: a space's own. Its checkout holds none of the
-  // first repository's folders, so only the spaces are drawn.
-  const elsewhere =
-    knowledgeSpaces.length > 0 && workspaceBranch !== null && !isFirstRepositoryBranch(workspaceBranch);
   // Whether the file page is on screen now. A delete lands seconds after it
   // was asked, so it reads this, not the render's value; false once this
   // explorer is gone.
@@ -2681,88 +2660,16 @@ export function FileExplorer({
   // A root an app claims (`AppDef.roots`) is that app's to show: it is left
   // out here, whether reserved or not, and folds nowhere. A narrowed tree
   // (`roots`) is the other side of the same claim: its roots, nothing else.
-  const sections = useMemo(() => {
+  const narrowedRoots = useMemo(() => {
     const kids = checkout?.children;
-    if (!kids) return null;
-    // Another repository's checkout: no Knowledge, Data or loose files of the first one to section.
-    if (elsewhere) return { knowledge: null, personal: null, roots: [], looseFiles: [] };
-    const findDir = (name: string) =>
-      kids.find((c) => c.type === 'directory' && c.name === name);
-    const asSection = (name: string): FileTreeEntry | null => {
-      const found = findDir(name);
-      return found ? { ...found, name } : null;
-    };
-    if (roots) {
-      // By name in any case, as a claim is read (see `rootClaims`).
-      const narrowed = roots
-        .map((name) => kids.find((c) => c.type === 'directory' && c.name.toLowerCase() === name.toLowerCase()))
-        .filter((e): e is FileTreeEntry => e !== undefined);
-      return { knowledge: null, personal: null, roots: narrowed, looseFiles: [] };
-    }
-    const claimed = (name: string) => appClaimingRoot(claims, name) !== undefined;
-    const knowledgeBase = findDir(KNOWLEDGE_BASE_DIR);
-    const data = findDir(DATA_DIR);
-    const agents = findDir(AGENTS_DIR);
-    const workflows = findDir(WORKFLOWS_DIR);
-    // Plugins counts toward "is this a split layout?" even though it is never
-    // rendered: its presence proves the split just as well as the others, and
-    // without it a KB whose only root is Plugins would fail this check, fall
-    // back to the flat tree, and show the folder that way instead.
-    const plugins = findDir(PLUGINS_DIR);
-    // Same for Skills: the Library surface renders it, not this explorer.
-    const skills = findDir(SKILLS_DIR);
-    if (!knowledgeBase && !data && !agents && !workflows && !plugins && !skills) return null;
-    // Any other top-level content folder (e.g. a stray `Legal/`) folds into
-    // Knowledge, unless an app claims it, or it is a space of its own.
-    const spaceFolders = new Set(knowledgeSpaces.filter(isInFirstRepository).map((space) => space.folder));
-    const otherDirs = kids.filter(
-      (c) => c.type === 'directory' && !KB_ROOT_DIRS.has(c.name) && !claimed(c.name) && !spaceFolders.has(c.name),
-    );
-    // Present Knowledge, Data, Agents and Workflows as named roots. Knowledge is
-    // synthetic so it can relabel `KnowledgeBase` and absorb the stray
-    // content folders; it reuses KnowledgeBase's own path so file ops on the
-    // row still resolve.
-    // The caller's personal folder is shown once, as "Personal" above
-    // Knowledge, whether or not it exists yet; never as a folder inside it.
-    // The knowledge root is always in the tree, also for a reader who may read
-    // nothing in it: the server keeps the reserved roots as (empty) folders
-    // (`GET /files`, workspace.routes.ts), so "Personal" never waits on a grant.
-    const split = knowledgeBase && user ? splitPersonalFolder(knowledgeBase, user) : null;
-    const knowledge: FileTreeEntry | null = knowledgeBase
-      ? {
-          ...knowledgeBase,
-          name: 'Knowledge',
-          children: [...(split ? split.children : (knowledgeBase.children ?? [])), ...otherDirs],
-        }
-      : otherDirs.length > 0
-        ? { name: 'Knowledge', relativePath: otherDirs[0].relativePath, type: 'directory', children: otherDirs }
-        : null;
-    return {
-      knowledge,
-      personal: split ? { entry: split.personal, exists: split.exists } : null,
-      roots: [DATA_DIR, AGENTS_DIR, WORKFLOWS_DIR]
-        .filter((name) => !claimed(name))
-        .map(asSection)
-        .filter((e): e is FileTreeEntry => e !== null),
-      looseFiles: kids.filter((c) => c.type === 'file'),
-    };
-  }, [checkout, roots, claims, user, elsewhere, knowledgeSpaces]);
-
-  // The spaces drawn in this tree. A checkout from before the named roots
-  // has no folders for the first spaces to stand for: it keeps its flat tree,
-  // and only spaces kept elsewhere are listed above it.
-  const listedSpaces = useMemo(
-    () =>
-      !elsewhere && checkout && sections === null
-        ? knowledgeSpaces.filter((space) => !isInFirstRepository(space))
-        : knowledgeSpaces,
-    [knowledgeSpaces, elsewhere, checkout, sections],
-  );
-  // The space that stands for today's "Knowledge" row: the one whose folder is the knowledge root.
-  const knowledgeSpace = useMemo(
-    () => listedSpaces.find((space) => isInFirstRepository(space) && space.folder === KNOWLEDGE_BASE_DIR) ?? null,
-    [listedSpaces],
-  );
+    if (!kids || !roots) return [];
+    // By name in any case, as a claim is read (see `rootClaims`).
+    return roots
+      .map((name) => kids.find((c) => c.type === 'directory' && c.name.toLowerCase() === name.toLowerCase()))
+      .filter((e): e is FileTreeEntry => e !== undefined);
+  }, [checkout, roots]);
+  // Every space of Knowledge is listed: a file a person reads is in one.
+  const listedSpaces = knowledgeSpaces;
   // The space that holds what is on screen, read from the address: the
   // branch names the repository, the open file's path the folder. Also
   // while a page of the app's own covers the file: the tab is still open.
@@ -2803,30 +2710,18 @@ export function FileExplorer({
   const spaceEntry = useCallback(
     (space: ReachableSpace): { entry: FileTreeEntry; absent: boolean } | null => {
       if (!checkout || workspaceBranch === null || !inSameRepository(space.defaultBranch, workspaceBranch)) return null;
-      // The knowledge root keeps what today's "Knowledge" row holds: no personal folder, the stray folders folded in.
-      if (space.id === knowledgeSpace?.id && sections?.knowledge) {
-        return { entry: { ...sections.knowledge, name: space.name }, absent: false };
-      }
       const path = spaceRootPath(space, checkout.relativePath);
       const found = space.folder === '' ? checkout : findEntryByPath(checkout, path);
       if (found && found.type === 'directory') return { entry: { ...found, name: space.name }, absent: false };
       // Not on this branch yet: drawn empty, at the path it will have.
       return { entry: { name: space.name, relativePath: path, type: 'directory', children: [] }, absent: true };
     },
-    [checkout, workspaceBranch, knowledgeSpace, sections],
+    [checkout, workspaceBranch],
   );
-  // A deployment with no space yet (D114): the list of spaces with nothing
-  // in it, which is where a person makes the first one. The first
-  // repository's own files are in no space and are not listed.
-  const noSpaceYet = spacesKnown && listedSpaces.length === 0 && sections === null;
-  // The first repository holds nothing a person put there outside the
-  // spaces: its bare tree, and the notice that it is empty, say nothing
-  // then. A repository of an older deployment with files at its top keeps
-  // its tree.
-  const nothingOutsideSpaces =
-    spacesKnown && sections === null && !(checkout?.children ?? []).some((child) => !child.name.startsWith('.') && child.name !== 'access.md');
+  // Also with no space yet: the list is where a person makes the first one.
+  // Not while the list is still unknown, and never in a narrowed tree.
   const spaceList =
-    listedSpaces.length > 0 || noSpaceYet ? (
+    !roots && (listedSpaces.length > 0 || spacesKnown) ? (
       <SpaceList
         spaces={listedSpaces}
         openId={openSpaceId}
@@ -2860,83 +2755,11 @@ export function FileExplorer({
       />
     ) : null;
 
-  const personal = sections?.personal ?? null;
-  // The server makes the folder, and its private rules, on the default branch
-  // only. Another branch may not hold those rules (a draft forked before the
-  // folder was made), and an item written there would be read under the
-  // knowledge root's rules, so a write under "Personal" on any other branch is
-  // refused before anything is sent.
-  const personalFolder = useMemo<PersonalFolder | null>(
-    () =>
-      personal && kbDirName
-        ? {
-            path: personal.entry.relativePath,
-            ensure: async () => {
-              const model = currentBranchModel();
-              if (workspaceBranch !== model.defaultBranch) {
-                const name = protectedBranchDisplayName(model, model.defaultBranch) ?? model.defaultBranch;
-                throw new Error(`Your personal notes are kept on ${name}. Switch to it to add them.`);
-              }
-              return `${kbDirName}/${(await ensurePersonalKnowledgeFolder()).path}`;
-            },
-          }
-        : null,
-    [personal, kbDirName, workspaceBranch],
-  );
+  /** Whether a narrowed tree lists anything: a root that does not exist yet lists nothing. */
+  const hasFolders = narrowedRoots.length > 0;
 
-  // The flat tree of a clone that predates the split, less the roots an app
-  // claims: still the checkout row, with its own path and actions, so a
-  // claim never makes another folder stand in for it.
-  const flatRoot = useMemo(
-    () =>
-      checkout && claims.size > 0
-        ? {
-            ...checkout,
-            children: checkout.children?.filter(
-              (c) => c.type !== 'directory' || appClaimingRoot(claims, c.name) === undefined,
-            ),
-          }
-        : checkout,
-    [checkout, claims],
-  );
-  /** Whether the tree below lists anything: a narrowed root that does not exist yet lists nothing. */
-  const hasFolders =
-    !!checkout &&
-    (!sections || sections.knowledge !== null || sections.roots.length > 0 || sections.looseFiles.length > 0);
-
-  const handleDrop = useCallback(
-    (e: React.DragEvent) => {
-      // Nothing to drop INTO: the tree below renders no row and says the
-      // checkout is missing, and this drop used to be sent with an empty
-      // target — the workspace root, beside the missing folder, where
-      // nothing this sidebar shows can ever live. Refused before
-      // `preventDefault`, so the browser's own cursor says "not here".
-      //
-      // A narrowed tree has no background folder either: the checkout is not
-      // one of its roots, and a file dropped there would land out of sight.
-      // Its folders' own rows take drops as they do in Knowledge.
-      // Nor does a space kept elsewhere: its checkout's root may lie outside
-      // the space. The space's own row takes the drop.
-      if (!checkout || roots || elsewhere) return;
-      e.preventDefault();
-      setDragOver(false);
-      // Only handle external file/folder drops at the root level.
-      if (e.dataTransfer.getData(DRAG_MIME)) return;
-      // The background of the tree is the tree's ROOT — the checkout — not
-      // the workspace directory that happens to contain it.
-      const target = checkout.relativePath;
-      const entries = e.dataTransfer.items ? snapshotEntries(e.dataTransfer.items) : [];
-      if (entries.length > 0) {
-        // Outside the `TreeChrome` below, so this one names the tree itself.
-        dispatchUpload({ kind: 'items', entries }, target, KNOWLEDGE_UPLOAD_TARGET);
-        return;
-      }
-      const files = Array.from(e.dataTransfer.files);
-      if (files.length > 0) dispatchUpload({ kind: 'files', files }, target, KNOWLEDGE_UPLOAD_TARGET);
-    },
-    [checkout, roots, elsewhere, dispatchUpload],
-  );
-
+  // The background of the tree is no folder: a file is in a space, and a
+  // drop lands on the row of the space or folder it is meant for.
   return (
     <TreeChrome nav={nav} suggestionOnlyPaths={suggestionOnlyPaths} pinned={pinnedController}>
     {/* No background, no border, no width: this is the CONTENTS of the app's
@@ -2949,21 +2772,7 @@ export function FileExplorer({
       // complementary nested inside the first would be a lie about the page's
       // landmarks.
       data-testid="file-explorer-root"
-      className={`h-full w-full min-w-0 flex flex-col overflow-hidden ${
-        dragOver ? 'ring-2 ring-inset ring-accent/40' : ''
-      }`}
-      onDrop={handleDrop}
-      onDragOver={(e) => {
-        // Same refusal as the drop: no checkout, no drop target, so no
-        // highlight promising one.
-        if (!checkout || roots || elsewhere) return;
-        e.preventDefault();
-        setDragOver(true);
-      }}
-      onDragLeave={(e) => {
-        if (e.currentTarget.contains(e.relatedTarget as Node)) return;
-        setDragOver(false);
-      }}
+      className="h-full w-full min-w-0 flex flex-col overflow-hidden"
     >
       <UploadNotices />
       <div className="flex-1 overflow-y-auto min-h-0">
@@ -3002,72 +2811,16 @@ export function FileExplorer({
         )}
         {!mergedTree ? (
           <div className="px-3 py-4 text-xs text-ink-muted">Loading...</div>
-        ) : !checkout ? (
-          // No checkout in the workspace: no tree, and no guessing at one
-          // from whatever else is there. `EmptyTreeNotice` below says why.
-          // In a space kept elsewhere the list of spaces stays: it is the way back.
-          elsewhere ? spaceList : null
-        ) : sections ? (
+        ) : (
+          // Knowledge is its spaces, the open one with its tree: every file
+          // a person reads is in a space, and a space says "Empty" itself.
+          // A narrowed tree is the folders its app claims.
           <>
-            {sections.personal?.exists && (
-              // The personal folder of the first repository, for a person who
-              // has one from before personal spaces (D119): reserved, never
-              // renamed, moved or deleted from here. A person without one is
-              // not offered it: their personal space is in the list below.
-              <PersonalFolderContext.Provider value={personalFolder}>
-                <FileTreeNode
-                  entry={sections.personal.entry}
-                  depth={0}
-                  reserved
-                  privateMark
-                  initiallyExpanded={false}
-                />
-              </PersonalFolderContext.Provider>
-            )}
             {spaceList}
-            {/* Today's "Knowledge" row, unless a listed space stands for it. */}
-            {sections.knowledge && !knowledgeSpace && (
-              <FileTreeNode entry={sections.knowledge} depth={0} collapseChildren />
-            )}
-            {sections.roots.map((root) => (
+            {narrowedRoots.map((root) => (
               <FileTreeNode key={root.relativePath} entry={root} depth={0} collapseChildren />
             ))}
-            {/* With spaces, what a person reads is in a space: a loose file at the
-                repository's root (`.bevelignore`) is in none and is not listed. */}
-            {sections.looseFiles.length > 0 && listedSpaces.length === 0 && (
-              <>
-                <div className="mx-3 my-2 border-t border-line" />
-                {sections.looseFiles
-                  .filter((c) => fileHasAddress(workspaceBranch, c.relativePath))
-                  .map((c) => (
-                    <FileTreeNode key={c.relativePath} entry={c} depth={0} />
-                  ))}
-              </>
-            )}
           </>
-        ) : (
-          // A clone that predates the split: no named roots to section by, so
-          // the checkout folder itself is the tree. Still the checkout — the
-          // fallback is a different SHAPE, never a different directory — and
-          // it is the ROOT row, not a folder inside one: the workspace
-          // directory above it is not something this explorer shows.
-          <>
-            {spaceList}
-            {!nothingOutsideSpaces && <FileTreeNode entry={flatRoot ?? checkout} depth={0} root />}
-          </>
-        )}
-        {/* Under the (empty) roots, so the hint's "folder above" is on
-            screen: Knowledge's own folder is where a first page goes. A tree
-            that predates the split has no Knowledge section, so the checkout
-            folder itself is where a first page goes — and when there is no
-            checkout at all the notice says THAT instead, and there is no
-            folder to offer. */}
-        {/* Not over another repository's checkout: the notice judges the
-            first repository's folders, and a space says "Empty" itself. */}
-        {!roots && !(elsewhere && checkout) && !nothingOutsideSpaces && (
-          <EmptyTreeNotice
-            rootPath={sections ? sections.knowledge?.relativePath ?? null : checkout?.relativePath ?? null}
-          />
         )}
       </div>
       {makingSpace && (
