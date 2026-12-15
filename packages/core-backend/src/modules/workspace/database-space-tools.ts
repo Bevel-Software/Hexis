@@ -27,6 +27,7 @@ import type { ISpaceDirectory, SpaceView } from '../spaces/index.js';
 import { ToolError, type ToolContext } from '../tool-helpers/index.js';
 import { sliceContent } from './content-slice.js';
 import { MISSING_LEAD, notFound } from './not-found.js';
+import { planMoveLinks } from './move-links.js';
 
 /** The tool inputs that carry a path (the ones `tool-space-paths.ts` translates). */
 const PATH_INPUTS = ['path', 'src', 'dest', 'destination'] as const;
@@ -412,14 +413,79 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     const inside = folder ? await files.filesBelow(from.space.id, from.path) : [];
     await assertMayWriteAll(from, ctx, inside);
     await assertMayWrite(to, ctx);
-    const impact = { src: from.value, dest: to.value, kind: folder ? 'folder' : 'file', descendants: folder ? inside.length : 1, accessChanges: false, allowed: true };
+    // Links by path are rewritten with the move, in the one change: those in
+    // the moved files and those in the space's other pages that point at
+    // them. The plan is the same on a dry run and on the move.
+    const branch = args.branch as string;
+    const linkPlan = args.rewriteLinks !== false ? await planLinksOf(from, to, branch, ctx) : undefined;
+    const impact = {
+      src: from.value,
+      dest: to.value,
+      kind: folder ? 'folder' : 'file',
+      descendants: folder ? inside.length : 1,
+      accessChanges: false,
+      allowed: linkPlan?.overCap === undefined,
+      ...(linkPlan?.overCap !== undefined ? { reason: linkPlan.overCap } : {}),
+      ...(linkPlan ? { links: linkPlan.report } : {}),
+    };
     if (args.dryRun === true) return { ...impact, dryRun: true, message: 'Nothing was moved: this was a dry run.' };
-    await guardWrite(ctx, args.branch as string, from);
-    await guardWrite(ctx, args.branch as string, to);
-    await files.move(from.space.id, from.path, to.path, ctx.user.id, changeBy(ctx));
+    if (linkPlan?.overCap !== undefined) throw new ToolError(linkPlan.overCap, 400);
+    await guardWrite(ctx, branch, from);
+    await guardWrite(ctx, branch, to);
+    const by = changeBy(ctx);
+    const prefix = `${pathOf(from.space, '')}/`;
+    await files.change(from.space.id, by, `Move ${from.path} to ${to.path}`.slice(0, 200), async () => {
+      await files.move(from.space.id, from.path, to.path, ctx.user.id, by);
+      const edits = linkPlan?.edits ?? [];
+      if (edits.length === 0) return;
+      try {
+        // Each page must still hold the text its edit was computed from, or nothing is moved.
+        await files.writeMany(
+          from.space.id,
+          edits.map((e) => ({ path: e.path.slice(prefix.length), content: e.content, expect: { content: e.original } })),
+          ctx.user.id,
+          by,
+        );
+      } catch (err) {
+        if ((err as { payload?: { kind?: unknown } }).payload?.kind === 'space-file-stale') {
+          throw new ToolError('A page changed while the move was being planned, so nothing was moved. Run the move again.', 409);
+        }
+        throw err;
+      }
+    });
     const said = from.inRepository === null ? ` ${APPLIED_AT_ONCE}` : '';
-    // A link by id still leads to it; a link by path does not, and is not rewritten.
-    return { ...impact, moved: true, message: `Moved. Links that name its old path are not rewritten.${said}` };
+    return { ...impact, moved: true, message: `Moved.${said}` };
+  };
+
+  /** The link rewrite of a move inside one space (`planMoveLinks`), over the space's pages as its nodes hold them. */
+  const planLinksOf = async (from: Placed, to: Placed, branch: string, ctx: ToolContext) => {
+    const nodes = new Map((await files.filesBelow(from.space.id, '')).map((node) => [pathOf(from.space, node.path!), node]));
+    const prefix = `${pathOf(from.space, '')}/`;
+    // Where the rules of a page are asked, by its path as the caller sees it (where it is now, or where the move puts it).
+    const rulesPathOf = (shown: string): string => {
+      const inSpace = shown.slice(prefix.length);
+      return from.space.folder === '' ? inSpace : `${from.space.folder}/${inSpace}`;
+    };
+    return planMoveLinks({
+      src: pathOf(from.space, from.path),
+      dest: pathOf(to.space, to.path),
+      branch,
+      kbDirName,
+      allFiles: [...nodes.keys()],
+      canRead: async (paths) => new Map(await Promise.all(paths.map(async (p) => [p, await mayRead(from, ctx, rulesPathOf(p))] as const))),
+      writeBlocked: async (paths) => {
+        const blocked: string[] = [];
+        for (const p of paths) if (!(await mayWrite(from, ctx, rulesPathOf(p)))) blocked.push(p);
+        return blocked;
+      },
+      readText: async (p) => {
+        const text = nodes.get(p)?.content;
+        if (typeof text !== 'string') throw Object.assign(new Error(`ENOENT: no such file or directory, open '${p}'`), { code: 'ENOENT' });
+        return text;
+      },
+      readRefused: (p) => deps.beforeRead(ctx, branch, p).then(() => false, () => true),
+      writeRefusal: (_lockAt, p) => deps.beforeWrite(ctx, branch, p).then(() => null, (err: unknown) => (err instanceof Error ? err.message : String(err))),
+    });
   };
 
   /**
