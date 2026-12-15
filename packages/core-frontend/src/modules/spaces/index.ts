@@ -59,6 +59,8 @@ export {
   parseSpaceAddress,
   parseSpaceHref,
   spaceAddressOf,
+  spacePathOf,
+  addressOfSpacePath,
   spaceOfRepository,
   withAddressParam,
   type SpaceAddresses,

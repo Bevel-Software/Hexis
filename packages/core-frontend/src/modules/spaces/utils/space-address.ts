@@ -170,6 +170,37 @@ export function spaceAddressOf(
 }
 
 /**
+ * A file as people and agents name it, by its space: `<kb folder>/<Space>/<path
+ * in the space>`. It is what Copy path gives and how a link to a file in
+ * another space is written (D31). Null when the file is in no space.
+ */
+export function spacePathOf(branch: string, workspaceRelativePath: string, known: SpaceAddresses = current): string | null {
+  const repositoryPath = pathBelowKbDir(workspaceRelativePath, known.kbDirName);
+  if (repositoryPath === null || !known.kbDirName) return null;
+  const space = spaceHolding(known.spaces, branch, repositoryPath);
+  if (!space) return null;
+  const inside = space.folder === '' ? repositoryPath : repositoryPath.slice(space.folder.length + 1);
+  return [known.kbDirName, space.name, inside].filter(Boolean).join('/');
+}
+
+/**
+ * The address of a file named by its space (see `spacePathOf`): the space
+ * the first part below the kb folder names, on its repository's default
+ * branch (D31). `near` is the branch the reader is on, kept when it is a
+ * draft of that same repository. Null when that part names no space: the
+ * path is then one of the repository the reader is in.
+ */
+export function addressOfSpacePath(workspaceRelativePath: string, near: string | null, known: SpaceAddresses = current): string | null {
+  const below = pathBelowKbDir(workspaceRelativePath, known.kbDirName);
+  if (!below) return null;
+  const [name, ...inside] = below.split('/');
+  const space = known.spaces.find((candidate) => candidate.name === name);
+  if (!space || !addressable(space)) return null;
+  const branch = near !== null && inSameRepository(space.defaultBranch, near) ? near : space.defaultBranch;
+  return addressInSpace(space, inside.join('/'), branch);
+}
+
+/**
  * The place an address names, from the path and the query the router holds
  * (the path still percent-encoded). Null when the address is no place in a
  * space: another page of the app, or a space this person cannot open. A

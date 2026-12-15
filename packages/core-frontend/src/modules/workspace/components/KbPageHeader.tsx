@@ -16,6 +16,7 @@ import { Badge, Button, IconButton, MenuItem, MenuPanel } from '../../../shared/
 import { useDismissableMenu } from '../../../shared/components';
 import { HEADER_BAND, PAGE_HEADER_TESTID, TITLE_INK_ROOM } from '../../../shared/theme/header';
 import { rootAnchoredPath } from '../utils/pasteLink';
+import { spacePathOf, useSpaceLocation } from '../../spaces';
 import { displayFileName, fileNameTooltip } from '../utils/display-file-name';
 import { SELF_HOLD_MESSAGE } from '../../version-control';
 import { FullScreenButton } from './FullScreenView';
@@ -193,6 +194,7 @@ export function KbPageHeader({
 }: KbPageHeaderProps) {
   const [shareOpen, setShareOpen] = useState(false);
   const [copied, setCopied] = useState<Record<string, CopyState>>({});
+  const here = useSpaceLocation();
   const shareTriggerRef = useRef<HTMLButtonElement>(null);
 
   const closeShare = useCallback(() => setShareOpen(false), []);
@@ -212,13 +214,15 @@ export function KbPageHeader({
   // Copy path gives: pasted into a Markdown link it works from any folder.
   const copyPath = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(rootAnchoredPath(path));
+      // By its space, as agents and links name it (D31).
+      const named = here ? spacePathOf(here.branch, path) : null;
+      await navigator.clipboard.writeText(rootAnchoredPath(named ?? path));
       return true;
     } catch (err) {
       console.error('Failed to copy path:', err);
       return false;
     }
-  }, [path]);
+  }, [path, here]);
 
   const copyLabel = (key: string, idle: string) =>
     copied[key] === 'ok' ? 'Copied' : copied[key] === 'fail' ? "Couldn't copy" : idle;

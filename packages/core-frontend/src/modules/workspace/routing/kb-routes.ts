@@ -14,6 +14,7 @@ import {
   DRAFT_PARAM,
   SPACE_APP_ROOT,
   addressInSpace,
+  addressOfSpacePath,
   currentSpaceAddresses,
   defaultBranchOfEachRepository,
   inSameRepository,
@@ -434,7 +435,28 @@ export function resolveRelativePath(basePath: string, relative: string): string 
  */
 export type KbHref =
   | { kind: 'external' }
-  | { kind: 'workspace'; branch: string | null; path: string; hash: string };
+  | {
+      kind: 'workspace';
+      branch: string | null;
+      path: string;
+      hash: string;
+      /**
+       * The path was written from the root (`/<kb folder>/…` or
+       * `<kb folder>/…`), not relative to its file: its first part may name
+       * a space, which is how a file in another space is linked (D31).
+       */
+      rooted?: boolean;
+    };
+
+/**
+ * The address a link's destination opens at. A path written from the root
+ * whose first part names a space leads into that space (D31); any other is a
+ * path of the repository the reader is in. Null for a file in no space.
+ */
+export function linkedFileUrl(target: Extract<KbHref, { kind: 'workspace' }>, onBranch: string): string | null {
+  const across = target.rooted && target.branch === null ? addressOfSpacePath(target.path, onBranch) : null;
+  return across ?? kbFileUrl(onBranch, target.path);
+}
 
 /**
  * The grammar of a link or image destination, as one function. `basePath` is
@@ -513,11 +535,13 @@ export function resolveKbHref(
   if (addressed) {
     return { kind: 'workspace', branch: addressed.location.branch, path: addressed.location.workspaceRelativePath, hash };
   }
+  const written = safeDecode(location);
   return {
     kind: 'workspace',
     branch: null,
-    path: repair(resolveRelativePath(basePath, safeDecode(location))),
+    path: repair(resolveRelativePath(basePath, written)),
     hash,
+    rooted: written.startsWith('/') || (kbDirName !== null && written.startsWith(`${kbDirName}/`)),
   };
 }
 
@@ -676,7 +700,7 @@ export function useFileNav() {
         return sectionOfThisTab(location, target.hash);
       }
       // A destination in no space has no address, so the link has no target.
-      const url = kbFileUrl(onBranch, target.path);
+      const url = linkedFileUrl(target, onBranch);
       return url === null ? null : { href: url + target.hash, newTab: true };
     },
     [branch, kbDirName, location],
@@ -744,7 +768,7 @@ export function useFileNav() {
       }
       if (options.newTab && resolved) {
         const onBranch = resolved.branch ?? options.homeBranch ?? branch;
-        const url = onBranch ? kbFileUrl(onBranch, resolved.path) : null;
+        const url = onBranch ? linkedFileUrl(resolved, onBranch) : null;
         if (url !== null) openInNewTab(url + resolved.hash);
         return;
       }

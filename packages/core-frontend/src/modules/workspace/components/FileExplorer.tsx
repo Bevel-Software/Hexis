@@ -68,6 +68,7 @@ import {
   pathBelowKbDir,
   personalSpaceAddress,
   spaceHolding,
+  spacePathOf,
   spaceRootPath,
   spacesOfApp,
   useSpaceSettingsLink,
@@ -641,7 +642,8 @@ function ContextMenu({
   // folder, where the bare `knowledge-base/…` resolved against the linking
   // file's own folder and landed on File not found.
   const handleCopyPath = async () => {
-    const copied = rootAnchoredPath(entry.relativePath);
+    // By its space, as agents and links name it (D31).
+    const copied = rootAnchoredPath(spacePathOf(branch, entry.relativePath) ?? entry.relativePath);
     try {
       await navigator.clipboard.writeText(copied);
       onClose();
