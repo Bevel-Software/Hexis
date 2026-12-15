@@ -79,6 +79,6 @@ Each pinned file was run as it is and with every pin made an ordinary test (`it.
 | `Dialog.focus`, `space-address` | nothing to do | no pin left in either at `5c0eecd0d` (turned earlier); both files green |
 | `move-links-on-nodes.pg.test.ts:212` A3 (dynamic `it.fails` for the own-repository kind) | not sorted | not in the grep list (a conditional `it.fails`); still pinned, untouched |
 
-Other red at head, not a pin: `md-links-rooted.test.ts:78` "an image root link in the space form is followed too" fails before and after this branch (`/knowledge-base/Sales/img/a.png` is left unrewritten). It is probably stale after `82cddc33d` ("a move no longer rewrites a picture's root path into the space form"), but the expected form is the owner's call, so it is not changed.
+Other red at head, not a pin: `md-links-rooted.test.ts:79` "an image root link in the space form is followed too" fails before and after this branch (`/knowledge-base/Sales/img/a.png` is left unrewritten). It is probably stale after `82cddc33d` ("a move no longer rewrites a picture's root path into the space form"), but the expected form is the owner's call, so it is not changed.
 
 All pinned backend files on this branch: 241 of 242 pass (the one red is the image test above). Frontend `links-by-space` + `FileExplorer`: 192 of 192 pass.
