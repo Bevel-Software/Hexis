@@ -4,7 +4,7 @@ import { InvalidGrantError, InvalidScopeError, InvalidTokenError } from '@modelc
 import type { OAuthClientInformationFull } from '@modelcontextprotocol/sdk/shared/auth.js';
 import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
-import { BevelOAuthProvider, agentKeyFor } from '../oauth/bevel-oauth-provider.js';
+import { BevelOAuthProvider, REFRESH_REUSE_GRACE_MS, agentKeyFor } from '../oauth/bevel-oauth-provider.js';
 import { signAuthRequest, verifyAuthRequest } from '../oauth/oauth-state.js';
 import type { Database } from '../../database/index.js';
 import { agentConnections, oauthTokens } from '../../database/index.js';
@@ -362,17 +362,17 @@ describe('BevelOAuthProvider', () => {
     expect(captured.updateTargets).toEqual([oauthTokens, agentConnections, agentConnections]);
     expect(Object.keys(captured.set[1])).toEqual(['lastUsedAt']);
     // The refresh's prune — on the pool, before the transaction opened —
-    // keeps a retired row for its access hour plus the reuse grace (it can
-    // still verify and be replayed until then) and removes it after: the
-    // third term of the delete, cut off 61 minutes ago.
+    // keeps a retired row for a day (the client that lost the answer to its
+    // refresh can come back with it until then) and removes it after: the
+    // third term of the delete, cut off a day ago.
     const prune = captured.where.map(render).find((w) => /"oauth_tokens"."rotated_at" < /.test(w.sql));
     expect(prune, 'the refresh prunes retired rows').toBeDefined();
     // Third statement: after the read and the liveness check, before the retire.
     expect(render(captured.where[2]).sql).toMatch(/"oauth_tokens"."rotated_at" < /);
     // The dialect renders a Date parameter as its ISO string.
     const rotatedCutoff = new Date(prune!.params.at(-1) as string | Date);
-    expect(Date.now() - rotatedCutoff.getTime()).toBeGreaterThanOrEqual(61 * 60_000);
-    expect(Date.now() - rotatedCutoff.getTime()).toBeLessThan(61 * 60_000 + 5_000);
+    expect(Date.now() - rotatedCutoff.getTime()).toBeGreaterThanOrEqual(24 * 60 * 60_000);
+    expect(Date.now() - rotatedCutoff.getTime()).toBeLessThan(24 * 60 * 60_000 + 5_000);
 
     // Widening is refused — invalid_scope to the client, in the log like
     // every other refusal, and BEFORE anything is consumed: the same token
@@ -390,7 +390,7 @@ describe('BevelOAuthProvider', () => {
     }
   });
 
-  it('exchangeRefreshToken honours the loser of a rotation race once: read fresh, retired under it, replayed', async () => {
+  it('exchangeRefreshToken honours the loser of a rotation race: read fresh, retired under it, replayed', async () => {
     // Two refreshes of one fresh token at the same instant. Both read it
     // fresh; one retire lands, the other matches nothing — and is then the
     // loser of a double refresh, replayable within the grace like any other.
@@ -405,7 +405,7 @@ describe('BevelOAuthProvider', () => {
       undefined, undefined, /* prunes — before the transaction */
       [{ metadata: {} }] /* the client's row, locked first in the transaction: not removed */,
       [] /* the retire matches nothing: rotated under this request */,
-      [{ ...oldRow, rotatedAt: new Date() }] /* the replay consumes it */,
+      [{ ...oldRow, rotatedAt: new Date() }] /* the replay admits it */,
       undefined /* token insert */,
       [] /* first-use claim, after the commit */,
       undefined /* the ordinary use stamp */,
@@ -415,7 +415,8 @@ describe('BevelOAuthProvider', () => {
       expect(tokens.refresh_token).toMatch(/^bevel-mcp_r_/);
       expect(captured.values).toHaveLength(1);
       expect(Object.keys(captured.set[0])).toEqual(['rotatedAt']);
-      expect(Object.keys(captured.set[1])).toEqual(['revokedAt']);
+      // The replay locks the row and leaves it as it is: never a revoke.
+      expect(Object.keys(captured.set[1])).toEqual(['rotatedAt']);
       expect(info).toHaveBeenCalledWith(expect.stringMatching(/refresh replayed 0 s after its rotation/), expect.anything());
     } finally {
       info.mockRestore();
@@ -451,7 +452,7 @@ describe('BevelOAuthProvider', () => {
     rotatedAt: new Date(Date.now() - ago),
   });
 
-  it('exchangeRefreshToken honours a refresh token rotated within the reuse grace once more — the loser of a double refresh gets a pair too', async () => {
+  it('exchangeRefreshToken honours a refresh token rotated within the reuse grace — the loser of a double refresh gets a pair too', async () => {
     // Claude's hosted apps refresh proactively and reactively, and a
     // scheduled task refreshes beside the chat that shares its connector:
     // the same token arrives twice. The second arrival, 10 s after the first
@@ -463,7 +464,7 @@ describe('BevelOAuthProvider', () => {
       [{ id: 'conn-1' }] /* its connection, live */,
       undefined, undefined, /* prunes — before the transaction */
       [{ metadata: {} }] /* the client's row, locked first in the transaction: not removed */,
-      [rotatedRow(10_000)] /* the replay consumes it — inside the transaction with the mint */,
+      [rotatedRow(10_000)] /* the replay admits it — inside the transaction with the mint */,
       undefined /* token insert */,
       [] /* first-use claim, after the commit */,
       undefined /* the ordinary use stamp */,
@@ -473,14 +474,14 @@ describe('BevelOAuthProvider', () => {
       expect(tokens.refresh_token).toMatch(/^bevel-mcp_r_/);
       expect(captured.values).toHaveLength(1);
       expect(captured.values[0]).toMatchObject({ connectionId: 'conn-1', userId: 'user-1' });
-      // Honoured ONCE: the replay revokes the retired row in the statement
-      // that admits it — by hash AND client, unrevoked, rotated within the
-      // grace — so a third presentation finds nothing, and another client's
-      // token is never honoured. Never retired again: no `rotatedAt` write.
-      expect(Object.keys(captured.set[0])).toEqual(['revokedAt']);
-      expect(captured.set.flatMap((s) => Object.keys(s))).not.toContain('rotatedAt');
+      // The replay admits the retired row by hash AND client, unrevoked,
+      // rotated within the grace, so another client's token is never
+      // honoured. It locks the row and leaves it as it is: a replay is never
+      // a revoke, which only a revoke may write.
+      expect(Object.keys(captured.set[0])).toEqual(['rotatedAt']);
+      expect(captured.set.flatMap((s) => Object.keys(s))).not.toContain('revokedAt');
       expect(render(captured.where[5]).sql).toMatch(
-        /"oauth_tokens"."refresh_token_hash" = .* and "oauth_tokens"."client_id" = .* and "oauth_tokens"."revoked_at" is null and "oauth_tokens"."rotated_at" > /,
+        /"oauth_tokens"."refresh_token_hash" = .* and "oauth_tokens"."client_id" = .* and "oauth_tokens"."revoked_at" is null and "oauth_tokens"."rotated_at" >= /,
       );
       // Said once the pair is minted, not before the checks that could still refuse.
       expect(info).toHaveBeenCalledWith(expect.stringMatching(/refresh replayed 10 s after its rotation, within the reuse grace; a fresh pair is minted/), expect.anything());
@@ -489,11 +490,176 @@ describe('BevelOAuthProvider', () => {
     }
   });
 
+  it('exchangeRefreshToken honours a retired token past the grace while nothing issued since is in use: the client lost the answer', async () => {
+    // A refresh is answered, the client never stores the pair, and the
+    // same token comes back half an hour later. Nothing issued since was
+    // sent or refreshed, so nobody else holds a later pair: the token is
+    // retired again from now, the unused pairs are revoked, a pair is minted.
+    const info = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const retired = { ...rotatedRow(30 * 60_000), id: 't-old' };
+    const { provider, captured } = makeProvider([
+      [retired] /* the row behind the hash: retired 30 minutes ago */,
+      [] /* nothing issued since is in use */,
+      [{ id: 'conn-1' }] /* its connection, live */,
+      undefined, undefined, /* prunes — before the transaction */
+      [{ metadata: {} }] /* the client's row, locked first in the transaction: not removed */,
+      [retired] /* retired again, on the rotation it was judged at */,
+      [] /* still nothing in use, asked again with the row held */,
+      [{ id: 't-lost-1' }, { id: 't-lost-2' }] /* the unused pairs, revoked */,
+      undefined /* token insert */,
+      [] /* first-use claim, after the commit */,
+      undefined /* the ordinary use stamp */,
+    ]);
+    try {
+      const tokens = await provider.exchangeRefreshToken(CLIENT, 'bevel-mcp_r_old');
+      expect(tokens.refresh_token).toMatch(/^bevel-mcp_r_/);
+      expect(captured.values).toHaveLength(1);
+      expect(captured.values[0]).toMatchObject({ connectionId: 'conn-1', userId: 'user-1' });
+      expect(Object.keys(captured.set[0])).toEqual(['rotatedAt']);
+      expect(Object.keys(captured.set[1])).toEqual(['revokedAt']);
+      // Only pairs of this client and person, issued since, never sent and never refreshed.
+      const revoke = captured.where.map(render).find((w) => /"oauth_tokens"."last_used_at" is null and "oauth_tokens"."rotated_at" is null/.test(w.sql));
+      expect(revoke?.sql).toMatch(/"oauth_tokens"."client_id" = .* and "oauth_tokens"."user_id" = .* and "oauth_tokens"."id" <> .* and "oauth_tokens"."created_at" >= /);
+      expect(info).toHaveBeenCalledWith(
+        expect.stringMatching(/refresh honoured 1800 s after its rotation: nothing issued since was used, so it is taken as a client that lost the answer; 2 unused pair\(s\) revoked/),
+        expect.anything(),
+      );
+    } finally {
+      info.mockRestore();
+    }
+  });
+
+  it('exchangeRefreshToken refuses a recovery when a pair issued since comes into use during the request, and revokes nothing', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const retired = { ...rotatedRow(30 * 60_000), id: 't-old' };
+    const { provider, captured } = makeProvider([
+      [retired] /* the row behind the hash */,
+      [] /* nothing in use at the first look */,
+      [{ id: 'conn-1' }] /* its connection, live */,
+      undefined, undefined, /* prunes */
+      [{ metadata: {} }] /* the client's lock */,
+      [retired] /* retired again */,
+      [{ id: 'successor' }] /* a successor was refreshed meanwhile */,
+    ]);
+    try {
+      await expect(provider.exchangeRefreshToken(CLIENT, 'bevel-mcp_r_old')).rejects.toBeInstanceOf(InvalidGrantError);
+      expect(captured.values).toHaveLength(0);
+      expect(captured.set.flatMap((s) => Object.keys(s))).not.toContain('revokedAt');
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/came into use during this request/), expect.anything());
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("verifyAccessToken records a pair's first use before it answers: recovery reads that stamp", async () => {
+    // The refresh recovery asks `last_used_at` whether the client still holds
+    // a newer pair. The first use decides that, so it is recorded before the
+    // verify returns; with the stamp still unwritten, a recovery could read
+    // "nothing issued since was used" while the client was mid-request.
+    const row = {
+      id: 'tok-row-1', clientId: 'client-1', connectionId: null, scope: 'mcp', resource: null,
+      expiresAt: new Date(Date.now() + 60_000), userId: 'user-1', userEmail: 'u@x.io', lastUsedAt: null,
+    };
+    let release: (() => void) | undefined;
+    const stamp = new Promise<void>((r) => (release = r));
+    const { provider, captured } = makeProvider([[row], stamp /* the first-use stamp, held until released */]);
+    const pending = provider.verifyAccessToken('bevel-mcp_live');
+    let answered = false;
+    pending.then(
+      () => (answered = true),
+      () => (answered = true),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    expect(answered).toBe(false); // the verify waits for the first-use stamp
+    release!();
+    await expect(pending).resolves.toMatchObject({ clientId: 'client-1' });
+    expect(captured.set[0]).toEqual({ lastUsedAt: expect.any(Date) });
+    // The write is conditional on the row still being unstamped, so of two
+    // concurrent first uses one lands and the other is a no-op.
+    expect(render(captured.where[1]).sql).toMatch(/"oauth_tokens"."last_used_at" is null/);
+  });
+
+  it("a failed first-use stamp does not fail the verify: it is logged, and the verify answers", async () => {
+    // Recovery reads a missing stamp as "possibly unused", the same risk a
+    // failed write always carried: a failed stamp must not fail the request.
+    const row = {
+      id: 'tok-row-1', clientId: 'client-1', connectionId: null, scope: 'mcp', resource: null,
+      expiresAt: new Date(Date.now() + 60_000), userId: 'user-1', userEmail: 'u@x.io', lastUsedAt: null,
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const { provider } = makeProvider([[row], Promise.reject(new Error('db down')) /* the first-use stamp fails */]);
+      await expect(provider.verifyAccessToken('bevel-mcp_live')).resolves.toMatchObject({ clientId: 'client-1' });
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/touch lastUsedAt failed/), expect.anything());
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("a verify of an already-used pair does not wait for its freshness stamp", async () => {
+    // Only the first use decides anything; later stamps are audit freshness
+    // and stay off the critical path.
+    const row = {
+      id: 'tok-row-1', clientId: 'client-1', connectionId: null, scope: 'mcp', resource: null,
+      expiresAt: new Date(Date.now() + 60_000), userId: 'user-1', userEmail: 'u@x.io', lastUsedAt: new Date(),
+    };
+    let release: (() => void) | undefined;
+    const stamp = new Promise<void>((r) => (release = r));
+    const { provider } = makeProvider([[row], stamp /* the freshness stamp, held until released */]);
+    const pending = provider.verifyAccessToken('bevel-mcp_live');
+    let answered = false;
+    pending.then(
+      () => (answered = true),
+      () => (answered = true),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    expect(answered).toBe(true); // the freshness stamp is fire-and-forget
+    release!();
+    await expect(pending).resolves.toMatchObject({ clientId: 'client-1' });
+  });
+
+  it('exchangeRefreshToken admits a replay at exactly the grace boundary', async () => {
+    // One inclusive boundary: a token rotated exactly REFRESH_REUSE_GRACE_MS
+    // ago is still within the grace, on the read and in the replay statement.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const info = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      vi.setSystemTime(new Date('2026-10-19T10:01:00Z'));
+      const boundary = {
+        clientId: 'client-1', userId: 'user-1', connectionId: 'conn-1', scope: 'mcp', resource: null,
+        refreshExpiresAt: new Date(Date.now() + 60_000),
+        revokedAt: null,
+        rotatedAt: new Date(Date.now() - REFRESH_REUSE_GRACE_MS),
+      };
+      const { provider, captured } = makeProvider([
+        [boundary] /* the row behind the hash: rotated exactly 60 s ago */,
+        [{ id: 'conn-1' }] /* its connection, live */,
+        undefined, undefined, /* prunes — before the transaction */
+        [{ metadata: {} }] /* the client's row, locked first in the transaction: not removed */,
+        [boundary] /* the replay admits it at the boundary */,
+        undefined /* token insert */,
+        [] /* first-use claim, after the commit */,
+        undefined /* the ordinary use stamp */,
+      ]);
+      await expect(provider.exchangeRefreshToken(CLIENT, 'bevel-mcp_r_old')).resolves.toMatchObject({ token_type: 'Bearer' });
+      // The fake does not evaluate predicates, so the boundary itself is
+      // pinned on the replay statement's rendered SQL: a row rotated exactly
+      // 60 s ago is admitted (`>=`), not refused as a concurrent loss (`>`).
+      expect(render(captured.where[5]).sql).toMatch(/"oauth_tokens"."rotated_at" >= /);
+      // The replay locks the row and leaves it as it is: never a revoke.
+      expect(Object.keys(captured.set[0])).toEqual(['rotatedAt']);
+      expect(captured.set.flatMap((s) => Object.keys(s))).not.toContain('revokedAt');
+    } finally {
+      info.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     ['unknown to this client', [[]], /refresh refused: unknown refresh token for this client/],
     ['revoked', [[{ ...rotatedRow(10_000), rotatedAt: null, revokedAt: new Date() }]], /refresh refused: refresh token revoked/],
-    ['rotated past the grace', [[rotatedRow(120_000)]], /refresh refused: refresh token rotated 120 s ago, past the 60 s reuse grace/],
-    ['already replayed once', [[{ ...rotatedRow(10_000), revokedAt: new Date() }]], /refresh refused: refresh token rotated 10 s ago and already replayed once, or revoked since/],
+    ['rotated past the grace while a pair issued since is in use', [[rotatedRow(120_000)], [{ id: 'successor' }] /* a later pair was sent or refreshed */], /refresh refused: refresh token rotated 120 s ago, past the 60 s reuse grace, and a pair issued since is in use/],
+    ['rotated and revoked since', [[{ ...rotatedRow(10_000), revokedAt: new Date() }]], /refresh refused: refresh token rotated 10 s ago and revoked since/],
     [
       'rotated and replayed by concurrent requests between the read and the consume',
       [[{ ...rotatedRow(0), rotatedAt: null }], [{ id: 'conn-1' }], undefined, undefined, /* prunes */ [{ metadata: {} }] /* the client's lock */, [] /* retire misses */, [] /* replay misses too */],
@@ -568,14 +734,14 @@ describe('BevelOAuthProvider', () => {
   it('verifyAccessToken resolves a live token to AuthInfo carrying the Bevel user', async () => {
     const row = {
       id: 'tok-row-1', clientId: 'client-1', connectionId: 'conn-1', scope: 'mcp', resource: null,
-      expiresAt: new Date(Date.now() + 60_000), userId: 'user-1', userEmail: 'alice@example.com',
+      expiresAt: new Date(Date.now() + 60_000), userId: 'user-1', userEmail: 'alice@example.com', lastUsedAt: null,
     };
     const { provider, captured } = makeProvider([
-      [row] /* select */,
-      undefined /* token lastUsedAt touch */,
+      [row] /* select: a pair never used, so its first use is awaited below */,
+      undefined /* the awaited first-use stamp */,
       [] /* the connection's first-use claim: stamped before */,
       undefined /* connection lastUsedAt touch */,
-      [row] /* a second verify a moment later */,
+      [{ ...row, lastUsedAt: new Date() }] /* a second verify a moment later: already used */,
       undefined /* its token touch — and NO second connection touch */,
     ]);
 

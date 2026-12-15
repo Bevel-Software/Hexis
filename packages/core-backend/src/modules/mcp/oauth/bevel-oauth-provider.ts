@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { logger } from '../../../shared/logging.js';
 
 const log = logger('mcp-oauth');
-import { and, count, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, count, eq, gt, gte, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { Response } from 'express';
 import type {
   AuthorizationParams,
@@ -44,15 +44,30 @@ const CODE_TTL_MS = 60_000; // exchanged within seconds of Finish
  * Rotation makes a refresh token single-use, and a client that refreshes
  * from two places at once — Claude's hosted apps refresh proactively before
  * expiry AND reactively on a 401, and a scheduled task runs beside the chat
- * that shares its connector — presents the same token twice. The second
- * presentation used to be answered `invalid_grant`, which a client reads as
- * "the credential is dead" and turns into a re-authorization prompt every
- * day or two. Within this window the loser is answered as the winner was,
- * with a fresh pair; past it, reuse is refused, which is what makes a stolen
- * token's later replay fail. Sixty seconds is the window Okta allows at most
- * and Auth0 recommends for exactly this case.
+ * that shares its connector — presents the same token twice. An
+ * `invalid_grant` for the second presentation is read by a client as "the
+ * credential is dead" and turned into a re-authorization prompt. Within
+ * this window the loser is answered as the winner was, with a fresh pair.
+ * Sixty seconds is the window Okta allows at most and Auth0 recommends for
+ * exactly this case. The boundary is inclusive: a token rotated exactly
+ * 60 s ago is still within the grace.
+ *
+ * Past it, a retired token is honoured only while NOTHING issued to its
+ * client since the rotation has been used (see `successorInUse`): that is a
+ * client that never stored the answer to its refresh, and has nothing else
+ * to present. Once a later pair is in use, reuse is refused, which is what
+ * makes a stolen token's later replay fail.
  */
 export const REFRESH_REUSE_GRACE_MS = 60_000;
+/**
+ * How long a retired refresh token's row is kept, so the client that lost
+ * the answer to its refresh can still be recognised and given a pair. A
+ * client killed or put to sleep in the middle of a refresh comes back hours
+ * later, or the next morning, with the token it had. It is also how long a
+ * stolen retired token can win against a client that has not used its newer
+ * pair yet, so it is a day and no more.
+ */
+const RETIRED_KEEP_MS = 24 * 60 * 60_000;
 /**
  * How often, at most, one process stamps an agent connection's `last_used_at`.
  * The Audit log shows the instant relatively ("4 minutes ago"), so a minute's
@@ -313,14 +328,17 @@ export class BevelOAuthProvider implements OAuthServerProvider {
     const rotatedAgo = rotatedAgoMs === null ? null : `${Math.round(rotatedAgoMs / 1000)} s ago`;
     if (seen.revokedAt) {
       return this.refuseRefresh(
-        rotatedAgo ? `refresh token rotated ${rotatedAgo} and already replayed once, or revoked since` : 'refresh token revoked',
+        rotatedAgo ? `refresh token rotated ${rotatedAgo} and revoked since` : 'refresh token revoked',
         'Invalid or revoked refresh token',
         seen,
       );
     }
-    if (rotatedAgoMs !== null && rotatedAgoMs > REFRESH_REUSE_GRACE_MS) {
+    // Past the grace, a retired token is honoured only for the client that
+    // never used what its refresh was answered with.
+    const pastGrace = rotatedAgoMs !== null && rotatedAgoMs > REFRESH_REUSE_GRACE_MS;
+    if (pastGrace && (await this.successorInUse(seen))) {
       return this.refuseRefresh(
-        `refresh token rotated ${rotatedAgo}, past the ${REFRESH_REUSE_GRACE_MS / 1000} s reuse grace`,
+        `refresh token rotated ${rotatedAgo}, past the ${REFRESH_REUSE_GRACE_MS / 1000} s reuse grace, and a pair issued since is in use`,
         'Invalid or revoked refresh token',
         seen,
       );
@@ -363,11 +381,12 @@ export class BevelOAuthProvider implements OAuthServerProvider {
     // not cut off mid-task by a refresh another runner made, while a revoke
     // or a sign-out still ends it at once. A token already retired within
     // the reuse grace — the loser of a double refresh, which is what a client
-    // refreshing from two places at once produces — is honoured ONCE more,
-    // and the replay revokes the row in the same statement that admits it,
-    // so a third presentation, or two replays racing, find nothing. That does
-    // end the retired pair's access token: the runner that replayed holds the
-    // fresh pair from here, and the rotation's winner holds its own.
+    // refreshing from two places at once produces — is honoured again, and
+    // stays retired. Past the grace it is honoured only when nothing issued
+    // since is in use: it is retired AGAIN from now, which opens the grace
+    // for the other runner of the same client, and the pairs nobody used are
+    // revoked, so each honoured request leaves the client one live pair of
+    // its own; two runners presenting the token at once each keep theirs.
     //
     // The consume and the mint are ONE transaction: a token is retired or
     // replayed only in the same commit that hands its holder the new pair, so
@@ -382,12 +401,27 @@ export class BevelOAuthProvider implements OAuthServerProvider {
     // waiting for a second one, and a burst of refreshes the size of the pool
     // would have every one of them wait out the connect timeout.
     await this.pruneTokenTables(now.getTime());
-    const { consumed, tokens, replayed } = await this.deps.db.transaction(async (tx) => {
+    const { consumed, tokens, replayed, recovered } = await this.deps.db.transaction(async (tx) => {
       // First, before any token row is touched: the same lock order as a
       // removal (client, then tokens), so the two cannot deadlock.
       await this.lockLiveClient(tx, clientId);
       let row = rotatedAgoMs === null ? await this.retireFresh(tx, hash, clientId, now) : undefined;
       let replayed = rotatedAgoMs !== null;
+      let recovered: number | null = null;
+      if (!row && pastGrace) {
+        // Retired again, with the rotation it was judged at as the predicate:
+        // of two runners presenting it at once, one lands here and the other
+        // finds it retired a moment ago, within the grace, just below.
+        row = await this.retireAgain(tx, hash, clientId, seen.rotatedAt!, now);
+        if (row) {
+          // Asked again with the row held: a refresh of a successor that
+          // landed since the first answer must not be revoked under its client.
+          if (await this.successorInUse(seen, tx)) {
+            return this.refuseRefresh('a pair issued since the rotation came into use during this request', 'Invalid or revoked refresh token', seen);
+          }
+          recovered = await this.revokeUnusedSince(tx, seen, now);
+        }
+      }
       if (!row) {
         // Either a retired token within the grace, or a fresh one that lost
         // its rotation to a concurrent refresh between the read above and the
@@ -400,11 +434,17 @@ export class BevelOAuthProvider implements OAuthServerProvider {
         return this.refuseRefresh('refresh token rotated or revoked by a concurrent request', 'Invalid or revoked refresh token', seen);
       }
       const tokens = await this.mintTokens(row.userId, row.clientId, scope, row.resource, connectionId, tx);
-      return { consumed: row, tokens, replayed };
+      return { consumed: row, tokens, replayed, recovered };
     });
-    if (replayed) {
+    if (recovered !== null) {
       log.info(
-        `refresh replayed ${Math.round((now.getTime() - consumed.rotatedAt!.getTime()) / 1000)} s after its rotation, within the reuse grace; a fresh pair is minted`,
+        `refresh honoured ${Math.round(rotatedAgoMs! / 1000)} s after its rotation: nothing issued since was used, so it is taken as a client that lost the answer; ` +
+          `${recovered} unused pair(s) revoked, a fresh pair is minted`,
+        { clientId, connectionId, userId: consumed.userId },
+      );
+    } else if (replayed) {
+      log.info(
+        `refresh replayed ${Math.max(0, Math.round((now.getTime() - consumed.rotatedAt!.getTime()) / 1000))} s after its rotation, within the reuse grace; a fresh pair is minted`,
         { clientId, connectionId, userId: consumed.userId },
       );
     }
@@ -429,22 +469,101 @@ export class BevelOAuthProvider implements OAuthServerProvider {
     return row;
   }
 
-  /** Consume a retired refresh token's one replay: revoked in the statement that admits it, within the grace only. */
+  /**
+   * Admit a retired refresh token within the grace. The row is locked and
+   * left as it is: it stays retired, and a revoke (the only thing that sets
+   * `revokedAt`) stays told apart from a replay.
+   */
   private async replayRetired(tx: Tx, hash: string, clientId: string, now: Date) {
     const since = new Date(now.getTime() - REFRESH_REUSE_GRACE_MS);
     const [row] = await tx
       .update(oauthTokens)
-      .set({ revokedAt: now })
+      .set({ rotatedAt: sql`${oauthTokens.rotatedAt}` })
       .where(
         and(
           eq(oauthTokens.refreshTokenHash, hash),
           eq(oauthTokens.clientId, clientId),
           isNull(oauthTokens.revokedAt),
-          gt(oauthTokens.rotatedAt, since),
+          gte(oauthTokens.rotatedAt, since),
         ),
       )
       .returning();
     return row;
+  }
+
+  /** Retire a retired refresh token again, from now: the one statement that wins a recovery past the grace. */
+  private async retireAgain(tx: Tx, hash: string, clientId: string, judgedAt: Date, now: Date) {
+    const [row] = await tx
+      .update(oauthTokens)
+      .set({ rotatedAt: now })
+      .where(
+        and(
+          eq(oauthTokens.refreshTokenHash, hash),
+          eq(oauthTokens.clientId, clientId),
+          isNull(oauthTokens.revokedAt),
+          eq(oauthTokens.rotatedAt, judgedAt),
+        ),
+      )
+      .returning();
+    return row;
+  }
+
+  /**
+   * The pairs issued to a retired token's client and person since its
+   * rotation. A registered client is one installation of one agent, so these
+   * are what that token's refreshes were answered with, and their successors.
+   */
+  private issuedSince(retired: { id: string; clientId: string; userId: string; rotatedAt: Date | null }) {
+    return and(
+      eq(oauthTokens.clientId, retired.clientId),
+      eq(oauthTokens.userId, retired.userId),
+      ne(oauthTokens.id, retired.id),
+      gte(oauthTokens.createdAt, retired.rotatedAt!),
+    );
+  }
+
+  /**
+   * Whether the client has used anything it was issued since `retired` was
+   * rotated: sent an access token, refreshed, or revoked a pair (a sign-out,
+   * which an older token must not undo). If it has, it holds or held a later
+   * pair and has no reason to present this one, so whoever does is not it.
+   */
+  private async successorInUse(
+    retired: { id: string; clientId: string; userId: string; rotatedAt: Date | null },
+    on: Tx | Database = this.deps.db,
+  ): Promise<boolean> {
+    const [used] = await on
+      .select({ id: oauthTokens.id })
+      .from(oauthTokens)
+      .where(
+        and(
+          this.issuedSince(retired),
+          or(isNotNull(oauthTokens.lastUsedAt), isNotNull(oauthTokens.rotatedAt), isNotNull(oauthTokens.revokedAt)),
+        ),
+      )
+      .limit(1);
+    return Boolean(used);
+  }
+
+  /** Revoke the pairs the client was issued since `retired` was rotated and never used. Returns how many. */
+  private async revokeUnusedSince(
+    tx: Tx,
+    retired: { id: string; clientId: string; userId: string; rotatedAt: Date | null },
+    now: Date,
+  ): Promise<number> {
+    const revoked = await tx
+      .update(oauthTokens)
+      .set({ revokedAt: now })
+      .where(
+        and(
+          this.issuedSince(retired),
+          isNull(oauthTokens.revokedAt),
+          isNull(oauthTokens.lastUsedAt),
+          isNull(oauthTokens.rotatedAt),
+        ),
+      )
+      .returning({ id: oauthTokens.id });
+    return revoked.length;
   }
 
   /**
@@ -486,6 +605,7 @@ export class BevelOAuthProvider implements OAuthServerProvider {
         scope: oauthTokens.scope,
         resource: oauthTokens.resource,
         expiresAt: oauthTokens.expiresAt,
+        lastUsedAt: oauthTokens.lastUsedAt,
         userId: users.id,
         userEmail: users.email,
       })
@@ -505,13 +625,22 @@ export class BevelOAuthProvider implements OAuthServerProvider {
     if (!row) {
       throw new InvalidTokenError('Invalid, expired, or revoked access token');
     }
-    // Fire-and-forget like the connection-key path — a stale last_used_at is
-    // fine for audit, blocking verification on it is not.
-    this.deps.db
+    // The FIRST use of a pair is recorded before the verify answers: the
+    // refresh recovery reads this stamp as "the client used its newer pair",
+    // so a use that is still unwritten must not look like no use. The write
+    // is conditional on the row still being unstamped, so of two concurrent
+    // first uses one lands and the other is a no-op; both may wait for the
+    // one write, which costs a pair's first request nothing but that wait.
+    // A failed stamp is logged, not raised: the verify answers, and recovery
+    // reads the pair as possibly unused, the risk a missing stamp carries.
+    // Later stamps are audit freshness only and stay off the critical path.
+    const firstUse = row.lastUsedAt === null;
+    const stamp = this.deps.db
       .update(oauthTokens)
       .set({ lastUsedAt: now })
-      .where(eq(oauthTokens.id, row.id))
+      .where(firstUse ? and(eq(oauthTokens.id, row.id), isNull(oauthTokens.lastUsedAt)) : eq(oauthTokens.id, row.id))
       .then(undefined, (err) => log.warn('touch lastUsedAt failed:', { err }));
+    if (firstUse) await stamp;
     // The agent connection's own "last used" — what the Audit log shows for
     // the agent, across every token it has held. Throttled, never awaited.
     if (row.connectionId) this.noteConnectionUse(row.connectionId);
@@ -636,6 +765,9 @@ export class BevelOAuthProvider implements OAuthServerProvider {
         resource,
         expiresAt: new Date(now + ACCESS_TTL_MS),
         refreshExpiresAt: new Date(now + REFRESH_TTL_MS),
+        // This process's clock, as `rotatedAt` is: "issued since the rotation"
+        // compares the two.
+        createdAt: new Date(now),
       });
     };
     if (tx) {
@@ -682,8 +814,8 @@ export class BevelOAuthProvider implements OAuthServerProvider {
    * refresh — no scheduler needed) so the oauth tables stay bounded: a token
    * row whose refresh window has closed can never authenticate again
    * (revoked-but-live rows are kept until then, so revocation stays
-   * observable), a rotated row can authenticate for its access token's hour
-   * and be replayed for the reuse grace and past both is history only, and
+   * observable), a rotated row is kept for `RETIRED_KEEP_MS`, as long as the
+   * client that lost the answer to its refresh can come back with it, and
    * an auth code past its 60s TTL can never be exchanged. Best-effort, on the
    * pool and never inside a transaction — a cleanup hiccup must not fail the
    * token issuance itself.
@@ -691,7 +823,7 @@ export class BevelOAuthProvider implements OAuthServerProvider {
   private async pruneTokenTables(now: number): Promise<void> {
     try {
       const cutoff = new Date(now);
-      const rotatedCutoff = new Date(now - ACCESS_TTL_MS - REFRESH_REUSE_GRACE_MS);
+      const rotatedCutoff = new Date(now - RETIRED_KEEP_MS);
       await this.deps.db.delete(oauthTokens).where(
         or(
           lt(oauthTokens.refreshExpiresAt, cutoff),
