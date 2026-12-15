@@ -20,6 +20,7 @@ import { DbNodeStore } from '../../modules/nodes/index.js';
 import { DbChangeQueue } from '../../modules/change-queue/index.js';
 import { gitBlobIdOf } from '../../shared/git-blob-id.js';
 import { seedExistingDeployment } from '../../__tests__/existing-deployment.js';
+import type { IBotDirectory } from '../../modules/bots/index.js';
 
 /**
  * A save left waiting while git moves (b21ca365b), through the whole server.
@@ -70,7 +71,7 @@ async function bootableDatabase(): Promise<string> {
   return url;
 }
 
-async function startPlatform(seeded: Record<string, string> = {}) {
+async function startPlatform(seeded: Record<string, string> = {}, ports: { bots?: IBotDirectory } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'spaces-whole-'));
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const seed = join(root, 'seed');
@@ -113,7 +114,7 @@ async function startPlatform(seeded: Record<string, string> = {}) {
     publicBackendUrl: baseUrl, publicFrontendUrl: baseUrl, configuredPublicFrontendUrl: baseUrl,
     settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main' },
   };
-  const core = await createCoreServices(config, { mirrorSharedBindings: false });
+  const core = await createCoreServices(config, { mirrorSharedBindings: false, ...(ports.bots ? { bots: () => ports.bots! } : {}) });
   stops.push(() => stopCore(core));
   // With the boot: the startup phase, then the first spaces.
   const app = await createCoreServer(core, {});
@@ -148,7 +149,7 @@ async function startPlatform(seeded: Record<string, string> = {}) {
   /** A file of a repository's default branch as git holds it, or null. */
   const committed = (repositoryDir: string, path: string) =>
     run('git', ['show', `main:${path}`], { cwd: repositoryDir }).then((r) => r.stdout, () => null);
-  return { call, tool, core, repository, backupsRoot, committed };
+  return { call, tool, core, repository, backupsRoot, committed, baseUrl, token, userId: user.id };
 }
 
 type Space = { id: string; name: string; repositoryKey: string; folder: string };
@@ -201,6 +202,10 @@ const workingCopy = async (p: Platform): Promise<string> => {
   return join(await ws.getWorkspacePath((await ws.getOrCreateForBranch('~primary~main')).id), KB);
 };
 
+/** A file of `branch` as the host holds it, or null. */
+const onHost = (repositoryDir: string, branch: string, path: string) =>
+  run('git', ['show', `${branch}:${path}`], { cwd: repositoryDir }).then((r) => r.stdout, () => null);
+
 const ID = '---\nid: smg-page\n---\n';
 const BASE = `${ID}line one\nline two\nline three\nline four\n`;
 const OURS = `${ID}line one\nline two\nline three\nline four, saved in Hexis\n`;
@@ -211,8 +216,8 @@ const REPO_PATH = 'KnowledgeBase/SMG/page.md';
 const TOOL_PATH = `${KB}/${REPO_PATH}`;
 
 /** Start, write the page as BASE and wait until git has it and the queue is empty. */
-async function pageCommitted() {
-  const p = await startPlatform();
+async function pageCommitted(ports: { bots?: IBotDirectory } = {}, seeded: Record<string, string> = {}) {
+  const p = await startPlatform(seeded, ports);
   const spaces = (await p.call('GET', '/spaces')).body.spaces as Space[];
   const knowledge = spaces.find((s) => s.name === 'KnowledgeBase')!;
   const nodes = new DbNodeStore(p.core.db);
@@ -301,16 +306,20 @@ describe.skipIf(!PG_ADMIN_URL)('a save left waiting while git moves, through the
       const onDraft = await p.tool('read_file', { branch: draft, path: TOOL_PATH });
       expect(onDraft.status, JSON.stringify(onDraft.body)).toBe(200);
       expect(onDraft.body.content).toBe(CLASH);
-      // On the draft the text is a save of its author, which the draft's
-      // bundler commits later (on its own timer, as every draft save).
+      // Since 701ce7d38 a change request is opened from the draft, and the
+      // open makes the draft's saves its commits first: the draft on the
+      // host holds the save's text, by its author, and no save of it waits.
       const queue = new DbChangeQueue(p.core.db);
       const draftSaves = [];
-      for (const row of (await queueRows(p)) as Array<{ id: string; workspace_id: string }>) {
-        if (!row.workspace_id.endsWith(encodeURIComponent(draft))) continue;
+      for (const row of (await queueRows(p)) as Array<{ id: string; workspace_id: string; status: string }>) {
+        if (!row.workspace_id.endsWith(encodeURIComponent(draft)) || row.status === 'applied') continue;
         const entry = (await queue.byId(Number(row.id)))!;
         for (const item of await queue.itemsOf(entry.id)) draftSaves.push({ author: entry.author.email, path: item.path, blobId: item.blobId });
       }
-      expect(draftSaves).toEqual([{ author: 'admin@example.com', path: REPO_PATH, blobId: gitBlobIdOf(CLASH) }]);
+      expect(draftSaves).toEqual([]);
+      expect(await onHost(p.repository, draft, REPO_PATH)).toBe(CLASH);
+      expect(await run('git', ['rev-parse', `${draft}:${REPO_PATH}`], { cwd: p.repository }).then((r) => r.stdout.trim())).toBe(gitBlobIdOf(CLASH));
+      expect(await run('git', ['log', '-1', '--format=%ae', draft, '--', REPO_PATH], { cwd: p.repository }).then((r) => r.stdout.trim())).toBe('admin@example.com');
       // The node reads the branch again: git's text.
       await eventually('the node holding git\'s text', async () => (await node()) === THEIRS);
 
@@ -461,6 +470,293 @@ describe.skipIf(!PG_ADMIN_URL)('a merge into a default branch answers once the n
       expect(await p.committed(p.repository, 'KnowledgeBase/F/Thrown.md')).toBe(page('Thrown'));
       // The nodes follow as before.
       expect(await eventually('the merge in the nodes', async () => (await nodes.byPath(knowledge.id, 'F/Thrown.md'))?.content)).toBe(page('Thrown'));
+    },
+    PG_TEST_TIMEOUT,
+  );
+});
+
+/**
+ * 701ce7d38, case 1: a save that meets a different change from the git host
+ * and cannot be merged with it. Its draft gets a change request into the
+ * default branch, opened as the person, titled and described for the file.
+ */
+describe.skipIf(!PG_ADMIN_URL)('a save that cannot be merged with git becomes a change request', () => {
+  type Request = { number: number; title: string; branch: string; base: string; state: string; author: unknown; authorId?: string };
+  const OTHER_PATH = 'KnowledgeBase/SMG/other.md';
+  const OTHER_ID = '---\nid: smg-other\n---\n';
+  const OTHER_BASE = `${OTHER_ID}alpha\nbeta\n`;
+  const OTHER_THEIRS = `${OTHER_ID}alpha, changed in git\nbeta\n`;
+  const OTHER_CLASH = `${OTHER_ID}alpha, saved in Hexis\nbeta\n`;
+
+  /** Every change request, fresh. */
+  const requests = async (p: Platform): Promise<Request[]> => {
+    const res = await p.call('GET', '/workflow/change-requests?fresh=1');
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const body = res.body as unknown;
+    return (Array.isArray(body) ? body : ((body as { changeRequests?: Request[]; items?: Request[] }).changeRequests ?? (body as { items?: Request[] }).items ?? [])) as Request[];
+  };
+  /** The numbers of the requests the admin authored, by the app's own "mine" list. */
+  const mine = async (p: Platform): Promise<number[]> => {
+    const res = await p.call('GET', '/workflow/change-requests/mine?fresh=1');
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const body = res.body as unknown;
+    return ((Array.isArray(body) ? body : []) as Request[]).map((r) => r.number);
+  };
+  /** The conflict drafts on the host, by their git name. */
+  const conflictDrafts = async (p: Platform): Promise<string[]> =>
+    (await run('git', ['for-each-ref', '--format=%(refname)', 'refs/heads'], { cwd: p.repository })).stdout
+      .split('\n')
+      .filter((r) => /conflict/.test(r))
+      .map((r) => r.slice('refs/heads/'.length));
+  /** Whatever was logged by the platform while `fn` ran and after, as one text. */
+  const logged = () => {
+    const lines: string[] = [];
+    for (const level of ['warn', 'log', 'error'] as const) {
+      const original = console[level];
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+        lines.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a, (_k, v: unknown) => (v instanceof Error ? v.message : v)))).join(' '));
+        original(...args);
+      });
+    }
+    return () => lines.join('\n');
+  };
+  /** Write `files` in the server's working copy as one commit, pushed: a change from the git host. */
+  const hostCommit = async (s: Awaited<ReturnType<typeof pageCommitted>>, files: Record<string, string>) => {
+    for (const [file, text] of Object.entries(files)) {
+      await writeFile(join(s.work, file), text);
+      await s.git('add', '--', file);
+    }
+    await s.git('-c', 'user.name=Gina', '-c', 'user.email=gina@example.com', 'commit', '-qm', 'Changed in git');
+    await s.git('push', '-q', 'origin', 'HEAD:main');
+  };
+  const queueEmpty = (p: Platform) =>
+    eventually('an empty queue', async () => (await unsettled(p)) === 0, 20_000).catch(async (err) => {
+      console.log('[queue]', JSON.stringify(await queueRows(p)));
+      throw err;
+    });
+
+  it(
+    'opens a change request from the conflict draft into main, as the person; merged, it lands the person\'s version',
+    async () => {
+      const s = await pageCommitted();
+      const { p, runner } = s;
+      const before = await requests(p);
+
+      runner.hold();
+      ok(await p.tool('write_file', { branch: 'main', path: TOOL_PATH, content: CLASH, mode: 'overwrite' }));
+      await eventually('the runner held at the save', async () => runner.waiting() > 0);
+      await hostCommit(s, { [REPO_PATH]: THEIRS });
+      runner.go();
+
+      const [draft] = await eventually('the conflict draft on the host', async () => {
+        const found = await conflictDrafts(p);
+        return found.length > 0 ? found : null;
+      }, 20_000);
+      await queueEmpty(p);
+      const opened = await eventually('the change request', async () => (await requests(p)).find((r) => r.branch.endsWith(draft!)));
+      console.log('[case 1] request', JSON.stringify(opened));
+      expect(before).toEqual([]);
+      expect(opened.state).toBe('open');
+      expect(opened.branch).toBe(`~primary~${draft}`);
+      expect(opened.base).toBe('~primary~main');
+      expect(opened.title).toBe('Changes that could not be merged into main');
+      expect(await mine(p)).toContain(opened.number);
+      expect(opened.author).toMatchObject({ name: 'admin' });
+
+      const detail = await p.call('GET', `/workflow/change-requests/${opened.number}/detail?fresh=1`);
+      expect(detail.status, JSON.stringify(detail.body)).toBe(200);
+      const d = detail.body as { body: string; files: Array<{ filename?: string; path?: string }>; mergeableInBevel: boolean; mergeBlockedReasons: string[]; behind?: boolean };
+      console.log('[case 1] detail', JSON.stringify({ files: d.files.map((f) => f.filename ?? f.path), mergeable: d.mergeableInBevel, blocked: d.mergeBlockedReasons, behind: d.behind, body: d.body }));
+      expect(d.body).toContain(`- ${REPO_PATH}`);
+      expect(d.files.map((f) => f.filename ?? f.path)).toEqual([REPO_PATH]);
+      // The branch keeps the host's version; the draft holds the person's.
+      expect(await onHost(p.repository, 'main', REPO_PATH)).toBe(THEIRS);
+      expect(await onHost(p.repository, draft!, REPO_PATH)).toBe(CLASH);
+
+      // The request waits on an Admin's approval of the file, as any request into main.
+      const approved = await p.call('POST', `/workflow/change-requests/${opened.number}/files/approve`, { path: REPO_PATH });
+      console.log('[case 1] approve', approved.status, JSON.stringify(approved.body).slice(0, 300));
+      const after = (await p.call('GET', `/workflow/change-requests/${opened.number}/detail?fresh=1`)).body as { mergeableInBevel: boolean; mergeBlockedReasons: string[] };
+      console.log('[case 1] after approval', JSON.stringify({ mergeable: after.mergeableInBevel, blocked: after.mergeBlockedReasons }));
+
+      // Merged: main holds the person's version, in git and in the nodes.
+      const merged = await p.tool('merge_change_request', { number: opened.number });
+      console.log('[case 1] merge', merged.status, JSON.stringify(merged.body).slice(0, 400));
+      expect(merged.status, JSON.stringify(merged.body)).toBe(200);
+      expect(await onHost(p.repository, 'main', REPO_PATH)).toBe(CLASH);
+      await eventually('the node holding the person\'s version', async () => (await s.node()) === CLASH, 20_000);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'a bot\'s save: the request is opened as the person behind the bot',
+    async () => {
+      const bots: IBotDirectory = {
+        definitions: async () => [
+          { id: 'writer', name: 'writer', description: 'Writes.', source: 'Agents/writer.agent', problem: null, platformTools: ['write_file', 'read_file'] },
+        ],
+        mayActAs: async (email) => email === 'admin@example.com',
+      };
+      const s = await pageCommitted({ bots }, { 'KnowledgeBase/SMG/access.md': '---\n---\nwrite:\n  - role/Admin\n  - Writer <writer@agent.hexis>\n' });
+      const { p, runner } = s;
+      const bot = await p.core.botService.actAs('admin@example.com', 'writer');
+      expect(bot).not.toBeNull();
+      const { plaintext: botKey } = await p.core.externalApiKeyService.mint(p.userId, 'as-the-writer', { botUserId: bot!.id });
+      const asBot = async (name: string, body: unknown) => {
+        const res = await fetch(`${p.baseUrl}/api/agent/tools/${name}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${botKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const text = await res.text();
+        return { status: res.status, body: (text ? JSON.parse(text) : {}) as Record<string, unknown> };
+      };
+
+      runner.hold();
+      ok(await asBot('write_file', { branch: 'main', path: TOOL_PATH, content: CLASH, mode: 'overwrite' }));
+      await eventually('the runner held at the save', async () => runner.waiting() > 0);
+      await hostCommit(s, { [REPO_PATH]: THEIRS });
+      runner.go();
+
+      const [draft] = await eventually('the conflict draft on the host', async () => {
+        const found = await conflictDrafts(p);
+        return found.length > 0 ? found : null;
+      }, 20_000);
+      await queueEmpty(p);
+      // The person's own draft prefix.
+      expect(draft).toMatch(/^admin\/conflict-page-\d{14}$/);
+      const opened = await eventually('the change request', async () => (await requests(p)).find((r) => r.branch.endsWith(draft!)));
+      console.log('[bot] request', JSON.stringify(opened));
+      expect(opened.state).toBe('open');
+      expect(opened.base).toBe('~primary~main');
+      expect(await mine(p)).toContain(opened.number);
+      expect(await onHost(p.repository, 'main', REPO_PATH)).toBe(THEIRS);
+      expect(await onHost(p.repository, draft!, REPO_PATH)).toBe(CLASH);
+      // The draft's commit is the bot's, with the person behind it named.
+      const commit = await run('git', ['log', '-1', '--format=%ae%n%B', draft!, '--', REPO_PATH], { cwd: p.repository }).then((r) => r.stdout);
+      console.log('[bot] draft commit', JSON.stringify(commit));
+      expect(commit).toMatch(/Made-by: .*<admin@example\.com>/);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'an author with no account: no draft, no request, a log line, and the host\'s version stays',
+    async () => {
+      const s = await pageCommitted({}, { 'roles.yaml': 'roles:\n  Admin:\n    - admin@example.com\n    - leaver@example.com\n' });
+      const { p, runner } = s;
+      const made = await p.call('POST', '/admin/accounts', { email: 'leaver@example.com', name: 'Leaver', password: 'leaver-password-123' });
+      expect([200, 201], JSON.stringify(made.body)).toContain(made.status);
+      const leaverId = ((made.body.user as { id?: string } | undefined)?.id ?? made.body.id) as string;
+      const login = await fetch(`${p.baseUrl}/api/auth/login`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'leaver@example.com', password: 'leaver-password-123' }),
+      });
+      expect(login.status).toBe(200);
+      const { token: leaver } = (await login.json()) as { token: string };
+      const text = logged();
+
+      runner.hold();
+      const put = await fetch(`${p.baseUrl}/api/workspace/${encodeURIComponent('~primary~main')}/file?path=${encodeURIComponent(TOOL_PATH)}`, {
+        method: 'PUT', headers: { Authorization: `Bearer ${leaver}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: CLASH }),
+      });
+      expect(put.status, await put.text()).toBe(200);
+      await eventually('the runner held at the save', async () => runner.waiting() > 0);
+      // The account goes while the save waits.
+      const erased = await p.call('DELETE', `/admin/accounts/${leaverId}`);
+      expect([200, 204], JSON.stringify(erased.body)).toContain(erased.status);
+      expect(await p.core.authService.getUserByEmail('leaver@example.com')).toBeNull();
+      await hostCommit(s, { [REPO_PATH]: THEIRS });
+      runner.go();
+
+      await queueEmpty(p);
+      await eventually('the log line', async () => /could not be merged and its author .* is no account; git's version stays/.test(text()), 20_000);
+      expect(await conflictDrafts(p)).toEqual([]);
+      expect(await requests(p)).toEqual([]);
+      expect(await onHost(p.repository, 'main', REPO_PATH)).toBe(THEIRS);
+      await eventually('the node holding git\'s text', async () => (await s.node()) === THEIRS, 20_000);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'two conflicting files in one save',
+    async () => {
+      const s = await pageCommitted();
+      const { p, runner } = s;
+      ok(await p.tool('write_file', { branch: 'main', path: `${KB}/${OTHER_PATH}`, content: OTHER_BASE }));
+      await eventually('the other page in git', async () => (await p.committed(p.repository, OTHER_PATH)) === OTHER_BASE);
+      await queueEmpty(p);
+      // The working copy is where the host's change is made: it must have the other page.
+      await eventually('the other page in the working copy', async () => (await s.git('log', '-1', '--format=%H', '--', OTHER_PATH)) !== '');
+
+      runner.hold();
+      const wrote = ok(await p.tool('write_files', {
+        branch: 'main',
+        mode: 'overwrite',
+        files: [
+          { path: TOOL_PATH, content: CLASH },
+          { path: `${KB}/${OTHER_PATH}`, content: OTHER_CLASH },
+        ],
+      }));
+      expect(wrote.count, JSON.stringify(wrote)).toBe(2);
+      await eventually('the runner held at the save', async () => runner.waiting() > 0);
+      await hostCommit(s, { [REPO_PATH]: THEIRS, [OTHER_PATH]: OTHER_THEIRS });
+      runner.go();
+
+      await queueEmpty(p);
+      const drafts = await eventually('the conflict drafts on the host', async () => {
+        const found = await conflictDrafts(p);
+        return found.length >= 2 ? found : null;
+      }, 20_000).catch(async () => conflictDrafts(p));
+      const opened = (await requests(p)).filter((r) => r.state === 'open');
+      console.log('[two files] drafts', JSON.stringify(drafts), 'requests', JSON.stringify(opened.map((r) => ({ n: r.number, branch: r.branch, title: r.title }))));
+      // Both files are on a draft each, each with its change request (the hook is per file).
+      expect(drafts).toHaveLength(2);
+      expect(opened).toHaveLength(2);
+      const files = new Set<string>();
+      for (const r of opened) {
+        const detail = (await p.call('GET', `/workflow/change-requests/${r.number}/detail?fresh=1`)).body as { files: Array<{ filename?: string; path?: string }> };
+        for (const f of detail.files) files.add(f.filename ?? f.path ?? '');
+      }
+      expect([...files].sort()).toEqual([OTHER_PATH, REPO_PATH]);
+      expect(await onHost(p.repository, 'main', REPO_PATH)).toBe(THEIRS);
+      expect(await onHost(p.repository, 'main', OTHER_PATH)).toBe(OTHER_THEIRS);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'a request by the same person into main is already open: a second one is opened for the conflict',
+    async () => {
+      const s = await pageCommitted();
+      const { p, runner } = s;
+      const created = await p.call('POST', `/workspace/${encodeURIComponent('~primary~main')}/workflow/branches`, { name: 'admin/earlier' });
+      expect(created.status, JSON.stringify(created.body)).toBe(200);
+      const earlier = created.body.name as string;
+      const put = await p.call('PUT', `/workspace/${encodeURIComponent(earlier)}/file?path=${encodeURIComponent(`${KB}/KnowledgeBase/SMG/earlier.md`)}`, { content: '---\nid: smg-earlier\n---\nearlier\n' });
+      expect(put.status, JSON.stringify(put.body)).toBe(200);
+      const first = await p.call('POST', '/workflow/change-requests', { sourceBranch: earlier, targetBranch: 'main', title: 'Earlier' });
+      expect(first.status, JSON.stringify(first.body)).toBe(200);
+
+      runner.hold();
+      ok(await p.tool('write_file', { branch: 'main', path: TOOL_PATH, content: CLASH, mode: 'overwrite' }));
+      await eventually('the runner held at the save', async () => runner.waiting() > 0);
+      await hostCommit(s, { [REPO_PATH]: THEIRS });
+      runner.go();
+
+      const [draft] = await eventually('the conflict draft on the host', async () => {
+        const found = await conflictDrafts(p);
+        return found.length > 0 ? found : null;
+      }, 20_000);
+      await queueEmpty(p);
+      const opened = await eventually('the conflict\'s change request', async () => (await requests(p)).find((r) => r.branch.endsWith(draft!)));
+      expect(opened.state).toBe('open');
+      expect(opened.number).not.toBe(first.body.number);
+      const open = (await requests(p)).filter((r) => r.state === 'open').map((r) => r.number).sort();
+      expect(open).toEqual([first.body.number as number, opened.number].sort());
     },
     PG_TEST_TIMEOUT,
   );
