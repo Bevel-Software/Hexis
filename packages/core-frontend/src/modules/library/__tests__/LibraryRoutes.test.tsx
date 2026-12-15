@@ -171,7 +171,14 @@ function wrap(children: ReactNode, fileTree?: FileTreeEntry) {
   // With a tree, the whole workspace a sidebar tree draws from.
   const workspaceValue = fileTree
     ? makeWorkspaceFixture({ workspaceId: '~primary~target-company-state', workspaceBranch: '~primary~target-company-state', kbDirName: 'knowledge-base', fileTree })
-    : ({ workspaceId: '~primary~target-company-state', kbDirName: 'knowledge-base' } as unknown as WorkspaceContextValue);
+    : ({
+        workspaceId: '~primary~target-company-state',
+        // The sidebar reads where the workspace is, and may move it to the open space's repository.
+        workspaceBranch: '~primary~target-company-state',
+        setPersistenceBranch: () => {},
+        hasUnsavedFileChanges: false,
+        kbDirName: 'knowledge-base',
+      } as unknown as WorkspaceContextValue);
   return (
     <AdminContext.Provider value={adminValue}>
       <WorkspaceContext.Provider value={workspaceValue}>{withAuth(children)}</WorkspaceContext.Provider>
