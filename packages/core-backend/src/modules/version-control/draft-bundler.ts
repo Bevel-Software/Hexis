@@ -98,9 +98,13 @@ export interface DraftBundlerOptions {
  * there then). On the draft alone the draft would again hold no change to
  * the file, and read the default branch's. When the merge has a conflict,
  * such a save stays a save (read as before) and the rest of the bundle
- * lands on the draft as it is; `settle` (before a checkout is made, where a
- * save cannot stay) commits it as it is too, and the file follows the
- * default branch.
+ * lands on the draft as it is; `settle` (every save is to become a commit)
+ * commits it as it is too, and the file follows the default branch.
+ *
+ * A removal is never committed that way. Of a file only the default branch
+ * has, it changes nothing on the draft's own commits, whatever version of
+ * the file the person saw; dropped, the draft would read the file again. It
+ * always waits for the merge, and under `settle` it stays a save too.
  */
 export class DraftBundler {
   /** One bundle of a draft at a time in this process. */
@@ -218,11 +222,16 @@ export class DraftBundler {
       if (after.length > 0) {
         const merged = await this.mergedWith(head, main!, base === head, branch, after[0]!);
         // No merge without a conflict: only the saves that cannot be kept without one wait for it.
-        if (merged === null && !settle) held = must;
-        if (merged === null && settle && must.length > 0) {
+        // A removal waits even when everything is to become a commit
+        // (`settle`): committed as it is it would change nothing, and the
+        // draft would read the file again. It stays a save, read as before,
+        // and lands once the default branch can be merged in.
+        if (merged === null) held = settle ? must.filter((s) => s.blobId === null) : must;
+        const followsMain = merged === null && settle ? must.filter((s) => !held.includes(s)) : [];
+        if (followsMain.length > 0) {
           log.warn(
-            `${branch}: ${must.length} save(s) put a file back to what it was before the default branch changed it, and the default branch ` +
-              `cannot be merged in without a conflict; a checkout is being made, so they are committed as they are and those files follow the default branch: ${must.map((s) => s.path).join(', ')}`,
+            `${branch}: ${followsMain.length} save(s) put a file back to what it was before the default branch changed it, and the default branch ` +
+              `cannot be merged in without a conflict; every save is to become a commit now, so they are committed as they are and those files follow the default branch: ${followsMain.map((s) => s.path).join(', ')}`,
           );
         }
         if (merged !== null) {
@@ -344,7 +353,14 @@ export class DraftBundler {
     }
     if (base === null || base === main) return { plain: saves, after: [], must: [], base };
     const paths = saves.map((s) => s.path);
-    const [then, now] = await Promise.all([this.entriesAt(base, paths), this.entriesAt(main, paths)]);
+    const [then, now, own] = await Promise.all([this.entriesAt(base, paths), this.entriesAt(main, paths), this.entriesAt(tip, paths)]);
+    // The removal of a file only the default branch has: the draft's own
+    // commits never held it, so on them the removal changes nothing, and the
+    // draft would read the default branch's file again. It can be kept only
+    // over a merge of the default branch, whatever version of the file the
+    // person saw: the default branch changes a new page a moment after it
+    // lands (it is given an id), and that must not undo the removal.
+    const removesWhatOnlyMainHas = (s: DraftSave) => s.blobId === null && now.get(s.path) !== undefined && own.get(s.path) === undefined;
     const saved = (s: DraftSave) => (s.blobId === null ? undefined : `${s.mode} ${s.blobId}`);
     const contentOf = (entry: string | undefined) => (entry === undefined ? null : entry.slice(entry.indexOf(' ') + 1));
     // A save made OVER the default branch's newer version of the file: the
@@ -365,13 +381,14 @@ export class DraftBundler {
     const modeOf = (entry: string | undefined) => (entry === undefined ? null : entry.slice(0, entry.indexOf(' ')));
     const after = saves.filter(
       (s) =>
-        then.get(s.path) !== now.get(s.path) &&
-        s.baseBlobId === contentOf(now.get(s.path)) &&
-        (s.mode === null || now.get(s.path) === undefined || s.mode === modeOf(now.get(s.path))) &&
-        saved(s) !== now.get(s.path),
+        removesWhatOnlyMainHas(s) ||
+        (then.get(s.path) !== now.get(s.path) &&
+          s.baseBlobId === contentOf(now.get(s.path)) &&
+          (s.mode === null || now.get(s.path) === undefined || s.mode === modeOf(now.get(s.path))) &&
+          saved(s) !== now.get(s.path)),
     );
     // Of those, the ones a commit on the draft alone could not keep at all.
-    const must = after.filter((s) => saved(s) === then.get(s.path));
+    const must = after.filter((s) => removesWhatOnlyMainHas(s) || saved(s) === then.get(s.path));
     return { plain: after.length === 0 ? saves : saves.filter((s) => !after.includes(s)), after, must, base };
   }
 
