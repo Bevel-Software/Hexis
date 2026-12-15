@@ -29,6 +29,8 @@ describe.skipIf(!PG_ADMIN_URL)('search every space: GET /api/spaces/files', () =
   let gusSpace: string;
   let bobSpace: string;
   let handbook: SpaceRow;
+  let kb: SpaceRow;
+  let skills: SpaceRow;
   let nodes: DbNodeStore;
 
   const ok = (res: Answer): Record<string, unknown> => {
@@ -82,7 +84,8 @@ describe.skipIf(!PG_ADMIN_URL)('search every space: GET /api/spaces/files', () =
     await eventually('the kept page is a node', () => nodes.byPath(handbook.id, 'Quokka Kept.md'));
     // The seeded pages are nodes too.
     const spaces = ok(await p.admin.call('GET', '/spaces')).spaces as SpaceRow[];
-    const kb = spaces.find((s) => s.name === 'KnowledgeBase')!;
+    kb = spaces.find((s) => s.name === 'KnowledgeBase')!;
+    skills = spaces.find((s) => s.name === 'Skills')!;
     await eventually('the seeded pages are nodes', async () => (await nodes.byPath(kb.id, 'Vault/Quokka Secret.md')) && nodes.byPath(kb.id, 'Deep/Er/Quokka Folder.md'));
   }, PG_TEST_TIMEOUT * 2);
   afterAll(async () => {
@@ -190,24 +193,35 @@ describe.skipIf(!PG_ADMIN_URL)('search every space: GET /api/spaces/files', () =
     expect(files.map((f) => f.name)).toEqual(Array.from({ length: 30 }, (_, i) => `Wombat ${String(i).padStart(2, '0')}${'z'.repeat(i)}.md`));
   }, PG_TEST_TIMEOUT);
 
-  // FINDING: the 400 nodes are taken before who may read them is judged. A
-  // person's own file is then missing exactly when 400 or more files they may
-  // not read (here: another person's personal space) have a shorter name with
-  // the same text: an oracle for how many such files exist, and, by choosing
-  // the own file's name, for how their names sort.
-  it('LEAK, as it is today: 400 hidden matches hide the own long name, not the own short one', async () => {
+
+  it('another person\'s personal files and the other app do not take the places of the caller\'s own', async () => {
     await nodes.upsertFile({ spaceId: gusSpace, path: 'Kiwi of Gus, a longer name.md', kind: 'page', name: 'Kiwi of Gus, a longer name.md', content: 'x' });
     await nodes.upsertFile({ spaceId: gusSpace, path: 'Kiwi.md', kind: 'page', name: 'Kiwi.md', content: 'x' });
-    // Control: with nothing hidden in the way, both are answered.
-    expect((await find(gus, 'kiwi')).map((f) => f.name)).toEqual(['Kiwi.md', 'Kiwi of Gus, a longer name.md']);
+    const both = ['Kiwi.md', 'Kiwi of Gus, a longer name.md'];
+    expect((await find(gus, 'kiwi')).map((f) => f.name)).toEqual(both);
     for (let i = 0; i < 400; i++) {
       await nodes.upsertFile({ spaceId: bobSpace, path: `Kiwi${i}.md`, kind: 'page', name: `Kiwi${i}.md`, content: 'x' });
+      await nodes.upsertFile({ spaceId: skills.id, path: `kiwi/Kiwi${i}.md`, kind: 'page', name: `Kiwi${i}.md`, content: 'x' });
     }
-    // Gus may read none of Bob's 400, yet they decide what he is answered.
-    expect((await find(gus, 'kiwi')).map((f) => f.name)).toEqual(['Kiwi.md']);
+    // Before the fix, Bob's 400 hid Gus's long name: an oracle for files he may not read.
+    expect((await find(gus, 'kiwi', 'knowledge')).map((f) => f.name)).toEqual(both);
+    expect((await find(bob, 'kiwi', 'knowledge')).map((f) => f.name)).not.toContain('Kiwi.md');
+  }, PG_TEST_TIMEOUT);
+
+  // FINDING (left open): the 400 nodes are taken before who may read them is
+  // judged. A person's own file is missing exactly when 400 or more files they
+  // may not read, in a shared space, have a shorter name (or as short and
+  // sorting first) with the same text: an oracle for how many such files
+  // exist and, by choosing the own file's name, for how their names sort.
+  it('LEAK, as it is today: 400 unreadable shared matches hide the own long name, not the own short one', async () => {
+    for (let i = 0; i < 400; i++) {
+      await nodes.upsertFile({ spaceId: kb.id, path: `Vault/Kiwi${i}.md`, kind: 'page', name: `Kiwi${i}.md`, content: 'x' });
+    }
+    expect(await find(gus, 'kiwi7', 'knowledge')).toEqual([]);
+    expect((await find(gus, 'kiwi', 'knowledge')).map((f) => f.name)).toEqual(['Kiwi.md']);
   }, PG_TEST_TIMEOUT);
 
   it.fails('LEAK: the own file is answered whatever files the caller may not read match first', async () => {
-    expect((await find(gus, 'kiwi')).map((f) => f.name)).toEqual(['Kiwi.md', 'Kiwi of Gus, a longer name.md']);
+    expect((await find(gus, 'kiwi', 'knowledge')).map((f) => f.name)).toEqual(['Kiwi.md', 'Kiwi of Gus, a longer name.md']);
   }, PG_TEST_TIMEOUT);
 });
