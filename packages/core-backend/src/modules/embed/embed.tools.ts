@@ -27,6 +27,8 @@ export interface EmbedToolsDeps {
   kb: KbContext;
   /** `read_file`'s own read — see {@link ReadForTool}. */
   readForTool: ReadForTool;
+  /** The branch a page is shown from: the default branch of the repository its space is in. `''` for a path in no space. */
+  branchOf: (repoRelative: string) => string;
   /** Whether a chat host's sandbox can load from this deployment's public address at all (https). */
   canBeReached: () => boolean;
   /** The file's address in the app, for the answer and for the view's fallback link. */
@@ -157,8 +159,8 @@ export function registerEmbedTools(
       const heading = typeof args.heading === 'string' && args.heading.trim() ? args.heading.trim() : undefined;
       const repoRelative = toRepoRelative(raw, kbDirName);
       if (repoRelative === null) throw new ToolError(OUTSIDE_REPO(kbDirName), 400);
-      // No branch named: the default branch of the repository the page's space is in.
-      const branch = '';
+      // The default branch of the repository the page's space is in.
+      const branch = deps.branchOf(repoRelative);
       const wsPath = `${kbDirName}/${repoRelative}`;
 
       // The read comes FIRST, and it is `read_file`'s own: a path the caller

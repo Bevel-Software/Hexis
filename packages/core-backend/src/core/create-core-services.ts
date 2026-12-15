@@ -3028,10 +3028,12 @@ async function buildCoreServices(
   });
   const writeAccess = ports.writeAccess ?? alwaysWritable;
   // The branch every tool call runs on is resolved by the handler, before the
-  // tool. A call that names none runs on no branch in particular: the space
-  // of its path gives the default branch of its own repository.
+  // tool. A tool that defaults its branch gets a default branch of the
+  // deployment: for a path, any repository's default means the default
+  // branch of the repository the path's space is in (`branchInRepository`).
+  // None while the deployment has no repository.
   const toolHandlerFactory = createToolHandlerFactory(resolveToolContext, writeAccess, {
-    defaultBranch: () => '',
+    defaultBranch: () => kb.landingBranch,
     // A plain name is in no repository yet: the space of the call's path places it, or opening it answers.
     isMissing: async (branch) => isBranchRef(branch) && (await workspaceService.isBranchMissing(branch)),
     // A plain draft name names one repository. The default branch's plain
