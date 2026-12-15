@@ -262,7 +262,9 @@ export function AuditEventsPanel({
         {hasHarnessFilter && (
           <div className="flex flex-wrap gap-1" role="group" aria-label={`Filter ${label}'s events by harness`}>
             {[
-              { id: 'all', label: 'All' },
+              // Named for the group, so a client that reports itself as "all"
+            // (shown title-cased) can never collide with the reset option.
+            { id: 'all', label: 'All harnesses' },
               ...harnesses.map((h) => ({ id: h, label: h })),
             ].map((f) => (
               <button
