@@ -177,11 +177,10 @@ describe.skipIf(!PG_ADMIN_URL)('2. request_file_download works for files of any 
     expect(await zipped(SHARED)).toEqual(['KnowledgeBase/Deals/Acme.md']);
   });
 
-  // The tool says a folder's zip holds "full repository paths", to put back
-  // with apply_file_upload at `knowledge-base/`. For a space with its own
-  // repository the entry is `Deals/Acme.md`: put back at `knowledge-base/`
-  // that names a space `Deals`, not `Sales`.
-  it.fails('PIN: a folder zip of a space with its own repository holds the space path of each file', async () => {
+  // Was pinned: for a space with its own repository the zip's entry was
+  // `Deals/Acme.md`, which put back at `knowledge-base/` names a space `Deals`,
+  // not `Sales`. Fixed in 4c15a73d9: the zip names its files from the space.
+  it('a folder zip of a space with its own repository holds the space path of each file', async () => {
     expect(await zipped(OWN)).toEqual(['Sales/Deals/Acme.md']);
   });
 });
@@ -253,10 +252,14 @@ describe.skipIf(!PG_ADMIN_URL)('3. a refusal names each path as the caller passe
 
   // ── Each pin beside the same call on a space of the shared repository ──
 
-  /** Run `check` for the shared space as a test, and for the own one as a pin. */
-  const pinned = (what: string, check: (k: Kind) => Promise<void>) => {
+  /**
+   * Run `check` for the shared space and for the own one. Each was a pin for the
+   * own one; all pass at 5c0eecd0d but the one still `open`, which stays a pin.
+   */
+  const pinned = (what: string, check: (k: Kind) => Promise<void>, opts: { open?: boolean } = {}) => {
     it(`${what}, in ${SHARED.how}`, () => check(SHARED));
-    it.fails(`PIN: ${what}, in ${OWN.how}`, () => check(OWN));
+    if (opts.open) it.fails(`PIN: ${what}, in ${OWN.how}`, () => check(OWN));
+    else it(`${what}, in ${OWN.how}`, () => check(OWN));
   };
 
   pinned('set_access revoke of an inherited grant names the folder above by its space path in its sentence', async (k) => {
@@ -264,11 +267,12 @@ describe.skipIf(!PG_ADMIN_URL)('3. a refusal names each path as the caller passe
     expect(res.body.error).toBe(`This access comes from the folder "${at(k, 'Team')}". Revoke it there, or deny it here with the action "deny".`);
   });
 
+  // Still open at 5c0eecd0d for a space with its own repository.
   pinned('move_file to a taken destination at the top of the space names the space as the folder', async (k) => {
     const res = await p.tool('move_file', { branch: k.draft, src: at(k, `Free-${k.space}.md`), dest: at(k, 'Pricing.md') });
     expect(res.status, said(res)).toBe(409);
     expect(res.body.error).toBe(`A file named Pricing.md already exists in ${k.space}.`);
-  });
+  }, { open: true });
 
   pinned('move_file of a file with access rules of its own, on a draft, names it by its space path', async (k) => {
     const res = await p.tool('move_file', { branch: k.draft, src: at(k, 'Pricing.md'), dest: at(k, 'Moved.md') });
