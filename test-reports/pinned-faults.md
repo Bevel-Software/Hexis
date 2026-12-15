@@ -35,7 +35,19 @@ In about 3 of 4 runs the pin "fails as expected" for the wrong reason: `mainMove
 Recommendation: 1 (closes the hole whatever moves main), and 3 or the id-aware merge later for the conflicts the id stamps cause on every edited page.
 
 ## Part 2B: change-runner revives an entry a live runner holds
-(in progress)
+
+Pin: `packages/core-backend/src/modules/change-queue/__tests__/change-runner.pg.test.ts:552`. Status: **fixed already (by `40bf61b0b`), pin was stale but could not turn by itself; turned in `a76c290cc`**.
+
+What tells a live holder from a dead one is already in the code: a **timed claim**, the same "lease by timestamp" idea as a lock with an expiry.
+- `claimNext` marks the entry `applying` with `claimedAt = date_trunc('milliseconds', now())` (`change-queue.store.ts:95`).
+- `reviveApplying(olderThanMs)` puts back only claims older than `STALE_CLAIM_MS` = 2 min, or with no claim time (`change-queue.store.ts:228-236`; called from `drainAll`, `change-runner.ts:242`).
+- Just before committing, the runner asks `holds(entry)`, which checks `status = 'applying' AND claimedAt = <its own claimedAt>` (`change-queue.store.ts:243-248`). A runner whose claim was taken back throws `ClaimLost` and settles nothing (`change-runner.ts:180`, `:158`).
+
+Why the pin stayed "failing": its middle assertion (`expect(history).toEqual(['One','Two'])` right after the second runner's `drainAll`) asserted the **faulty** behaviour, where the new runner applies both. With the fix, the new runner leaves the young claim alone and commits nothing, so that line failed and kept the `it.fails` green. With the line changed to `[]` the test passes 3 of 3 runs, and the whole file passes (19/19). No `fix:` commit was needed.
+
+Residual risks (no code, for the lead):
+1. `holds()` and the commit are not atomic: a claim that turns 2 minutes old between the check and `deps.commit` can still be committed twice. That needs a runner slow by about 2 minutes at exactly that moment. To close it: do the commit under the deployment's keyed lock (`contracts/state`), keyed by workspace, or re-check `holds` after the commit and before `markApplied`/push. Cost: small, but it touches the push path.
+2. No heartbeat: an apply that is legitimately longer than 2 minutes (a slow `checkoutDir` clone, a push that keeps retrying) loses its claim and its work is redone by another runner. This is safe (`ClaimLost`), but files it already wrote stay in the shared working tree uncommitted until the next entry for that path overwrites them. A heartbeat that refreshes `claimedAt` during `apply` would fix both, at about 20 lines plus a test.
 
 ## Part 1: the pins
 (in progress)
