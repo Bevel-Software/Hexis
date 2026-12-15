@@ -44,7 +44,8 @@ function stripKbDir(path: string, kbDirName: string): string {
 // Read at call time, not captured: the branch model is applied during boot,
 // and a value taken at registration would be the empty set that exists before it.
 const protectedInline = (kb: Pick<KbContext, 'protectedBranches'>) =>
-  [...kb.protectedBranches].map((b) => `\`${gitBranchOf(b)}\``).join(' / ');
+  // By name, each once: two repositories whose default branch is `main` protect one name.
+  [...new Set([...kb.protectedBranches].map((b) => gitBranchOf(b)))].map((name) => `\`${name}\``).join(' / ');
 
 // Output sub-schemas for the git-aliased version-control payloads (Branch, Change,
 // ChangeRequest, …). Defined once and referenced by the individual tool

@@ -320,10 +320,14 @@ export function branchProvided(branch: unknown): branch is string {
 export class BranchNotFoundError extends VersionControlDomainError {
   readonly kind = 'branch-not-found' as const;
   constructor(readonly branch: string) {
-    super(`There is no branch named ${branch}.`, 404, {
-      kind: 'branch-not-found',
-      branch,
-    });
+    // A plain name is in no repository yet. With several repositories it
+    // cannot be placed without its space, and the caller is told how.
+    const plain = !branch.startsWith('~');
+    super(
+      `There is no branch named ${branch}.${plain ? ' A branch belongs to the repository of a space: when several spaces could hold it, name the space (`space`) or a file in it.' : ''}`,
+      404,
+      { kind: 'branch-not-found', branch },
+    );
     this.name = 'BranchNotFoundError';
   }
 }
