@@ -1,6 +1,6 @@
 # Test report: start-writes-nothing
 
-Branch `test/start-writes-nothing`, from `origin/feat/spaces-and-nodes` at `6a13f07e6`.
+Branch `test/start-writes-nothing`, from `origin/feat/spaces-and-nodes` at `6a13f07e6`. Tested head: `3cfa8c327` (the commit after it adds only this line).
 Feature: `f8aadc176` (ignore rules start at a space's root) and `6a13f07e6` (the start no longer shapes a repository).
 
 Pushing: plain `git push` has no GitHub credentials in this container; every push goes through the
