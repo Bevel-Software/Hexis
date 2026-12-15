@@ -7,6 +7,7 @@ import {
   useAddressedFile,
   useWorkspace,
   checkoutRoot,
+  findEntryByPath,
   useMergedWorkspaceTree,
 } from '../../workspace';
 import { defaultBranchNear, useSpaceLocation } from '../../spaces';
@@ -91,8 +92,9 @@ export function RootFolderTree({
   const root = useMemo((): { entry: FileTreeEntry; absent: boolean } | null => {
     const kbRoot = checkoutRoot(tree, kbDirName);
     if (!kbRoot) return null;
-    const found = kbRoot.children?.find((c) => c.type === 'directory' && c.name === dir);
-    if (found) return { entry: found, absent: false };
+    // A space's folder may be the whole repository (`''`) or lie some folders deep.
+    const found = dir === '' ? kbRoot : findEntryByPath(kbRoot, `${kbRoot.relativePath}/${dir}`);
+    if (found && found.type === 'directory') return { entry: found, absent: false };
     // No folder yet (a knowledge base from before the root existed, or one
     // whose folder was removed): the row is drawn anyway, empty, at the
     // path the folder will have. Every write creates its parents, so the
@@ -102,7 +104,7 @@ export function RootFolderTree({
     // only this one draws a row. A checkout that is not there gets the empty
     // state, because there is no path a first write could even go to.
     return {
-      entry: { name: dir, relativePath: `${kbRoot.relativePath}/${dir}`, type: 'directory', children: [] },
+      entry: { name: dir.split('/').pop() ?? dir, relativePath: `${kbRoot.relativePath}/${dir}`, type: 'directory', children: [] },
       absent: true,
     };
   }, [tree, kbDirName, dir]);
@@ -142,7 +144,7 @@ export function RootFolderTree({
       // Drawn as a space, each row says what it is. The two roots on their own keep their plain rows.
       iconFor: asSpace ? (entry) => <KindIcon kind={kindOfEntry(entry)} size={13} /> : undefined,
     }),
-    [onScreen, navigate, menuItems, reloadLibrary, asSpace],
+    [onScreen, navigate, menuItems, reloadLibrary, asSpace, treeBranch],
   );
 
   // No checkout: no root row to draw, and `EmptyTreeNotice` says why — the

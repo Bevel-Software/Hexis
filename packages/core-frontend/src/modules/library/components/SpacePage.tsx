@@ -11,7 +11,6 @@ import {
   addressInSpace,
   cataloguePrefixOf,
   folderHolds,
-  isInFirstRepository,
   useSpaceSettingsLink,
   useSpaces,
   type ReachableSpace,
@@ -68,10 +67,8 @@ export function SpacePage({ space }: { space: ReachableSpace }) {
       </div>
       {space.description && <p className="mt-0.5 max-w-prose text-ui text-ink-muted">{space.description}</p>}
       <CatalogueSlice space={space} query={query} />
-      {!isInFirstRepository(space) && (
-        // Keyed by the space: another space's files are another request.
-        <SpaceFiles key={space.id} space={space} query={query} />
-      )}
+      {/* Keyed by the space: another space's files are another request. */}
+      <SpaceFiles key={space.id} space={space} query={query} />
     </>
   );
 }

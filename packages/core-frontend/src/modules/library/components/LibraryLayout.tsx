@@ -1,10 +1,11 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { isPersonalPluginFolder } from '@bevel-software/platform-shared';
 import { cn } from '../../../lib/utils';
 import { DOCUMENT_COLUMN, documentGutters } from '../../../shared/theme/measure';
 import { HEADER_COLUMN_TOP } from '../../../shared/theme/header';
 import { useAdmin } from '../../admin';
+import { useWorkspace } from '../../workspace';
 import { attentionOf, useLibrary } from '../state/library-data';
 import { personalPluginName } from '../utils/personal-plugin';
 import {
@@ -27,7 +28,7 @@ import { IntegrationsSetupReminder } from './IntegrationsSetupReminder';
 import { PluginsSidebar, type SidebarContextTarget } from './PluginsSidebar';
 import { PluginsTree, SkillsTree, type RootRow } from './SkillsTree';
 import {
-  isInFirstRepository,
+  inSameRepository,
   isReachable,
   personalSpaceAddress,
   spacesOfApp,
@@ -127,16 +128,28 @@ export function LibraryLayout() {
   const [makingSpace, setMakingSpace] = useState(false);
   // The open space is the one the address names: its own page, or the page of an item that lies in it.
   const openSpaceId = useSpaceLocation()?.space.id ?? null;
+  // The editable tree draws the workspace on screen, so the workspace goes
+  // where the open space is kept: its repository's default branch. As in
+  // Knowledge, never while a tab holds text that is not saved yet: a move
+  // to another workspace would drop it.
+  const { workspaceBranch, setPersistenceBranch, hasUnsavedFileChanges } = useWorkspace();
+  const openSpaceBranch = skillSpaces.find((space) => space.id === openSpaceId)?.defaultBranch ?? null;
+  const workspaceIsElsewhere = (branch: string) => workspaceBranch === null || !inSameRepository(branch, workspaceBranch);
+  const moveWorkspace = openSpaceBranch !== null && workspaceIsElsewhere(openSpaceBranch) && !hasUnsavedFileChanges;
+  useEffect(() => {
+    if (moveWorkspace) setPersistenceBranch(openSpaceBranch);
+  }, [moveWorkspace, openSpaceBranch, setPersistenceBranch]);
   /** The open space's tree. */
   const spaceTree = (space: ReachableSpace, parts: SpaceRowParts) => {
-    // The editable tree reads the deployment's checkout, one top-level folder
-    // of it. Any other space is read on its own branch.
-    if (!isInFirstRepository(space) || space.folder === '' || space.folder.includes('/')) {
+    // Until the workspace is there (it is on its way, or unsaved text holds
+    // it back), the space is read on its own branch, and only read.
+    if (workspaceIsElsewhere(space.defaultBranch)) {
       return <SpaceFilesTree key={space.id} space={space} parts={parts} />;
     }
     const row: RootRow = { label: space.name, mark: parts.mark, actions: parts.actions, current: parts.current };
-    // A folder of the checkout, as the catalogue names it: `<Space>/<path in the space>`.
-    const catalogue = (rel: string) => [space.name, rel.slice(space.folder.length + 1)].filter(Boolean).join('/');
+    // A folder of the repository, as the catalogue names it: `<Space>/<path in the space>`.
+    const inSpace = (rel: string) => (space.folder === '' ? rel : rel.slice(space.folder.length + 1));
+    const catalogue = (rel: string) => [space.name, inSpace(rel)].filter(Boolean).join('/');
     return (
       <PluginsTree
         dir={space.folder}
