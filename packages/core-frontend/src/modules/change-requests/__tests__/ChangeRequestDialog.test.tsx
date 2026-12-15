@@ -130,7 +130,7 @@ function makeFakeBus() {
     watchWorkspace() {
       return () => {};
     },
-    emit(e: { kind: string }) {
+    emit(e: { kind: string } & Record<string, unknown>) {
       const handler = handlers.get(e.kind);
       if (handler) handler(e as never);
     },
