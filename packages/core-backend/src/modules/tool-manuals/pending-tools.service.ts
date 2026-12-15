@@ -91,12 +91,15 @@ export class PendingToolsService implements IPendingToolService {
         listedAs: this.listedAs ?? undefined,
       },
       userEmail,
-      (p) => isToolDeclaration(p, layout),
+      isToolDeclaration,
     );
 
     const out: PendingTool[] = [];
     for (const { cr, path, listed, content, isAuthor } of proposed) {
-      for (const descriptor of await this.declarationsIn(cr, path, listed, content, layout)) {
+      // As the catalogue's own scan reads a space: its plugins are the
+      // folders below its top, whatever the space is called.
+      const inSpace: KbLayout = { ...layout, pluginsDir: listed.split('/')[0]! };
+      for (const descriptor of await this.declarationsIn(cr, path, listed, content, inSpace)) {
         if (released.has(utcpNamespacePrefix(descriptor.name))) continue;
         out.push({
           slug: descriptor.slug,
@@ -104,7 +107,7 @@ export class PendingToolsService implements IPendingToolService {
           path: descriptor.path,
           type: descriptor.type,
           ...(descriptor.description ? { description: descriptor.description } : {}),
-          plugin: pluginOfPath(descriptor.path, layout),
+          plugin: pluginOfPath(descriptor.path, inSpace),
           changeRequestNumber: cr.number,
           branch: cr.branch,
           authorName: cr.appAuthor?.name ?? cr.author.name ?? 'Someone',
@@ -135,7 +138,7 @@ export class PendingToolsService implements IPendingToolService {
     content: string,
     layout: KbLayout,
   ): Promise<ToolManualDescriptor[]> {
-    if (!isMcpJson(listed, layout)) {
+    if (!isMcpJson(listed)) {
       let descriptor: ToolManualDescriptor;
       try {
         descriptor = normalizeToolManual(baseName(listed), listed, content);
@@ -168,14 +171,10 @@ export class PendingToolsService implements IPendingToolService {
   }
 }
 
-/** `Plugins/<…>/mcp.json` — a plugin's MCP server declarations. */
-function isMcpJson(repoRelPath: string, layout: KbLayout): boolean {
-  const segments = repoRelPath.split('/');
-  return (
-    segments[0] === layout.pluginsDir &&
-    segments.length >= 3 &&
-    segments[segments.length - 1] === PLUGIN_MCP_FILE
-  );
+/** `<Space>/<plugin folder>/mcp.json`: a plugin's MCP server declarations. */
+function isMcpJson(listedPath: string): boolean {
+  const segments = listedPath.split('/');
+  return segments.length >= 3 && segments[segments.length - 1] === PLUGIN_MCP_FILE;
 }
 
 /**
@@ -184,15 +183,14 @@ function isMcpJson(repoRelPath: string, layout: KbLayout): boolean {
  * A `.tool` anywhere in a Skills & Tools space (the path given is already
  * known to lie in one), including one loose at its top, which the catalog
  * scanner picks up and which therefore has to be reviewable. Or a plugin's
- * `mcp.json` in the plugins folder of a deployment from before spaces;
- * `Plugins/mcp.json` is not one: there is no plugin there for its servers
- * to belong to.
+ * `mcp.json`; one at the space's top is not one: there is no plugin there
+ * for its servers to belong to.
  */
-function isToolDeclaration(listedPath: string, layout: KbLayout): boolean {
+function isToolDeclaration(listedPath: string): boolean {
   const segments = listedPath.split('/');
   if (segments.length < 2) return false;
   const last = segments[segments.length - 1] ?? '';
   // Case-insensitive, matching the catalog's own walk.
   if (last.toLowerCase().endsWith('.tool')) return true;
-  return isMcpJson(listedPath, layout);
+  return isMcpJson(listedPath);
 }
