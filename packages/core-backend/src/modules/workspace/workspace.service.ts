@@ -2885,6 +2885,16 @@ export class WorkspaceService implements IWorkspaceService {
     workspaceId: string,
     wsPath: string,
   ): Promise<{ kind: 'missing' } | { kind: 'file' | 'folder'; files: { path: string; bytes: number }[] }> {
+    // A file of a space's default branch is there as soon as its node is,
+    // before git's working copy has it: sized from the bytes `readFileBinary` serves.
+    const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    if (inNodes && (await this.defaultContent!.kind(inNodes)) === 'file') {
+      const now = await this.defaultContent!.bytes(inNodes);
+      if (now !== null && now !== 'absent') {
+        const trimmed = wsPath.replace(/^\/+/, '').replace(/\/+$/, '');
+        return { kind: 'file', files: [{ path: trimmed === this.kbDirName ? '' : trimmed.slice(this.kbDirName.length + 1), bytes: now.length }] };
+      }
+    }
     // A branch with no checkout is answered from the repository (`readLocated`), through the same guards (`guardRead`).
     const at = await this.readLocated(workspaceId, wsPath);
     const { workspaceDir, relativePath, absolutePath, view } = at;

@@ -444,9 +444,11 @@ export class VersionControlService implements IVersionControlService {
     // "still gone on origin?" check is only a guarantee if nothing can
     // recreate the branch between that check and the delete.
     return this.branchLifecycle.run(`branch:${name}`, async () => {
-      // A draft branched from starts from its saves too: held in the
-      // database, they become its commits first.
-      await this.bundleDraft(fromBase ?? branchForWorkspaceId(workspaceId));
+      // A branch starts from everything its base shows: a draft's saves and
+      // a default branch's waiting changes are held in the database, and
+      // become commits first. Without it a draft made a moment after a save
+      // would start without that save, and conflict with it later.
+      await this.settleWrites(fromBase ?? branchForWorkspaceId(workspaceId));
       return this.git.createBranch(workspaceId, name, fromBase);
     });
   }
