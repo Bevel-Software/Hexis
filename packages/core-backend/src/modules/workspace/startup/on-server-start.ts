@@ -60,7 +60,9 @@ export interface ServerStartContext {
    *
    * `KB_STARTUP_PROTECTED_BRANCHES_ONLY=1` narrows this to the protected
    * branches, for a repository where people push branches Hexis must not
-   * commit to. A draft then keeps its unmigrated tree.
+   * commit to. A draft's branch then keeps its unmigrated tree; what a
+   * checkoutless draft is served still reads over the current default
+   * branch, so maintenance that lands there is part of its served view.
    *
    * A draft with no checkout is served from the repository: its `repoDir()`
    * names no folder on disk. A step that walks every branch reads each one
