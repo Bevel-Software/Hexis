@@ -329,6 +329,21 @@ export async function readPersonalVersion(spaceId: string, path: string, version
   return (await handleApiResponse<{ content: string }>(await authFetch(filesUrl(spaceId, `versions/${version}`, path)))).content;
 }
 
+/** One file found by its name: the space it is in and its path there. */
+export interface FoundFile {
+  spaceId: string;
+  space: string;
+  app: SpaceApp;
+  path: string;
+  name: string;
+}
+
+/** The files the person may read, in any space of one app, whose name holds `text` (two characters at least). */
+export async function findFilesInSpaces(text: string, app: SpaceApp): Promise<FoundFile[]> {
+  const url = `/api/spaces/files?q=${encodeURIComponent(text)}&app=${encodeURIComponent(app)}`;
+  return (await handleApiResponse<{ files: FoundFile[] }>(await authFetch(url))).files;
+}
+
 /** A file removed from a personal space that can still be brought back. */
 export interface PersonalRemoved {
   id: string;

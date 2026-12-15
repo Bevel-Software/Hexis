@@ -19,6 +19,21 @@ export interface SpacesRoutesDeps {
   sync(spaceId: string): Promise<SpaceSummary>;
   /** Whether this person is an owner of the space: of its folder, by the access rules. Absent: nobody is shown as one. */
   owns?(userEmail: string, space: SpaceSummary): Promise<boolean>;
+  /**
+   * The files this person may read, in any space, whose name holds `text`.
+   * Absent: the deployment has no such search, and the route answers none.
+   */
+  findFiles?(person: { email: string; userId: string | null }, text: string, app?: SpaceApp): Promise<FoundFile[]>;
+}
+
+/** One file found by its name: the space it is in and its path there. */
+export interface FoundFile {
+  spaceId: string;
+  space: string;
+  app: SpaceApp;
+  /** The path inside the space. */
+  path: string;
+  name: string;
 }
 
 /** A space as one person is answered it: with whether it is theirs. */
@@ -178,6 +193,22 @@ export function createSpacesRoutes(deps: SpacesRoutesDeps): express.Router {
       const seen = await Promise.all(all.map((space) => deps.maySee(email, space)));
       const spaces = await Promise.all(all.filter((_, i) => seen[i]).map((space) => answered(email, space)));
       res.json({ spaces, mayManage: await deps.mayManage(email) });
+    } catch (err) {
+      sendError(res, err, 'spaces');
+    }
+  });
+
+  // Find a file by its name in every space the person may read. Two letters
+  // at least: one letter matches most of a deployment.
+  router.get('/files', async (req, res) => {
+    try {
+      const email = userOf(req, res);
+      if (!email) return;
+      const text = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+      if (text.length < 2 || text.length > 200) bad('q must be 2 to 200 characters.');
+      // Of one app when asked: the pages of Knowledge are not crowded out by every `SKILL.md`.
+      const app = req.query.app === undefined ? undefined : appOf(req.query.app);
+      res.json({ files: deps.findFiles ? await deps.findFiles({ email, userId: req.userId ?? null }, text, app) : [] });
     } catch (err) {
       sendError(res, err, 'spaces');
     }
