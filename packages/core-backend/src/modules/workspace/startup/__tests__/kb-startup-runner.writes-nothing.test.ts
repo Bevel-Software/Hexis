@@ -138,8 +138,7 @@ describe('the start, over a repository that has content', () => {
   });
 
   it('adds no .bevelignore and no .gitignore to a root that has neither', async () => {
-    const { ['.bevelignore']: _ignore, ['.gitignore']: _git, ...rest } = LAYOUT_046;
-    await populated(rest);
+    await populated(Object.fromEntries(Object.entries(LAYOUT_046).filter(([file]) => file !== '.bevelignore' && file !== '.gitignore')));
     const before = await refs();
     await start();
     expect(await refs()).toBe(before);

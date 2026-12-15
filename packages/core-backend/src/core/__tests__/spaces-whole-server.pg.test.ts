@@ -1229,7 +1229,7 @@ describe.skipIf(!PG_ADMIN_URL)('ignore rules of a space, through the whole serve
       const pack = await p.call('POST', '/onboarding/starter-pack', { id: 'sales' });
       expect(pack.status, JSON.stringify(pack.body)).toBe(200);
       const first = await p.tool('start_session', {});
-      expect(first.body.firstRun).toEqual(expect.stringContaining('the space \`Sales/\` holds the Sales starter pages'));
+      expect(first.body.firstRun).toEqual(expect.stringContaining('the space `Sales/` holds the Sales starter pages'));
       const mine = await p.tool('write_file', { branch: 'main', path: 'Sales/Our notes.md', content: page('our-notes') });
       expect(mine.status, JSON.stringify(mine.body)).toBe(200);
       expect((await p.tool('start_session', {})).body.firstRun).toBeUndefined();
