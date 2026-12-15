@@ -34,3 +34,4 @@ export {
 export { DbNodeStore } from './node.store.js';
 export { DbNodeVersionStore } from './node-version.store.js';
 export { DbEdgeStore } from './edge.store.js';
+export { NodeRetention, versionRetentionDaysFrom } from './node-retention.js';

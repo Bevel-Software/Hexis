@@ -141,6 +141,8 @@ export interface INodeStore {
    * versions and links. The space's own node is not one of them. Answers how many.
    */
   purgeUnder(spaceId: string, tx?: DbExecutor): Promise<number>;
+  /** Remove for good every node deleted before `date`, with what hangs on it. Answers how many went. */
+  purgeDeletedBefore(date: Date, tx?: DbExecutor): Promise<number>;
 }
 
 /** What a node was at one version. */
