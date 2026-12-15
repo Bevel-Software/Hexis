@@ -565,8 +565,8 @@ export function createWorkspaceRoutes(
       const fileTree = await workspaceService.listFiles(id, buildTreeReadFilter(id, user.email));
       res.json(fileTree);
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Unknown error';
-      res.status(500).json({ error: msg });
+      // A branch the deployment does not have is the caller's to act on (404), not a failure of ours.
+      sendError(res, error);
     }
   });
 

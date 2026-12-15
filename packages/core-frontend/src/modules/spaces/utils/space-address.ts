@@ -361,5 +361,8 @@ export function addressOfOldLink(
   // an embedded page names the file a relative link leads to, since it
   // knows no spaces. The space is the one that holds the path there.
   const held = spaceAddressOf(branch!, [kbDir, top, ...inside].join('/'), known);
-  return held === null ? null : `${held}${search}${hash}`;
+  if (held === null) return null;
+  // On a draft the address has a query already: the link's own joins it.
+  const query = held.includes('?') && search.startsWith('?') ? `&${search.slice(1)}` : search;
+  return `${held}${query}${hash}`;
 }

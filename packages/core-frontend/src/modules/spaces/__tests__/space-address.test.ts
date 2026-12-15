@@ -285,12 +285,9 @@ describe('a link from an embedded page (b34846519)', () => {
     expect(addressOfOldLink('~team-handbook~main/service-terms', '', '', WITH_FOLDERS)).toBeNull();
   });
 
-  // PIN: on a draft of the repository, the space's address already carries
-  // ?draft=…, and the link's own query is appended after it with a second '?':
-  // addressOfOldLink('~team-handbook~ali%2Ffix/knowledge-base/Guides/a.md', '?x=1', '#y')
-  //   === '/knowledge/Team%20Handbook/Guides/a.md?draft=ali%2Ffix?x=1#y'
-  // so x=1 is lost into the draft's name. One '?' is expected, whichever branch it opens.
-  it.fails('on a draft, the query is kept as a query of its own', () => {
+  // On a draft of the repository the space's address already carries
+  // ?draft=…: the link's own query joins it with '&', never a second '?'.
+  it('on a draft, the query is kept as a query of its own', () => {
     const to = addressOfOldLink('~team-handbook~ali%2Ffix/knowledge-base/Guides/a.md', '?x=1', '#y', WITH_FOLDERS)!;
     expect(to.split('?')).toHaveLength(2);
     expect(new URLSearchParams(to.slice(to.indexOf('?'), to.indexOf('#'))).get('x')).toBe('1');

@@ -67,11 +67,10 @@ describe('Dialog focus (05f06b287)', () => {
     expect(screen.getByRole('button', { name: 'Open it' })).toHaveFocus();
   });
 
-  // PIN: React focuses an autoFocus field while committing, before the
-  // dialog's effect runs, so the effect records the field as what had the
-  // focus before, and on close "restores" it to a field no longer in the page:
-  // the opener does not get the focus back.
-  it.fails('with an autoFocus field, gives the focus back to the opener on close', async () => {
+  // React focuses an autoFocus field while committing, before the dialog's
+  // effect runs: the dialog reads what had the focus while rendering, so the
+  // opener gets it back and not a field no longer in the page.
+  it('with an autoFocus field, gives the focus back to the opener on close', async () => {
     const user = userEvent.setup();
     render(<Opener withAutoFocus />);
     await user.click(screen.getByRole('button', { name: 'Open it' }));
