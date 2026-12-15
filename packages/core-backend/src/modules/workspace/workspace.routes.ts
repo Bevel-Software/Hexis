@@ -20,7 +20,7 @@ import {
   reservedRootDirNames,
 } from '@bevel-software/platform-shared';
 import { FolderTooLargeError, type ArchiveLandingFor, type ReadTreeFilter, EntryExistsError, type WorkspaceService } from './workspace.service.js';
-import { branchForWorkspaceId } from '../../shared/workspace-id.js';
+import { PRIMARY_REPOSITORY_KEY, branchForWorkspaceId, repositoryKeyOfWorkspaceId } from '../../shared/workspace-id.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import type { AuthService } from '../auth/index.js';
 import type { IAccessControl } from '../access/index.js';
@@ -76,6 +76,16 @@ function requestPath(value: unknown): string | null {
  * archive's files through that filesystem's batch instead: every lock, then
  * one commit. There is no separate "share" step; save and share are fused.
  */
+/**
+ * Whether the workspace is of the repository from before spaces (a plain
+ * name is one), the only one whose root holds the old layout's reserved
+ * folders. In a space of its own repository the root is the space.
+ */
+function hasOldLayout(workspaceId: string): boolean {
+  const key = repositoryKeyOfWorkspaceId(workspaceId);
+  return key === '' || key === PRIMARY_REPOSITORY_KEY;
+}
+
 export function createWorkspaceRoutes(
   workspaceService: WorkspaceService,
   authService: AuthService,
@@ -718,7 +728,10 @@ export function createWorkspaceRoutes(
       // same treatment so legacy clones don't collapse. Only the folders
       // themselves are forced visible — their contents stay gated by the
       // verdict above.
-      const structuralRoots = new Set([...reservedRootDirNames(kb.layout), KNOWLEDGE_DIR]);
+      // Only in the repository from before spaces: in a space of its own repository the root is the space, and its folders are the person's own.
+      const structuralRoots = hasOldLayout(workspaceId)
+        ? new Set([...reservedRootDirNames(kb.layout), KNOWLEDGE_DIR])
+        : new Set<string>();
       for (const wp of wsRelPaths) {
         const rel = toKbRelative(wp, kbDirName);
         if (rel !== null && structuralRoots.has(rel)) verdict.set(wp, true);
@@ -1119,7 +1132,10 @@ export function createWorkspaceRoutes(
         // is refused here as `delete_folder` refuses it, by the same rule.
         const trimmedFolder = filePath.replace(/\/+$/, '');
         const folderRel = trimmedFolder === kbDirName ? '' : toKbRelative(trimmedFolder, kbDirName);
-        if (folderRel !== null && isPlatformFolder(folderRel, kb.layout)) {
+        // The reserved top folders are the old layout's, in the repository from before spaces; in any other the root alone.
+        const platformFolder = folderRel !== null &&
+          (hasOldLayout(id) ? isPlatformFolder(folderRel, kb.layout) : folderRel === '');
+        if (platformFolder) {
           res.status(409).json({ error: platformFolderRefusal(folderRel) });
           return;
         }
