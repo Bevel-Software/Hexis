@@ -504,7 +504,10 @@ describe('BevelOAuthProvider', () => {
       undefined, undefined, /* prunes — before the transaction */
       [{ metadata: {} }] /* the client's row, locked first in the transaction: not removed */,
       [retired] /* retired again, on the rotation it was judged at */,
-      [{ lastUsedAt: null, rotatedAt: null, revokedAt: null }] /* the pairs issued since, locked: still none in use */,
+      [
+        { lastUsedAt: null, rotatedAt: null, revokedAt: null },
+        { lastUsedAt: null, rotatedAt: null, revokedAt: null },
+      ] /* the two pairs issued since, locked: still none in use */,
       [{ id: 't-lost-1' }, { id: 't-lost-2' }] /* the unused pairs, revoked */,
       undefined /* token insert */,
       [] /* first-use claim, after the commit */,
