@@ -7,7 +7,6 @@ import { HEADER_COLUMN_TOP } from '../../../shared/theme/header';
 import { useAdmin } from '../../admin';
 import { useWorkspace } from '../../workspace';
 import { attentionOf, useLibrary } from '../state/library-data';
-import { personalPluginName } from '../utils/personal-plugin';
 import {
   CONNECT_TOOLS_PATH,
   LIBRARY_ROOT,
@@ -80,7 +79,6 @@ export function LibraryLayout() {
   const { collapsed } = useSidebar();
 
   const filter = libraryFilterForPath(location.pathname);
-  const personalLabel = personalPluginName();
 
   /**
    * One row per team: how much of the catalog the team can use, and — in
@@ -92,19 +90,16 @@ export function LibraryLayout() {
     () =>
       teams.map((team) => {
         const teamFilter: LibraryFilter = { kind: 'team', group: team.name };
-        const plugins = pluginEntriesFor(items, pluginSummaries, teamFilter, teams, '', personalLabel);
+        const plugins = pluginEntriesFor(items, pluginSummaries, teamFilter, teams, '');
         const cards = filterLibraryItems(items, teamFilter, '', teams);
-        const urgent = plugins.reduce(
-          (n, p) => n + (p.name === null ? 0 : attentionOf(items, p.name, pluginSummaries).brokenLinks),
-          0,
-        );
+        const urgent = plugins.reduce((n, p) => n + attentionOf(items, p.name, pluginSummaries).brokenLinks, 0);
         return { name: team.name, count: plugins.length + cards.length, urgent };
       }),
-    [teams, items, pluginSummaries, personalLabel],
+    [teams, items, pluginSummaries],
   );
   const { count: ownedCount, attention: ownedAttention } = useMemo(
-    () => ownedLensOf(items, pluginSummaries, teams, personalLabel),
-    [items, pluginSummaries, teams, personalLabel],
+    () => ownedLensOf(items, pluginSummaries, teams),
+    [items, pluginSummaries, teams],
   );
   const attentionCount = useMemo(
     () => items.filter((i) => i.kind === 'integration' && i.status.state !== 'ok').length,

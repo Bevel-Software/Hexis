@@ -221,9 +221,7 @@ export type LibraryFilter =
    * use. The slice is the server's (`TeamAccess`), not a property of the
    * items — see `filterLibraryItems`'s `teams` argument.
    */
-  | { kind: 'team'; group: string }
-  /** Owned by someone, in no plugin — the prototype calls these "yours alone". */
-  | { kind: 'ungrouped' };
+  | { kind: 'team'; group: string };
 
 /**
  * What one team can use, by id — `GET /api/teams`, one entry per group.
@@ -429,8 +427,6 @@ export function filterLibraryItems<T extends LibraryFilterable>(
         return isInPlugin(item, filter.plugin);
       case 'team':
         return isInTeam(item, team);
-      case 'ungrouped':
-        return isUngrouped(item);
     }
   });
 }

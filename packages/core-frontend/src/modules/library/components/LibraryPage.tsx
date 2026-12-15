@@ -8,7 +8,6 @@ import { catalogueFileOf, spacesOfApp, useSpaces } from '../../spaces';
 import { useWorkspace } from '../../workspace';
 import { EVERYONE_TEAM, emptyMessageFor, filterLibraryItems, type LibraryFilter } from '../utils/status';
 import { pluginEntriesFor } from '../utils/plugin-entries';
-import { personalPluginName } from '../utils/personal-plugin';
 import { Banner, TextField } from '../../../shared/components';
 import { cn } from '../../../lib/utils';
 import { HEADER_BAND, PAGE_HEADER_TESTID, TITLE_INK_ROOM } from '../../../shared/theme/header';
@@ -54,8 +53,6 @@ function headingFor(filter: LibraryFilter): string {
       return 'Everything';
     case 'owned':
       return 'Owned by me';
-    case 'ungrouped':
-      return personalPluginName();
     case 'team':
       return filter.group;
     case 'group':
@@ -123,22 +120,21 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
     () => (group && filter.kind === 'all' ? { kind: 'team', group } : filter),
     [group, filter],
   );
-  const personalLabel = personalPluginName();
   const { visible, plugins } = useMemo(() => {
     const items = filterLibraryItems(data.items, lens, query, data.teams);
-    const rows = pluginEntriesFor(data.items, data.pluginSummaries, lens, data.teams, query, personalLabel);
+    const rows = pluginEntriesFor(data.items, data.pluginSummaries, lens, data.teams, query);
     if (!group || filter.kind !== 'owned') return { visible: items, plugins: rows };
     // Owned by me with a group chosen: what the person owns that the group can use.
     const ofGroup: LibraryFilter = { kind: 'team', group };
     const groupItems = new Set(filterLibraryItems(data.items, ofGroup, query, data.teams));
     const groupPlugins = new Set(
-      pluginEntriesFor(data.items, data.pluginSummaries, ofGroup, data.teams, query, personalLabel).map((p) => p.name),
+      pluginEntriesFor(data.items, data.pluginSummaries, ofGroup, data.teams, query).map((p) => p.name),
     );
     return {
       visible: items.filter((item) => groupItems.has(item)),
       plugins: rows.filter((row) => groupPlugins.has(row.name)),
     };
-  }, [data.items, data.pluginSummaries, lens, data.teams, query, personalLabel, group, filter.kind]);
+  }, [data.items, data.pluginSummaries, lens, data.teams, query, group, filter.kind]);
   const count = plugins.length + visible.length;
   // A team the server LISTED NOTHING LIKE is not a team — a stale link, a
   // renamed group — and the page says so instead of showing an empty slice
