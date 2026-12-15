@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 /**
@@ -74,6 +75,13 @@ describe('NewPluginDialog', () => {
       folder: `${name}-canonical`,
       name: `${name.toLowerCase()}-id`,
     }));
+  });
+
+  it('typing straight after opening lands in the name (05f06b287)', async () => {
+    const { field } = renderDialog();
+    expect(field()).toHaveFocus();
+    await userEvent.keyboard('Design');
+    expect(field()).toHaveValue('Design');
   });
 
   it('will not create an unnamed plugin', () => {

@@ -94,6 +94,15 @@ describe('NewSpaceDialog', () => {
       ]);
     });
 
+    it('on step 2, typing straight away lands in the name (05f06b287)', async () => {
+      renderDialog(spacesServer({ mayManage: true, answer: () => json({ space: KEPT_BY_HEXIS }, 201) }));
+      await empty();
+      expect(screen.getByLabelText('Name')).toHaveFocus();
+      await userEvent.keyboard('Sales');
+      expect(screen.getByLabelText('Name')).toHaveValue('Sales');
+      expect(dialog()).toBeInTheDocument();
+    });
+
     it('adds the space to the app it was opened from', async () => {
       const server = spacesServer({ mayManage: true, answer: () => json({ space: KEPT_BY_HEXIS }, 201) });
       renderDialog(server, 'skills');
