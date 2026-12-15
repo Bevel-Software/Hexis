@@ -46,11 +46,8 @@ export function requiredFiles(_layout: Required<KbLayout>): readonly string[] {
   return [
     '.bevelignore',
     '.gitignore',
-    // The deployment preamble every connected agent is told at session start
-    // (see modules/agent-instructions). Seeded ONCE and never refreshed: the
-    // content is the admin's, and the shipped template is one HTML comment, so
-    // a never-edited file sends nothing of its own.
-    PREAMBLE_FILE,
+    // Not the description for agents (`mcp-description.md`): it is kept in the
+    // database, and a copy an admin deleted from the repository stays deleted.
   ];
 }
 
@@ -201,16 +198,9 @@ export class TemplateFilesStep implements OnServerStart {
       // copies the platform used to write are taken out (see the merge below
       // for why each).
       if (rel === IGNORE_FILENAME) {
-        // A template still shipping the unanchored preamble rule an earlier
-        // release had is respelled first, so the guarantee below adds nothing
-        // beside it.
-        content = withPlatformIgnorePatternRespelled(content, PREAMBLE_FILE, PREAMBLE_IGNORE_PATTERN);
         content = withoutPlatformGuideRules(
           withoutIgnoreLine(
-            withoutPlatformIgnorePattern(
-              withIgnorePattern(content, PREAMBLE_IGNORE_PATTERN),
-              `${layout.skillsDir}/`,
-            ),
+            withoutPlatformIgnorePattern(content, `${layout.skillsDir}/`),
             `${layout.pluginsDir}/`,
           ),
           [LEGACY_AGENTS_FILE, PRE_RENAME_AGENTS_FILE],
@@ -269,11 +259,7 @@ export class TemplateFilesStep implements OnServerStart {
     added.push(...retired);
     added.push(
       ...(await this.reconcileIgnoreRules(repoDir, branch, {
-        // The preamble rule is respelled before it is added: a knowledge base
-        // that booted the release shipping the unanchored spelling carries the
-        // platform's own line, and that line hides a nested namesake too.
-        respell: [[PREAMBLE_FILE, PREAMBLE_IGNORE_PATTERN]],
-        add: [PREAMBLE_IGNORE_PATTERN],
+        add: [],
         drop: [`${this.kb.layout.skillsDir}/`],
         dropEvery: [`${this.kb.layout.pluginsDir}/`],
         // The two names the template itself shipped a rule for. A rule under
