@@ -229,7 +229,7 @@ describe('AuditLogPage', () => {
 
   it('filters events by harness', async () => {
     vi.mocked(listPrincipals).mockResolvedValue([ALICE_CLAUDE]);
-    vi.mocked(listEvents).mockResolvedValue({ events: HARNESS_EVENTS, total: 4, nextCursor: null });
+    vi.mocked(listEvents).mockResolvedValue({ events: HARNESS_EVENTS, total: 5, nextCursor: null });
     renderPage();
     await userEvent.click(await screen.findByRole('button', { name: /Claude/, expanded: false }));
     await waitFor(() => expect(screen.getByText('notion-search')).toBeInTheDocument());
@@ -240,8 +240,9 @@ describe('AuditLogPage', () => {
     expect(screen.queryByText('notion-search')).not.toBeInTheDocument();
     expect(screen.queryByText('grep')).not.toBeInTheDocument();
 
-    // Back to all events.
-    await userEvent.click(within(harnessGroup).getByRole('button', { name: 'All' }));
+    // Back to all events. The reset option names the group, so it stays
+    // distinct from a harness a client may legitimately report as "all".
+    await userEvent.click(within(harnessGroup).getByRole('button', { name: 'All harnesses' }));
     expect(screen.getByText('notion-search')).toBeInTheDocument();
     expect(screen.getByText('get_issue')).toBeInTheDocument();
   });
