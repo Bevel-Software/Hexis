@@ -1,14 +1,13 @@
 import { useContext, useEffect, useId, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { HEADER_BAND, HEADER_BAND_LEAD, PAGE_HEADER_TESTID, TITLE_INK_ROOM } from '../../../../shared/theme/header';
 import { cn } from '../../../../lib/utils';
 import { Banner, Button, buttonClasses } from '../../../../shared/components';
 import { announceToolCredentialsChanged } from '../../../../core/events';
 import { useToolPage } from '../../hooks/useToolPage';
 import { useToolSource } from '../../hooks/useToolSource';
-import { catalogueFileOf } from '../../../spaces';
+import { anyDefaultBranch, catalogueFileOf } from '../../../spaces';
 import { McpServerSection } from './McpServerSection';
 import { libraryHomeForItemPath, pathForPlugin, LIBRARY_ROOT } from '../../routes/library-paths';
 import { useLibrary } from '../../state/library-data';
@@ -128,7 +127,7 @@ export function ToolPage({
   const kept = kbDirName && toolPath ? catalogueFileOf(toolPath, kbDirName) : null;
   const toolFile = kept?.workspacePath ?? null;
   const deletedBy = useDeletedElsewhere({
-    workspaceId: kept?.workspaceId ?? encodeURIComponent(DEFAULT_BRANCH),
+    workspaceId: kept?.workspaceId ?? encodeURIComponent(anyDefaultBranch()),
     itemPath: toolFile,
     keyFile: toolFile,
     suppressed: deleteOpen,
@@ -137,7 +136,7 @@ export function ToolPage({
     return (
       <DeletedFileNotice
         fileName={toolPath.slice(toolPath.lastIndexOf('/') + 1)}
-        branch={kept?.branch ?? DEFAULT_BRANCH}
+        branch={kept?.branch ?? anyDefaultBranch()}
         deletedBy={deletedBy}
         edits={null}
         onClose={() => {

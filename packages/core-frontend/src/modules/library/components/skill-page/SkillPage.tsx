@@ -4,7 +4,6 @@ import { cn } from '../../../../lib/utils';
 import { HEADER_BAND, HEADER_BAND_LEAD, PAGE_HEADER_TESTID, TITLE_INK_ROOM } from '../../../../shared/theme/header';
 import { ArrowLeft, History } from 'lucide-react';
 import {
-  DEFAULT_BRANCH,
   type FileTreeEntry,
   type PullRequestSummary,
 } from '@bevel-software/platform-shared';
@@ -35,7 +34,7 @@ import {
   refusalLine,
   useApplyChangeRequest,
 } from '../../../change-requests';
-import { branchLabel, cataloguePlaceOf } from '../../../spaces';
+import { anyDefaultBranch, branchLabel, cataloguePlaceOf } from '../../../spaces';
 import { useCrFileDiffs, useFileOnBranch, changeAuthorName, formatWhen, conflictResolutionPrompt } from '../../../change-requests';
 import { useLibrary } from '../../state/library-data';
 import { useLibraryToast } from '../../state/toast.context';
@@ -145,7 +144,7 @@ export function SkillPage({
   // Where the skill is kept: its space's default branch, at its path from that
   // repository's root. Every read and write of its files goes there.
   const place = skillPath ? cataloguePlaceOf(skillPath) : null;
-  const homeBranch = place?.branch ?? DEFAULT_BRANCH;
+  const homeBranch = place?.branch ?? anyDefaultBranch();
   const repoSkillPath = place?.path ?? skillPath;
   const prefix = `${repoSkillPath}/`;
 

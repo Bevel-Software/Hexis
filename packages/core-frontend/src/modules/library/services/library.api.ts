@@ -1,4 +1,4 @@
-import { DEFAULT_BRANCH, type PullRequestSummary } from '@bevel-software/platform-shared';
+import type { PullRequestSummary } from '@bevel-software/platform-shared';
 import { authFetch } from '../../../lib/api';
 import { handleApiResponse, createBranch } from '../../git';
 import {
@@ -19,6 +19,7 @@ import {
   removePersonalEntry,
   savePersonalFile,
   siblingBranch,
+  anyDefaultBranch,
 } from '../../spaces';
 
 /**
@@ -30,14 +31,12 @@ import {
  * `secrets-vault/services/tool-secrets.api.ts` directly.
  */
 
-/** The default-branch workspace id — derivable client-side (id = encodeURIComponent(branch)). */
 /**
- * The default branch's workspace id. A FUNCTION because the branch model is
- * applied during boot from `/api/config`: a module-scope constant would capture
- * the empty string that exists before it, and being exported would spread that
- * snapshot to every importer.
+ * A workspace to ask what the server answers the same from any repository
+ * (catalogue paths name their own space): the first space's default branch.
+ * Empty on a deployment with no space yet.
  */
-export const defaultWorkspaceId = () => encodeURIComponent(DEFAULT_BRANCH);
+export const defaultWorkspaceId = () => encodeURIComponent(anyDefaultBranch());
 
 /**
  * One plugin a skill belongs to — inside the plugin folder (`linked: false`)
@@ -226,7 +225,7 @@ export interface ProposeChangeInput {
 export async function proposeChange(
   input: ProposeChangeInput,
 ): Promise<{ branch: string; kbDirName: string; warnings?: SkillToolWarning[] }> {
-  const home = input.homeBranch ?? DEFAULT_BRANCH;
+  const home = input.homeBranch ?? anyDefaultBranch();
   // The suggestion branch is made in the repository that keeps the file.
   const branch = input.existingCr?.branch ?? siblingBranch(home, suggestionBranchFor(input.userEmail, input.skillName));
 

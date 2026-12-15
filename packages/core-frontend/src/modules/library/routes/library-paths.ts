@@ -1,5 +1,4 @@
 import {
-  DEFAULT_BRANCH,
   currentKbLayout,
   pluginOfPath,
   isPersonalPluginFolder,
@@ -151,7 +150,7 @@ export function urlForItemFile(kbDirName: string, cataloguePath: string): string
  * {@link urlForItemFile} for a caller that holds the file's workspace path
  * (`<kb folder>/<path in the repository>`) and the branch it is on.
  */
-export function urlForWorkspaceFile(workspacePath: string, branch: string = DEFAULT_BRANCH): string {
+export function urlForWorkspaceFile(workspacePath: string, branch: string): string {
   return kbFileUrl(branch, workspacePath) ?? LIBRARY_ROOT;
 }
 

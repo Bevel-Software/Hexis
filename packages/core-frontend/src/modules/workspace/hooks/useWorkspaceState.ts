@@ -1,12 +1,12 @@
 import { useState, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import {
-  DEFAULT_BRANCH,
   currentBranchModel,
   isProtectedBranch,
   pathUnderRoot,
   type FileTreeEntry,
 } from '@bevel-software/platform-shared';
 import { useEventBus, canonicalizeWorkspaceId } from '../../version-control';
+import { anyDefaultBranch, defaultBranchNear } from '../../spaces';
 import { AuthContext } from '../../auth';
 import { fetchFileAccess } from '../../access';
 import {
@@ -76,7 +76,7 @@ function workspaceBranchOf(workspaceId: string, requested: string | undefined): 
   try {
     return decodeURIComponent(workspaceId);
   } catch {
-    return requested ?? DEFAULT_BRANCH;
+    return requested ?? anyDefaultBranch();
   }
 }
 
@@ -376,7 +376,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
         // branch, so that is the branch this failure is about — an empty
         // name would never match the URL a route is on.
         setBootstrapError({
-          branch: branch ?? DEFAULT_BRANCH,
+          branch: branch ?? anyDefaultBranch(),
           status: err instanceof WorkspaceApiError ? err.status : 0,
           message: err instanceof Error ? err.message : String(err),
         });
@@ -894,7 +894,8 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
         throw new UnreadableUploadTargetError(repoRelative);
       }
       if (access.canWrite) return null;
-      return ensureKnowledgeSuggestionWorkspace(authUser);
+      // Proposed into the default branch of the repository this workspace is a branch of.
+      return ensureKnowledgeSuggestionWorkspace(authUser, defaultBranchNear(decodeURIComponent(workspaceId)));
     },
     [workspaceId, kbDirName, authUser],
   );

@@ -2,7 +2,6 @@ import { useMemo, useCallback, useContext, useEffect, useLayoutEffect, useRef, u
 import { Check, XCircle, Pencil, AlertTriangle, ArrowLeft, FileText, History, Users } from 'lucide-react';
 import {
   KNOWLEDGE_BASE_DIR,
-  currentBranchModel,
   type FileTreeEntry,
   type PullRequestSummary,
 } from '@bevel-software/platform-shared';
@@ -17,7 +16,7 @@ import { useGit } from '../../git';
 import { LayoutContext } from '../../layout';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { fileHasAddress, useAddressedFile, useCanonicalFileUrl, useFileNav } from '../routing/kb-routes';
-import { SPACE_APP_ROOT, addressInSpace, isReachable, spacesOfApp, useSpaceLocation, useSpaces } from '../../spaces';
+import { SPACE_APP_ROOT, addressInSpace, defaultBranchNear, isDefaultBranchOfItsRepository, isReachable, spacesOfApp, useSpaceLocation, useSpaces } from '../../spaces';
 import { NewSpaceDialog } from '../../spaces/components/NewSpaceDialog';
 import { PullNeededBanner } from '../../git/components/PullNeededBanner';
 import { GitSyncFailedBanner } from '../../git/components/GitSyncFailedBanner';
@@ -754,7 +753,7 @@ export function FileViewer() {
       if (user && prefix && targetPath.startsWith(prefix)) {
         let existing = null;
         try {
-          const branch = knowledgeSuggestionBranchFor(user);
+          const branch = knowledgeSuggestionBranchFor(user, defaultBranchNear(workspaceBranch));
           const mine = await listMyChangeRequests();
           existing = mine.find((c) => c.state === 'open' && c.branch === branch) ?? null;
           if (existing) {
@@ -836,6 +835,7 @@ export function FileViewer() {
     try {
       await proposeKnowledgeChange({
         repoRelativePath: path.slice(prefix.length),
+        homeBranch: defaultBranchNear(workspaceBranch),
         content,
         userEmail: auth.user.email,
         userId: auth.user.id,
@@ -1150,7 +1150,8 @@ export function FileViewer() {
   // default one.
   const starterPacks = useStarterPacks();
   const [starterNote, setStarterNote] = useState<string | null>(null);
-  const onDefaultBranch = workspaceBranch !== null && workspaceBranch === currentBranchModel().defaultBranch;
+  // The default branch of the repository on screen, or no repository at all (a deployment with no space yet).
+  const onDefaultBranch = workspaceBranch !== null && (workspaceBranch === '' || isDefaultBranchOfItsRepository(workspaceBranch));
   const starterOffer = starterPacks.answer?.offered && onDefaultBranch ? starterPacks.answer.packs : [];
   // Until the server has answered (and, when it offers the question, until
   // the branch is known) the pane shows neither: the reading empty state

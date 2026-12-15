@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { DEFAULT_BRANCH, PLUGINS_DIR, SKILLS_DIR, pathUnderRoot, type FileTreeEntry } from '@bevel-software/platform-shared';
+import { PLUGINS_DIR, SKILLS_DIR, pathUnderRoot, type FileTreeEntry } from '@bevel-software/platform-shared';
 import {
   fileHasAddress,
   libraryUploadTarget,
@@ -9,7 +9,7 @@ import {
   checkoutRoot,
   useMergedWorkspaceTree,
 } from '../../workspace';
-import { useSpaceLocation } from '../../spaces';
+import { defaultBranchNear, useSpaceLocation } from '../../spaces';
 import { Puzzle } from 'lucide-react';
 import {
   EmptyTreeNotice,
@@ -76,7 +76,9 @@ export function RootFolderTree({
    */
   menuItems?: (entry: FileTreeEntry) => TreeMenuItem[];
 }) {
-  const { kbDirName } = useWorkspace();
+  const { kbDirName, workspaceBranch } = useWorkspace();
+  // The branch this tree's rows are files of: the default branch of the repository on screen.
+  const treeBranch = defaultBranchNear(workspaceBranch);
   const { tree, suggestionOnlyPaths } = useMergedWorkspaceTree();
   const navigate = useNavigate();
   const reloadLibrary = useLibraryReload();
@@ -111,7 +113,7 @@ export function RootFolderTree({
   // The address may name the file by its id: the row is the file's path.
   const here = useSpaceLocation();
   const addressed = useAddressedFile();
-  const onScreen = here && addressed.path !== '' && here.branch === DEFAULT_BRANCH ? addressed.path : null;
+  const onScreen = here && addressed.path !== '' && treeBranch !== '' && here.branch === treeBranch ? addressed.path : null;
   // The item on screen now. A delete lands seconds after it was asked, so it
   // reads this, not the render's value; null once this tree is gone.
   const onScreenRef = useRef<string | null>(null);
@@ -125,9 +127,9 @@ export function RootFolderTree({
   const nav = useMemo<TreeNav>(
     () => ({
       activePath: onScreen,
-      open: (path) => navigate(urlForWorkspaceFile(path)),
+      open: (path) => navigate(urlForWorkspaceFile(path, treeBranch)),
       // A file in no space has no address: its row would lead nowhere.
-      hasAddress: (path) => fileHasAddress(DEFAULT_BRANCH, path),
+      hasAddress: (path) => fileHasAddress(treeBranch, path),
       // The delete took the item on screen: Skills & Tools, replacing its
       // entry, with a catalog that no longer lists it.
       leave: (deleted) => {

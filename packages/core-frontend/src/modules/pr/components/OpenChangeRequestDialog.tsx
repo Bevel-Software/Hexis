@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  DEFAULT_BRANCH,
   currentBranchModel,
   protectedBranchDisplayName,
 } from '@bevel-software/platform-shared';
@@ -8,7 +7,7 @@ import { Dialog } from '../../../shared/components/Dialog';
 import { useGit } from '../../git';
 import { openChangeRequest } from '../services/pr-open.api';
 import { PR_STALE_EVENT } from '../../../core/events';
-import { branchLabel, defaultBranchOfRepository, useSpaces } from '../../spaces';
+import { branchLabel, currentSpaceAddresses, defaultBranchNear, useSpaces } from '../../spaces';
 
 interface Props {
   open: boolean;
@@ -39,8 +38,8 @@ export function OpenChangeRequestDialog({
   const git = useGit();
   const { spaces } = useSpaces();
   // A draft is proposed into its own repository: the default branch of the
-  // space it was made in, which is the deployment's own for the first one.
-  const repositoryDefault = defaultBranchOfRepository(spaces, sourceBranch, DEFAULT_BRANCH);
+  // space it was made in.
+  const repositoryDefault = defaultBranchNear(sourceBranch, { ...currentSpaceAddresses(), spaces });
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [targetBranch, setTargetBranch] = useState(

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { readFileOnBranch } from '../services/change-requests.api';
 import { describeReadFailure } from '../services/denied-file.api';
 import type { ReadFailure } from '../utils/readFailure';
@@ -30,9 +29,8 @@ export interface BranchFileRead {
 const PENDING: BranchFileRead = { content: null, failed: false };
 
 /**
- * The file's RAW text on the default branch.
- *
- * Not `skill.body`, which is what the skills API returns for SKILL.md: that has
+ * WHY THE RAW TEXT of a file on a branch is read here, and
+ * not `skill.body`, which is what the skills API returns for SKILL.md: that has
  * already had the frontmatter parsed off. Two things here need the bytes as
  * they sit in git, and both break quietly on the parsed body —
  *
@@ -43,21 +41,9 @@ const PENDING: BranchFileRead = { content: null, failed: false };
  *    `allowed-tools` frontmatter deleted.
  *
  * Keyed by path + revision, so a tab switch cannot show the previous file.
+ * The branch is always the caller's to name: a file's default branch is its
+ * repository's, and no branch is the deployment's.
  */
-export function useDefaultBranchFile(
-  repoRelativePath: string | null,
-  revision = 0,
-): string | null {
-  return useFileOnBranch(DEFAULT_BRANCH, repoRelativePath, revision);
-}
-
-/** The same default-branch read, with a failure distinguishable from a wait. */
-export function useDefaultBranchFileRead(
-  repoRelativePath: string | null,
-  revision = 0,
-): BranchFileRead {
-  return useFileOnBranchRead(DEFAULT_BRANCH, repoRelativePath, revision);
-}
 
 /**
  * The same read against ANY branch — `null` branch means "don't fetch". The

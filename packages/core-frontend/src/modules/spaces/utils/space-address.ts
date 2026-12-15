@@ -250,6 +250,31 @@ export function defaultBranchOfEachRepository(known: SpaceAddresses = current): 
 }
 
 /**
+ * The default branch of the repository `branch` is in: the branch its
+ * spaces are read on, the one a draft there starts from and is proposed
+ * into. No repository is the deployment's own: each has its default. `''`
+ * when `branch` is not given or no space is kept in its repository.
+ */
+export function defaultBranchNear(branch: string | null | undefined, known: SpaceAddresses = current): string {
+  if (!branch) return '';
+  return known.spaces.find((space) => inSameRepository(space.defaultBranch, branch))?.defaultBranch ?? '';
+}
+
+/** Whether `branch` is the default branch of its own repository. */
+export function isDefaultBranchOfItsRepository(branch: string | null | undefined, known: SpaceAddresses = current): boolean {
+  return !!branch && defaultBranchNear(branch, known) === branch;
+}
+
+/**
+ * A default branch to ask when nothing says which repository is meant (a
+ * question the server answers the same from any of them): the first
+ * space's. `''` on a deployment with no space yet.
+ */
+export function anyDefaultBranch(known: SpaceAddresses = current): string {
+  return known.spaces[0]?.defaultBranch ?? '';
+}
+
+/**
  * The id a link from before spaces names, or null. People copied links as
  * `<branch>/<id>` (given here like {@link addressOfOldLink}'s `rest`): one
  * segment after the branch, in the id's spelling.

@@ -8,7 +8,8 @@ import {
   useNodeIdNav,
   stripJunkBeforeKbDir,
 } from '../../workspace';
-import { pluginOfPath, currentKbLayout, DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+import { pluginOfPath, currentKbLayout } from '@bevel-software/platform-shared';
+import { isDefaultBranchOfItsRepository } from '../../spaces';
 import { cn } from '../../../lib/utils';
 import { DOCUMENT_COLUMN, documentGutters } from '../../../shared/theme/measure';
 import { ReviewFileRow } from './ReviewFileRow';
@@ -60,14 +61,10 @@ export function isPluginItemPath(path: string, kbDirName: string | null): boolea
  *     the diff and the review vanish because someone clicked a row in a list.
  *
  * The branch is part of it, and this is the easy half to get wrong: only the
- * DEFAULT branch's `Plugins/` URLs are library locations (`isLibraryLocation`
- * tests `segments[1] === DEFAULT_BRANCH`). The same skill on a draft branch
- * opens in Knowledge like any other file and switches nothing, so refusing to
- * open it there would cost the context this call exists to give and buy
- * nothing.
- *
- * `DEFAULT_BRANCH` is read here rather than captured at module scope — it is
- * a live binding configured during boot.
+ * `Plugins/` URLs of a repository's DEFAULT branch are library locations.
+ * The same skill on a draft branch opens in Knowledge like any other file
+ * and switches nothing, so refusing to open it there would cost the context
+ * this call exists to give and buy nothing.
  */
 export function shouldOpenBesideDiff(input: {
   kind: PendingChange['kind'];
@@ -76,7 +73,7 @@ export function shouldOpenBesideDiff(input: {
   branch: string | null;
 }): boolean {
   if (input.kind === 'deleted') return false;
-  const switchesApp = input.branch === DEFAULT_BRANCH && isPluginItemPath(input.path, input.kbDirName);
+  const switchesApp = isDefaultBranchOfItsRepository(input.branch) && isPluginItemPath(input.path, input.kbDirName);
   return !switchesApp;
 }
 

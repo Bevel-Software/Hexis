@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type Ref } from 'react';
 import { Loader2 } from 'lucide-react';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+import { anyDefaultBranch } from '../../spaces';
 import { suggestPrincipals } from '../../access';
 import { initials } from '../../../lib/email';
 
@@ -27,11 +27,9 @@ const SUGGEST_MIN_CHARS = 2;
  */
 export const SUGGEST_DEBOUNCE_MS = 200;
 
-/** The default-branch workspace id — the admin surfaces are managed there. */
-// A function, not a constant: the branch model arrives from `/api/config`
-// during boot, and a module-scope capture would freeze this at the empty
-// string that exists before it.
-const suggestWorkspaceId = () => encodeURIComponent(DEFAULT_BRANCH);
+/** A workspace to ask for suggestions: people and groups are the deployment's, so any repository's default branch serves. */
+// A function, not a constant: the spaces are known once a person is signed in.
+const suggestWorkspaceId = () => encodeURIComponent(anyDefaultBranch());
 
 export interface AddMemberInputProps {
   /** Controlled input value — the caller owns it, and owns clearing it. */

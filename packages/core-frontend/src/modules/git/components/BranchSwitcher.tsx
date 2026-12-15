@@ -7,7 +7,6 @@ import {
   currentBranchModel,
   isOwnBranch,
   ownDraftPrefixFor,
-  DEFAULT_BRANCH,
 } from '@bevel-software/platform-shared';
 import { useGit } from '../state/git.context';
 import { isBranchDeleteConfirmSkipped, skipBranchDeleteConfirm } from '../state/branch-delete-confirm';
@@ -21,7 +20,8 @@ import {
   DRAFT_PARAM,
   addressInSpace,
   branchLabel as nameOf,
-  defaultBranchOfRepository,
+  currentSpaceAddresses,
+  defaultBranchNear,
   inSameRepository,
   siblingBranch,
   spaceOfRepository,
@@ -202,7 +202,7 @@ export function BranchSwitcher() {
   // Drafts and change requests belong to a repository: inside a space kept
   // in another one, the default branch is that space's, not the deployment's.
   const { spaces } = useSpaces();
-  const repositoryDefault = defaultBranchOfRepository(spaces, git.status?.branch, DEFAULT_BRANCH);
+  const repositoryDefault = defaultBranchNear(git.status?.branch, { ...currentSpaceAddresses(), spaces });
   // Under the per-branch workspace model the workspace IS the current branch.
   // Derive "is this the row I'm on?" from `git.status.branch` instead of a
   // `BranchInfo.isCurrent` flag (which no longer exists — see

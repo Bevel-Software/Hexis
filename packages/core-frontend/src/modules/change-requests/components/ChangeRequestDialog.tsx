@@ -1,6 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  DEFAULT_BRANCH,
   type FileDiffPayload,
   type PullRequestDetail,
   type PullRequestSummary,
@@ -34,7 +33,7 @@ import { deniedSentence, readErrorLead, type ReadFailure } from '../utils/readFa
 import { changeAuthorName } from '../utils/author';
 import { conflictResolutionPrompt } from '../utils/conflict';
 import { ConflictHelp } from './ConflictHelp';
-import { useDefaultBranchFileRead } from '../hooks/useFileOnBranch';
+import { useFileOnBranchRead } from '../hooks/useFileOnBranch';
 import { useForkPointFileRead } from '../hooks/useForkPointFile';
 import { diffLines, type DiffLine } from '../utils/diff';
 import { BranchFileDownload, BranchFilePreview } from './BranchFilePreview';
@@ -505,12 +504,10 @@ export function ChangeRequestDialog({
     // The fork point belongs to the TARGET's tree, which is also the tree the
     // route checks read authority against — so it is the tree to name a
     // governing folder from when the read comes back refused.
-    { targetBranch: cr.base || DEFAULT_BRANCH, revision: baseRevision },
+    { targetBranch: cr.base, revision: baseRevision },
   );
-  const tipRead = useDefaultBranchFileRead(
-    detail !== null && !readAtFork ? beforePath : null,
-    baseRevision,
-  );
+  // The file as the request's target holds it now.
+  const tipRead = useFileOnBranchRead(cr.base, detail !== null && !readAtFork ? beforePath : null, baseRevision);
   const mainRead = readAtFork ? forkRead : tipRead;
   const mainRaw = mainRead.content;
   const branchRaw = branchContents[selected] ?? null;
@@ -585,7 +582,7 @@ export function ChangeRequestDialog({
    * doesn't touch. `base` is always populated by the PR APIs; the fallback is
    * for fixtures and for a summary that predates the field.
    */
-  const targetBranch = cr.base || DEFAULT_BRANCH;
+  const targetBranch = cr.base;
 
   /**
    * A binary file the file page has a VIEWER for — so the dialog shows the
