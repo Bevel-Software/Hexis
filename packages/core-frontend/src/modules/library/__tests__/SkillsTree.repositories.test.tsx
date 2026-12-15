@@ -5,7 +5,7 @@ import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import { WorkspaceContext, type WorkspaceContextValue } from '../../workspace';
 import { makeWorkspaceFixture } from '../../../__tests__/workspace-fixture';
 import { configureSpaces, firstSpaces, spaceFixture } from '../../../__tests__/space-addresses';
-import { SkillsTree } from '../components/SkillsTree';
+import { PluginsTree, SkillsTree } from '../components/SkillsTree';
 
 /**
  * The skills tree draws the default branch of the repository on screen, not
@@ -97,5 +97,37 @@ describe("SkillsTree on repository B's default branch", () => {
     fireEvent.click(row('discovery-call'));
     fireEvent.click(row('SKILL.md'));
     expect(screen.getByLabelText('pathname')).toHaveTextContent(/^\/skills-and-tools\/Playbooks\/Sales\/discovery-call\/SKILL\.md$/);
+  });
+});
+
+describe('the tree of a folder some levels deep', () => {
+  function plugins(dir: string) {
+    const workspace = makeWorkspaceFixture({ fileTree: TREE, kbDirName: KB, openFilePath: null, workspaceBranch: B_MAIN });
+    twoRepositories();
+    return render(
+      <MemoryRouter initialEntries={['/skills-and-tools']}>
+        <WorkspaceContext.Provider value={workspace}>
+          <PluginsTree dir={dir} />
+        </WorkspaceContext.Provider>
+      </MemoryRouter>,
+    );
+  }
+
+  it('finds the folder by its path', () => {
+    plugins('Skills/Sales');
+    expect(row('Sales')).toHaveAttribute('aria-expanded', 'true');
+    expect(row('discovery-call')).toBeInTheDocument();
+  });
+
+  it('draws an absent one empty, under its last segment', () => {
+    plugins('Skills/Marketing/Deep');
+    expect(row('Deep')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Empty')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Skills/Marketing/Deep' })).toBeNull();
+  });
+
+  it("is the checkout root for '' ", () => {
+    plugins('');
+    expect(row('Skills')).toBeInTheDocument();
   });
 });
