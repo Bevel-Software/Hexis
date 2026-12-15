@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { and, eq, isNotNull, isNull, like, lt, notLike, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, like, lt, notLike, or, sql, type SQL } from 'drizzle-orm';
 import type { DbExecutor } from '../database/index.js';
 import { nodes, pgErrorCode } from '../database/index.js';
 import { NodeRefusedError, assertNodePath, folderPrefix, likeLiteral } from './node-path.js';
@@ -267,13 +267,15 @@ export class DbNodeStore implements INodeStore {
     return gone.length > 0;
   }
 
-  async findFilesByName(text: string, limit: number, tx?: DbExecutor): Promise<NodeRecord[]> {
+  async findFilesByName(text: string, limit: number, tx?: DbExecutor, spaceIds?: readonly string[]): Promise<NodeRecord[]> {
+    if (spaceIds !== undefined && spaceIds.length === 0) return [];
     const rows = await (tx ?? this.db)
       .select()
       .from(nodes)
       .where(
         and(
           isNotNull(nodes.spaceId),
+          spaceIds === undefined ? undefined : inArray(nodes.spaceId, [...spaceIds]),
           isNotNull(nodes.path),
           isNull(nodes.deletedAt),
           sql`${nodes.kind} <> 'folder'`,

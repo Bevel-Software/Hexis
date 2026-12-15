@@ -834,7 +834,13 @@ export async function createCoreServer(
     // answered only when the person may read it: a shared space's by the
     // rules of the repository that holds it, a personal space's by being its owner.
     findFiles: async ({ email, userId }, text, app) => {
-      const found = (await core.spaces.nodes.findFilesByName(text, 400)).flatMap((node) => {
+      // Only the spaces this person may be answered from, before the limit: another
+      // person's personal space or the other app must not take its places.
+      const searched = core.spaces.directory
+        .spaces(app)
+        .filter((space) => space.repositoryKey !== null || (space.kind === 'personal' && space.ownerUserId === userId))
+        .map((space) => space.id);
+      const found = (await core.spaces.nodes.findFilesByName(text, 400, undefined, searched)).flatMap((node) => {
         const space = node.spaceId === null ? null : core.spaces.directory.byId(node.spaceId);
         if (!space || node.path === null || isFolderPlaceholder(node.name) || node.name === 'access.md') return [];
         if (app !== undefined && space.app !== app) return [];
