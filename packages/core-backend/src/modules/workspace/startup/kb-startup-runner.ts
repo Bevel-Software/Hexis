@@ -972,9 +972,11 @@ export class KbStartupRunner {
       await git(runner, checkout, ['commit', '-m', 'Keep the changes saved before the upgrade'], { env });
     }
     const local = (await git(runner, checkout, ['rev-parse', 'HEAD'])).trim();
+    // Pushed only when the working copy holds a commit no branch of the host
+    // has. One that holds nothing of its own is not pushed: a draft merged
+    // and then deleted on the host would come back.
     const onRemote =
-      (await this.hasRemoteBranch(this.repository.dir, name)) &&
-      (await git(runner, checkout, ['merge-base', '--is-ancestor', local, `refs/remotes/origin/${name}`]).then(() => true, () => false));
+      (await git(runner, checkout, ['for-each-ref', '--count=1', '--contains', local, 'refs/remotes/origin'])).trim() !== '';
     if (!onRemote) await git(runner, checkout, ['push', 'origin', `${local}:refs/heads/${name}`]);
   }
 

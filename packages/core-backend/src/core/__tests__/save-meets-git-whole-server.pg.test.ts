@@ -39,8 +39,6 @@ afterAll(dropScratchDatabases, PG_TEST_TIMEOUT);
 
 const run = promisify(execFile);
 const KB = 'knowledge-base';
-/** The message of the access mirror's changes: each space's root access.md, written once when its job gets to it. */
-const MIRRORED = 'Update access.md from the access settings';
 
 /** `check` until it answers something, for up to `ms`. */
 async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 60_000): Promise<T> {

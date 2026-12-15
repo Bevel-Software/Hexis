@@ -202,6 +202,16 @@ export class DbChangeQueue implements IChangeQueue {
     return row?.createdAt ?? null;
   }
 
+  /** Is an entry of `workspaceId` left failed, with every later change of the workspace waiting behind it? */
+  async hasFailed(workspaceId: string): Promise<boolean> {
+    const [row] = await this.db
+      .select({ id: changeQueue.id })
+      .from(changeQueue)
+      .where(and(eq(changeQueue.status, 'failed'), eq(changeQueue.workspaceId, queueKey(workspaceId))))
+      .limit(1);
+    return row !== undefined;
+  }
+
   async pendingCount(workspaceId?: string): Promise<number> {
     const [row] = await this.db
       .select({ count: sql<number>`count(*)::int` })

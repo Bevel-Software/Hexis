@@ -2043,7 +2043,19 @@ async function buildCoreServices(
   // waits in the queue is committed first (a read of git into the nodes is
   // left out while anything waits), then the branch is read.
   // A merge out of a default branch takes what git holds of it: what waits in its queue is committed first.
-  versionControlService.setQueueDrain((defaultBranch) => changeRunner.drain(workspaceIdForBranch(defaultBranch)));
+  // The runner never throws: a change it could not commit stays failed, and
+  // the merge would go ahead without it. So that is refused here, and said.
+  versionControlService.setQueueDrain(async (defaultBranch) => {
+    const workspaceId = workspaceIdForBranch(defaultBranch);
+    await changeRunner.drain(workspaceId);
+    if (await changeQueue.hasFailed(workspaceId)) {
+      throw new VersionControlDomainError(
+        `A change saved on "${gitBranchOf(defaultBranch)}" could not be committed yet, so this would go ahead without it. Nothing was done; try again in a minute.`,
+        409,
+        { kind: 'branch-busy', branch: defaultBranch },
+      );
+    }
+  });
   versionControlService.setNodesTake(async (defaultBranch) => {
     await changeRunner.drain(workspaceIdForBranch(defaultBranch));
     const key = repositoryKeyOfBranch(defaultBranch);

@@ -479,12 +479,8 @@ export class ToolManualService implements IToolManualService {
     within?: ConnectorScope,
   ): Promise<{ name: string; path: string; type: ToolManualType }[]> {
     if (!branch || this.kb.isDefaultBranch(branch)) return [];
-    // Only a draft this process already holds a clone of — the one the caller
-    // wrote the declaration on. `scanDisk` would otherwise BOOTSTRAP any branch
-    // name a caller sends, before the read gate below has had a say: a clone
-    // and a fetch per guessed, private or nonexistent branch. A declaration on
-    // a branch nobody has checked out here is nothing this answer can report.
-    if (!(await this.workspaceService.hasBootstrappedWorkspace(workspaceIdForBranch(branch)))) return [];
+    // A draft is read from the repository, with no working copy made for the
+    // asking; a branch that does not exist answers nothing.
     // Names and paths only — `scanDisk` never probes a server, so asking about
     // a draft costs no network and registers no OAuth client for a declaration
     // that may never be merged.
@@ -1102,7 +1098,6 @@ export class ToolManualService implements IToolManualService {
       if (workspaceFailure === 'throw') throw err;
       return emptyScan();
     }
-    const kbRoot = path.join(await this.workspaceService.getWorkspacePath(wsId), this.kbDirName);
 
     const parsed: ToolManualDescriptor[] = [];
     const refused: RefusedManual[] = [];
@@ -1135,9 +1130,18 @@ export class ToolManualService implements IToolManualService {
       for (const { space, tree, discovery } of spaces.found) await read(space, tree.repoDir, tree.store, discovery.plugins);
       await this.readPersonalManuals({ parsed, refused, invalid }, layout);
     } else {
+      // A draft has no working copy: its files are the repository's, with its saves.
+      let place: Awaited<ReturnType<WorkspaceService['readPlaceOf']>>;
+      try {
+        place = await this.workspaceService.readPlaceOf(wsId);
+      } catch (err) {
+        if (workspaceFailure === 'throw') throw err;
+        return emptyScan();
+      }
+      const store = place.store?.files ?? null;
       for (const space of this.places.skillsSpaces(repositoryKeyOfBranch(branch))) {
-        const discovery = await this.source.discover(kbRoot, { folder: space.space.folder });
-        await read(space, kbRoot, null, discovery.plugins);
+        const discovery = await this.source.discover(place.repoDir, { folder: space.space.folder, ...(store ? { files: store } : {}) });
+        await read(space, place.repoDir, store, discovery.plugins);
       }
     }
     // The manual name (= its id) is the UTCP variable namespace secrets bind to, so

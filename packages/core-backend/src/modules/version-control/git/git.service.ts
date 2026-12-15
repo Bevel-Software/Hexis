@@ -1,5 +1,6 @@
 import { refAtCommit } from '../../../shared/ref-at-commit.js';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { logger } from '../../../shared/logging.js';
 import type {
@@ -2633,8 +2634,7 @@ export class GitService implements IGitService {
       throw new VersionControlValidationError('merge commit subject must be a single paragraph');
     }
     const MAX_ATTEMPTS = 3;
-    return this.mutex.run(baseWorkspaceId, async () => {
-      const cwd = await this.repoDir(baseWorkspaceId);
+    return this.mutex.run(baseWorkspaceId, () => this.inMergeDir(baseWorkspaceId, async (cwd, detached) => {
       // `git merge`/`git commit` need a committer identity. Prod clones are
       // stamped by WorkspaceService, but stamp here too so the merge never
       // depends on that ambient config (it would fail "Committer identity
@@ -2678,7 +2678,9 @@ export class GitService implements IGitService {
         // Match the published base tip exactly. Protected base branches never
         // carry local commits (save=share + no direct commits), so this only
         // discards a prior attempt's state, never real work.
-        await this.git(cwd, ['checkout', targetBranch]);
+        // A draft target is merged detached, in a working copy made for this
+        // merge alone: the draft is its published tip, never a local head.
+        await this.git(cwd, detached ? ['checkout', '--detach', `origin/${targetBranch}`] : ['checkout', targetBranch]);
         // The clone may be behind the published tip, and a retry discards the
         // merge an earlier attempt could not push: the reset reports the move
         // from whatever the clone held (that merge's bytes were reported when
@@ -2796,7 +2798,26 @@ export class GitService implements IGitService {
       throw new Error(
         `merge push to "${targetBranch}" kept being rejected after ${MAX_ATTEMPTS} attempts (base moving concurrently)`,
       );
-    });
+    }));
+  }
+
+  /**
+   * Where a change request's merge runs: the target's working copy, or, for
+   * a draft target (which has none), a working copy made in the system's
+   * temporary folder for this one merge and removed after it.
+   */
+  private async inMergeDir<T>(workspaceId: string, merge: (cwd: string, detached: boolean) => Promise<T>): Promise<T> {
+    const place = await this.refsPlace(workspaceId);
+    if (!place.own) return merge(await this.repoDir(workspaceId), false);
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'hexis-merge-'));
+    try {
+      await this.git(place.cwd, ['worktree', 'add', '--detach', '--force', dir, place.own.commit]);
+      return await merge(dir, true);
+    } finally {
+      await this.git(place.cwd, ['worktree', 'remove', '--force', dir]).catch(() => undefined);
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      await this.git(place.cwd, ['worktree', 'prune']).catch(() => undefined);
+    }
   }
 
   /**
@@ -2829,7 +2850,7 @@ export class GitService implements IGitService {
     title?: string,
   ): Promise<string | null> {
     assertValidBranchName(targetBranch);
-    const cwd = await this.repoDir(baseWorkspaceId);
+    const cwd = await this.refsCwd(baseWorkspaceId);
     // The fetch runs outside the workspace mutex, the way the implicit and
     // per-request fetches do (see `fetchLocks`, `fetchPrRefs`): it writes only
     // `refs/remotes/origin/*` and new objects, never HEAD, the index or the
