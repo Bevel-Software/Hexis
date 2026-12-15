@@ -20,8 +20,7 @@ import { NewPluginDialog } from './NewPluginDialog';
  * The Plugins band of a gallery page — the Library's one plugin renderer,
  * the row the all-plugins index drew, now heading Everything, Owned by me
  * and a team's page above the skill and tool cards. A row is a PLACE: it
- * opens the plugin's page (member view or locked, the page decides), or the
- * caller's own space for the row with no identity.
+ * opens the plugin's page (member view or locked, the page decides).
  *
  * What a row says is the index's grammar, unchanged: an Owner badge for a
  * plugin the caller manages; "Run by …" with the counts as meta when the
@@ -103,8 +102,8 @@ export function PluginRows({
    *  - REQUESTED, once they have asked — stated and not offered, exactly as
    *    the locked page replaces its button with the same word.
    *
-   * A row with neither — the caller's own space, which is not a plugin, and a
-   * plugin whose folder the page cannot address — gets no menu at all.
+   * A row with neither — a plugin whose folder the page cannot address —
+   * gets no menu at all.
    */
   function actionsOf(entry: PluginEntry): ItemAction[] {
     const open: ItemAction = {
@@ -211,9 +210,7 @@ export function PluginRows({
  * Beside the label: `Owner` for a plugin the caller owns (`isOwner` — the
  * listing's owner-lists-only verdict; managing is not owning), and `Private`
  * for one kept private — its rules deny everyone and name only people.
- * A personal space is
- * always the latter; it is also always the reader's, so its row carries the
- * mark on its own. Nothing when neither applies, so the row stays plain text.
+ * Nothing when neither applies, so the row stays plain text.
  */
 function badgesOf(entry: PluginEntry): ReactNode {
   const owner = entry.summary?.isOwner === true;

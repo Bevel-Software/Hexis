@@ -54,7 +54,7 @@ import { NewPluginDialog } from './NewPluginDialog';
  *
  * The nav lists LENSES and PLACES, never individual plugins: Everything and
  * Owned by me, then the groups (Everyone first), then the two roots as file
- * trees. A plugin — the caller's own space included — is reached through the
+ * trees. A plugin is reached through the
  * page it is on: its row on Everything or a team's page, its folder in the
  * Plugins tree. So the
  * plugin verbs (add to, manage access, delete) live on the plugin page and

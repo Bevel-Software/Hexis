@@ -307,8 +307,7 @@ export function PluginsSidebar({
         hidden={view !== 'teams'}
         className="flex flex-col gap-px"
       >
-        {/* Groups only: your own space is not a group — it is reached from
-            its row on Everything and its folder in the Plugins tree. */}
+        {/* Groups only: a person's own skills are in their personal space. */}
         {teams.map(({ name, count, urgent }) =>
           // Orange wins the count slot: members locked out of a skill outrank
           // how much the team can use, which is not the news.

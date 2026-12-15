@@ -46,14 +46,14 @@ export function ownedLensOf(
 /**
  * The plugin rows a gallery filter shows.
  *
- *  - Everything: the caller's own space, then every plugin the index lists,
+ *  - Everything: every plugin the index lists,
  *    members' and locked alike — locked ones are still places on the map.
- *  - Owned by me: the plugins the caller owns (`isOwner`), own space first.
+ *  - Owned by me: the plugins the caller owns (`isOwner`).
  *  - A team: the plugins the team can read, as the server named them; the
  *    counts on those rows are the TEAM's — how many of the plugin's skills
  *    and tools are in the team's slice — so a row never claims more than
  *    the cards beneath it show.
- *  - A plugin's own page and the personal page list items, not plugins.
+ *  - A plugin's own page lists items, not plugins.
  *
  * `query` matches the label, so a search narrows plugins with the cards.
  */
@@ -105,16 +105,12 @@ export function pluginEntriesFor(
 
 /**
  * How many of a plugin's items the catalog holds — by folder OR by link,
- * the way the plugin page lists them. `null` is the caller's own space: in
- * no plugin folder and not a shared skill — a shared skill is nobody's
- * alone, however it is linked.
+ * the way the plugin page lists them.
  */
 export function countKind(
   items: readonly LibraryItem[],
-  plugin: string | null,
+  plugin: string,
   kind: LibraryItem['kind'],
 ): number {
-  return items.filter(
-    (i) => i.kind === kind && (plugin === null ? i.plugin === null && !i.shared : isInPlugin(i, plugin)),
-  ).length;
+  return items.filter((i) => i.kind === kind && isInPlugin(i, plugin)).length;
 }
