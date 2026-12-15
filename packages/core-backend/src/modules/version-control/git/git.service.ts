@@ -3536,6 +3536,33 @@ export class GitService implements IGitService {
   }
 
   /**
+   * Take the commits a default branch's working copy holds beyond the host
+   * off it: they conflict with what the host has, so they will never push.
+   * They are pushed as the branch `draft` (a git branch name, new on the
+   * host), and the working copy goes back to the host's commit. Nothing is
+   * lost: the draft holds every one of them.
+   *
+   * Answers who made the newest of them, for the change request that brings
+   * them back, or null when the working copy holds no commit of its own.
+   */
+  async setUnpushedAside(workspaceId: string, branch: string, draft: string): Promise<{ name: string; email: string } | null> {
+    assertValidBranchName(branch);
+    assertValidBranchName(draft);
+    return this.mutex.run(workspaceId, async () => {
+      const cwd = await this.repoDir(workspaceId);
+      const host = `refs/remotes/origin/${branch}`;
+      const { stdout: ahead } = await this.git(cwd, ['rev-list', '--count', `${host}..HEAD`]);
+      if (Number(ahead.trim()) === 0) return null;
+      const { stdout: by } = await this.git(cwd, ['log', '-1', '--format=%an%x00%ae', 'HEAD']);
+      const [name = '', email = ''] = by.trim().split('\0');
+      // The draft first: only once the host holds the commits does the working copy let go of them.
+      await this.git(cwd, ['push', 'origin', `HEAD:refs/heads/${draft}`]);
+      await this.resetHard(cwd, host);
+      return { name, email };
+    });
+  }
+
+  /**
    * Of `paths` (workspace-relative, as a save names them), the ones this
    * clone of `branch` may still hold something of that the shared repository
    * lacks: the working copy differs from HEAD there (an ignored or untracked

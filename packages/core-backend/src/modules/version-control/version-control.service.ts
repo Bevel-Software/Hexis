@@ -1392,7 +1392,14 @@ export class VersionControlService implements IVersionControlService {
     // over many clones, and one broken clone must not abort the others.
     let pulled: RemoteSyncPullResult;
     try {
-      pulled = await this.git.syncFromRemote(gitId);
+      try {
+        pulled = await this.git.syncFromRemote(gitId);
+      } catch (conflict) {
+        // A default branch whose own commits conflict with the host's: they
+        // become a change request into it, and the pull is made again.
+        if (!(await this.asideOnConflict(branch, conflict))) throw conflict;
+        pulled = await this.git.syncFromRemote(gitId);
+      }
     } catch (err) {
       if (err instanceof RemoteBranchGoneError) {
         // Not a failure: the host deleted the branch, so there is nothing to
@@ -2156,12 +2163,19 @@ export class VersionControlService implements IVersionControlService {
             `non-fast-forward push recovered via pull --rebase for workspace=${workspaceId} branch=${branch} path=${targetPath}`,
           );
         } catch (recoveryErr) {
-          recoveryError = recoveryErr;
-          recoveryDetail = pushFailureDetail(recoveryErr);
-          log.warn(
-            `cooperative recovery (pull-rebase) failed for workspace=${workspaceId} user=${user.id}; handing off to agent:`,
-            { detail: recoveryDetail },
-          );
+          // A default branch whose own commits conflict with the host's: they
+          // become a change request into it, and the branch is the host's again.
+          if (await this.asideOnConflict(branch, recoveryErr)) {
+            recovered = true;
+            this.noteGitSyncOk(workspaceId, branch);
+          } else {
+            recoveryError = recoveryErr;
+            recoveryDetail = pushFailureDetail(recoveryErr);
+            log.warn(
+              `cooperative recovery (pull-rebase) failed for workspace=${workspaceId} user=${user.id}; handing off to agent:`,
+              { detail: recoveryDetail },
+            );
+          }
         }
       }
       if (!recovered) {
@@ -4837,6 +4851,29 @@ export class VersionControlService implements IVersionControlService {
         byUserId: by.id,
         byUserName: by.name,
       });
+    }
+  }
+
+  /**
+   * Late-bound by the composition root: what is done with the commits a
+   * default branch's working copy holds when they conflict with the host's
+   * and cannot be merged. They leave the branch for a draft, and a change
+   * request brings them back into it for a person to settle.
+   */
+  private conflictAside: ((defaultBranch: string, conflictedPaths: string[]) => Promise<void>) | null = null;
+  setConflictAside(aside: (defaultBranch: string, conflictedPaths: string[]) => Promise<void>): void {
+    this.conflictAside = aside;
+  }
+
+  /** True when `err` was a default branch's conflict with the host and its commits were set aside: the branch is the host's again. */
+  private async asideOnConflict(branch: string, err: unknown): Promise<boolean> {
+    if (!(err instanceof PullRebaseConflictError) || !this.conflictAside || !this.kb.isDefaultBranch(branch)) return false;
+    try {
+      await this.conflictAside(branch, err.conflictedPaths);
+      return true;
+    } catch (asideErr) {
+      log.warn(`the conflicting changes on "${branch}" could not be set aside as a change request; the conflict stays:`, { err: asideErr });
+      return false;
     }
   }
 

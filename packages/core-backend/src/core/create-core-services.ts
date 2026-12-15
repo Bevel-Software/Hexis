@@ -1998,12 +1998,65 @@ async function buildCoreServices(
         await workspaceService.writeFile(workspaceIdForBranch(draft), `${kbDirName}/${item.path}`, item.content, {
           author: { name: entry.author.name, email: entry.author.email, ...(entry.madeBy ? { madeBy: entry.madeBy } : {}) },
         });
+        const request = await openConflictRequest(user, draft, entry.branch, [item.path]);
         logger('change-runner').warn(
           `change ${entry.id}: "${item.path}" changed in git and in Hexis in ways that cannot be merged. ` +
-            `${person.email}'s version is on the draft "${gitBranchOf(draft)}"; the branch keeps git's.`,
+            `${person.email}'s version is on the draft "${gitBranchOf(draft)}"${request === null ? '' : `, in change request #${request}`}; the branch keeps git's.`,
         );
       },
     },
+  });
+  /**
+   * A change that conflicts and cannot be merged by itself is not lost and
+   * not left on a draft nobody looks at: a change request brings it into the
+   * default branch, opened as its author, where the conflict is settled like
+   * any other. Answers its number; null when it could not be opened (said in
+   * the log: the draft still holds the change).
+   */
+  const openConflictRequest = async (
+    author: { id: string; email: string; name: string },
+    draft: string,
+    defaultBranch: string,
+    paths: readonly string[],
+  ): Promise<number | null> => {
+    const shown = paths.slice(0, 20).map((p) => `- ${p}`).join('\n');
+    try {
+      const opened = await versionControlService.openChangeRequest(
+        workspaceIdForBranch(draft),
+        { id: author.id, email: author.email, name: author.name },
+        {
+          sourceBranch: draft,
+          targetBranch: defaultBranch,
+          title: `Changes that could not be merged into ${gitBranchOf(defaultBranch)}`.slice(0, 200),
+          description:
+            `These changes were saved in Hexis while the same ${paths.length === 1 ? 'file' : 'files'} changed on the git host, and the two could not be merged automatically. ` +
+            `Nothing was lost: ${gitBranchOf(defaultBranch)} holds the host's version, and this request holds yours. Resolve the conflict here and merge.\n\n${shown}` +
+            (paths.length > 20 ? `\n- and ${paths.length - 20} more` : ''),
+        },
+      );
+      return typeof opened?.number === 'number' ? opened.number : null;
+    } catch (err) {
+      logger('change-runner').warn(`no change request could be opened for the conflicting changes on the draft "${gitBranchOf(draft)}"; the draft holds them:`, { err });
+      return null;
+    }
+  };
+  // The commits a default branch's working copy holds that conflict with the
+  // host's (a save the host refused, then a pull that cannot replay it):
+  // they leave the branch for a draft of their author, and a change request
+  // brings them back.
+  versionControlService.setConflictAside(async (defaultBranch, conflictedPaths) => {
+    const workspaceId = workspaceIdForBranch(defaultBranch);
+    const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
+    // Named before its author is known: the commits must reach the host first.
+    const draft = siblingBranchRef(defaultBranch, `conflict/${stamp}`);
+    const by = await gitService.setUnpushedAside(workspaceId, gitBranchOf(defaultBranch), gitBranchOf(draft));
+    if (by === null) return;
+    const user = by.email ? await authService.getUserByEmail(by.email) : null;
+    const request = user ? await openConflictRequest(user, draft, defaultBranch, conflictedPaths) : null;
+    logger('change-runner').warn(
+      `"${gitBranchOf(defaultBranch)}" held changes that conflict with the git host's and cannot be merged. They are on the draft "${gitBranchOf(draft)}"` +
+        `${request === null ? (user ? '' : ` (their author, ${by.name}, is no account, so no change request was opened)`) : `, in change request #${request}`}; the branch holds the host's version.`,
+    );
   });
   // A merge into a default branch answers once the nodes hold it: what still
   // waits in the queue is committed first (a read of git into the nodes is
