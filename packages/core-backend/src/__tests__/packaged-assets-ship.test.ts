@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { agentGuideDir, coreMigrationsDir, defaultKbTemplateDir, defaultStarterPacksDir, mcpAppDir } from '../assets.js';
+import { agentGuideDir, coreMigrationsDir, defaultStarterPacksDir, mcpAppDir } from '../assets.js';
 
 /**
  * Every asset folder this package reads at run time has to reach the places
@@ -30,7 +30,6 @@ const repoRoot = path.resolve(packageRoot, '..', '..');
 /** The folders assets.ts locates, as names under the package root. */
 const ASSET_DIRS = [
   coreMigrationsDir(),
-  defaultKbTemplateDir(),
   agentGuideDir(),
   mcpAppDir(),
   defaultStarterPacksDir(),
@@ -39,8 +38,8 @@ const ASSET_DIRS = [
 );
 
 describe('the asset folders this package reads at run time', () => {
-  it('are the four assets.ts names', () => {
-    expect(ASSET_DIRS.sort()).toEqual(['agent-guide', 'kb-template', 'mcp-app', 'migrations', 'starter-packs']);
+  it('are the four assets.ts names, with no kb-template', () => {
+    expect(ASSET_DIRS.sort()).toEqual(['agent-guide', 'mcp-app', 'migrations', 'starter-packs']);
   });
 
   it('exist in the source tree', () => {
@@ -62,5 +61,12 @@ describe('the asset folders this package reads at run time', () => {
       const line = `COPY --from=builder /app/packages/core-backend/${dir} packages/core-backend/${dir}`;
       expect(dockerfile, `Dockerfile does not copy ${dir} into the image`).toContain(line);
     }
+  });
+
+  it('are the only folders besides dist the runtime stage copies from this package', () => {
+    const dockerfile = fs.readFileSync(path.join(repoRoot, 'Dockerfile'), 'utf8');
+    const copied = [...dockerfile.matchAll(/^COPY --from=builder \/app\/packages\/core-backend\/(\S+) /gm)].map((m) => m[1]);
+    expect(copied.filter((dir) => dir !== 'dist').sort()).toEqual([...ASSET_DIRS].sort());
+    expect(copied).not.toContain('kb-template');
   });
 });

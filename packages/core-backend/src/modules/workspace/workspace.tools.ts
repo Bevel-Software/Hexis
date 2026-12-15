@@ -2161,6 +2161,17 @@ export function registerWorkspaceTools(
           workspaceIdOf: workspaceIdForBranch,
           access: accessControl,
           assertTextWritable: (path) => assertNotDocumentEdit(readers, path),
+          // A document's text is its extraction, made once and remembered by
+          // content (`searchableText`): the same one a draft's search reads.
+          documentText: async (ctx, branch, path, budget) => {
+            if (!(readers.readerFor(path) instanceof DocumentReader)) return null;
+            const fs = await ctx.getFilesystem(branch);
+            const docs: DocGrepState = { readers, origin: { workspaceId: workspaceIdForBranch(branch) }, uncachedBudget: budget.left, skippedUncached: 0 };
+            // A document that cannot be read (gone since the listing, damaged) holds nothing to search.
+            const found = await searchableText(async (p) => (await fs.readFile(p)) as Buffer, path, docs).catch(() => ({ kind: 'no-text' as const }));
+            budget.left = docs.uncachedBudget;
+            return found.kind === 'text' ? found.text : found.kind === 'budget-skipped' ? 'later' : null;
+          },
         })
       : null;
 

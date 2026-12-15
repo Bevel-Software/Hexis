@@ -12,7 +12,6 @@ import {
   createCoreServices,
   createCoreServer,
   stopCore,
-  defaultKbTemplateDir,
   defaultStarterPacksDir,
   type TenantConfig,
 } from '../../index.js';
@@ -119,7 +118,7 @@ async function startPlatform(ground: Ground) {
     jwtSecret: 'one-change-queue-secret', adminEmail: ADMIN, adminPassword: 'test-password',
     oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
     kbRepoUrl: repository, kbDirName: KB, gitUsername: '', gitToken: '',
-    kbTemplateDir: defaultKbTemplateDir(), starterPacksDir: defaultStarterPacksDir(),
+    starterPacksDir: defaultStarterPacksDir(),
     updateCheckEnabled: false, loginPasswordEnabled: true, allowedEmailDomains: [],
     secretsEncKey: ground.secretsEncKey, internalTokenSecret: 'one-change-queue-internal',
     embedSharedSecret: '', trustProxy: '', gitTimeoutMs: 30_000,

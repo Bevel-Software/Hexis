@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { NodeGitRunner } from '../../../version-control/git/node-git-runner.js';
 import { ClassifiedFailure, classifyGitFailure, failureOf } from '../../../../shared/git-failure.js';
-import { GitRunError, gitCredentials } from '../../../../shared/git.contract.js';
+import { GitRunError, gitCredentials, type GitRunOptions, type IGitRunner } from '../../../../shared/git.contract.js';
 import type { OnServerStart, ServerStartContext, StepResult } from '../on-server-start.js';
 import { newKbStartupRunner, newWorkspaceService } from '../../../../__tests__/workspace-service.js';
 
@@ -82,18 +82,31 @@ function runnerOpts(steps: OnServerStart[], overrides: Record<string, unknown> =
     workspacesRoot,
     setAsideRoot: path.join(root, 'set-aside'),
     kbDirName: 'knowledge-base',
-    templateDir: path.join(root, 'template'),
     defaultBranch: () => primaryBranch(DEFAULT_BRANCH),
     protectedBranches: () => PROTECTED.map(primaryBranch),
     // An unfinished clone made by a suite is abandoned the moment it exists.
     unfinishedCloneQuietMs: 0,
     steps,
-    buildSeedTree: async (dir: string) => {
-      await fs.writeFile(path.join(dir, 'seeded.md'), 'from template', 'utf8');
-      return [];
-    },
     ...overrides,
   };
+}
+
+/**
+ * A git runner that, the first time the empty-remote seed makes its commit,
+ * runs `beforeSeedCommit` first: a concurrent replica landing its own seed
+ * between this one's empty ls-remote and its push.
+ */
+function winnerFirstRunner(beforeSeedCommit: () => Promise<void>): IGitRunner {
+  const inner = new NodeGitRunner(undefined, credentials);
+  let fired = false;
+  const run = async (cwd: string, args: string[], opts?: GitRunOptions) => {
+    if (!fired && args.includes('commit') && args.includes('Start the repository')) {
+      fired = true;
+      await beforeSeedCommit();
+    }
+    return inner.run(cwd, args, opts as GitRunOptions & { encoding?: 'utf8' });
+  };
+  return { defaultTimeoutMs: inner.defaultTimeoutMs, credentials: inner.credentials, run: run as IGitRunner['run'] };
 }
 
 function step(name: string, run: (ctx: ServerStartContext) => Promise<StepResult>): OnServerStart {
@@ -412,10 +425,15 @@ describe('KbStartupRunner', () => {
       }),
     ]).runAll();
     expect(seen.sort()).toEqual(PROTECTED.map(primaryBranch).sort());
+    // One empty commit, the same on every protected branch: no file.
+    const heads = new Set<string>();
     for (const b of PROTECTED) {
+      heads.add((await git(root, ['ls-remote', upstream, `refs/heads/${b}`])).split('\t')[0]!);
       const dir = await checkout(b);
-      expect(await fs.readFile(path.join(dir, 'seeded.md'), 'utf8')).toBe('from template');
+      expect(await git(dir, ['ls-tree', '-r', '--name-only', 'HEAD'])).toBe('');
+      expect((await git(dir, ['rev-list', '--count', 'HEAD'])).trim()).toBe('1');
     }
+    expect(heads.size).toBe(1);
   });
 
   it('rejects a repository URL with embedded credentials — operator error, fail-closed', async () => {
@@ -444,8 +462,9 @@ describe('KbStartupRunner', () => {
 
   it('accepts a concurrent replica\'s seed when the empty-remote seed push loses the race', async () => {
     // The WINNER lands its seed between this replica's empty ls-remote and
-    // its push — buildSeedTree runs exactly in that window, which makes the
-    // race deterministic with real git.
+    // its push — the seed's own commit runs exactly in that window, so a
+    // runner that lets the winner push there makes the race deterministic
+    // with real git.
     const seen: string[] = [];
     vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
@@ -457,7 +476,7 @@ describe('KbStartupRunner', () => {
           }),
         ],
         {
-          buildSeedTree: async (dir: string) => {
+          gitRunner: winnerFirstRunner(async () => {
             const winner = path.join(root, 'winner-seed');
             await fs.mkdir(winner);
             await git(winner, ['init', '-b', DEFAULT_BRANCH]);
@@ -467,9 +486,7 @@ describe('KbStartupRunner', () => {
             await git(winner, ['branch', PROTECTED[1]!]);
             await git(winner, ['remote', 'add', 'origin', upstream]);
             await git(winner, ['push', 'origin', ...PROTECTED]);
-            await fs.writeFile(path.join(dir, 'seeded.md'), 'loser content', 'utf8');
-            return [];
-          },
+          }),
         },
       ).runAll(); // resolves — the loser accepts the winner's identical work
     } finally {
