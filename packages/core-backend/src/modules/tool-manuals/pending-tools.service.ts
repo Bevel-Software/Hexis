@@ -11,6 +11,7 @@ import type { KbContext } from '../../shared/kb-context.js';
 import type { IAccessControl } from '../access/index.js';
 import { readAt, visibleProposedFiles } from '../../shared/pending-proposals.js';
 import { utcpNamespacePrefix } from '../../shared/utcp-namespace.js';
+import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { baseName, normalizeToolManual } from './tool-manuals.service.js';
 import { descriptorsFromMcpJson } from './mcp-json-discovery.js';
 import type {
@@ -58,6 +59,14 @@ export class PendingToolsService implements IPendingToolService {
     private readonly kb: KbContext,
   ) {}
 
+  /** See `ProposalSources.listedAs`. Until told: every path is its own catalogue path. */
+  private listedAs: ((base: string, repoRelPath: string) => string | null) | null = null;
+
+  /** Say how a repository path is named in the catalogue. The spaces are built after this service. */
+  setSpaces(listedAs: (base: string, repoRelPath: string) => string | null): void {
+    this.listedAs = listedAs;
+  }
+
   async listPendingTools(userEmail: string): Promise<PendingTool[]> {
     // The released set, UNFILTERED by the caller's read access — the same
     // reasoning as the skill surface: a tool someone else can read and this
@@ -79,14 +88,15 @@ export class PendingToolsService implements IPendingToolService {
         accessControl: this.accessControl,
         versionControl: this.versionControl,
         kb: this.kb,
+        listedAs: this.listedAs ?? undefined,
       },
       userEmail,
       (p) => isToolDeclaration(p, layout),
     );
 
     const out: PendingTool[] = [];
-    for (const { cr, path, content, isAuthor } of proposed) {
-      for (const descriptor of await this.declarationsIn(cr, path, content, layout)) {
+    for (const { cr, path, listed, content, isAuthor } of proposed) {
+      for (const descriptor of await this.declarationsIn(cr, path, listed, content, layout)) {
         if (released.has(utcpNamespacePrefix(descriptor.name))) continue;
         out.push({
           slug: descriptor.slug,
@@ -118,14 +128,17 @@ export class PendingToolsService implements IPendingToolService {
    */
   private async declarationsIn(
     cr: ChangeRequest,
+    /** Where the file is in its repository: what is read at the request's branch. */
     path: string,
+    /** The same file as the catalogue names it. */
+    listed: string,
     content: string,
     layout: KbLayout,
   ): Promise<ToolManualDescriptor[]> {
-    if (!isMcpJson(path, layout)) {
+    if (!isMcpJson(listed, layout)) {
       let descriptor: ToolManualDescriptor;
       try {
-        descriptor = normalizeToolManual(baseName(path), path, content);
+        descriptor = normalizeToolManual(baseName(listed), listed, content);
       } catch {
         return [];
       }
@@ -143,12 +156,13 @@ export class PendingToolsService implements IPendingToolService {
     // missing manifest costs a sentence, not the card. No separate access
     // check: this caller already passed the write gate on the `mcp.json`
     // beside it, which is the plugin folder's own verdict.
-    const pluginFolder = path.slice(`${layout.pluginsDir}/`.length, -(PLUGIN_MCP_FILE.length + 1));
+    const pluginFolder = listed.slice(`${layout.pluginsDir}/`.length, -(PLUGIN_MCP_FILE.length + 1));
+    // Beside the `mcp.json`, in the repository the request is in.
     const manifest = await readAt(
       this.workspaceService,
-      this.kb.defaultWorkspaceId(),
+      workspaceIdForBranch(cr.base),
       cr.branch,
-      `${layout.pluginsDir}/${pluginFolder}/${PLUGIN_MANIFEST_FILE}`,
+      `${path.slice(0, -(PLUGIN_MCP_FILE.length + 1))}/${PLUGIN_MANIFEST_FILE}`,
     );
     return descriptorsFromMcpJson(pluginFolder, content, manifest, layout);
   }
@@ -167,16 +181,18 @@ function isMcpJson(repoRelPath: string, layout: KbLayout): boolean {
 /**
  * Is this touched path something the tool catalog would read?
  *
- * A `.tool` anywhere under the plugins root — including one loose at the root,
- * which the catalog scanner picks up and which therefore has to be reviewable —
- * or a plugin's `mcp.json`. `Plugins/mcp.json` is not one: there is no plugin
- * there for its servers to belong to.
+ * A `.tool` anywhere in a Skills & Tools space (the path given is already
+ * known to lie in one), including one loose at its top, which the catalog
+ * scanner picks up and which therefore has to be reviewable. Or a plugin's
+ * `mcp.json` in the plugins folder of a deployment from before spaces;
+ * `Plugins/mcp.json` is not one: there is no plugin there for its servers
+ * to belong to.
  */
-function isToolDeclaration(repoRelPath: string, layout: KbLayout): boolean {
-  const segments = repoRelPath.split('/');
-  if (segments[0] !== layout.pluginsDir || segments.length < 2) return false;
+function isToolDeclaration(listedPath: string, layout: KbLayout): boolean {
+  const segments = listedPath.split('/');
+  if (segments.length < 2) return false;
   const last = segments[segments.length - 1] ?? '';
   // Case-insensitive, matching the catalog's own walk.
   if (last.toLowerCase().endsWith('.tool')) return true;
-  return isMcpJson(repoRelPath, layout);
+  return isMcpJson(listedPath, layout);
 }
