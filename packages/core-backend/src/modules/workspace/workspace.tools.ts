@@ -4718,56 +4718,97 @@ export function registerWorkspaceTools(
     }
     // At the cap, say so before a branch is resolved; the slot below counts again.
     await store.assertCanIssue(ctx.user);
-    // Resolves (clones, if need be) the branch's workspace, as a read does —
-    // so an unknown branch is the call's refusal, not every path's.
-    await readFilesystem(ctx, branch);
-    const workspaceId = workspaceIdForBranch(branch);
     const refusedSpelling: { path: string; reason: string }[] = [];
-    const requested: string[] = [];
+    /**
+     * The requested paths, by the branch they are read on. A path names its
+     * space first, and each space is in a repository of its own or shares
+     * one: a path is read on `branch` as its space's repository has it.
+     * `outward` turns a path of that repository back into the one a caller
+     * passes.
+     */
+    const groups = new Map<string, { branch: string; requested: string[]; outward: (p: string) => string }>();
     for (const p of raw as string[]) {
       try {
         // As written: a name may begin or end with a space, and trimming it
         // would ask for another file. A trailing slash is the one spelling
         // folded, so `Shared/` and `Shared` are one request, not two zips.
-        requested.push(normalizeWorkspacePath(p, kbDirName).replace(/\/+$/, ''));
+        const asked = normalizeWorkspacePath(p, kbDirName).replace(/\/+$/, '');
+        if (!spaces) {
+          const group = groups.get(branch) ?? { branch, requested: [], outward: (q: string) => q };
+          group.requested.push(asked);
+          groups.set(branch, group);
+          continue;
+        }
+        const address = spaces.resolve(branch, toKbRelative(asked, kbDirName) ?? '');
+        if (address.space === null || address.repositoryKey === null) {
+          refusedSpelling.push({
+            path: p,
+            reason: address.space === null ? 'name a file or a folder of a space' : 'a personal space is kept in the database: read its files with read_file',
+          });
+          continue;
+        }
+        const key = address.repositoryKey;
+        const group = groups.get(address.branch) ?? {
+          branch: address.branch,
+          requested: [],
+          outward: (q: string) => {
+            const inSpace = spaces.spacePathOf(key, toKbRelative(q, kbDirName) ?? '');
+            return inSpace === null ? q : `${kbDirName}/${inSpace}`;
+          },
+        };
+        group.requested.push(address.path === '' ? kbDirName : `${kbDirName}/${address.path}`);
+        groups.set(address.branch, group);
       } catch (err) {
         if (!hasHttpStatus(err)) throw err;
         refusedSpelling.push({ path: p, reason: err.message });
       }
     }
+    // Resolves (clones, if need be) each branch's workspace, as a read does —
+    // so an unknown branch is the call's refusal, not every path's.
+    if (groups.size === 0) await readFilesystem(ctx, branch);
+    for (const group of groups.values()) await readFilesystem(ctx, group.branch);
     // A slot is taken before anything is built (a caller at the cap is told
     // so at once) and given back when nothing is issued.
     return store.withRequestSlot(ctx.user, async (issue) => {
-      const built = await buildDownload(requested, {
-        kbDirName,
-        maxBytes: ZIP_DOWNLOAD_MAX_BYTES,
-        maxFiles: DOWNLOAD_MAX_FILES,
-        candidatesAt: (p) => ctx.workspaceService.downloadCandidatesAt(workspaceId, p),
-        canReadBatch: (paths) => accessControl.canReadBatch(workspaceId, ctx.user.email, paths),
-        canDownloadBatch: (paths) => accessControl.canDownloadBatch(workspaceId, ctx.user.email, paths),
-        // The folder-level gate the app's zip route applies, before the files.
-        canDownloadFolder: (p) =>
-          accessControl.canDownload(workspaceId, ctx.user.email, toKbRelative(p, kbDirName) ?? p),
-        notifyRead: (p) => notifyAgentRead(agentAccessGate, ctx, branch, p),
-        readFile: (p) => ctx.workspaceService.readFileBinary(workspaceId, p),
-        contentTypeOf: downloadContentType,
-      });
-      const refused = [...refusedSpelling, ...built.refused];
-      if (built.artifacts.length === 0) {
+      const refused = [...refusedSpelling];
+      const files: { path: string; bytes: number; sha256: string }[] = [];
+      const folders: { path: string; bytes: number; files: string[] }[] = [];
+      const fileArtifacts: Awaited<ReturnType<typeof buildDownload>>['artifacts'] = [];
+      const folderArtifacts: typeof fileArtifacts = [];
+      for (const group of groups.values()) {
+        const workspaceId = workspaceIdForBranch(group.branch);
+        const built = await buildDownload(group.requested, {
+          kbDirName,
+          maxBytes: ZIP_DOWNLOAD_MAX_BYTES,
+          maxFiles: DOWNLOAD_MAX_FILES,
+          candidatesAt: (p) => ctx.workspaceService.downloadCandidatesAt(workspaceId, p),
+          canReadBatch: (paths) => accessControl.canReadBatch(workspaceId, ctx.user.email, paths),
+          canDownloadBatch: (paths) => accessControl.canDownloadBatch(workspaceId, ctx.user.email, paths),
+          // The folder-level gate the app's zip route applies, before the files.
+          canDownloadFolder: (p) => accessControl.canDownload(workspaceId, ctx.user.email, toKbRelative(p, kbDirName) ?? p),
+          notifyRead: (p) => notifyAgentRead(agentAccessGate, ctx, group.branch, p),
+          readFile: (p) => ctx.workspaceService.readFileBinary(workspaceId, p),
+          contentTypeOf: downloadContentType,
+        });
+        // Each answer names paths as the caller would pass them.
+        refused.push(...built.refused.map((r) => ({ ...r, path: group.outward(r.path) })));
+        files.push(...built.files.map((f) => ({ ...f, path: group.outward(f.path) })));
+        folders.push(...built.folders.map((f) => ({ path: group.outward(f.path), bytes: f.bytes, files: f.files.map(group.outward) })));
+        fileArtifacts.push(...built.artifacts.slice(0, built.files.length));
+        folderArtifacts.push(...built.artifacts.slice(built.files.length));
+      }
+      // One artifact per file, then one per folder: the order the links come back in.
+      const artifacts = [...fileArtifacts, ...folderArtifacts];
+      if (artifacts.length === 0) {
         return { expiresAt: null, expiresInSeconds: 0, files: [], folders: [], refused };
       }
-      const issued = await issue(built.artifacts);
+      const issued = await issue(artifacts);
       const urls = issued.downloadUrls;
       return {
         expiresAt: issued.expiresAt,
         expiresInSeconds: issued.expiresInSeconds,
-        files: built.files.map((f, i) => ({ ...f, downloadUrl: urls[i]! })),
-        folders: built.folders.map((f, i) => ({
-          path: f.path,
-          bytes: f.bytes,
-          downloadUrl: urls[built.files.length + i]!,
-          files: f.files,
-        })),
+        files: files.map((f, i) => ({ ...f, downloadUrl: urls[i]! })),
+        folders: folders.map((f, i) => ({ ...f, downloadUrl: urls[files.length + i]! })),
         refused,
       };
     });
