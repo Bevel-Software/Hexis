@@ -1999,6 +1999,11 @@ async function buildCoreServices(
     // The views the endpoint serves over resources/read, and the tools that
     // carry them.
     mcpAppService,
+    // The last client (harness) each principal reported — written when a
+    // request names one (header, known User-Agent or initialize) and read by
+    // the principal list's "last seen with". The same service that records
+    // the events keeps the value on the principal rows.
+    agentAuditService,
   );
   // A changed secret invalidates what the proxy built from the old value for
   // that user (null = shared secret → everyone): remembered manual failures,

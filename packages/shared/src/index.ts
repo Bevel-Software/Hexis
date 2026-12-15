@@ -2,6 +2,9 @@
 export * from './auth/types.js';
 export * from './auth/password-policy.js';
 
+// The client (harness) behind an agent call — what the Audit log records and shows
+export * from './agent-client.js';
+
 // Chat
 export * from './chat/types.js';
 

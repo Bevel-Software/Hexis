@@ -54,7 +54,7 @@ import {
   type SkillSummary,
   type LoadedSkill,
 } from '@bevel-software/platform-mcp-core';
-import type { KbLayout } from '@bevel-software/platform-shared';
+import { parseClientInfo, type AgentClientValue, type KbLayout } from '@bevel-software/platform-shared';
 import { bevelSecretsLoaderConfig, type ForcedRefreshOutcome, type ISecretsVaultService, scopesCovered, userSecretGap } from '../secrets-vault/index.js';
 import { EXTERNAL_KB_MANUAL_NAME } from '../tool-manuals/index.js';
 import type { IToolManualService } from '../tool-manuals/index.js';
@@ -63,7 +63,8 @@ import { installDocumentResponses, installFileBodies, type DocumentResponseRead 
 import type { HiddenToolSource } from '../../shared/hidden-tools.js';
 import { seedBevelHostedManualVars } from '../../shared/utcp-namespace.js';
 import type { InternalTokenService } from '../tool-auth/index.js';
-import { RequestAudit, type IAgentEventRecorder, type RecordedPrincipal } from '../audit/index.js';
+import { RequestAudit, type IAgentClientTracker, type IAgentEventRecorder, type RecordedPrincipal } from '../audit/index.js';
+import type { AgentEventClient } from '../audit/index.js';
 import { ManualFailureMemo } from './manual-failure-memo.js';
 import { DownstreamPool, POOL_KEY_SEPARATOR, type DownstreamPoolOptions, type Lease } from './downstream-pool.js';
 import { SurfaceLogThrottle } from './surface-log-throttle.js';
@@ -299,6 +300,22 @@ export interface McpCaller {
    * served the person's own tools, as their agent is.
    */
   page?: string | null;
+  /**
+   * The client (harness) this request's caller-side sources named, as the
+   * route parsed it: a valid `X-Bevel-Client` header, else a User-Agent with
+   * a known harness prefix. The route hands it only to callers that have a
+   * principal of their own; a session's calls belong to a page or to nobody,
+   * so the route drops it there. The first client source of a request.
+   */
+  headerClient?: AgentClientValue | null;
+  /**
+   * Which source named `headerClient`: the proxy's header itself, or the
+   * harness's User-Agent on a direct connection. The service reads an
+   * `initialize`'s clientInfo beside a User-Agent client — both are the
+   * harness's own report — but never beside the proxy's header, whose
+   * initialize names the proxy's own upstream MCP client.
+   */
+  headerClientSource?: 'header' | 'user-agent';
 }
 
 /**
@@ -616,6 +633,11 @@ export class McpService {
      * host preload a failure and show an empty frame.
      */
     private readonly mcpApps?: { manifest(): Promise<McpAppManifest> },
+    /**
+     * Reads and stores the last client a principal reported. Optional like
+     * the others; without it nothing is stored.
+     */
+    private readonly clientTracker?: IAgentClientTracker,
   ) {
     this.downstream = new DownstreamPool<PooledDownstream>({
       ...opts.downstreamPool,
@@ -691,6 +713,59 @@ export class McpService {
   }
 
   /**
+   * The client (harness) one request's calls are recorded under, from the
+   * first source that names one:
+   *
+   *   1. The client the route named: a valid `X-Bevel-Client` header, or a
+   *      User-Agent with a known harness prefix. What the local proxy sends
+   *      so the server sees the harness behind it, not the proxy's own
+   *      upstream MCP client.
+   *
+   * An `initialize` in the request still REPORTS its clientInfo — stored on
+   * the principal, which the Audit log shows as "last seen with", from every
+   * initialize whose clientInfo is usable — but it names no event client: the
+   * request's own calls would all carry the handshake's value, and a
+   * stateless later call of the same key would carry none. Beside the proxy's
+   * header the handshake is left unread: there it names the proxy's own
+   * upstream MCP client, not the harness.
+   *
+   * A request that names no client records none: the principal's last
+   * reported client is never written into an event, because a shared key
+   * would then name a call after whichever harness reported last.
+   */
+  private resolveClient(
+    caller: McpCaller,
+    messages: unknown,
+    principal: { kind: 'key' | 'agent'; id: string },
+  ): AgentEventClient | null {
+    // The event client is the request's own caller-side report: what the
+    // route named, a proxy header or a known-harness User-Agent. An
+    // initialize never names an event — the endpoint is stateless, so the
+    // handshake would ride every later call of the same key.
+    //
+    // The principal's last reported client is ONE write, resolved before it
+    // is stored, with the most precise source winning:
+    //
+    //   proxy header > initialize clientInfo > User-Agent
+    //
+    // Beside the proxy header the handshake is left unread — there it names
+    // the proxy's own upstream MCP client, not the harness. Resolving first
+    // matters because the store's updates are fire-and-forget: two calls
+    // would race, and which UPDATE lands last would decide the value.
+    if (caller.headerClient && caller.headerClientSource === 'header') {
+      this.clientTracker?.noteLastClient(principal, caller.headerClient);
+      return caller.headerClient;
+    }
+    const reported = (Array.isArray(messages) ? messages : [messages]).find((m) => isInitializeRequest(m));
+    const fromInitialize = reported
+      ? parseClientInfo((reported as { params?: { clientInfo?: unknown } }).params?.clientInfo)
+      : null;
+    const lastReported = fromInitialize ?? caller.headerClient ?? null;
+    if (lastReported) this.clientTracker?.noteLastClient(principal, lastReported);
+    return caller.headerClient ?? null;
+  }
+
+  /**
    * Build the MCP `Server` for ONE request. The route connects it to a fresh
    * stateless transport, lets it answer, and closes both with the response.
    *
@@ -752,10 +827,21 @@ export class McpService {
           : page
             ? { kind: 'page', path: page }
             : null;
+    // The client (harness) this request's calls are recorded under, resolved
+    // once per request by resolveClient (the client the route named — header
+    // or known-harness User-Agent). An initialize in the request feeds only
+    // the principal's "last seen with". A page's calls carry no client,
+    // whatever the request claims (the route already drops a session's
+    // header).
+    const client =
+      principal && principal.kind !== 'page' && this.auditRecorder
+        ? await this.resolveClient(caller, messages, principal)
+        : null;
     const audit =
       this.auditRecorder && principal
         ? new RequestAudit(this.auditRecorder, caller.credentialUserId ?? userId, principal, {
             kbManualName: EXTERNAL_KB_MANUAL_NAME,
+            client,
             // A bot's request names both: the person (above) and the bot —
             // the bot it was made as, too, when it could not act as it.
             ...(caller.credentialUserId

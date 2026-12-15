@@ -11,6 +11,7 @@ import { listPrincipals, revokeAgent, revokeKey, type AuditPrincipal } from '../
 import { connectedAsLabel } from '../../agents';
 import { groupByAccount, principalKey } from './principal-grouping';
 import { AuditEventsPanel } from './AuditEventsPanel';
+import { clientDisplayLine } from './client-label';
 
 /**
  * The shared formatter, plus the one word it deliberately leaves to the caller:
@@ -296,6 +297,15 @@ export function AuditLogPage() {
                                     <span title={formatAbsolute(p.lastUsedAt)}>
                                       {p.lastUsedAt === null ? 'No calls on record' : `Last used ${formatRelative(p.lastUsedAt)}`}
                                     </span>
+                                    {/* The harness the connection last reported, through an initialize
+                                        or a valid header. Kept when the row is revoked, so its history
+                                        stays readable; a page acts as its viewer and never has one. */}
+                                    {p.kind !== 'page' && p.lastClient?.name && (
+                                      <>
+                                        {' · '}
+                                        <span>Last seen with: {clientDisplayLine(p.lastClient)}</span>
+                                      </>
+                                    )}
                                     {revoked && (
                                       <>
                                         {' · '}

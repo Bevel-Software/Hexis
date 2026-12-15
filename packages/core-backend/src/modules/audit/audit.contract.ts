@@ -1,4 +1,5 @@
 import type { ConnectedAs } from '../bots/index.js';
+import type { AgentClientValue } from '@bevel-software/platform-shared';
 /**
  * The Audit log's contracts: what an external agent's activity is recorded
  * as, who a recorded call is attributed to, and the two services around
@@ -46,6 +47,12 @@ export type AuditPrincipalRef = { kind: 'key'; id: string } | { kind: 'agent'; i
 
 /** Who a call is attributed to, as the recorder takes it: a page by its path, the recorder knows the person. */
 export type RecordedPrincipal = { kind: 'key'; id: string } | { kind: 'agent'; id: string } | { kind: 'page'; path: string };
+
+/** A principal whose client the server can name and store: a connection key or an agent connection. */
+export type ClientPrincipal = { kind: 'key'; id: string } | { kind: 'agent'; id: string };
+
+/** The client (harness) a call was made with, as its own request reported it. */
+export type AgentEventClient = AgentClientValue;
 
 /** The longest page path a page principal may carry. A path is a file in the knowledge base, never longer. */
 export const MAX_PAGE_PATH_LENGTH = 1024;
@@ -103,6 +110,12 @@ export interface AgentEventInput {
   name: string;
   outcome: AgentEventOutcome;
   durationMs: number | null;
+  /**
+   * The client (harness) this call's own request named, as it reported
+   * itself; null when the request named none, and always null for a page's
+   * calls. Self-reported and recorded for the log only.
+   */
+  client: AgentEventClient | null;
 }
 
 /**
@@ -149,6 +162,12 @@ export interface AuditPrincipal {
    * Absent for a page, which acts as its viewer.
    */
   connectedAs?: ConnectedAs;
+  /**
+   * For a key or an agent connection: the client (harness) it last reported,
+   * through an `initialize`, a valid `X-Bevel-Client` header or a known
+   * harness User-Agent. Null when it reported none. Absent for a page.
+   */
+  lastClient?: AgentClientValue | null;
 }
 
 /** One event as the page reads it. */
@@ -159,6 +178,8 @@ export interface AgentEventView {
   name: string;
   outcome: AgentEventOutcome;
   at: number;
+  /** The client the call was made with, or null for a call recorded before this, or one with no source. */
+  client: AgentEventClient | null;
 }
 
 export interface AgentEventPage {
@@ -192,6 +213,21 @@ export interface IAgentAuditService {
    * {@link AuditPrincipalNotFoundError} when nothing matches.
    */
   revokeConnection(id: string, by: 'owner' | 'admin', ownerUserId?: string): Promise<void>;
+}
+
+/**
+ * The last client a connection key or agent connection reported, and the one
+ * place that stores it. A request reports what it carried, fire-and-forget,
+ * like the recording beside it. No request reads the stored value; only the
+ * principal list does.
+ */
+export interface IAgentClientTracker {
+  /**
+   * Store the client the principal just reported. Writes only when the value
+   * differs from the stored one, so a plain tool call pays no update. Never
+   * throws and never blocks the call it was reported by.
+   */
+  noteLastClient(principal: ClientPrincipal, client: AgentClientValue): void;
 }
 
 /**

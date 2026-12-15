@@ -1,5 +1,5 @@
-import { and, count, desc, eq, inArray, isNotNull, isNull, lt, max, min, or, type SQL } from 'drizzle-orm';
-import { parseRetentionWindow } from '@bevel-software/platform-shared';
+import { and, count, desc, eq, inArray, isNotNull, isNull, lt, max, min, or, sql, type SQL } from 'drizzle-orm';
+import { parseRetentionWindow, type AgentClientValue } from '@bevel-software/platform-shared';
 import { logger } from '../../shared/logging.js';
 import type { Database } from '../database/index.js';
 import { agentConnections, agentEvents, externalApiKeys, oauthTokens, users } from '../database/index.js';
@@ -18,7 +18,9 @@ import {
   type AuditPrincipal,
   type AuditPrincipalRef,
   type AuditScope,
+  type ClientPrincipal,
   type IAgentAuditService,
+  type IAgentClientTracker,
   type IAgentConnectionStatus,
   type IAgentEventRecorder,
   type IAgentLastCalls,
@@ -46,7 +48,7 @@ const PRUNE_INTERVAL_MS = 60 * 60_000;
  * so their summary shape (kind, revoked-by, …) has exactly one definition.
  */
 export class AgentAuditService
-  implements IAgentAuditService, IAgentEventRecorder, IAgentConnectionStatus, IAgentLastCalls
+  implements IAgentAuditService, IAgentEventRecorder, IAgentConnectionStatus, IAgentLastCalls, IAgentClientTracker
 {
   private lastPruneAt = 0;
 
@@ -79,6 +81,8 @@ export class AgentAuditService
         durationMs: event.durationMs,
         botUserId: event.botUserId ?? null,
         at: new Date(this.now()),
+        clientName: event.client?.name ?? null,
+        clientVersion: event.client?.version ?? null,
       })
       .then(
         () => this.maybePrune(),
@@ -103,6 +107,51 @@ export class AgentAuditService
     } catch (err) {
       log.warn('agent-event prune failed (non-fatal):', { err });
     }
+  }
+
+  /**
+   * Store the client the principal just reported — an `initialize`'s
+   * `clientInfo`, a valid `X-Bevel-Client` header or a known User-Agent — as
+   * its last reported client, so the principal list can say "last seen
+   * with". It never names an event. One conditional UPDATE, not a
+   * read-then-write: the row itself decides, so an unchanged client matches
+   * nothing and the header every request carries costs no extra read.
+   * Fire-and-forget: a failure is logged, and the call that reported goes on.
+   */
+  noteLastClient(principal: ClientPrincipal, client: AgentClientValue): void {
+    void this.noteLastClientWhenChanged(principal, client).catch((err) =>
+      log.warn('storing the last reported client failed:', { err }),
+    );
+  }
+
+  private async noteLastClientWhenChanged(principal: ClientPrincipal, client: AgentClientValue): Promise<void> {
+    if (principal.kind === 'key') {
+      await this.db
+        .update(externalApiKeys)
+        .set({ lastClientName: client.name, lastClientVersion: client.version })
+        .where(
+          and(
+            eq(externalApiKeys.id, principal.id),
+            or(
+              sql`${externalApiKeys.lastClientName} is distinct from ${client.name}`,
+              sql`${externalApiKeys.lastClientVersion} is distinct from ${client.version}`,
+            ),
+          ),
+        );
+      return;
+    }
+    await this.db
+      .update(agentConnections)
+      .set({ lastClientName: client.name, lastClientVersion: client.version })
+      .where(
+        and(
+          eq(agentConnections.id, principal.id),
+          or(
+            sql`${agentConnections.lastClientName} is distinct from ${client.name}`,
+            sql`${agentConnections.lastClientVersion} is distinct from ${client.version}`,
+          ),
+        ),
+      );
   }
 
   async listPrincipals(scope: AuditScope): Promise<AuditPrincipal[]> {
@@ -165,6 +214,8 @@ export class AgentAuditService
         eventCount: totals.get(k.id)?.n ?? 0,
         user: k.user,
         connectedAs: connectedAs.get(k.id),
+        // The key summary already carries the value in the read API's shape.
+        lastClient: k.lastClient ?? null,
       })),
       ...connectionRows.map(({ connection: c, user }) => ({
         kind: 'agent' as const,
@@ -177,6 +228,7 @@ export class AgentAuditService
         eventCount: totals.get(c.id)?.n ?? 0,
         user,
         connectedAs: connectedAs.get(c.id),
+        lastClient: c.lastClientName ? { name: c.lastClientName, version: c.lastClientVersion ?? null } : null,
       })),
       ...pageRows.flatMap((r) =>
         r.pagePath
@@ -318,6 +370,8 @@ export class AgentAuditService
           name: agentEvents.name,
           outcome: agentEvents.outcome,
           at: agentEvents.at,
+          clientName: agentEvents.clientName,
+          clientVersion: agentEvents.clientVersion,
         })
         .from(agentEvents)
         .where(and(byPrincipal, after))
@@ -334,6 +388,9 @@ export class AgentAuditService
       name: r.name,
       outcome: r.outcome as AgentEventView['outcome'],
       at: r.at.getTime(),
+      // A row written before these columns existed names no client; the read
+      // API returns `client: null` for it, never a guessed value.
+      client: r.clientName ? { name: r.clientName, version: r.clientVersion ?? null } : null,
     }));
     const last = pageRows[pageRows.length - 1];
     return {

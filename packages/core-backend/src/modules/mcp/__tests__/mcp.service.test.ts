@@ -8,7 +8,7 @@ import { McpService } from '../mcp.service.js';
 import { fakeParkedResults } from '../../../__tests__/parked-results.js';
 import { createManualRoutes, ToolRegistry, GUIDE_FIRST_SENTENCE } from '../../tool-registry/index.js';
 import { toolDef } from '../../tool-helpers/index.js';
-import type { AgentEventInput, IAgentEventRecorder } from '../../audit/index.js';
+import type { AgentEventInput, IAgentClientTracker, IAgentEventRecorder } from '../../audit/index.js';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { TOOL_PREFIX_LINE, platformInstructions } from '../../agent-instructions/index.js';
 import { splitCallLine } from '@bevel-software/platform-mcp-core';
@@ -54,6 +54,14 @@ async function setup(deps?: {
   extraTools?: string[];
   /** The Audit log's recorder, when a test watches what gets recorded. */
   auditRecorder?: IAgentEventRecorder;
+  /** The last-client store the proxy reads and reports through, when a test watches client attribution. */
+  clientTracker?: IAgentClientTracker;
+  /** The client a valid `X-Bevel-Client` header named, as the route passes it on. */
+  headerClient?: { name: string; version: string | null };
+  /** `null` sends no handshake at all — the shape of a later stateless request. */
+  init?: { clientInfo?: { name?: string; version?: string } } | null;
+  /** Which source named `headerClient`, as the route reports it. */
+  headerClientSource?: 'header' | 'user-agent';
   /** The agent connection an OAuth caller arrived through (with `tokenId: null`). */
   connectionId?: string | null;
   /** The bot the credential connects as; absent = Myself. */
@@ -242,10 +250,23 @@ async function setup(deps?: {
     undefined, // internalTokens — the fake loopback here accepts any bearer
     deps?.revokeOAuthAccess,
     deps?.auditRecorder,
+    undefined, // mcpApps — no resource views in these tests
+    deps?.clientTracker,
   );
   lastService = mcp;
   const tokenId = deps?.tokenId === undefined ? 'tok-1' : deps.tokenId;
-  return connectClient(mcp, tokenId, deps?.connectionId ?? null, deps?.botUserId ?? null);
+  return connectClient(
+    mcp,
+    tokenId,
+    deps?.connectionId ?? null,
+    deps?.botUserId ?? null,
+    deps?.headerClient,
+    // An explicit `init: null` means a bare tools/list; absent means the
+    // default handshake (?? would turn the null into the default).
+    deps && deps.init !== undefined ? deps.init : {},
+    undefined,
+    deps?.headerClientSource,
+  );
 }
 
 /** The service `setup` built last — for a test that needs a SECOND request against the same service. */
@@ -256,14 +277,24 @@ let lastService: McpService | undefined;
  * server per HTTP request; a test that needs to observe state the service
  * keeps ACROSS requests (the failure memo, the pool) opens a second one here.
  * The initialize message is passed so the server carries instructions,
- * exactly as the route's initialize request would.
+ * exactly as the route's initialize request would. `init: null` sends a bare
+ * `tools/list` instead — the shape of a LATER request on a stateless
+ * connection, which carries no handshake.
  */
 async function connectClient(
   mcp: McpService,
   tokenId: string | null,
   connectionId: string | null = null,
   botUserId: string | null = null,
+  headerClient?: { name: string; version: string | null },
+  init: { clientInfo?: { name?: string; version?: string } } | null = {},
+  page?: string | null,
+  headerClientSource?: 'header' | 'user-agent',
 ): Promise<Client> {
+  const messages =
+    init === null
+      ? { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }
+      : { jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test-client', version: '0.0.0', ...init.clientInfo } } };
   const server = await mcp.createRequestServer(
     {
       userId: 'user-A',
@@ -271,8 +302,10 @@ async function connectClient(
       connectionId,
       ...(botUserId ? { connectionChoice: { botUserId, agentPath: null } } : {}),
       bearer: 'bevel_testkey',
+      ...(page ? { page } : {}),
+      ...(headerClient ? { headerClient, headerClientSource } : {}),
     },
-    { jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test-client', version: '0.0.0' } } },
+    messages,
   );
 
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -905,16 +938,16 @@ describe('McpService — a collision ends when its sibling is renamed away', () 
   });
 });
 
-describe('McpService — the Audit log records what an agent calls', () => {
-  /** A recorder that keeps every event, and the same thing as the proxy's collaborator type. */
-  function spyRecorder(): IAgentEventRecorder & { events: AgentEventInput[] } {
-    const events: AgentEventInput[] = [];
-    return { events, record: (e) => void events.push(e) };
-  }
-  const text = (res: Awaited<ReturnType<Client['callTool']>>) => (res.content as Array<{ text: string }>)[0].text;
-  // Recording is fire-and-forget behind the call; give the microtasks a turn.
-  const settle = () => new Promise((r) => setTimeout(r, 10));
+/** A recorder that keeps every event, and the same thing as the proxy's collaborator type. */
+function spyRecorder(): IAgentEventRecorder & { events: AgentEventInput[] } {
+  const events: AgentEventInput[] = [];
+  return { events, record: (e) => void events.push(e) };
+}
+const text = (res: Awaited<ReturnType<Client['callTool']>>) => (res.content as Array<{ text: string }>)[0].text;
+// Recording is fire-and-forget behind the call; give the microtasks a turn.
+const settle = () => new Promise((r) => setTimeout(r, 10));
 
+describe('McpService — the Audit log records what an agent calls', () => {
   it('records a direct platform tool call as a hexis capability under the connection key, with its outcome', async () => {
     const recorder = spyRecorder();
     const client = await setup({ auditRecorder: recorder });
@@ -1089,5 +1122,226 @@ describe('McpService — the Audit log records what an agent calls', () => {
     expect(recorder.events).toEqual([
       expect.objectContaining({ kind: 'capability', name: 'ask', outcome: 'denied', durationMs: null }),
     ]);
+  });
+});
+
+/**
+ * The harness (MCP client) behind a recorded call. An event names the client
+ * its OWN request reported: a valid `X-Bevel-Client` header. A request with
+ * no header (or no usable one) records no client — the principal's last
+ * reported client is never written into an event, because a shared key would
+ * then name a call after whichever harness reported last. A report (header or
+ * an `initialize`'s clientInfo) is still stored on the principal, which the
+ * Audit log shows as "last seen with".
+ */
+describe('McpService — the Audit log names the harness behind a call', () => {
+
+  /** A last-client store over a map, the way AgentAuditService keeps it on the principal rows. */
+  function mapTracker(): IAgentClientTracker & { store: Map<string, string> } {
+    const store = new Map<string, string>();
+    return {
+      store,
+      noteLastClient: (p, c) => void store.set(`${p.kind}:${p.id}`, `${c.name}/${c.version ?? ''}`),
+    };
+  }
+
+  /** A second request's server on the service `setup` built last, with no handshake in it. */
+  async function laterClient(tokenId: string | null, headerClient?: { name: string; version: string | null }) {
+    return connectClient(lastService!, tokenId, null, null, headerClient, null);
+  }
+
+  it('records no client on a key call without a header, even though the key reported one earlier', async () => {
+    const recorder = spyRecorder();
+    const tracker = mapTracker();
+    // The key's last reported client is on its row (an earlier request put it
+    // there); this request carries no header and no handshake.
+    tracker.store.set('key:tok-1', 'cursor/1.4');
+    const client = await setup({ auditRecorder: recorder, clientTracker: tracker, init: null });
+    await client.callTool({ name: 'ask', arguments: { body: { prompt: 'hello' } } });
+    await settle();
+
+    expect(recorder.events[0]).toMatchObject({ principal: { kind: 'key', id: 'tok-1' }, name: 'ask', outcome: 'ok' });
+    expect(recorder.events[0].client).toBeNull();
+  });
+
+  it('records no client on an agent connection call without a header, even though the connection reported one earlier', async () => {
+    const recorder = spyRecorder();
+    const tracker = mapTracker();
+    tracker.store.set('agent:conn-1', 'pi/0.52.0');
+    const client = await setup({ auditRecorder: recorder, clientTracker: tracker, tokenId: null, connectionId: 'conn-1', init: null });
+    await client.callTool({ name: 'ask', arguments: { body: { prompt: 'hello' } } });
+    await settle();
+
+    expect(recorder.events[0]).toMatchObject({ principal: { kind: 'agent', id: 'conn-1' }, name: 'ask', outcome: 'ok' });
+    expect(recorder.events[0].client).toBeNull();
+  });
+
+  it("stores an initialize's clientInfo on the principal, and records no client on a later call", async () => {
+    const recorder = spyRecorder();
+    const tracker = mapTracker();
+    // The handshake travels alone (the SDK refuses initialize with another
+    // message), so it records no event; it feeds "last seen with" only.
+    await setup({ auditRecorder: recorder, clientTracker: tracker });
+    await settle();
+    expect(recorder.events).toHaveLength(0);
+    expect(tracker.store.get('key:tok-1')).toBe('test-client/0.0.0');
+
+    // A later stateless request of the same key, without a header: no client
+    // on the event. The stored value names no call.
+    const later = await laterClient('tok-1');
+    await later.callTool({ name: 'ask', arguments: { body: { prompt: 'again' } } });
+    await settle();
+    expect(recorder.events.at(-1)!.client).toBeNull();
+  });
+
+  it('records no client when no source has one', async () => {
+    const recorder = spyRecorder();
+    const tracker = mapTracker();
+    // A key that never sent a handshake, in a request with neither header nor initialize.
+    const client = await setup({ auditRecorder: recorder, clientTracker: tracker, init: null });
+    await client.callTool({ name: 'ask', arguments: { body: { prompt: 'hello' } } });
+    await settle();
+
+    expect(recorder.events[0]).toMatchObject({ principal: { kind: 'key', id: 'tok-1' } });
+    expect(recorder.events[0].client).toBeNull();
+  });
+
+  it("lets the proxy header win over the proxy's own upstream client, and stores the harness as the principal's last client", async () => {
+    const recorder = spyRecorder();
+    const tracker = mapTracker();
+    // The proxy's own UTCP client names itself in the handshake; the header
+    // names the harness behind the proxy.
+    const client = await setup({
+      auditRecorder: recorder,
+      clientTracker: tracker,
+      headerClient: { name: 'pi', version: '0.52.0' },
+      headerClientSource: 'header',
+      init: { clientInfo: { name: 'utcp-mcp-client' } },
+    });
+
+    await client.callTool({ name: 'ask', arguments: { body: { prompt: 'hello' } } });
+    await settle();
+
+    expect(recorder.events[0].client).toEqual({ name: 'pi', version: '0.52.0' });
+    expect(tracker.store.get('key:tok-1')).toBe('pi/0.52.0');
+  });
+
+  it("reads the handshake beside a User-Agent client too, and the handshake's own report is the one the principal keeps", async () => {
+    const recorder = spyRecorder();
+    const tracker = mapTracker();
+    // A direct harness: no proxy header, a User-Agent the server knows, and
+    // its handshake in the same request. The service reads clientInfo from
+    // every initialize; one harness names itself twice here, at slightly
+    // different values in this test, so the assertion can see WHICH report
+    // the principal kept.
+    await setup({
+      auditRecorder: recorder,
+      clientTracker: tracker,
+      headerClient: { name: 'claude-code', version: '2.1.332' },
+      headerClientSource: 'user-agent',
+      init: { clientInfo: { name: 'claude-code', version: '2.1.332 (sdk-cli)' } },
+    });
+    await settle();
+    // The User-Agent client was reported, and the handshake's clientInfo —
+    // read from every initialize — is noted after it, as the more precise
+    // self-report.
+    expect(tracker.store.get('key:tok-1')).toBe('claude-code/2.1.332 (sdk-cli)');
+    // The handshake alone still records no event.
+    expect(recorder.events).toHaveLength(0);
+  });
+
+  it('reports the last client in ONE write, resolved before it is stored: the initialize wins over the User-Agent', async () => {
+    // Both sources of one request land in noteLastClient as independent
+    // fire-and-forget updates; whichever UPDATE lands last would win, so the
+    // service must resolve the winner first and call the store once.
+    const recorder = spyRecorder();
+    const calls: Array<{ principal: { kind: string; id: string }; client: { name: string; version: string | null } }> = [];
+    const tracker: IAgentClientTracker = {
+      noteLastClient: (p, c) => void calls.push({ principal: p, client: c }),
+    };
+    await setup({
+      auditRecorder: recorder,
+      clientTracker: tracker,
+      headerClient: { name: 'claude-code', version: '2.1.332' },
+      headerClientSource: 'user-agent',
+      init: { clientInfo: { name: 'pi', version: '0.52.0' } },
+    });
+    await settle();
+    expect(calls).toEqual([{ principal: { kind: 'key', id: 'tok-1' }, client: { name: 'pi', version: '0.52.0' } }]);
+  });
+
+  it("left the handshake unread when the header names the client: the proxy's own initialize names the proxy", async () => {
+    // The negative half of the rule above, pinned on its own: with the
+    // header source, the initialize's clientInfo never reaches the store.
+    const recorder = spyRecorder();
+    const tracker = mapTracker();
+    await setup({
+      auditRecorder: recorder,
+      clientTracker: tracker,
+      headerClient: { name: 'pi', version: '0.52.0' },
+      headerClientSource: 'header',
+      init: { clientInfo: { name: 'utcp-mcp-client', version: '9.9.9' } },
+    });
+    await settle();
+    expect(tracker.store.get('key:tok-1')).toBe('pi/0.52.0');
+  });
+
+  it('decides nothing: the same credential with and without the header sees the same surface and answers alike', async () => {
+    const withHeader = await setup({ headerClient: { name: 'claude-code', version: '2.1.3' } });
+    const withoutHeader = await setup({});
+
+    const listedWith = (await withHeader.listTools()).tools.map((t) => t.name);
+    const listedWithout = (await withoutHeader.listTools()).tools.map((t) => t.name);
+    expect(listedWith).toEqual(listedWithout);
+    expect(listedWith.length).toBeGreaterThan(0);
+
+    const answeredWith = await withHeader.callTool({ name: 'ask', arguments: { body: { prompt: 'hello' } } });
+    const answeredWithout = await withoutHeader.callTool({ name: 'ask', arguments: { body: { prompt: 'hello' } } });
+    expect(text(answeredWith)).toBe(text(answeredWithout));
+  });
+
+  it("records no client on a page's relayed tool call, even when the request carries a header", async () => {
+    const recorder = spyRecorder();
+    const tracker = mapTracker();
+    await setup({ auditRecorder: recorder, clientTracker: tracker });
+    // A session relays a page's call. The route drops a session's header
+    // before the service sees it; this passes one anyway, so the service's
+    // own guard is what the test pins: a page is nobody's client principal.
+    const client = await connectClient(
+      lastService!,
+      null,
+      null,
+      null,
+      { name: 'claude-code', version: '2.1.3' },
+      null,
+      'Dashboards/Roadmap.html',
+    );
+    await client.callTool({ name: 'ask', arguments: { body: { prompt: 'hello' } } });
+    await settle();
+
+    expect(recorder.events.at(-1)).toMatchObject({ principal: { kind: 'page' }, name: 'ask', outcome: 'ok' });
+    expect(recorder.events.at(-1)!.client).toBeNull();
+  });
+
+  it("records no client on a page's calls, whatever the request carries", async () => {
+    const recorder = spyRecorder();
+    const tracker = mapTracker();
+    await setup({ auditRecorder: recorder, clientTracker: tracker });
+    // setup's own handshake already stored its client, as any initialize would.
+    const stored = tracker.store.size;
+
+    await lastService!.recordPageRefusal(
+      { userId: 'user-A', bearer: 'bevel_testkey' },
+      'Dashboards/Roadmap.html',
+      'edit_file',
+      {},
+    );
+    await settle();
+
+    expect(recorder.events[0]).toMatchObject({ principal: { kind: 'page' }, outcome: 'refused' });
+    expect(recorder.events[0].client).toBeNull();
+    // The refusal itself named no client and stored none: a page is not a
+    // client's principal, and the refused tool never ran.
+    expect(tracker.store.size).toBe(stored);
   });
 });

@@ -1,4 +1,4 @@
-import type { AuthUser } from '@bevel-software/platform-shared';
+import type { AgentClientValue, AuthUser } from '@bevel-software/platform-shared';
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -54,6 +54,14 @@ export interface ExternalApiKeySummary {
    * keeps its `agentPath` with this null, and is not Myself.
    */
   botUserId: string | null;
+  /**
+   * The client (harness) that last used the key, as it reported itself
+   * through its handshake, the `X-Bevel-Client` header the local proxy sends,
+   * or a known harness User-Agent. Null when the key reported none. It rides
+   * every key summary — the owner's settings panel and the admin overview
+   * return it too; only the Audit log reads it.
+   */
+  lastClient?: AgentClientValue | null;
 }
 
 /** Who revoked a key: its owner, or an admin acting across the deployment. */
