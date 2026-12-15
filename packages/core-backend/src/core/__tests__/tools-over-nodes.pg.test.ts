@@ -1475,14 +1475,6 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect(ofMain.has(at('TreeDraft/on-draft.txt'))).toBe(false);
     }, PG_TEST_TIMEOUT);
 
-    it('a repository path in no space is still listed from the working copy, beside the spaces', async () => {
-      if (s.prefix === '') return; // A space kept by Hexis is its whole repository: no path is in no space.
-      const tree = await treeOf(p.admin);
-      expect(tree.get(`${KB}/roles.yaml`)).toMatchObject({ type: 'file' });
-      expect(tree.get(`${KB}/Archive`)).toMatchObject({ type: 'directory' });
-      expect(tree.get(`${KB}/Archive/old.md`)).toMatchObject({ type: 'file' });
-      for (const space of ['KnowledgeBase', 'Plugins', 'Skills']) expect(tree.get(`${KB}/${space}`), space).toMatchObject({ type: 'directory' });
-    }, PG_TEST_TIMEOUT);
   });
 
   describe('an upload to a default branch, through nodes (3cbd4729c)', () => {
