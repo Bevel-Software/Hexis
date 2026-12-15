@@ -72,12 +72,13 @@ describe('a rooted link naming a space of ANOTHER repository', () => {
     });
   });
 
-  // PIN (F1): `resolveKbHref` marks `<kb folder>/…` with no leading slash as rooted,
-  // but still resolves its path against the linking file's folder; from a
-  // nested page the first part below the kb folder is then the PAGE's space,
-  // and the link opens `/knowledge/KnowledgeBase/Team/knowledge-base/Team%20Handbook/…`.
-  it.fails('PIN: the bare form knowledge-base/<Space>/… opens that space', () => {
-    expect(nav('main').current.linkTarget('knowledge-base/Team Handbook/guide/access.md', PAGE)).toEqual({ href: HB_DEFAULT, newTab: true });
+  // Was pin F1. Accepted (lead): `<kb folder>/<Space>/…` with NO leading slash is an
+  // ordinary relative link, resolved against the linking page's folder (82cddc33d);
+  // the root form is the one with the slash.
+  it('the bare form knowledge-base/<Space>/… is a relative link from the page', () => {
+    expect(nav('main').current.linkTarget('knowledge-base/Team Handbook/guide/access.md', PAGE)).toMatchObject({
+      href: '/knowledge/KnowledgeBase/Team/knowledge-base/Team%20Handbook/guide/access.md',
+    });
   });
 
   it('keeps the anchor, and openLink in a new tab goes to the same address', () => {

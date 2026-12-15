@@ -85,6 +85,8 @@ describe.skipIf(!PG_ADMIN_URL)('move_file writes root links by their space, on a
     // PIN B1: on the default branch a root link in the repository form is not
     // followed (it stays `/knowledge-base/<folder>/Old/Plan.md`, stale); the draft
     // rewrites it into the space form. Every other line is the same.
+    // Still open at 5c0eecd0d, though 82cddc33d set out to fix it: the default branch writes
+    // `[repo](/knowledge-base/Old/Plan.md)` (own repository) and `/knowledge-base/KnowledgeBase/Old/Plan.md` (folder space).
     it.fails(`PIN B1 ${k.how}: the draft and the default branch write the same text`, () => {
       expect(after[k.space].draft).toBe(after[k.space].main);
     });
@@ -103,12 +105,13 @@ describe.skipIf(!PG_ADMIN_URL)('move_file writes root links by their space, on a
     });
   }
 
-  // P1 through move_file: a bare `knowledge-base/<Space>/…` link (no leading
-  // slash) opens by its space in the app; a move must not leave it stale.
+  // Was pin P1. Accepted (lead): a bare `knowledge-base/<Space>/…` link (no leading
+  // slash) is an ordinary relative link (82cddc33d). From `Pages/Index.md` it names
+  // `Pages/knowledge-base/<Space>/Old/Plan.md`, not the moved file, so a move leaves it as written.
   for (const k of KINDS) {
-    // PIN P1 (still open after ecdb4d1a5): the link stays `knowledge-base/<Space>/Old/Plan.md`.
-    it.fails(`PIN P1 ${k.how}: a bare kb-folder link to the moved file is not left stale, on the draft`, () => {
-      expect(after[k.space].draft).not.toContain(`[bare](${KB}/${k.space}/Old/Plan.md)`);
+    it(`P1 ${k.how}: a bare kb-folder link is relative, and the move leaves it as written, on the draft and the default branch`, () => {
+      expect(after[k.space].draft).toContain(`[bare](${KB}/${k.space}/Old/Plan.md)`);
+      expect(after[k.space].main).toContain(`[bare](${KB}/${k.space}/Old/Plan.md)`);
     });
   }
 });
