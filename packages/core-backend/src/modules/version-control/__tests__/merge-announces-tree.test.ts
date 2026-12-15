@@ -9,7 +9,6 @@ import type { IChangeRequestReviewService } from '../change-request-review/chang
 import type { WorkspaceService } from '../../workspace/index.js';
 import type { IAccessControl } from '../../access/index.js';
 import type { FileLockService } from '../file-lock.service.js';
-import type { PendingCommitsService } from '../pending-commits.service.js';
 import type { VersionControlEventBus } from '../event-bus.js';
 import type { Database } from '../../database/index.js';
 import { VersionControlService } from '../version-control.service.js';
@@ -136,7 +135,6 @@ function makeSvc(
     workspaceService,
     noopAccessControl(),
     { acquire: vi.fn(), release: vi.fn() } as unknown as FileLockService,
-    { queuedOnBranch: vi.fn().mockResolvedValue({ queued: 0, stuck: [], needsAttention: null }) } as unknown as PendingCommitsService,
     kb,
     openChangeGate(),
     bus,

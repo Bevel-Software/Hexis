@@ -225,10 +225,10 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       await p.ok('DELETE', `/workspace/${ws}/workflow/locks`, locked);
       expect(await read('KnowledgeBase/Edited.md')).toBe('# Edited in the editor\n');
 
-      // None of it made a checkout, none of it is a commit yet, and no commit is
-      // queued for a checkout to make: the bundler commits the saves.
+      // None of it made a checkout and none of it is a commit yet: the saves
+      // wait in the change queue, and the bundler commits them.
       expect(await p.checkedOut(draft)).toBe(false);
-      expect(await p.core.pendingCommitsService.hasAnyForWorkspace(primaryWorkspaceId(draft))).toBe(false);
+      expect(await p.core.changeQueue.pendingCount(primaryWorkspaceId(draft))).toBeGreaterThan(0);
       expect(await p.published(draft, 'KnowledgeBase/New.md')).toBeNull();
       expect(await p.published(draft, 'KnowledgeBase/Guide.md')).toBe('# Guide\n\nAs committed.\n');
 
@@ -293,7 +293,8 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       // A bundle (a new draft branched from this one bundles it first): the
       // removal is kept, because the default branch was merged in before it.
       const child = (await p.ok('POST', `/workspace/${ws}/workflow/branches`, { name: 'admin/floating-child' })) as { name: string };
-      expect(await p.core.pendingCommitsService.hasAnyForWorkspace(draft)).toBe(false);
+      // Bundled: nothing of the draft waits in the change queue any more.
+      expect(await p.core.changeQueue.pendingCount(primaryWorkspaceId(draft))).toBe(0);
       expect((await status(draft)).uncommittedPaths).toEqual([]);
       expect(await read('KnowledgeBase/News.md')).toBeNull();
       expect(await read('KnowledgeBase/Guide.md')).toBe('# Guide\n\nEdited in the draft.\n');
@@ -739,7 +740,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       expect(new Set(authors)).toEqual(new Set(['admin@example.com']));
       expect(await p.checkedOut(draft)).toBe(false);
       expect(await p.checkedOut(child.name)).toBe(false);
-      expect(await p.core.pendingCommitsService.hasAnyForWorkspace(draft)).toBe(false);
+      expect(await p.core.changeQueue.pendingCount(primaryWorkspaceId(draft))).toBe(0);
     },
     PG_TEST_TIMEOUT,
   );

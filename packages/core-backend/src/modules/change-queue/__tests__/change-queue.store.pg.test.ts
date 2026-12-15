@@ -232,4 +232,59 @@ describe.skipIf(!PG_ADMIN_URL)('DbChangeQueue', () => {
     ).rejects.toThrow('roll back');
     expect(await queue.pendingCount('ws-undone')).toBe(0);
   });
+  describe('oldestWaitingAt: how far behind git is', () => {
+    /** Set an entry's queue time: the test reads it back exactly. */
+    const queuedAt = (id: number, at: string) => db.execute(sql`update change_queue set created_at = ${at}::timestamp where id = ${id}`);
+    const OLD = '2001-02-03T04:05:06.000Z';
+
+    it('answers the oldest entry not committed yet of the workspaces named, in either spelling of a workspace id', async () => {
+      // Queued under the decoded spelling, asked in both.
+      const draftLike = '~primary~ow/slashed';
+      const id = await queue.enqueue(save(draftLike));
+      await queuedAt(id, '2001-02-03 04:05:06');
+      const later = await queue.enqueue(save(draftLike, 'later.md'));
+      await queuedAt(later, '2002-01-01 00:00:00');
+      for (const spelling of ['~primary~ow/slashed', '~primary~ow%2Fslashed']) {
+        expect((await queue.oldestWaitingAt([spelling]))?.toISOString(), spelling).toBe(OLD);
+      }
+      // Both spellings at once: still the one entry.
+      expect((await queue.oldestWaitingAt(['~primary~ow/slashed', '~primary~ow%2Fslashed']))?.toISOString()).toBe(OLD);
+    });
+
+    it('answers null for an empty list, whatever waits elsewhere, and for workspaces with nothing waiting', async () => {
+      await queue.enqueue(save('ws-oldest-elsewhere'));
+      expect(await queue.oldestWaitingAt([])).toBeNull();
+      expect(await queue.oldestWaitingAt(['ws-oldest-nothing'])).toBeNull();
+    });
+
+    it('counts what waits, is being applied or failed; not what is applied or was a conflict', async () => {
+      const ws = 'ws-oldest-states';
+      const [applied, conflict, failed] = [await queue.enqueue(save(ws, 'a.md')), await queue.enqueue(save(ws, 'b.md')), await queue.enqueue(save(ws, 'c.md'))];
+      await queuedAt(applied, '2001-01-01 00:00:00');
+      await queuedAt(conflict, '2001-01-02 00:00:00');
+      await queuedAt(failed, '2001-01-03 00:00:00');
+      await queue.claimNext(ws);
+      await queue.markApplied(applied, {});
+      await queue.claimNext(ws);
+      await queue.markConflict(conflict, 'both changed b.md');
+      await queue.claimNext(ws);
+      // Being applied: counted.
+      expect((await queue.oldestWaitingAt([ws]))?.toISOString()).toBe('2001-01-03T00:00:00.000Z');
+      await queue.markFailed(failed, 'refused');
+      // Failed, and holding its place: counted.
+      expect((await queue.oldestWaitingAt([ws]))?.toISOString()).toBe('2001-01-03T00:00:00.000Z');
+      await queue.requeue(failed);
+      await queue.claimNext(ws);
+      await queue.markApplied(failed, {});
+      expect(await queue.oldestWaitingAt([ws])).toBeNull();
+    });
+
+    it('with no ids, answers the oldest of every workspace', async () => {
+      const id = await queue.enqueue(save('ws-oldest-of-all'));
+      await queuedAt(id, '1999-12-31 23:59:59');
+      expect((await queue.oldestWaitingAt())?.toISOString()).toBe('1999-12-31T23:59:59.000Z');
+      const [row] = (await db.execute(sql`select min(created_at) as at from change_queue where status in ('waiting', 'applying', 'failed')`)).rows as Array<{ at: Date }>;
+      expect((await queue.oldestWaitingAt())?.getTime()).toBe(new Date(row!.at).getTime());
+    });
+  });
 });

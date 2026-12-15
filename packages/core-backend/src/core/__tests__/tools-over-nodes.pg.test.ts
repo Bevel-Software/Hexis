@@ -1113,12 +1113,8 @@ describe.skipIf(!PG_ADMIN_URL).each([
     const fileRoute = (path: string, ws = s.workspaceId) => `/workspace/${encodeURIComponent(ws)}/file?path=${encodeURIComponent(`${KB}/${s.prefix}${path}`)}`;
     /** The commits of the default branch that touch `path`: others (an access.md the rules write) land beside them. */
     const pathCommits = async (path: string) => Number((await git(s.remote, 'rev-list', '--count', 'main', '--', `${s.prefix}${path}`)).trim());
-    const pendingFor = async (path: string) => {
-      const res = (await p.core.db.execute(sql`select count(*)::int as n from pending_commits where path like ${`%${path}`}`)) as unknown as { rows: Array<{ n: number }> };
-      return res.rows[0]!.n;
-    };
 
-    it('PUT a new page: GET and read_file answer it with its id at once, git has one commit by the caller, nothing pending', async () => {
+    it('PUT a new page: GET and read_file answer it with its id at once, git has one commit by the caller, and the release commits nothing more', async () => {
       await settled();
       const put = await wes.call('PUT', fileRoute('AppRoutes/app-page.md'), { content: '# App\n' });
       expect(put.status, JSON.stringify(put.body)).toBe(200);
@@ -1131,11 +1127,8 @@ describe.skipIf(!PG_ADMIN_URL).each([
       await settled();
       expect(await pathCommits('AppRoutes/app-page.md')).toBe(1);
       expect(await lastCommit('AppRoutes/app-page.md')).toMatchObject({ author: `${WES.name} <${WES.email}>` });
-      // The route's lock, released, still queues the old pipeline's pending commit: it must not stay, nor commit again.
-      const pending = await pendingFor('AppRoutes/app-page.md');
-      const drained = await eventually('no pending commit left', async () => (await pendingFor('AppRoutes/app-page.md')) === 0, 20_000).catch(() => false);
-      console.log('APP pending', JSON.stringify({ atOnce: pending, drained }));
-      expect(drained).toBe(true);
+      // The route's lock, released, asks for no commit: the save is the change queue's entry, committed once.
+      await new Promise((resolve) => setTimeout(resolve, 2000));
       expect(await pathCommits('AppRoutes/app-page.md')).toBe(1);
     }, PG_TEST_TIMEOUT);
 
@@ -1214,24 +1207,15 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect(await nodesAgainstGit()).toEqual([]);
     }, PG_TEST_TIMEOUT);
 
-    it('PUT, PUT and DELETE: three queue entries with their messages, three commits that are theirs, no pending commit (27947093a)', async () => {
+    it('PUT, PUT and DELETE: three queue entries with their messages, three commits that are theirs, and no commit of the release (27947093a)', async () => {
       const path = 'AppRoutes/rule.txt';
       const repoPath = `${s.prefix}${path}`;
-      const pendingSeen: number[] = [];
-      const pendingNow = async () => {
-        const res = (await p.core.db.execute(sql`select count(*)::int as n from pending_commits where path like ${`%${path}`}`)) as unknown as { rows: Array<{ n: number }> };
-        pendingSeen.push(res.rows[0]!.n);
-      };
       ok(await wes.call('PUT', fileRoute(path), { content: 'first\n' }));
-      await pendingNow();
       ok(await wes.call('PUT', fileRoute(path), { content: 'second\n' }));
-      await pendingNow();
       expect((await wes.call('DELETE', fileRoute(path))).status).toBeLessThan(300);
-      await pendingNow();
       await eventually('the delete in git', async () => (await committed(path)) === null);
       await settled();
       await new Promise((resolve) => setTimeout(resolve, 2000));
-      await pendingNow();
       const entries = (
         (await p.core.db.execute(
           sql`select q.id, q.message, q.commit_sha as sha, q.status from change_queue q join change_queue_items i on i.queue_id = q.id where i.path = ${repoPath} order by q.id`,
@@ -1241,7 +1225,7 @@ describe.skipIf(!PG_ADMIN_URL).each([
         const at = line.indexOf(' ');
         return { sha: line.slice(0, at), subject: line.slice(at + 1) };
       });
-      console.log('RULE', JSON.stringify({ entries, commits, pendingSeen }));
+      console.log('RULE', JSON.stringify({ entries, commits }));
       expect(entries.map((e) => [e.message, e.status])).toEqual([
         [`Add ${path}`, 'applied'],
         [`Update ${path}`, 'applied'],
@@ -1250,7 +1234,6 @@ describe.skipIf(!PG_ADMIN_URL).each([
       // A message names the path inside the space; the item, the path in the repository.
       expect(commits.map((c) => c.subject)).toEqual([`Add ${path}`, `Update ${path}`, `Delete ${path}`]);
       expect(entries.map((e) => e.sha)).toEqual(commits.map((c) => c.sha));
-      expect(pendingSeen).toEqual([0, 0, 0, 0]);
     }, PG_TEST_TIMEOUT);
 
     it('a PUT on a draft still goes through the lock release as before: no queue entry, and the draft has the save', async () => {

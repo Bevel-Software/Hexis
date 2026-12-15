@@ -625,14 +625,21 @@ describe('KbStartupRunner', () => {
     // dropped, not adopted into the phase's commit.
     await git(local, ['add', '--', 'stray.md']);
 
-    await makeRunner([
-      step('write', async (ctx) => {
-        const b = await ctx.defaultBranch();
-        b.write('managed.md', 'phase');
-        b.note('Add managed.md');
-        return { outcome: 'ok' };
-      }),
-    ]).runAll();
+    // The change queue holds an entry for the default branch: the start's
+    // carry-over of what the working copy holds beyond its commits leaves it
+    // alone (the runner is writing that entry's files), so the dirt is still
+    // there when the phase commits.
+    await makeRunner(
+      [
+        step('write', async (ctx) => {
+          const b = await ctx.defaultBranch();
+          b.write('managed.md', 'phase');
+          b.note('Add managed.md');
+          return { outcome: 'ok' };
+        }),
+      ],
+      { changesWaitFor: async () => true },
+    ).runAll();
 
     // The commit carries ONLY the phase's path.
     const committed = (await git(local, ['show', '--name-only', '--format=', 'HEAD'])).trim();
@@ -740,6 +747,9 @@ describe('KbStartupRunner', () => {
 
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
+      // An entry of the change queue waits for the default branch, so the
+      // start's carry-over does not push the AHEAD commit: it is still only
+      // here when the race is lost.
       await makeRunner([
         step('dirty-and-race', async (ctx) => {
           const b = await ctx.defaultBranch();
@@ -754,7 +764,7 @@ describe('KbStartupRunner', () => {
           await git(other, ['push', 'origin', DEFAULT_BRANCH]);
           return { outcome: 'ok' };
         }),
-      ]).runAll(); // resolves — the carve-out rolls back and continues
+      ], { changesWaitFor: async () => true }).runAll(); // resolves — the carve-out rolls back and continues
     } finally {
       vi.restoreAllMocks();
     }
@@ -1210,5 +1220,96 @@ describe('KbStartupRunner credentials', () => {
     // pass this test while proving nothing.
     await expect(git(repo, ['config', '--local', '--get', 'credential.helper']))
       .rejects.toMatchObject({ code: 1 });
+  });
+});
+
+/**
+ * The old commit queue is gone (dc0ef05c8): what an earlier release saved
+ * into a default branch's working copy and never committed is committed at
+ * the start, by the platform, and pushed — unless the change queue holds an
+ * entry for that workspace, whose runner is then writing those files.
+ */
+describe('KbStartupRunner — a default branch working copy holding files beyond its commits', () => {
+  const touchDefault = step('touch', async (ctx) => {
+    await (await ctx.defaultBranch()).repoDir();
+    return { outcome: 'ok' };
+  });
+  const local = () => path.join(workspacesRoot, primaryWorkspaceId(DEFAULT_BRANCH), 'knowledge-base');
+  /** The upstream's default branch, as `%an <%ae>|%s` lines, newest first. */
+  const upstreamLog = async () => (await git(upstream, ['log', '--format=%an <%ae>|%s', DEFAULT_BRANCH])).trim().split('\n');
+  const onUpstream = (file: string) => git(upstream, ['show', `${DEFAULT_BRANCH}:${file}`]).then((t) => t, () => null);
+  const CARRY = 'Bevel Workflow <bevel-workflow@bevel.software>|Keep the changes saved before the upgrade';
+
+  /** A start that made the working copy, then a file saved into it and never committed. */
+  async function savedAndNotCommitted(): Promise<void> {
+    await populatedUpstream();
+    await makeRunner([touchDefault]).runAll();
+    await fs.mkdir(path.join(local(), 'Notes'), { recursive: true });
+    await fs.writeFile(path.join(local(), 'Notes/left.md'), 'saved before the upgrade', 'utf8');
+    // An edit of a committed file too.
+    await fs.writeFile(path.join(local(), 'marker.txt'), 'edited, never committed', 'utf8');
+  }
+
+  it('commits them as the platform, in one commit, and pushes it, with no change queue entry', async () => {
+    await savedAndNotCommitted();
+    const asked: string[] = [];
+    await makeRunner([touchDefault], {
+      changesWaitFor: async (workspaceId: string) => {
+        asked.push(workspaceId);
+        return false;
+      },
+    }).runAll();
+
+    expect(asked).toEqual([primaryWorkspaceId(DEFAULT_BRANCH)]);
+    expect((await upstreamLog())[0]).toBe(CARRY);
+    expect(await onUpstream('Notes/left.md')).toBe('saved before the upgrade');
+    expect(await onUpstream('marker.txt')).toBe('edited, never committed');
+    const files = (await git(upstream, ['show', '--name-only', '--format=', DEFAULT_BRANCH])).trim().split('\n').sort();
+    expect(files).toEqual(['Notes/left.md', 'marker.txt']);
+    expect((await git(local(), ['status', '--porcelain'])).trim()).toBe('');
+    // The next start finds nothing to carry over.
+    await makeRunner([touchDefault]).runAll();
+    expect((await upstreamLog()).filter((line) => line === CARRY)).toHaveLength(1);
+  });
+
+  it('leaves the working copy alone while the change queue holds an entry for that workspace', async () => {
+    await savedAndNotCommitted();
+    const before = (await git(local(), ['rev-parse', 'HEAD'])).trim();
+    await makeRunner([touchDefault], { changesWaitFor: async () => true }).runAll();
+
+    expect((await git(local(), ['rev-parse', 'HEAD'])).trim()).toBe(before);
+    expect(await onUpstream('Notes/left.md')).toBeNull();
+    expect((await git(local(), ['status', '--porcelain', '--untracked-files=all'])).split('\n').filter(Boolean).sort()).toEqual([' M marker.txt', '?? Notes/left.md']);
+  });
+
+  it('a push the remote refuses: a warning, the start goes on, and the next start pushes it', async () => {
+    await savedAndNotCommitted();
+    const hook = path.join(upstream, 'hooks', 'pre-receive');
+    await fs.writeFile(hook, '#!/bin/sh\necho "refused by policy" >&2\nexit 1\n', { mode: 0o755 });
+    const warned: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => void warned.push(args.map(String).join(' ')));
+    let stepRan = false;
+    try {
+      await makeRunner([
+        step('after', async (ctx) => {
+          await (await ctx.defaultBranch()).repoDir();
+          stepRan = true;
+          return { outcome: 'ok' };
+        }),
+      ]).runAll();
+    } finally {
+      vi.restoreAllMocks();
+    }
+
+    expect(stepRan).toBe(true);
+    expect(warned.join('\n')).toMatch(/could not be committed and pushed; the next start tries again/);
+    expect(await onUpstream('Notes/left.md')).toBeNull();
+    // Committed here, kept for the next start.
+    expect((await git(local(), ['log', '--format=%s', '-1'])).trim()).toBe('Keep the changes saved before the upgrade');
+
+    await fs.rm(hook);
+    await makeRunner([touchDefault]).runAll();
+    expect(await onUpstream('Notes/left.md')).toBe('saved before the upgrade');
+    expect((await upstreamLog()).filter((line) => line === CARRY)).toHaveLength(1);
   });
 });

@@ -184,15 +184,7 @@ describe('WorkspaceService over several repositories', () => {
     await svc.getOrCreateForBranch(DOCS_TRUNK);
     await svc.getOrCreateForBranch(DOCS_DRAFT);
 
-    const byBranch = (a: { branch: string }, b: { branch: string }) => a.branch.localeCompare(b.branch);
-    expect(svc.knownWorkspaces().sort(byBranch)).toEqual(
-      [
-        { id: primaryBranch('main'), branch: primaryBranch('main') },
-        { id: '~docs~alice%2Fx', branch: '~docs~alice/x' },
-        { id: '~docs~trunk', branch: '~docs~trunk' },
-      ].sort(byBranch),
-    );
-    // And what is on disk, for a server that has just started.
+    // What is on disk, for a server that has just started.
     expect((await svc.listClonedWorkspaces()).map((w) => w.branch).sort()).toEqual([primaryBranch('main'), '~docs~alice/x', '~docs~trunk'].sort());
     // A working copy that stands in for "any of the first repository's" is one of the first.
     expect(await svc.findAnyWorkspaceId()).toBe(primaryBranch('main'));
@@ -219,7 +211,7 @@ describe('WorkspaceService over several repositories', () => {
     // The docs draft's working copy went, from the docs repository; `trunk` and the first repository's `main` stayed.
     await expect(fs.access(checkoutOf(DOCS_DRAFT))).rejects.toThrow();
     expect((await git(docsRepository, ['for-each-ref', '--format=%(refname)', 'refs/heads'])).trim()).toBe('refs/heads/trunk');
-    expect(svc.knownWorkspaces().map((w) => w.branch).sort()).toEqual([primaryBranch('main'), '~docs~trunk'].sort());
+    expect((await svc.listClonedWorkspaces()).map((w) => w.branch).sort()).toEqual([primaryBranch('main'), '~docs~trunk'].sort());
   });
 
   it('a start gives the default branch of every other repository a working copy, and one that cannot be made does not fail it', async () => {

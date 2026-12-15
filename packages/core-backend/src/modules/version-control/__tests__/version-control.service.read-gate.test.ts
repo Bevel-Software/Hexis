@@ -8,7 +8,6 @@ import type { IChangeRequestReviewService } from '../change-request-review/chang
 import type { WorkspaceService } from '../../workspace/index.js';
 import type { IAccessControl } from '../../access/index.js';
 import type { FileLockService } from '../file-lock.service.js';
-import type { PendingCommitsService } from '../pending-commits.service.js';
 import { VersionControlEventBus } from '../event-bus.js';
 import { VersionControlService } from '../version-control.service.js';
 import type { Database } from '../../database/index.js';
@@ -58,7 +57,6 @@ function makeService(opts: {
     {} as WorkspaceService,
     accessControl,
     { acquire, get: vi.fn(async () => null) } as unknown as FileLockService,
-    {} as PendingCommitsService,
     testKbContext({ kbDirName: KB }),
     opts.gate ?? gateThat({ allowed: true, via: 'readable' }).gate,
     new VersionControlEventBus(),
@@ -78,7 +76,6 @@ describe('VersionControlService cannot exist without the gate', () => {
           {} as WorkspaceService,
           {} as IAccessControl,
           {} as FileLockService,
-          {} as PendingCommitsService,
           testKbContext({ kbDirName: KB }),
           undefined as unknown as IChangeReadGate,
         ),

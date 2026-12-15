@@ -197,7 +197,7 @@ export function syncConflictMessage(branch: string, conflictedPaths: string[]): 
         : shown.join(', ');
   return (
     `${branch} is not in sync yet: ${files} changed both in Hexis and on the git host. ` +
-    `Recovery is queued; if this stays, open the files on ${branch} in Hexis, keep what you want, and save.`
+    `Open the files on ${branch} in Hexis, keep what you want, and save.`
   );
 }
 

@@ -184,10 +184,14 @@ describe('AccountErasureService: approvals are rewritten under the approval lock
     // the refusal note of an apply that was in flight.
     expect(h.order.filter((step) => step === 'after-commit:change_requests')).toHaveLength(3);
     // The person behind a bot, on every record that names them beside it: an
-    // approval (twice with the approver pass), a merge and a queued save.
+    // approval (twice with the approver pass), a merge, and an entry of the
+    // change queue.
     expect(h.order.filter((step) => step === 'after-commit:pr_file_approvals')).toHaveLength(2);
     expect(h.order).toContain('after-commit:pr_merge_log');
-    expect(h.order).toContain('after-commit:pending_commits');
+    // The change queue twice: the person behind a bot, then the author of an
+    // entry queued while the erasure ran. The old commit queue is gone.
+    expect(h.order.filter((step) => step === 'after-commit:change_queue')).toHaveLength(2);
+    expect(h.order).not.toContain('after-commit:pending_commits');
     // Both guarded on `users`: the marker is only recorded for a clause that
     // names it, so a sweep that dropped the `notExists` lands here instead.
     expect(h.order.filter((step) => step.startsWith('unguarded:'))).toEqual([]);

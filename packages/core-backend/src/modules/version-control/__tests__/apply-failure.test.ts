@@ -16,7 +16,6 @@ import { PullRequestService as RealPullRequestService } from '../git/pull-reques
 import type { IChangeRequestReviewService } from '../change-request-review/change-request-review.interface.js';
 import { ChangeRequestReviewService } from '../change-request-review/change-request-review.service.js';
 import type { FileLockService } from '../file-lock.service.js';
-import type { PendingCommitsService } from '../pending-commits.service.js';
 import { VersionControlEventBus } from '../event-bus.js';
 import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
@@ -419,7 +418,6 @@ function service(
     {} as WorkspaceService,
     {} as IAccessControl,
     {} as FileLockService,
-    {} as PendingCommitsService,
     testKbContext(),
     openChangeGate(),
     { emit } as unknown as VersionControlEventBus,
