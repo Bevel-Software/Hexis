@@ -2770,7 +2770,13 @@ async function buildCoreServices(
   const fileBodies = fileBodyReader({
     workspaces: workspaceService,
     access: accessControl,
-    workspaceId: () => kb.defaultWorkspaceId(),
+    placeOf: (wsPath) => {
+      const below = wsPath.startsWith(`${kbDirName}/`) ? wsPath.slice(kbDirName.length + 1) : null;
+      if (below === null) return null;
+      const place = releasedPlaces.of(below);
+      if (!place.space || place.space.repositoryKey === null) return null;
+      return { workspaceId: place.wsId, wsPath: `${kbDirName}/${place.path}` };
+    },
     kbDirName,
   });
   // The caller's catalog revision, computed once here and handed to both the

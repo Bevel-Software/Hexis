@@ -66,8 +66,12 @@ export class FileBodyError extends Error {
 export interface FileBodySource {
   workspaces: Pick<WorkspaceService, 'readFileBinary' | 'readTmpFile'>;
   access: Pick<IAccessControl, 'canRead'>;
-  /** The workspace of the default branch, asked on each read. */
-  workspaceId(): string;
+  /**
+   * Where a knowledge-base path is kept: the workspace of the default branch
+   * of the repository its space is in, and its path there. Null for a path
+   * in no space, or in a space with no repository.
+   */
+  placeOf(wsPath: string): { workspaceId: string; wsPath: string } | null;
   /** The folder the knowledge base sits in, which a path may or may not carry. */
   kbDirName: string;
 }
@@ -112,8 +116,10 @@ export function fileBodyReader(source: FileBodySource): { read(owner: FileBodyOw
     read: async (owner, ref) => {
       if (!owner) throw notReadable(ref);
       if (isTmpRef(ref)) return orNotReadable(ref, () => source.workspaces.readTmpFile(owner.id, ref));
-      const workspaceId = source.workspaceId();
-      const wsPath = normalizeWorkspacePath(ref, source.kbDirName);
+      // The path names its space first, as every agent path does; it is judged and read where that space keeps it.
+      const place = source.placeOf(normalizeWorkspacePath(ref, source.kbDirName));
+      if (!place) throw notReadable(ref);
+      const { workspaceId, wsPath } = place;
       const canRead = (w: string, email: string, rel: string) => source.access.canRead(w, email, rel);
       if (!(await canReadWorkspacePath(canRead, workspaceId, owner.email, source.kbDirName, wsPath))) throw notReadable(ref);
       return orNotReadable(ref, () => source.workspaces.readFileBinary(workspaceId, wsPath));
