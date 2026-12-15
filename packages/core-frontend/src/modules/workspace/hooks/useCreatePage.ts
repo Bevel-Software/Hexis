@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { KNOWLEDGE_BASE_DIR, type FileTreeEntry } from '@bevel-software/platform-shared';
+import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import { useWorkspace } from '../state/workspace.context';
 import { WorkspaceApiError } from '../services/workspace.api';
 import { useFileNav } from '../routing/kb-routes';
-import { isInFirstRepository, useSpaceLocation, useSpaces } from '../../spaces';
+import { inSameRepository, useSpaceLocation, useSpaces } from '../../spaces';
 import { useMergedWorkspaceTree } from './useMergedWorkspaceTree';
 import { pathExistsInTree } from '../utils/fileTree';
 import { useKnowledgeWriteTarget } from './useKnowledgeWriteTarget';
@@ -119,14 +119,16 @@ export function useCreatePage(): CreatePage {
   const ready = kbDirName !== null && workspaceBranch !== null && destination === workspaceBranch;
   // A page is made in the Knowledge space on screen, at the folder of its
   // repository the space shows. On a page of no space: in the first
-  // repository's knowledge folder when a space shows it, as before spaces.
-  // Anywhere else there is no place for a page (a deployment with no space).
+  // Knowledge space of the repository the workspace is on. Anywhere else
+  // there is no place for a page (a deployment with no space).
   const rootOnScreen = ((): string | null => {
     if (kbDirName === null) return null;
-    if (at) return at.space.app === 'knowledge' ? [kbDirName, at.space.folder].filter(Boolean).join('/') : null;
-    return spaces.some((space) => space.app === 'knowledge' && isInFirstRepository(space) && space.folder === KNOWLEDGE_BASE_DIR)
-      ? `${kbDirName}/${KNOWLEDGE_BASE_DIR}`
-      : null;
+    const rootOf = (space: { folder: string }) => [kbDirName, space.folder].filter(Boolean).join('/');
+    if (at) return at.space.app === 'knowledge' ? rootOf(at.space) : null;
+    const near = spaces.find(
+      (space) => space.app === 'knowledge' && workspaceBranch !== null && inSameRepository(space.defaultBranch, workspaceBranch),
+    );
+    return near ? rootOf(near) : null;
   })();
   const knowledgeRoot = ready ? rootOnScreen : null;
 

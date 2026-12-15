@@ -1,5 +1,5 @@
 import type { SpaceApp, SpaceSummary } from '../services/spaces.api';
-import { inSameRepository, isFirstRepositoryBranch } from './branch-label';
+import { inSameRepository } from './branch-label';
 
 /** A space whose files can be read: it has a branch to read them on. */
 export type ReachableSpace = SpaceSummary & { defaultBranch: string };
@@ -12,11 +12,6 @@ export function isReachable(space: SpaceSummary): space is ReachableSpace {
 /** The spaces of one app, in the order the server gave them. */
 export function spacesOfApp(spaces: readonly ReachableSpace[], app: SpaceApp): ReachableSpace[] {
   return spaces.filter((space) => space.app === app);
-}
-
-/** Whether the space is in the repository the deployment was set up with. */
-export function isInFirstRepository(space: ReachableSpace): boolean {
-  return isFirstRepositoryBranch(space.defaultBranch);
 }
 
 /**
@@ -52,22 +47,6 @@ export function spaceHolding<T extends ReachableSpace>(
     if (!best || space.folder.length > best.folder.length) best = space;
   }
   return best;
-}
-
-/**
- * The default branch of the repository `branch` is in. For the repository
- * the deployment was set up with that is `firstDefault` (the deployment's
- * own default branch). For any other it is the branch its spaces are read
- * on. Drafts and change requests belong to a repository, so this is the
- * branch a draft there starts from and is proposed into.
- */
-export function defaultBranchOfRepository(
-  spaces: readonly ReachableSpace[],
-  branch: string | null | undefined,
-  firstDefault: string,
-): string {
-  if (!branch || isFirstRepositoryBranch(branch)) return firstDefault;
-  return spaces.find((space) => inSameRepository(space.defaultBranch, branch))?.defaultBranch ?? firstDefault;
 }
 
 /** `path` without its leading `<kbDirName>/`: the path the server and a space's folder speak. Null when outside. */

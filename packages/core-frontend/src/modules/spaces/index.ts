@@ -37,7 +37,6 @@ export { SPACE_SETTINGS_PARAM, spaceSettingsIdOf, useSpaceSettingsLink, type Spa
 export {
   branchLabel,
   inSameRepository,
-  isFirstRepositoryBranch,
   repositoryOfBranch,
   siblingBranch,
 } from './utils/branch-label';
@@ -70,9 +69,7 @@ export {
 export { catalogueFileOf, cataloguePlaceOf, cataloguePrefixOf, personalCataloguePlaceOf, type CataloguePlace } from './utils/catalogue-place';
 export { PERSONAL_SPACE_ROUTE, personalSpaceAddress } from './utils/personal-space-address';
 export {
-  defaultBranchOfRepository,
   folderHolds,
-  isInFirstRepository,
   isReachable,
   pathBelowKbDir,
   spaceHolding,

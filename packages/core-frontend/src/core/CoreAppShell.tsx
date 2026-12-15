@@ -84,7 +84,6 @@ import {
   addressOfOldLink,
   defaultBranchOfEachRepository,
   idOfOldLink,
-  isInFirstRepository,
   spaceSettingsIdOf,
   useSpaceLocation,
   useSpaces,
@@ -270,11 +269,8 @@ function CoreSurfaces() {
   const library = isLibraryLocation(location.pathname);
   const here = useSpaceLocation();
   const host = useMemo(() => {
-    // A claim is on a root of the repository the deployment was set up with.
-    const id =
-      here && isInFirstRepository(here.space)
-        ? appHostingPath(claims, here.workspaceRelativePath, kbDirName)
-        : undefined;
+    // A claim is on a root folder, by its name, in whichever repository holds it.
+    const id = here ? appHostingPath(claims, here.workspaceRelativePath, kbDirName) : undefined;
     return id === undefined ? undefined : apps.find((app) => app.id === id);
   }, [here, claims, kbDirName, apps]);
   const claimedApp = host ? host.id : null;
