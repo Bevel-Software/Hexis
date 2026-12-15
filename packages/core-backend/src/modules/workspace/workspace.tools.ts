@@ -2362,7 +2362,11 @@ export function registerWorkspaceTools(
             // spaces. On a deployment with no repository from before spaces
             // there is no branch to run the handler on: the answer starts empty.
             const rootWithNoRepository = spec.name === 'list_files' && named.path === kbDirName && !kb.defaultBranch;
-            const result = rootWithNoRepository ? { path: kbDirName, entries: [] } : await spec.handler(normalized, ctx);
+            const result = rootWithNoRepository
+              ? { path: kbDirName, entries: [] }
+              : await Promise.resolve(spec.handler(normalized, ctx)).catch((err: unknown) => {
+                  throw placed ? placed.refusal(err) : err;
+                });
             if (spec.name === 'list_files') {
               const others = await spacesAtRoot(result, named, ctx);
               const listed = databaseSpaces ? await databaseSpaces.withOwnSpaces(others, named, ctx) : others;
@@ -2375,7 +2379,7 @@ export function registerWorkspaceTools(
             return answered(await spec.handler(normalized, ctx));
           } catch (err) {
             return rethrowAsWriteDenial(
-              err,
+              placed ? placed.refusal(err) : err,
               { tool: spec.name, branch: normalized.branch, userEmail: ctx.user.email, userId: ctx.user.id },
               accessControl,
               kb,

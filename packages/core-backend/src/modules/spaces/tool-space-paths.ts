@@ -85,9 +85,17 @@ export interface WorkspaceArgs {
    * answered as it came.
    */
   readonly outward: (path: string) => string;
+  /**
+   * A refusal the handler threw, naming each path as the caller passed it:
+   * the handler knows only the path from the repository's root, and an agent
+   * that reads that one in a message tries it next.
+   */
+  readonly refusal: (err: unknown) => unknown;
   /** Nothing was changed: every path leads where it reads. */
   readonly same: boolean;
 }
+
+const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export interface ToWorkspaceArgsOptions {
   /** A value that is no workspace path (a tmp ref), passed on as written. */
@@ -112,11 +120,13 @@ export function toWorkspaceArgs(
   options: ToWorkspaceArgsOptions = {},
 ): WorkspaceArgs {
   const given = typeof args.branch === 'string' && args.branch !== '' ? args.branch : null;
-  const untouched: WorkspaceArgs = { args, branch: given, outward: (path) => path, same: true };
+  const untouched: WorkspaceArgs = { args, branch: given, outward: (path) => path, refusal: (err) => err, same: true };
   if (given === null) return untouched;
 
   let branch: string | null = null;
   let changed = false;
+  /** Each path the handler takes that differs from the one the caller passed, by the handler's. */
+  const passedAs = new Map<string, string>();
   const inward = (value: unknown): unknown => {
     if (typeof value !== 'string' || value === '' || options.skip?.(value)) return value;
     const spacePath = stripPrefix(value, kbDirName);
@@ -135,7 +145,10 @@ export function toWorkspaceArgs(
     }
     branch = address.branch;
     const workspacePath = withPrefix(address.path, kbDirName);
-    if (workspacePath !== value) changed = true;
+    if (workspacePath !== value) {
+      changed = true;
+      passedAs.set(workspacePath, value);
+    }
     return workspacePath;
   };
 
@@ -159,7 +172,19 @@ export function toWorkspaceArgs(
     const spacePath = directory.spacePathOf(repositoryKey, repositoryPath);
     return spacePath === null ? path : withPrefix(spacePath, kbDirName);
   };
-  return { args: out, branch: ran, outward, same: !changed };
+  const refusal = (err: unknown): unknown => {
+    if (passedAs.size === 0 || !(err instanceof Error)) return err;
+    // Longest first, in one pass: a folder's path is the start of its files' paths.
+    const longestFirst = [...passedAs.keys()].sort((a, b) => b.length - a.length);
+    const named = new RegExp(longestFirst.map(escaped).join('|'), 'g');
+    err.message = err.message.replace(named, (path) => passedAs.get(path) ?? path);
+    const carrier = err as { details?: unknown };
+    if (carrier.details && typeof carrier.details === 'object') {
+      carrier.details = withOutwardPaths(carrier.details, ANSWERED_PATH_KEYS, outward);
+    }
+    return err;
+  };
+  return { args: out, branch: ran, outward, refusal, same: !changed };
 }
 
 /**

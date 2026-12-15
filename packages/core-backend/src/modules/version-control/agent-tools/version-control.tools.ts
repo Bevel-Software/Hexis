@@ -279,8 +279,12 @@ export function registerVersionControlTools(
           // The position, as the file tools take it: the branches in the
           // space the call names, and each path in the repository of its space.
           const placed = toWorkspaceArgs(spaces, kbDirName, withBranchesInSpace(spaces, normalized));
-          const answer = await spec.handler(placed.args, ctx);
-          if (placed.same) return answer;
+          const answer = await Promise.resolve(spec.handler(placed.args, ctx)).catch((err: unknown) => {
+            throw placed.refusal(err);
+          });
+          // Always turned, also when no input path changed: a call that names
+          // only a branch and its space still answers paths of that repository.
+          if (placed.branch === null) return answer;
           // These tools answer paths with or without the repository folder in
           // front; either is turned back into the space path the caller passes.
           const outward = (p: string): string =>
@@ -1222,7 +1226,7 @@ export function registerVersionControlTools(
         uncommittedPaths: { type: 'array', items: { type: 'string' }, description: 'Written but not committed yet (saves still landing).' },
         forkBase: { type: ['string', 'null'], description: 'The protected branch this one was forked from; null when none can be reached.' },
         base: { type: ['string', 'null'], description: 'What `changedPaths` is against.' },
-        changedPaths: { type: 'array', items: { type: 'string' }, description: 'Repository-relative; rename-aware; only the paths you may read. Empty when `base` is null.' },
+        changedPaths: { type: 'array', items: { type: 'string' }, description: 'Each as you would pass it, its space first; rename-aware; only the paths you may read. Empty when `base` is null.' },
         withheldPaths: { type: 'integer', description: 'How many changed or uncommitted paths were left out because you may not read them.' },
       },
       required: ['branch', 'isProtected', 'hasRemote', 'ahead', 'behind', 'behindRemote', 'uncommittedPaths', 'forkBase', 'base', 'changedPaths', 'withheldPaths'],
