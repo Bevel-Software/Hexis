@@ -63,7 +63,6 @@ import { CR_FILE_PARAM, CR_PARAM, fileHasAddress, useFileNav } from '../routing/
 import {
   addressInSpace,
   inSameRepository,
-  isInFirstRepository,
   isReachable,
   pathBelowKbDir,
   personalSpaceAddress,
@@ -2454,11 +2453,7 @@ export function FileExplorer({
         ? []
         : spacesOfApp(allSpaces, 'knowledge').filter(
             (space) =>
-              !(
-                isInFirstRepository(space) &&
-                space.folder !== '' &&
-                appClaimingRoot(claims, space.folder.split('/')[0]!) !== undefined
-              ),
+              !(space.folder !== '' && appClaimingRoot(claims, space.folder.split('/')[0]!) !== undefined),
           ),
     [roots, allSpaces, claims],
   );

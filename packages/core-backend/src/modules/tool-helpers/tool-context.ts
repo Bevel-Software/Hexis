@@ -28,7 +28,8 @@ export interface ToolContextDeps {
   /**
    * Saves of a draft with no checkout, held in the database until a bundle
    * commits them: where its writes land (`StoreLockingFilesystem`). Absent,
-   * a write to such a draft makes its checkout first, as before.
+   * a tool call on a draft fails, a read as well as a write: a draft has no
+   * working copy, and none is made ("… is a draft: it has no working copy on disk").
    */
   draftWrites?: {
     /**

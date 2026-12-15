@@ -2,9 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   branchLabel,
   repositoryOfBranch,
-  defaultBranchOfRepository,
   inSameRepository,
-  isFirstRepositoryBranch,
   siblingBranch,
   spaceHolding,
   spaceRootPath,
@@ -39,12 +37,8 @@ describe('branchLabel', () => {
 describe('the repository of a branch', () => {
   it('leaves a plain name without a repository', () => {
     expect(repositoryOfBranch('main')).toBe('');
-    expect(isFirstRepositoryBranch('main')).toBe(false);
     expect(repositoryOfBranch('~primary~main')).toBe('primary');
-  });
-  it('tells the first repository from the others', () => {
-    expect(isFirstRepositoryBranch('~primary~main')).toBe(true);
-    expect(isFirstRepositoryBranch('~handbook~main')).toBe(false);
+    expect(repositoryOfBranch('~handbook~main')).toBe('handbook');
   });
 
   it('puts two branches of one repository together, and two repositories apart', () => {
@@ -111,12 +105,5 @@ describe('the space a location is in', () => {
   it('roots a space at its folder below the checkout', () => {
     expect(spaceRootPath(spaces[0]!, 'knowledge-base')).toBe('knowledge-base/KnowledgeBase');
     expect(spaceRootPath(spaces[3]!, 'knowledge-base')).toBe('knowledge-base');
-  });
-
-  it("takes a repository's default branch from its space, and the first repository's from the deployment", () => {
-    expect(defaultBranchOfRepository(spaces, '~primary~alice/draft', '~primary~main')).toBe('~primary~main');
-    expect(defaultBranchOfRepository(spaces, '~handbook~alice/draft', '~primary~main')).toBe('~handbook~main');
-    // A repository no listed space is in: the deployment's own is the only one known.
-    expect(defaultBranchOfRepository(spaces, '~unknown~x', '~primary~main')).toBe('~primary~main');
   });
 });

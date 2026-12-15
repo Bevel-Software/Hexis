@@ -9,9 +9,6 @@
  * mirror the backend's `shared/workspace-id.ts`.
  */
 
-/** The repository the deployment was set up with. */
-export const FIRST_REPOSITORY = 'primary';
-
 const REPOSITORY_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 
 /** A reference taken apart. A plain name is in no repository: `repository` is `''`. */
@@ -37,11 +34,6 @@ export function branchLabel(ref: string): string {
 /** Which repository a branch is in. Two branches with the same answer share drafts and change requests. */
 export function repositoryOfBranch(ref: string): string {
   return partsOf(ref).repository;
-}
-
-/** Whether a branch is in the repository the deployment was set up with. */
-export function isFirstRepositoryBranch(ref: string): boolean {
-  return repositoryOfBranch(ref) === FIRST_REPOSITORY;
 }
 
 /** Whether two branches are in the same repository. */

@@ -546,6 +546,11 @@ export async function createCoreServer(
     embedService: core.embedService,
     kb: core.kb,
     readForTool: workspaceTools.readForTool,
+    // A space kept in the database has no branch.
+    branchOf: (repoRelative) => {
+      const place = core.spaces.released.of(repoRelative);
+      return place.space?.repositoryKey === null ? '' : place.branch;
+    },
     // A host's https sandbox cannot load from a plain-http deployment, so
     // the tool answers the text and the app address and says so.
     canBeReached: () => isSandboxReachableOrigin(core.config.publicFrontendUrl),
