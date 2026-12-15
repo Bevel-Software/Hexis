@@ -19,14 +19,15 @@ export function pluginNameForPath(
   repoPath: string,
   summaries: readonly Pick<PluginSummary, 'name' | 'folders'>[],
 ): string | null {
-  const folder = pluginOfPath(repoPath, currentKbLayout());
-  if (folder === null) return null;
   // The catalog is the authority: whatever folder it lists as holding the
-  // path names the plugin. Only a path no listed folder holds falls back to
-  // the folder name — and a personal shelf, which the catalog never lists,
-  // to null.
+  // path names the plugin — under the old `Plugins/` root or in a space of
+  // its own repository (`<Space>/<folder>`), which has no such root. Only a
+  // path no listed folder holds falls back to the folder name — and a
+  // personal shelf, which the catalog never lists, to null.
   const held = pluginHoldingPath(repoPath, summaries);
   if (held) return held.name;
+  const folder = pluginOfPath(repoPath, currentKbLayout());
+  if (folder === null) return null;
   return isPersonalPluginFolder(folder) ? null : folder;
 }
 

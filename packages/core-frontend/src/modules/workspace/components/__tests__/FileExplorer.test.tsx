@@ -2331,6 +2331,57 @@ describe('FileExplorer: delete and move ask first', () => {
       await openMoveDialog('Sales', CONTRACT);
       expect(screen.queryAllByRole('note')).toHaveLength(0);
     });
+
+    /**
+     * Old-layout hunt 2: a NEW deployment. Two spaces of their own
+     * repositories (Knowledge "Field Notes", Skills & Tools "Team Tools"), no
+     * `primary`. "Field Notes" is on screen; its repository's top is the
+     * space, and a person made the folders `Skills`, `Data` and `Clients` in it.
+     */
+    describe('in a space of its own repository', () => {
+      const NOTES = spaceFixture({ id: 'notes', app: 'knowledge', name: 'Field Notes', repositoryKey: 'field-notes', defaultBranch: '~field-notes~main', folder: '' });
+      const TOOLS = spaceFixture({ id: 'tools', app: 'skills', name: 'Team Tools', repositoryKey: 'team-tools', defaultBranch: '~team-tools~main', folder: '' });
+      const OWN = rootedAtCheckout({
+        name: '.',
+        relativePath: '.',
+        type: 'directory',
+        children: [
+          {
+            name: KB,
+            relativePath: KB,
+            type: 'directory',
+            children: [
+              { name: 'Skills', relativePath: `${KB}/Skills`, type: 'directory', children: [{ name: 'interviewing.md', relativePath: `${KB}/Skills/interviewing.md`, type: 'file' }] },
+              { name: 'Data', relativePath: `${KB}/Data`, type: 'directory', children: [] },
+              { name: 'Clients', relativePath: `${KB}/Clients`, type: 'directory', children: [{ name: 'acme.md', relativePath: `${KB}/Clients/acme.md`, type: 'file' }] },
+            ],
+          },
+        ],
+      });
+      const own = () =>
+        renderExplorer({ fileTree: OWN, spaces: [NOTES], workspaceId: encodeURIComponent('~field-notes~main') });
+      beforeEach(() => configureSpaces([NOTES, TOOLS]));
+
+      it('moves a page between two folders of the space with no warning', async () => {
+        own();
+        await openMoveDialog('Data', `${KB}/Clients/acme.md`);
+        expect(screen.getByRole('dialog')).toHaveTextContent('Move acme.md to Data?');
+        expect(screen.queryAllByRole('note')).toHaveLength(0);
+      });
+
+      // FAULT. Rendered: the move dialog carries the note "This moves it out
+      // of Skills/ into Data/ — the two roots are handled differently."
+      // `rootOf` (utils/treeConfirm.ts:98) reads any top folder named like a
+      // reserved root of the old layout as such a root. In a space of its own
+      // repository `Skills` and `Data` are two folders the person made, and
+      // nothing handles them differently: the warning is false.
+      it.fails('moves a page out of a folder called Skills with no warning', async () => {
+        own();
+        await openMoveDialog('Data', `${KB}/Skills/interviewing.md`);
+        expect(screen.getByRole('dialog')).toHaveTextContent('Move interviewing.md to Data?');
+        expect(screen.queryAllByRole('note')).toHaveLength(0);
+      });
+    });
   });
 
   /**
