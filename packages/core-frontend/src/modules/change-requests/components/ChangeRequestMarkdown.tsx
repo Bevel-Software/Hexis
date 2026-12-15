@@ -5,8 +5,15 @@ import { Markdown } from '../../../shared/markdown/Markdown';
 type Components = NonNullable<ComponentProps<typeof Markdown>['components']>;
 
 const components: Components = {
+  // A same-page anchor (a GFM footnote reference) must scroll in place; only
+  // a destination that leaves the page opens a new tab.
   a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
+    <a
+      href={href}
+      {...(href?.startsWith('#') ? {} : { target: '_blank', rel: 'noopener noreferrer' })}
+    >
+      {children}
+    </a>
   ),
   img: ({ alt }) => <>{alt}</>,
 };

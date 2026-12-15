@@ -1139,11 +1139,13 @@ export function ChangeRequestDialog({
   const errorBannerRef = useRef<HTMLDivElement>(null);
 
   // An apply refusal lands in the body above the files; a reader who clicked
-  // Apply while scrolled down would otherwise never see it appear.
+  // Apply while scrolled down would otherwise never see it appear. A conflict
+  // refusal says the same through the blocked banner instead of an error, so
+  // it scrolls into view the same way.
   useEffect(() => {
-    if (error === null) return;
+    if (error === null && blockedBy === null) return;
     errorBannerRef.current?.scrollIntoView({ block: 'nearest' });
-  }, [error]);
+  }, [error, blockedBy]);
 
   useEffect(() => {
     const row = whyPreviewRow.current;
@@ -1335,24 +1337,26 @@ export function ChangeRequestDialog({
                 reader looking for a decision that was never made. Neither
                 sentence names a branch. */}
             {blockedBy !== null && (
-              <Banner tone="wait" role="alert" className="mx-4 mt-4 sm:mx-8">
-                {blockedBy === 'update' ? (
-                  <>
-                    <b className="font-semibold">Can't bring this up to date</b>: what everyone sees
-                    has changed since this was proposed, and the two can't be combined
-                    automatically. This request needs a hand.
-                  </>
-                ) : (
-                  <>
-                    <b className="font-semibold">Can't apply</b>: files changed after {firstName}{' '}
-                    wrote this, so there is no honest before and after to apply. It has to be redone
-                    against the current text.
-                  </>
-                )}
-                <div className="mt-2.5">
-                  <ConflictHelp prompt={conflictResolutionPrompt(cr)} />
-                </div>
-              </Banner>
+              <div ref={errorBannerRef}>
+                <Banner tone="wait" role="alert" className="mx-4 mt-4 sm:mx-8">
+                  {blockedBy === 'update' ? (
+                    <>
+                      <b className="font-semibold">Can't bring this up to date</b>: what everyone sees
+                      has changed since this was proposed, and the two can't be combined
+                      automatically. This request needs a hand.
+                    </>
+                  ) : (
+                    <>
+                      <b className="font-semibold">Can't apply</b>: files changed after {firstName}{' '}
+                      wrote this, so there is no honest before and after to apply. It has to be redone
+                      against the current text.
+                    </>
+                  )}
+                  <div className="mt-2.5">
+                    <ConflictHelp prompt={conflictResolutionPrompt(cr)} />
+                  </div>
+                </Banner>
+              </div>
             )}
 
             {/* The target moved on IN A FILE THIS REQUEST CHANGES, and this reader
