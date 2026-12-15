@@ -25,14 +25,12 @@ import {
   PinOff,
   Users,
   Undo2,
-  Lock,
 } from 'lucide-react';
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import {
   currentBranchModel,
   isProtectedBranch,
   validateFilename,
-  pathUnderRoot,
 } from '@bevel-software/platform-shared';
 import {
   KNOWLEDGE_UPLOAD_TARGET,
@@ -453,7 +451,6 @@ function ContextMenu({
   deletable = true,
   extraItems = [],
   proposed = false,
-  unprovisioned = false,
 }: {
   x: number;
   y: number;
@@ -467,14 +464,6 @@ function ContextMenu({
    * access — which follows the file to the proposal — are offered.
    */
   proposed?: boolean;
-  /**
-   * The personal folder, not made yet (the "Personal" row before its first
-   * item). Nothing that would act on it directly is offered: neither its
-   * access rules nor a deployment's own folder entries, which would write
-   * there before its private rules are made. The tree's own create items go
-   * through `beforePersonalWrite`, which makes them first.
-   */
-  unprovisioned?: boolean;
   /** False for a folder the platform owns (a reserved root): no Delete. */
   deletable?: boolean;
   onClose: () => void;
@@ -548,7 +537,7 @@ function ContextMenu({
   // where nothing here could create anything.
   const { folderMenuItems } = useAppRegistry();
   const { open: openPath } = useTreeNav();
-  const offersRegistered = entry.type === 'directory' && !proposed && !unprovisioned && folderMenuItems.length > 0;
+  const offersRegistered = entry.type === 'directory' && !proposed && folderMenuItems.length > 0;
   // Answered by the hook the tree's own write hints use, so an entry is told
   // the same thing about this folder that the rest of the explorer believes.
   // It short-circuits outside the repository and on an unprotected branch, so
@@ -828,7 +817,7 @@ function ContextMenu({
           <span className="flex items-center gap-2"><Link2 size={14} />Copy path</span>
         </MenuItem>
       )}
-      {!unprovisioned && offersManageAccess(entry) && (
+      {offersManageAccess(entry) && (
         <>
           <div className="my-1 border-t border-line" />
           <MenuItem role="menuitem" onClick={() => { openManageAccess(entry); onClose(); }}>
@@ -1097,44 +1086,6 @@ function RowNotice({
 
 const DRAG_MIME = 'application/x-workspace-path';
 
-/**
- * The caller's personal knowledge folder, for the rows below it: where it is
- * (a workspace path) and how to make it. Every write into it asks for it
- * first (`beforePersonalWrite`), so its private rules land before anything
- * that should be under them.
- */
-interface PersonalFolder {
-  path: string;
-  /**
-   * Makes the folder; answers its workspace path, which the server found by
-   * the id. Rejects on any branch but the default one, where the server makes it.
-   */
-  ensure(): Promise<string>;
-}
-const PersonalFolderContext = createContext<PersonalFolder | null>(null);
-
-/**
- * `target` as a write may use it: unchanged — and at once, so every other
- * write is sent exactly when it was — unless it is inside the personal
- * folder. Then the server is asked for the folder first, every time: it
- * answers the person's private folder, making it (or giving a folder at its
- * path that has no rules the private ones) when there is none, and the
- * path is re-rooted on the one it answered (found by the id, so it may sit
- * under an older email part). The tree's own view of the folder decides
- * nothing here; a folder that cannot be made, or a branch other than the
- * default one, rejects, and the write is not attempted.
- */
-function useBeforePersonalWrite(): (target: string) => string | Promise<string> {
-  const personal = useContext(PersonalFolderContext);
-  return useCallback(
-    (target: string) => {
-      if (!personal || !pathUnderRoot(target, personal.path)) return target;
-      return personal.ensure().then((made) => made + target.slice(personal.path.length));
-    },
-    [personal],
-  );
-}
-
 export function FileTreeNode({
   entry,
   depth,
@@ -1143,7 +1094,6 @@ export function FileTreeNode({
   reserved = false,
   absent = false,
   root,
-  privateMark = false,
   mark,
   actions,
   current = false,
@@ -1159,8 +1109,6 @@ export function FileTreeNode({
    */
   mark?: ReactNode;
   actions?: ReactNode;
-  /** Marks the row as readable by the caller alone (the "Personal" entry). */
-  privateMark?: boolean;
   // Overrides the depth-based default for whether this node starts expanded.
   // The explorer's Knowledge/Skills roots use this so their own children start
   // collapsed regardless of depth (auto-reveal on deep links still wins).
@@ -1207,7 +1155,6 @@ export function FileTreeNode({
   // Which tree this row belongs to, so an upload's banners land here and not
   // in the other tree on the same page.
   const uploadTarget = useUploadTarget();
-  const beforeWrite = useBeforePersonalWrite();
   // One shared fetch behind this — see `OpenChangeRequestsProvider`.
   const openChangeRequests = useOpenChangeRequests();
   const suggestions = useSuggestions();
@@ -1228,11 +1175,6 @@ export function FileTreeNode({
    * Sales.") is the whole message, so it is shown verbatim.
    */
   const [moveError, setMoveError] = useState<string | null>(null);
-  /** Why the personal folder could not be made, so nothing was added under "Personal". */
-  const [personalError, setPersonalError] = useState<string | null>(null);
-  const reportPersonal = useCallback((err: unknown) => {
-    setPersonalError(`Couldn't save to your personal folder: ${err instanceof Error ? err.message : String(err)}`);
-  }, []);
   /**
    * Why the server just failed to read this document's text, pushed as it
    * happened (`document-unreadable`). Transient by design: only a row on
@@ -1322,15 +1264,9 @@ export function FileTreeNode({
    */
   const uploadAfterGate = useCallback(
     (input: UploadInput, targetDir: string) => {
-      setPersonalError(null);
-      const dir = beforeWrite(targetDir);
-      if (typeof dir === 'string') {
-        void dispatchUpload(input, dir, uploadTarget);
-        return;
-      }
-      dir.then((made) => dispatchUpload(input, made, uploadTarget), reportPersonal);
+      void dispatchUpload(input, targetDir, uploadTarget);
     },
-    [beforeWrite, dispatchUpload, uploadTarget, reportPersonal],
+    [dispatchUpload, uploadTarget],
   );
 
   // Where this row's own writes go. Keyed to the PATH, not to `isRoot`: the
@@ -1426,17 +1362,6 @@ export function FileTreeNode({
       dismissLabel="Dismiss move error"
       paddingLeft={paddingLeft}
       onDismiss={() => setMoveError(null)}
-    />
-  );
-  // Under the row the item was added to, like the notices above: a native
-  // alert is easy to miss and is never in a screenshot of the tree.
-  const personalNotice = personalError && (
-    <RowNotice
-      message={personalError}
-      testId="tree-personal-error"
-      dismissLabel="Dismiss personal folder error"
-      paddingLeft={paddingLeft}
-      onDismiss={() => setPersonalError(null)}
     />
   );
   const unreadableNotice = unreadable && (
@@ -1542,8 +1467,7 @@ export function FileTreeNode({
           run: async () => {
             try {
               setMoveError(null);
-              const target = beforeWrite(newPath);
-              await moveEntry(sourcePath, typeof target === 'string' ? target : await target);
+              await moveEntry(sourcePath, newPath);
             } catch (err) {
               // Same surfacing as rename — a refused move (a name already
               // taken here, a folder the caller may not write) must not read
@@ -1572,7 +1496,7 @@ export function FileTreeNode({
       if (files.length === 0) return;
       uploadAfterGate({ kind: 'files', files }, targetDir);
     },
-    [entry, isRoot, uploadAfterGate, moveEntry, beforeWrite, confirm, kbDirName],
+    [entry, isRoot, uploadAfterGate, moveEntry, confirm, kbDirName],
   );
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -1701,15 +1625,6 @@ export function FileTreeNode({
               // A space's name is the heading of its tree.
               <span className={cn('truncate', mark !== undefined && 'font-semibold text-ink')}>{entry.name}</span>
             )}
-            {privateMark && (
-              <span
-                className="ml-1 inline-flex shrink-0 items-center gap-0.5 text-label text-ink-faint"
-                title="Only you can see this folder"
-              >
-                <Lock size={10} aria-hidden="true" />
-                Private
-              </span>
-            )}
           </button>
           <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex">
             {createButtons}
@@ -1719,7 +1634,6 @@ export function FileTreeNode({
         </div>
         {downloadNotice}
         {moveNotice}
-        {personalNotice}
         {unreadableNotice}
         {isExpanded && (
           <div>
@@ -1740,15 +1654,7 @@ export function FileTreeNode({
                     // "Failed to create …" popup loop against an unchanging
                     // 403. Unmounting first breaks that cycle.
                     setCreating(null);
-                    setPersonalError(null);
-                    const pending = beforeWrite(fullPath);
-                    let target: string;
-                    try {
-                      target = typeof pending === 'string' ? pending : await pending;
-                    } catch (err) {
-                      reportPersonal(err);
-                      return;
-                    }
+                    const target = fullPath;
                     try {
                       if (kind === 'file') await createFile(target);
                       else await createDirectory(target);
@@ -1810,7 +1716,6 @@ export function FileTreeNode({
             renameRefusal={platformRefusal}
             deletable={!reserved}
             onDownload={absent ? undefined : handleDownload}
-            unprovisioned={privateMark && absent}
             extraItems={nav.menuItems?.(entry)}
             returnFocusTo={rowRef}
           />
@@ -1965,7 +1870,6 @@ export function FileTreeNode({
       </button>
       {downloadNotice}
       {moveNotice}
-      {personalNotice}
       {unreadableNotice}
       {contextMenu && (
         <ContextMenu
