@@ -54,7 +54,7 @@ const wsDir = (workspaceId: string) => path.join(root, workspaceId);
 /** The repository folder of the checkout of the space read on `branch`. */
 const repoOf = (branch: string) => path.join(wsDir(workspaceIdForBranch(branch)), KB);
 /** The first repository's checkout (the default branch's). */
-const firstRepo = () => repoOf(testKbContext().defaultBranch);
+const firstRepo = () => repoOf(testKbContext().landingBranch);
 
 /** The lock every acquire here is granted, as the lock service words one. */
 

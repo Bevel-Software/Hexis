@@ -117,7 +117,7 @@ describe.skipIf(!PG_ADMIN_URL)('a personal Skills & Tools space in the catalogue
       // Before personal spaces had a workspace id of their own, the catalogue path
       // was judged at this path of the first repository, and the Admin read it.
       // (Seeded at the start: it is in no space, so no tool writes it.)
-      const firstWs = workspaceIdForBranch(p.core.kb.defaultBranch);
+      const firstWs = workspaceIdForBranch(p.core.kb.landingBranch);
       expect(await p.core.accessControl.canRead(firstWs, p.admin.email, 'weather.tool')).toBe(true);
       expect(await p.core.accessControl.canRead(firstWs, maker.email, 'weather.tool')).toBe(false);
 

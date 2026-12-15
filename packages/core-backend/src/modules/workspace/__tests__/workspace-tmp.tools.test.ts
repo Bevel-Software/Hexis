@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalFilesystem } from '@mastra/core/workspace';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { testKbContext } from '../../../__tests__/kb-context.js';
-import { newWorkspaceService, testKbRepository, testStagedFilesRoot } from '../../../__tests__/workspace-service.js';
+import { newWorkspaceService, oneDefaultBranch, testKbRepository, testStagedFilesRoot } from '../../../__tests__/workspace-service.js';
 import { onlyRepository } from '../kb-repositories.js';
 import { ToolRegistry } from '../../tool-registry/index.js';
 import { createToolHandlerFactory, VersionControlHooks } from '../../../__tests__/tool-wiring.js';
@@ -45,7 +45,7 @@ const KB_DIR = 'knowledge-base';
 /** A draft: writes are not gated. */
 const DRAFT = '~primary~main';
 /** A protected branch of the test branch model: writes are judged. */
-const PROTECTED = testKbContext().defaultBranch;
+const PROTECTED = testKbContext().landingBranch;
 /** The calling user, whose staged files the ref reaches. */
 const ME = 'u';
 /** Somebody else, whose staged files it does not. */
@@ -817,7 +817,7 @@ describe("a tmp ref reaches the caller's own staged files and nobody else's", ()
       const own = new WorkspaceService(
         wsRoot,
         'https://example.invalid/kb.git',
-        { kbDirName: KB_DIR, defaultBranch: PROTECTED, layout: DEFAULT_KB_LAYOUT },
+        { kbDirName: KB_DIR, ...oneDefaultBranch(PROTECTED), layout: DEFAULT_KB_LAYOUT },
         realDisk(),
         undefined,
         undefined,

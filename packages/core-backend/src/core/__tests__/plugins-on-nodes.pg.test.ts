@@ -133,7 +133,7 @@ describe.skipIf(!PG_ADMIN_URL)('plugins, tools and personal folders on the nodes
 
   beforeAll(async () => {
     p = await startPersonalPlatform({ seeded: SEEDED });
-    repo = join(await p.core.workspaceService.getWorkspacePath(p.core.kb.defaultBranch), KB);
+    repo = join(await p.core.workspaceService.getWorkspacePath(p.core.kb.landingBranch), KB);
     queue = new DbChangeQueue(p.core.db);
     // The id repair of the twins runs after the start: let it land before the first case counts entries.
     await eventually('the id repair of the twins', async () => (await entriesAfter(0)).some((entry) => entry.message?.endsWith('an id of its own')));

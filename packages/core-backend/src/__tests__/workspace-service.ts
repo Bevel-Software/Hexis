@@ -3,6 +3,7 @@ import { NodeGitRunner } from '../modules/version-control/git/node-git-runner.js
 import type { IGitRunner } from '../shared/git.contract.js';
 import type { ITreeWalker } from '../shared/fs.contract.js';
 import type { KbContext } from '../shared/kb-context.js';
+import { repositoryKeyOfBranch } from '../shared/workspace-id.js';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { KbRepository, repositoryDirFor } from '../modules/workspace/kb-repository.js';
 import type { IKbRepository } from '../modules/workspace/kb-repository.contract.js';
@@ -42,7 +43,7 @@ export function testKbRepository(
 export function newWorkspaceService(
   workspacesRoot: string,
   kbRepoUrl: string | (() => string),
-  kb: Pick<KbContext, 'kbDirName' | 'defaultBranch'>,
+  kb: Pick<KbContext, 'kbDirName'> & Partial<Pick<KbContext, 'defaultBranchOf' | 'landingBranch' | 'layout'>>,
   disk: ITreeWalker,
   gitRunner: IGitRunner = new NodeGitRunner(),
   setAsideRoot?: string,
@@ -56,14 +57,15 @@ export function newWorkspaceService(
     kbRepoUrl,
     // A suite that names no layout gets the default one, as a fresh deployment
     // does. Read THROUGH `kb`, never copied: a context's names are getters.
-    'layout' in kb
-      ? (kb as Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'layout'>)
+    'layout' in kb && kb.layout
+      ? (kb as Pick<KbContext, 'kbDirName' | 'layout'> & Partial<Pick<KbContext, 'defaultBranchOf' | 'landingBranch'>>)
       : {
           get kbDirName() {
             return kb.kbDirName;
           },
-          get defaultBranch() {
-            return kb.defaultBranch;
+          defaultBranchOf: (ref: string) => kb.defaultBranchOf?.(ref) ?? '',
+          get landingBranch() {
+            return kb.landingBranch ?? '';
           },
           layout: DEFAULT_KB_LAYOUT,
         },
@@ -99,4 +101,17 @@ export function newKbStartupRunner(
     ...opts,
     repository: opts.repository ?? testKbRepository(opts.workspacesRoot, opts.kbDirName, opts.kbRepoUrl, opts.gitRunner),
   });
+}
+
+/**
+ * The context of a suite with ONE repository whose default branch is
+ * `defaultBranch` (a branch reference): that branch is the default of its own
+ * repository and the landing branch; no other repository has one.
+ */
+export function oneDefaultBranch(defaultBranch: string): Pick<KbContext, 'defaultBranchOf' | 'landingBranch'> {
+  return {
+    defaultBranchOf: (ref: string) =>
+      repositoryKeyOfBranch(ref) === repositoryKeyOfBranch(defaultBranch) ? defaultBranch : '',
+    landingBranch: defaultBranch,
+  };
 }

@@ -164,7 +164,7 @@ describe.skipIf(!PG_ADMIN_URL)('every file is in a space, through the whole serv
     const OUTSIDE = ['roles.yaml', 'Archive/old.md', 'Agents/support.md', 'access.md'];
 
     for (const [label, branch] of [
-      ['on the default branch', () => p.core.kb.defaultBranch],
+      ['on the default branch', () => p.core.kb.landingBranch],
       ['on a draft', () => `~primary~${draft}`],
     ] as const) {
       it(`reads, raw reads, saves, deletes and makes folders: 404 for a path in no space, ${label}`, async () => {
@@ -190,7 +190,7 @@ describe.skipIf(!PG_ADMIN_URL)('every file is in a space, through the whole serv
     }
 
     it("the default branch's tree holds the spaces' folders and no file or folder outside a space", async () => {
-      const res = await p.admin.call('GET', `/workspace/${encodeURIComponent(workspaceIdForBranch(p.core.kb.defaultBranch))}/files`);
+      const res = await p.admin.call('GET', `/workspace/${encodeURIComponent(workspaceIdForBranch(p.core.kb.landingBranch))}/files`);
       expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(200);
       const text = JSON.stringify(res.body);
       expect(text).toContain('KnowledgeBase');

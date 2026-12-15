@@ -27,7 +27,7 @@ const spaces: SpaceView[] = [
 ];
 
 const defaults: DefaultBranches = {
-  defaultBranch: '~primary~main',
+  defaultBranchName: 'main',
   defaultBranchOfRepository: (key) => ({ primary: '~primary~main', docs: '~docs~trunk', site: '~site~main' })[key] ?? '',
 };
 
@@ -79,12 +79,12 @@ describe('resolveSpacePath', () => {
 
   it('refuses every path when there is no space at all, and still answers the root', () => {
     expect(() => resolveSpacePath([], defaults, 'main', 'KnowledgeBase/a.md')).toThrow('There is no space named "KnowledgeBase".');
-    expect(resolveSpacePath([], defaults, 'alice/x', '')).toEqual({ space: null, repositoryKey: 'primary', branch: '~primary~main', path: '', viaFormerName: false });
+    expect(resolveSpacePath([], defaults, 'alice/x', '')).toEqual({ space: null, repositoryKey: '', branch: '', path: '', viaFormerName: false });
   });
 
-  it('answers the root with the deployment\'s default branch, whichever branch was given', () => {
+  it('answers the root on no branch, whichever branch was given', () => {
     for (const branch of ['main', '~primary~main', 'alice/x', '~primary~alice/x', '~docs~alice/x', '~site~main', '~gone~x']) {
-      expect(resolve(branch, '')).toEqual({ space: null, repositoryKey: 'primary', branch: '~primary~main', path: '', viaFormerName: false });
+      expect(resolve(branch, '')).toEqual({ space: null, repositoryKey: '', branch: '', path: '', viaFormerName: false });
     }
   });
 
@@ -109,10 +109,12 @@ describe('resolveSpacePath', () => {
     for (const [branch, path] of [
       ['~docs~alice/x', 'Handbook/a.md'],
       ['~docs~alice/x', 'KnowledgeBase/a.md'],
-      ['~site~main', 'Docs/a.md'],
+      ['~site~alice/x', 'Docs/a.md'],
     ] as const) {
       expect(() => resolve(branch, path)).toThrow(SpaceRefusedError);
     }
+    // Another repository's DEFAULT branch means "the default branch": the path's own repository's.
+    expect(resolve('~site~main', 'Docs/a.md')).toMatchObject({ repositoryKey: 'docs', branch: '~docs~trunk' });
   });
 
   it('finds a space by a name it used to have, and says so', () => {
@@ -141,7 +143,11 @@ describe('branchInRepository', () => {
     expect(branchInRepository('alice/x', 'docs', defaults)).toBe('~docs~alice/x');
     expect(branchInRepository('main', 'docs', defaults)).toBe('~docs~trunk');
     expect(branchInRepository('main', 'primary', defaults)).toBe('~primary~main');
-    expect(() => branchInRepository('~site~main', 'docs', defaults)).toThrow(SpaceRefusedError);
+    // Any repository's default branch is "the default branch", read as the path's own repository's.
+    expect(branchInRepository('~site~main', 'docs', defaults)).toBe('~docs~trunk');
+    expect(branchInRepository('~primary~main', 'docs', defaults)).toBe('~docs~trunk');
+    expect(branchInRepository('', 'docs', defaults)).toBe('~docs~trunk');
+    expect(() => branchInRepository('~site~alice/x', 'docs', defaults)).toThrow(SpaceRefusedError);
     expect(() => branchInRepository('~docs~main', 'primary', defaults)).toThrow(SpaceRefusedError);
   });
 

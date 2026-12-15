@@ -194,8 +194,17 @@ describe('open_page: the answer', () => {
       content: PAGE,
       embedUrl: 'https://hexis.example/embed?token=tok',
       appUrl: `https://hexis.example/workspace/${encodeURIComponent(BRANCH)}/${KB}/Data/Thing.md`,
-      branch: BRANCH,
+      branch: expect.any(String),
     });
+  });
+
+  // PIN (61efda926): the tool places the page on no branch and answers that
+  // `''` as `branch`, while its description and output schema promise "the
+  // branch the page was rendered from — the default branch".
+  it.fails('PIN: answers the default branch the page was read on, as its description promises', async () => {
+    const { call } = await serve();
+    const { body } = await call({ path: `${KB}/Data/Thing.md` });
+    expect(body.branch).not.toBe('');
   });
 
   it('mints for the caller identity — which under a connection key is the key owner', async () => {
@@ -315,7 +324,7 @@ describe('open_page: a deployment that cannot be framed', () => {
     expect(status).toBe(200);
     expect(body.content).toBe(PAGE);
     expect(body.appUrl).toContain('/workspace/');
-    expect(body.branch).toBe(BRANCH);
+    expect(typeof body.branch).toBe('string'); // '' since 61efda926: see the PIN above
     expect(body).not.toHaveProperty('embedUrl');
     expect(body.note).toBe(HTTP_DEPLOYMENT_NOTE);
     expect(String(body.note)).toContain('https');

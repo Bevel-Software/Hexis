@@ -1,12 +1,36 @@
 import { describe, it, expect, vi } from 'vitest';
-const DEFAULT_BRANCH = testKbContext().defaultBranch;
+const DEFAULT_BRANCH = testKbContext().landingBranch;
 import { FileChangeNotifier } from '../../modules/kb-fs/file-change-notifier.js';
 import { VersionControlEventBus } from '../../modules/version-control/index.js';
 import { registerCatalogCacheInvalidation } from '../catalog-cache-invalidation.js';
 import { testKbContext } from '../../__tests__/kb-context.js';
 import { MemorySignalHub } from '../../__tests__/memory-signal-hub.js';
+import { spaceHolding, type SpaceView } from '../../modules/spaces/space-paths.js';
+import { repositoryKeyOfBranch } from '../../shared/workspace-id.js';
 
 const KB_DIR = 'knowledge-base';
+
+const view = (name: string, repositoryKey: string, folder: string, app: SpaceView['app']): SpaceView => ({
+  id: `id-${name}`, app, name, kind: 'space', ownerUserId: null, repositoryKey, folder, formerNames: [],
+} as SpaceView);
+/**
+ * A deployment from before spaces (the first repository's `Plugins/`,
+ * `Skills/` and `KnowledgeBase/`) plus a repository `docs` (default
+ * branch `trunk`) holding a Skills & Tools space `tools/` and a Knowledge
+ * space `wiki/`.
+ */
+const SPACES: SpaceView[] = [
+  view('Plugins', 'primary', 'Plugins', 'skills'),
+  view('Skills', 'primary', 'Skills', 'skills'),
+  view('KnowledgeBase', 'primary', 'KnowledgeBase', 'knowledge'),
+  view('Tools', 'docs', 'tools', 'skills'),
+  view('Wiki', 'docs', 'wiki', 'knowledge'),
+];
+/** As the composition root wires it, over `SPACES`. */
+const inSkillsSpace = (branch: string, workspacePath: string): boolean => {
+  const below = workspacePath.startsWith(`${KB_DIR}/`) ? workspacePath.slice(KB_DIR.length + 1) : null;
+  return below !== null && spaceHolding(SPACES, repositoryKeyOfBranch(branch), below)?.app === 'skills';
+};
 
 const USER = {
   id: 'u1',
@@ -26,11 +50,14 @@ function setup() {
     { invalidateLocal: vi.fn(), invalidate: vi.fn() },
     { invalidateLocal: vi.fn(), invalidate: vi.fn() },
   ];
+  const kb = testKbContext({ kbDirName: KB_DIR });
+  kb.applyRepositories(new Map([['docs', 'trunk']]));
   const off = registerCatalogCacheInvalidation({
     eventBus,
     fileChangeNotifier,
-    kb: testKbContext({ kbDirName: KB_DIR }),
+    kb,
     catalogs,
+    inSkillsSpace,
   });
   /** How many times EVERY catalog was dropped — they are only ever dropped together. */
   const drops = () => {
@@ -103,6 +130,26 @@ describe('registerCatalogCacheInvalidation', () => {
         byUser: USER,
       });
       expect(drops()).toBe(1);
+    });
+
+    describe('drops for a Skills & Tools space and not for a Knowledge space, in every repository alike', () => {
+      const cases: Array<[string, string, string, number]> = [
+        ['a Skills space of the first repository', DEFAULT_BRANCH, `${KB_DIR}/Skills/coding/SKILL.md`, 1],
+        ['a Knowledge space of the first repository', DEFAULT_BRANCH, `${KB_DIR}/KnowledgeBase/Note.md`, 0],
+        ['a Skills space of another repository', '~docs~trunk', `${KB_DIR}/tools/x/y.tool`, 1],
+        ['a Knowledge space of another repository', '~docs~trunk', `${KB_DIR}/wiki/Note.md`, 0],
+        ['a path of another repository in no space', '~docs~trunk', `${KB_DIR}/README.md`, 0],
+        ['a Skills space of another repository, on a draft', '~docs~alice/x', `${KB_DIR}/tools/x/y.tool`, 0],
+        // `Skills/` is a Skills space of the FIRST repository only: in docs it is nothing.
+        ["the first repository's Skills folder name, in another repository", '~docs~trunk', `${KB_DIR}/Skills/a/SKILL.md`, 0],
+      ];
+      for (const [what, branch, path, expected] of cases) {
+        it(what, () => {
+          const { fileChangeNotifier, drops } = setup();
+          fileChangeNotifier.emit({ workspaceId: 'ws', branch, paths: [path], byUser: USER });
+          expect(drops()).toBe(expected);
+        });
+      }
     });
 
     it('ignores commits on other branches, and commits outside Plugins/', () => {

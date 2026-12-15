@@ -25,7 +25,7 @@ import { EmbedLockedError } from '../embed.errors.js';
  */
 
 const KB = 'knowledge-base';
-const BRANCH = testKbContext().defaultBranch;
+const BRANCH = testKbContext().landingBranch;
 const WS_ID = encodeURIComponent(BRANCH);
 const REPO = 'Data/Thing.md';
 const WS = `${KB}/${REPO}`;
