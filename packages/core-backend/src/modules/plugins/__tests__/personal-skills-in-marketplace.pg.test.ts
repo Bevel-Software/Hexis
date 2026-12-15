@@ -201,16 +201,19 @@ describe.skipIf(!PG_ADMIN_URL)('personal skills in the marketplace tree', () => 
     expect(text(tree, `${LEFTOVERS}/pitch/SKILL.md`)).toContain('Shared pitch.');
   });
 
-  it.fails('a binary file bundled with a personal skill does not break the person\'s whole tree', async () => {
+  it('a binary file bundled with a personal skill does not break the person\'s whole tree', async () => {
     // What SpaceFiles.writeBytes keeps for a file that is not text, in a space with file storage: no content, a blob id.
     const ada = await account('ada');
     const space = await personalSpace(ada, { 'deploy/SKILL.md': skillMd('description: Ship it.', 'Ship.\n') });
     await nodeStore.upsertFile({ ...fileNodeInput(space.id, 'deploy/diagram.png', null), blobId: 'b'.repeat(40), sizeBytes: 10, updatedBy: null });
-    expect((await reader.of(ada))[0]!.files).toContain(`${space.name}/deploy/diagram.png`);
+    const [own] = await reader.of(ada);
+    expect(own!.files).toContain(`${space.name}/deploy/diagram.png`);
+    const dir = `${LEFTOVERS}/${own!.summary.name}`;
 
     const tree = await compiler().compileFor({ userEmail: ada });
     expect(text(tree, `${LEFTOVERS}/pitch/SKILL.md`)).toContain('Shared pitch.');
-    expect(text(tree, `${LEFTOVERS}/deploy/SKILL.md`)).toContain('Ship.');
+    expect(text(tree, `${dir}/SKILL.md`)).toContain('Ship.');
+    expect(tree.files.has(`${dir}/diagram.png`)).toBe(false);
   });
 
   describe('ensureCompiled', () => {
