@@ -24,8 +24,8 @@ import { SpacesProvider } from '../../../spaces/components/SpacesProvider';
 /**
  * The spaces in the Knowledge sidebar. The list comes from the server, so
  * these tests answer `GET /api/spaces` and look at what a person sees: every
- * space they may open, none they may not reach, and today's sidebar when
- * the list is empty or could not be read.
+ * space they may open, none they may not reach, an empty list when there is
+ * no space, and nothing while the list could not be read.
  */
 
 const KB_DIR = 'knowledge-base';
@@ -219,26 +219,40 @@ describe('FileExplorer: the spaces of Knowledge', () => {
     expect(screen.queryByText('Knowledge')).toBeNull();
   });
 
-  it('keeps what the sidebar shows outside the spaces', async () => {
+  it('draws nothing outside the spaces: a top folder in no space has no row', async () => {
     serveSpaces(() => json({ spaces: [FIRST, SALES], mayManage: false }));
     await renderSidebar();
-    expect(screen.getByText('Data')).toBeInTheDocument();
+    expect(screen.getByText('handbook.md')).toBeInTheDocument();
+    expect(screen.queryByText('Data')).toBeNull();
+    expect(document.querySelector('[data-tree-path="knowledge-base/Data"]')).toBeNull();
+  });
+
+  it('draws the list of spaces with nothing in it when the list is empty, and no folder of the checkout', async () => {
+    serveSpaces(() => json({ spaces: [], mayManage: true }));
+    await renderSidebar();
+
+    const list = await screen.findByTestId('space-list');
+    expect(list.querySelectorAll('[data-space-row]')).toHaveLength(0);
+    expect(within(list).getAllByRole('button', { name: 'New space' }).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Knowledge')).toBeNull();
+    expect(screen.queryByText('handbook.md')).toBeNull();
+    expect(screen.queryByText('Data')).toBeNull();
   });
 
   it.each([
-    ['is empty', () => json({ spaces: [], mayManage: true })],
     ['could not be read', () => json({ error: 'The spaces could not be listed.' }, 500)],
     ['is refused', () => json({ error: 'Sign in first.' }, 401)],
-  ])("draws today's sidebar when the list %s", async (_what, answer) => {
+  ])('draws no list and no old layout when the list %s', async (_what, answer) => {
     serveSpaces(answer);
     await renderSidebar();
 
     expect(screen.queryByTestId('space-list')).toBeNull();
     expect(screen.queryByText('Spaces')).toBeNull();
     expect(screen.queryByRole('button', { name: 'New space' })).toBeNull();
-    expect(screen.getByText('Knowledge')).toBeInTheDocument();
-    expect(screen.getByText('handbook.md')).toBeInTheDocument();
-    expect(screen.getByText('Data')).toBeInTheDocument();
+    expect(screen.queryByText('Knowledge')).toBeNull();
+    expect(screen.queryByText('handbook.md')).toBeNull();
+    expect(screen.queryByText('Data')).toBeNull();
+    expect(document.querySelector('[data-tree-path]')).toBeNull();
   });
 
   it('offers "New space" and the settings only to a person who may manage spaces', async () => {
@@ -273,12 +287,12 @@ describe('FileExplorer: the spaces of Knowledge', () => {
       expect(document.querySelector('[data-tree-path="knowledge-base/KnowledgeBase/handbook.md"]')).not.toBeNull();
     });
 
-    it('is listed as before when there are no spaces', async () => {
+    it('is not listed when there are no spaces either', async () => {
       const asked = serveSpaces(() => json({ spaces: [], mayManage: false }));
       await renderSidebar({ tree: WITH_LOOSE_FILE });
       await waitFor(() => expect(asked).toHaveBeenCalled());
-      expect(document.querySelector('[data-tree-path="knowledge-base/notes.txt"]')).not.toBeNull();
-      expect(screen.queryByTestId('space-list')).toBeNull();
+      expect(document.querySelector('[data-tree-path="knowledge-base/notes.txt"]')).toBeNull();
+      expect(screen.getByTestId('space-list')).toBeInTheDocument();
     });
   });
 
@@ -313,22 +327,22 @@ describe('FileExplorer: the spaces of Knowledge', () => {
       expect(screen.queryByText('access.md')).toBeNull();
     });
 
-    // 864690236: only a repository with nothing outside the spaces loses its tree.
-    it('keeps the tree of a first repository with other files at its top, beside the empty list', async () => {
+    it('draws no tree of a first repository with other files at its top, beside the empty list', async () => {
       serveSpaces(() => json({ spaces: [], mayManage: true }));
       await renderSidebar({ tree: workspaceTree([file('.bevelignore'), file('access.md'), file('notes.txt')]) });
       await screen.findByTestId('space-list');
-      expect(document.querySelector('[data-tree-path="knowledge-base/notes.txt"]')).not.toBeNull();
+      expect(document.querySelector('[data-tree-path="knowledge-base/notes.txt"]')).toBeNull();
+      expect(screen.queryByTestId('tree-empty-notice')).toBeNull();
     });
 
     it.each([
       ['could not be read', () => json({ error: 'The spaces could not be listed.' }, 500)],
       ['is refused', () => json({ error: 'Sign in first.' }, 401)],
-    ])('draws the first repository as before when the list %s: an empty list is only known once read', async (_what, answer) => {
+    ])('draws neither the list nor the repository when the list %s: an empty list is only known once read', async (_what, answer) => {
       serveSpaces(answer);
       await renderSidebar({ tree: NEW_DEPLOYMENT });
       expect(screen.queryByTestId('space-list')).toBeNull();
-      expect(document.querySelector('[data-tree-path="knowledge-base/access.md"]')).not.toBeNull();
+      expect(document.querySelector('[data-tree-path="knowledge-base/access.md"]')).toBeNull();
     });
 
     it('lists the first space once there is one', async () => {
