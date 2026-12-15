@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, createRoutesFromChildren, useLocation, useNavigationType, type RouteObject } from 'react-router-dom';
 import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
@@ -7,6 +7,7 @@ import { registrySettingsPages } from '../../modules/settings';
 import { AppRegistryContext, makeRegistry, type AdminMenuItem, type AppDef } from '../registry';
 import { nodeRoutes } from '../../__tests__/node-ids';
 import { PERSONAL_SPACE_ROUTE } from '../../modules/spaces';
+import { configureSpaces, firstSpaces, spaceFixture } from '../../__tests__/space-addresses';
 
 // The server, for the route that says which file an id is.
 const apiMock = vi.hoisted(() => ({ authFetch: vi.fn() }));
@@ -232,6 +233,39 @@ describe('ShellRoutes: a file link from before spaces', () => {
     renderConnect(from);
     expect(screen.getByTestId('address').textContent).toBe('/knowledge');
     expect(screen.getByTestId('knowledge-surface')).toBeInTheDocument();
+  });
+});
+
+/**
+ * b34846519: a link in an embedded page names its file from the root of the
+ * branch's repository. When the first part names no space, the space that
+ * holds the path there opens.
+ */
+describe('ShellRoutes: a link from an embedded page (b34846519)', () => {
+  beforeEach(() => {
+    configureSpaces([
+      ...firstSpaces(),
+      spaceFixture({ id: 'sp-th', name: 'Team Handbook', repositoryKey: 'team-handbook', defaultBranch: '~team-handbook~main', folder: '' }),
+      spaceFixture({ id: 'sp-sales', name: 'Sales Team', folder: 'Teams/Sales' }),
+    ]);
+  });
+
+  it.each([
+    ['/workspace/~team-handbook~main/knowledge-base/Guides/a.md?fullscreen=1#goals', '/knowledge/Team%20Handbook/Guides/a.md?fullscreen=1#goals'],
+    [`/workspace/${DEFAULT_BRANCH}/knowledge-base/Teams/Sales/Q1.md?x=1#y`, '/knowledge/Sales%20Team/Q1.md?x=1#y'],
+    [`/workspace/${DEFAULT_BRANCH}/knowledge-base/plugins/sales/mcp.json`, '/skills-and-tools/Plugins/sales/mcp.json'],
+  ])('sends %s to %s', (from, to) => {
+    renderConnect(from);
+    expect(screen.getByTestId('address').textContent).toBe(to);
+    expect(screen.getByTestId('navigation')).toHaveTextContent('REPLACE');
+  });
+
+  it.each([
+    '/workspace/~nowhere~main/knowledge-base/Guides/a.md',
+    `/workspace/${DEFAULT_BRANCH}/knowledge-base/Teams/Ops/x.md`,
+  ])('sends %s, in no space, to the home page', (from) => {
+    renderConnect(from);
+    expect(screen.getByTestId('address').textContent).toBe('/knowledge');
   });
 });
 
