@@ -1581,8 +1581,18 @@ export class VersionControlService implements IVersionControlService {
     // The diff is of commits. What was written to either side and is not
     // committed yet is committed first, as before a merge: a file that is
     // only a save on a draft would otherwise compare as unchanged.
-    await this.settleWrites(fromBranch);
-    if (toBranch !== fromBranch) await this.settleWrites(toBranch);
+    // A side named plainly (the app route passes `main`) is a branch of the
+    // workspace's repository; one in another repository is the diff's to refuse.
+    const within = branchForWorkspaceId(workspaceId);
+    const sides = new Set<string>();
+    for (const side of [fromBranch, toBranch]) {
+      try {
+        sides.add(branchInRepositoryOf(within, side));
+      } catch {
+        // The diff below answers it.
+      }
+    }
+    for (const side of sides) await this.settleWrites(side);
     return this.git.diffFileBetweenBranches(workspaceId, path, fromBranch, toBranch, authorize);
   }
 
