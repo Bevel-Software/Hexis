@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { declineButton } from './decline-button';
 import type { FileApprovalState, PullRequestSummary } from '@bevel-software/platform-shared';
 
@@ -34,6 +34,14 @@ vi.mock('../../pr', async (importOriginal) => ({
   cancelPullRequest: vi.fn(),
   deleteChangeRequest: cancelApi.deleteChangeRequest,
 }));
+// The event bus, stubbed at the hook the apply listens on: null keeps the real
+// behavior (no connection); a fake bus delivers the merge outcome the server
+// otherwise sends over SSE.
+const around = vi.hoisted(() => ({ bus: null as unknown }));
+vi.mock('../../version-control', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../version-control')>()),
+  useEventBus: () => around.bus,
+}));
 
 import { ChangeRequestDialog } from '../components/ChangeRequestDialog';
 import { AuthContext } from '../../auth';
@@ -59,6 +67,13 @@ beforeEach(() => {
   detailMock.fetchPrDetail.mockReset();
   mergeApi.refreshChangeRequestFromTarget.mockReset();
   cancelApi.deleteChangeRequest.mockReset();
+  around.bus = null;
+});
+
+afterEach(() => {
+  // A spy on a prototype outlives the test that made it; every later test
+  // would inherit its behavior.
+  vi.restoreAllMocks();
 });
 
 describe('ChangeRequestDialog: a request with no remaining changes', () => {
@@ -103,6 +118,26 @@ const approval = (over: Partial<FileApprovalState>): FileApprovalState => ({
   inMergeGate: true,
   ...over,
 });
+
+function makeFakeBus() {
+  // Every subscriber of a kind is kept and called, as the real bus does.
+  const handlers = new Map<string, Set<(e: never) => void>>();
+  return {
+    subscribe(kind: string, handler: (e: never) => void) {
+      const forKind = handlers.get(kind) ?? new Set();
+      forKind.add(handler);
+      handlers.set(kind, forKind);
+      return () => forKind.delete(handler);
+    },
+    setFocus() {},
+    watchWorkspace() {
+      return () => {};
+    },
+    emit(e: { kind: string } & Record<string, unknown>) {
+      for (const handler of handlers.get(e.kind) ?? []) handler(e as never);
+    },
+  };
+}
 
 function detailWith(approvals: FileApprovalState[]) {
   return {
@@ -677,35 +712,235 @@ describe('ChangeRequestDialog: the apply gate and the per-file verbs', () => {
     expect(await screen.findByText(/Ali can delete it\./)).toBeInTheDocument();
   });
 
-  it("folds a long description to one line: Read more opens it, Hide folds it back", async () => {
-    // Agents write essays. The decision is made on the diff — the quote gets
-    // one row by default and only what the reader asks for beyond it.
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('shows inline Markdown in the preview and expands to the full layout when it overflows', async () => {
+    let measure: () => void = () => {};
+    const disconnect = vi.fn();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) {
+        measure = callback;
+      }
+      observe = vi.fn();
+      disconnect = disconnect;
+    });
     detailMock.fetchPrDetail.mockResolvedValue({
       ...detailWith([approval({ isApproved: true })]),
-      body: 'A 6-slide reading deck…\n'.repeat(80),
+      body: [
+        '```\nfirst line\nsecond line\n```',
+        '## A **reading deck**',
+        '- Review `SKILL.md`',
+        '> *A note*',
+        '| Name |\n| --- |\n| Guide |',
+        '![Diagram](https://example.com/diagram.png)',
+        'A claim[^1]\n\n[^1]: The note',
+      ].join('\n\n'),
     });
     render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
-    const quote = (await screen.findByText(/A 6-slide reading deck/)).closest('blockquote')!;
-    expect(within(quote).getByText(/A 6-slide/).className).toContain('truncate');
+    const code = await screen.findByText('first line second line', { selector: 'code' });
+    const preview = code.closest<HTMLDivElement>('.truncate')!;
+    const row = preview.parentElement!;
+    const quote = row.closest('blockquote')!;
+    // The one-line view renders Markdown inline: no block layout, no images,
+    // and no footnote section breaking the row.
+    expect(preview.querySelector('p,h2,ul,li,pre,blockquote,table,tr,td,img,section')).toBeNull();
+    expect(within(preview).getByText('reading deck', { selector: 'strong' })).toBeInTheDocument();
+    expect(within(preview).getByText('SKILL.md', { selector: 'code' })).toBeInTheDocument();
+    expect(within(preview).getByText('A note', { selector: 'em' })).toBeInTheDocument();
+    expect(within(preview).getByText('The note', { selector: 'span' })).toBeInTheDocument();
+    // The footnote section's heading is for screen readers only, in the row too.
+    expect(within(preview).getByText('Footnotes')).toHaveClass('sr-only');
+    expect(preview).toHaveTextContent('Diagram');
 
-    fireEvent.click(within(quote).getByRole('button', { name: 'Read more' }));
-    expect(within(quote).getByText(/A 6-slide/).className).not.toContain('truncate');
-    // Even expanded, an essay scrolls within itself rather than pushing the
-    // file grid off screen.
-    expect(quote.className).toContain('overflow-y-auto');
+    const readMore = () => within(quote).queryByRole('button', { name: 'Read more' });
+    let rowWidth = 100;
+    Object.defineProperty(row, 'clientWidth', { get: () => rowWidth });
+    Object.defineProperty(preview, 'scrollWidth', { value: 120 });
+    act(() => measure());
+    expect(readMore()).toBeInTheDocument();
+    rowWidth = 120;
+    act(() => measure());
+    expect(readMore()).not.toBeInTheDocument();
+    rowWidth = 100;
+    act(() => measure());
+    fireEvent.click(readMore()!);
+    expect(disconnect).toHaveBeenCalled();
+    expect(quote.querySelector('.truncate')).toBeNull();
+    expect(quote.querySelector('pre')).toHaveTextContent('first line second line');
+    expect(within(quote).getByRole('heading', { name: 'A reading deck' })).toBeInTheDocument();
+    expect(within(quote).getByText('SKILL.md', { selector: 'code' }).closest('li')).toHaveTextContent('Review SKILL.md');
+    expect(within(quote).getByRole('table')).toBeInTheDocument();
+    expect(quote).toHaveTextContent('Diagram');
+    expect(quote.querySelector('img')).toBeNull();
+    // The dialog body scrolls as a whole; the expanded description no longer
+    // owns a scroll region of its own.
+    expect(quote).not.toHaveClass('overflow-y-auto');
 
     fireEvent.click(within(quote).getByRole('button', { name: 'Hide' }));
-    expect(within(quote).getByText(/A 6-slide/).className).toContain('truncate');
+    expect(quote.querySelector('.truncate')).not.toBeNull();
+  });
+
+  it('renders no raw HTML, no javascript URLs, and opens safe links in a new tab', async () => {
+    let measure: () => void = () => {};
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) {
+        measure = callback;
+      }
+      observe = vi.fn();
+      disconnect = vi.fn();
+    });
+    detailMock.fetchPrDetail.mockResolvedValue({
+      ...detailWith([approval({ isApproved: true })]),
+      body: [
+        '<img src=x onerror=alert(1)>',
+        '[Unsafe](javascript:void(0))',
+        '[Safe guide](https://example.com/guide)',
+      ].join('\n\n'),
+    });
+    render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
+    const preview = (await screen.findByText('Safe guide')).closest('.truncate')!;
+    const row = preview.parentElement!;
+    const rowWidth = 100;
+    Object.defineProperty(row, 'clientWidth', { get: () => rowWidth });
+    Object.defineProperty(preview, 'scrollWidth', { value: 120 });
+    act(() => measure());
+    const quote = row.closest('blockquote')!;
+    fireEvent.click(within(quote).getByRole('button', { name: 'Read more' }));
+
+    // Raw HTML never renders: the pipeline drops it rather than escaping it
+    // into the text.
+    expect(quote.querySelector('img')).toBeNull();
+    // A javascript: URL is stripped from the href; the label stays.
+    const unsafe = within(quote).getByText('Unsafe', { selector: 'a' });
+    expect(unsafe.getAttribute('href')).not.toMatch(/^javascript:/);
+    // A safe external link keeps its address and opens in a new tab.
+    const safe = within(quote).getByText('Safe guide', { selector: 'a' });
+    expect(safe).toHaveAttribute('href', 'https://example.com/guide');
+    expect(safe).toHaveAttribute('target', '_blank');
+    expect(safe).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('brings an apply refusal into view', async () => {
+    detailMock.fetchPrDetail.mockResolvedValue(
+      detailWith([approval({ isApproved: true })]),
+    );
+    mergeApi.mergePullRequest.mockRejectedValue(new GitApiError(500, 'The merge failed on the server.'));
+    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
+    render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply changes' }));
+    // The refusal banner sits in the scroll body, above the files; a reader
+    // who clicked Apply while scrolled down would never see it on their own.
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+  });
+
+  it('brings the blocked banner into view when the merge refuses with conflicts', async () => {
+    around.bus = makeFakeBus();
+    detailMock.fetchPrDetail.mockResolvedValue(
+      detailWith([approval({ isApproved: true })]),
+    );
+    mergeApi.mergePullRequest.mockResolvedValue({ status: 'merging', number: CR.number });
+    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
+    render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply changes' }));
+    await waitFor(() => expect(mergeApi.mergePullRequest).toHaveBeenCalled());
+    // The conflict answer arrives on the event bus, not as a rejection: it
+    // routes to the blocked banner, not to an error.
+    act(() => {
+      (around.bus as ReturnType<typeof makeFakeBus>).emit({
+        kind: 'change-request-merge-failed',
+        forUserId: 'abc',
+        number: CR.number,
+        reason: 'Merge refused: conflicts',
+        conflicts: true,
+        at: new Date().toISOString(),
+      });
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent("Can't apply");
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
   });
 
   it('a short description is just the line — no pointless Read more', async () => {
     detailMock.fetchPrDetail.mockResolvedValue({
       ...detailWith([approval({ isApproved: true })]),
-      body: 'Fixes a typo.',
+      body: 'Fixes a\ntypo.',
     });
     render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
     await screen.findByText('Fixes a typo.');
     expect(screen.queryByRole('button', { name: 'Read more' })).not.toBeInTheDocument();
+  });
+
+  it('keeps a link in the one-line preview clickable', async () => {
+    detailMock.fetchPrDetail.mockResolvedValue({
+      ...detailWith([approval({ isApproved: true })]),
+      body: 'See [the guide](https://example.com/guide) first.',
+    });
+    render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
+    // A link that fits its row never overflows, so the preview is the only
+    // place this link exists — flattening it to text would strand it.
+    const link = await screen.findByRole('link', { name: 'the guide' });
+    expect(link).toHaveAttribute('href', 'https://example.com/guide');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(screen.queryByRole('button', { name: 'Read more' })).not.toBeInTheDocument();
+  });
+
+  it('keeps a same-page anchor on the page — a footnote scrolls instead of opening a new tab', async () => {
+    detailMock.fetchPrDetail.mockResolvedValue({
+      ...detailWith([approval({ isApproved: true })]),
+      body: 'A claim that needs a source[^1].\n\n[^1]: The source says otherwise.',
+    });
+    render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
+    const samePage = (await screen.findAllByRole('link')).filter((link) =>
+      (link.getAttribute('href') ?? '').startsWith('#'),
+    );
+    // The footnote reference and its back-reference both point inside this page.
+    expect(samePage.length).toBeGreaterThan(0);
+    for (const link of samePage) expect(link).not.toHaveAttribute('target');
+    // The one-line view flattens the footnote section, but its targets keep their ids.
+    for (const link of samePage) expect(document.getElementById(decodeURIComponent(link.getAttribute('href')!.slice(1)))).not.toBeNull();
+  });
+
+  it('bounds the fixed header text and the waiting line, so the files and the verdict stay reachable', async () => {
+    detailMock.fetchPrDetail.mockResolvedValue({
+      ...detailWith([
+        approval({
+          path: 'Docs/a.md',
+          eligibleApprovers: { roles: Array.from({ length: 15 }, (_, i) => `Team ${i}`), users: [] },
+        }),
+        approval({
+          path: 'Docs/b.md',
+          eligibleApprovers: { roles: Array.from({ length: 15 }, (_, i) => `Group ${i}`), users: [] },
+        }),
+      ]),
+      title: 'A'.repeat(256),
+      viewerCanDelete: true,
+    });
+    render(
+      <AuthContext.Provider
+        value={{ user: { id: 'u1', email: 'olga@bevel.software', name: 'Olga' } } as never}
+      >
+        <ChangeRequestDialog cr={{ ...CR, title: 'A'.repeat(256) }} onClose={() => {}} onResolved={() => {}} />
+      </AuthContext.Provider>,
+    );
+
+    // The header text (label, title, author line) is one bounded region.
+    const title = await screen.findByRole('heading', { name: 'A'.repeat(256) });
+    const headerText = title.closest('div')!;
+    expect(headerText).toHaveClass('max-h-[25vh]');
+    expect(headerText).toHaveClass('overflow-y-auto');
+    // The close verb sits beside it, never inside the scroll region.
+    expect(headerText).not.toContainElement(screen.getByRole('button', { name: 'Close change request' }));
+
+    // Thirty waiting names wrap; the line they fill is bounded, and the
+    // verdict row with the destructive verb stays outside it.
+    const waiting = await screen.findByText(/Waiting on Team 0/);
+    const waitingBlock = waiting.closest('div')!;
+    expect(waitingBlock).toHaveClass('max-h-[20vh]');
+    expect(waitingBlock).toHaveClass('overflow-y-auto');
+    expect(waitingBlock).not.toContainElement(screen.getByRole('button', { name: 'Delete request' }));
+    // The files remain on screen under the bounded header.
+    expect(screen.getByRole('tree', { name: 'Files in this change request' })).toBeInTheDocument();
   });
 
   it('offers no verbs to a viewer who cannot approve the file', async () => {

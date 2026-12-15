@@ -40,6 +40,7 @@ import { diffLines, type DiffLine } from '../utils/diff';
 import { BranchFileDownload, BranchFilePreview } from './BranchFilePreview';
 import { MarkdownDiffViewer } from '../../review/components/MarkdownDiffViewer';
 import { CrFileTree, type CrTreeFileState } from './CrFileTree';
+import { ChangeRequestMarkdown } from './ChangeRequestMarkdown';
 import { hasOwnApproval } from '../utils/approval';
 
 /**
@@ -1128,11 +1129,38 @@ export function ChangeRequestDialog({
   /**
    * Whether the one-line view is actually hiding anything — a short reason
    * with a pointless "Read more" beside it would be a button that does
-   * nothing visible. Length is a heuristic (true truncation depends on the
-   * viewport), erring toward showing the toggle: a newline always overflows a
-   * single line, and ~90 characters approximates one row of the quote.
+   * nothing visible. Measured on the rendered preview (never delivered in
+   * tests, so there it stays on the initial synchronous measure): length is
+   * a heuristic that reads the source, but Markdown collapses — one source
+   * line can render longer than its row and one newline can render shorter.
    */
-  const whyOverflows = !!why && (why.includes('\n') || why.length > 90);
+  const [whyOverflows, setWhyOverflows] = useState(false);
+  const whyPreviewRow = useRef<HTMLDivElement>(null);
+  const errorBannerRef = useRef<HTMLDivElement>(null);
+
+  // An apply refusal lands in the body above the files; a reader who clicked
+  // Apply while scrolled down would otherwise never see it appear. A conflict
+  // refusal says the same through the blocked banner instead of an error, so
+  // it scrolls into view the same way.
+  useEffect(() => {
+    if (error === null && blockedBy === null) return;
+    errorBannerRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [error, blockedBy]);
+
+  useEffect(() => {
+    const row = whyPreviewRow.current;
+    const preview = row?.firstElementChild;
+    if (!row || !preview) return;
+
+    const measure = () => {
+      // Compare with the full row so the button's own width cannot keep it visible.
+      setWhyOverflows(preview.scrollWidth > row.clientWidth);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [why, whyExpanded, editing]);
 
   return (
     <div
@@ -1149,8 +1177,10 @@ export function ChangeRequestDialog({
         elevation="overlay"
         className="relative mx-auto mt-[4vh] mb-[4vh] flex h-[92vh] w-full max-w-6xl flex-col overflow-hidden"
       >
-        <div className="flex items-start gap-4 px-8 pt-7">
-          <div className="min-w-0 flex-1">
+        <div className="flex shrink-0 items-start gap-4 px-4 pt-7 sm:px-8">
+          {/* Bounded: a maximum-length title or branch must not push the files
+              and the verdict out of a fixed-height dialog. */}
+          <div className="min-h-0 max-h-[25vh] min-w-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]">
             <p className="text-label font-semibold uppercase text-ink-faint">Change request</p>
             {editing ? (
               <TextField
@@ -1180,411 +1210,431 @@ export function ChangeRequestDialog({
           </Button>
         </div>
 
-        {/* Why, in the author's words. Omitted rather than faked when the
+        {/* The body between the header and the verdict is ONE scroll area:
+            an essay of a description, the banners and the files all scroll
+            together, and the reader never meets a scroll region inside a
+            scroll region while reading top to bottom. The footer stays put —
+            a decision the reader has to scroll to find is one they will make
+            without reading.
+
+            Why, in the author's words. Omitted rather than faked when the
             request carries no description — an empty quote block reads as the
             author having said nothing worth reading.
 
             ONE line by default, because agents write essays: the decision is
-            made on the diff below, and every line the description takes is a
-            line the file grid (the dialog's one flexible region) loses. Read
-            more opens the whole thing (self-scrolling past half the surface,
-            so even an essay never pushes the files off screen); Hide folds it
-            back to the line. */}
-        {editing && (
-          <div className="mx-8 mt-5 shrink-0">
-            <TextAreaField
-              className="max-h-[40vh] min-h-32"
-              aria-label="Description"
-              placeholder="Why this change, in your words"
-              value={draftDescription}
-              maxLength={64_000}
-              disabled={saving}
-              onChange={(e) => setDraftDescription(e.target.value)}
-            />
-            {editError && (
-              <Banner tone="danger" role="alert" className="mt-3">
-                {editError}
-              </Banner>
-            )}
-            <div className="mt-3 flex items-center gap-3">
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={saving || draftTitle.trim().length === 0}
-                onClick={() => void saveEdit()}
-              >
-                {saving ? 'Saving…' : 'Save'}
-              </Button>
-              <Button variant="quiet" size="sm" disabled={saving} onClick={() => setEditing(false)}>
-                Cancel
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {!editing && why && (
-          <blockquote
-            className={cn(
-              'mx-8 mt-5 shrink-0 border-l-2 border-line-strong pl-4 text-body text-ink',
-              whyExpanded && 'max-h-[50vh] overflow-y-auto',
-            )}
-          >
-            {whyExpanded ? (
-              <>
-                <span className="whitespace-pre-wrap">{why}</span>{' '}
-                <button
-                  type="button"
-                  className="text-detail font-medium text-ink-faint transition-colors hover:text-ink"
-                  onClick={() => setWhyExpanded(false)}
-                >
-                  Hide
-                </button>
-              </>
-            ) : (
-              <span className="flex items-baseline gap-3">
-                <span className="min-w-0 flex-1 truncate">{why}</span>
-                {whyOverflows && (
-                  <button
-                    type="button"
-                    className="shrink-0 text-detail font-medium text-ink-faint transition-colors hover:text-ink"
-                    onClick={() => setWhyExpanded(true)}
-                  >
-                    Read more
-                  </button>
+            made on the diff below, and Read more opens the whole layout. */}
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <div className="shrink-0">
+            {editing && (
+              <div className="mx-4 mt-5 sm:mx-8">
+                <TextAreaField
+                  className="max-h-[40vh] min-h-32"
+                  aria-label="Description"
+                  placeholder="Why this change, in your words"
+                  value={draftDescription}
+                  maxLength={64_000}
+                  disabled={saving}
+                  onChange={(e) => setDraftDescription(e.target.value)}
+                />
+                {editError && (
+                  <Banner tone="danger" role="alert" className="mt-3">
+                    {editError}
+                  </Banner>
                 )}
-              </span>
+                <div className="mt-3 flex items-center gap-3">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={saving || draftTitle.trim().length === 0}
+                    onClick={() => void saveEdit()}
+                  >
+                    {saving ? 'Saving…' : 'Save'}
+                  </Button>
+                  <Button variant="quiet" size="sm" disabled={saving} onClick={() => setEditing(false)}>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
             )}
-          </blockquote>
-        )}
 
-        {/* Never state a scale we do not have yet. `detail` can take many
-            seconds, and "0 files · +0 −0" is not a loading state — it is a
-            claim that this change request does nothing. */}
-        <p className="mt-5 px-8 text-detail tabular-nums text-ink-faint">
-          {detail === null ? (
-            'Measuring the change…'
-          ) : (
-            <>
-              {scale.files} file{scale.files === 1 ? '' : 's'} ·{' '}
-              <span className="text-ok">+{scale.plus}</span>{' '}
-              <span className="text-danger">−{scale.minus}</span>
-            </>
-          )}
-        </p>
-
-        <div className="mx-8 mt-4 empty:hidden overflow-hidden rounded-lg">
-          <GitSyncFailedBanner workspaceId={sourceWorkspaceId} />
-        </div>
-
-        {(error ?? carryNotice) && (
-          <Banner tone="danger" role="alert" className="mx-8 mt-4">
-            {error ?? carryNotice}
-          </Banner>
-        )}
-
-        {/* A refusal from an attempt this dialog did not make — another
-            owner's, an admin's, or this reader's own in another tab. Its own
-            attempt speaks through `error` / `blocked` above instead. */}
-        {!error && !blocked && !applyBusy && detail?.lastApplyFailure && (
-          <Banner tone="danger" role="alert" className="mx-8 mt-4">
-            <b className="font-semibold">
-              {detail.lastApplyFailure.byName
-                ? `${detail.lastApplyFailure.byName} could not apply this`
-                : 'The last apply did not land'}
-            </b>
-            : {friendlyGitMessage(detail.lastApplyFailure.reason)}
-          </Banner>
-        )}
-
-        {/* Git refused. Both refusals end in the same place — the proposal has
-            to be redone against the text as it stands — so both hand the
-            author's agent the prompt. What differs is what was attempted:
-            saying "can't apply" about an update nobody asked for sends the
-            reader looking for a decision that was never made. Neither
-            sentence names a branch. */}
-        {blockedBy !== null && (
-          <Banner tone="wait" role="alert" className="mx-8 mt-4">
-            {blockedBy === 'update' ? (
-              <>
-                <b className="font-semibold">Can't bring this up to date</b>: what everyone sees
-                has changed since this was proposed, and the two can't be combined
-                automatically. This request needs a hand.
-              </>
-            ) : (
-              <>
-                <b className="font-semibold">Can't apply</b>: files changed after {firstName}{' '}
-                wrote this, so there is no honest before and after to apply. It has to be redone
-                against the current text.
-              </>
+            {!editing && why && (
+              <blockquote
+                className="mx-4 mt-5 border-l-2 border-line-strong pl-4 text-body text-ink sm:mx-8"
+              >
+                {whyExpanded ? (
+                  <>
+                    <ChangeRequestMarkdown>{why}</ChangeRequestMarkdown>
+                    <button
+                      type="button"
+                      className="text-detail font-medium text-ink-faint transition-colors hover:text-ink"
+                      onClick={() => setWhyExpanded(false)}
+                    >
+                      Hide
+                    </button>
+                  </>
+                ) : (
+                  <div ref={whyPreviewRow} className="flex items-baseline gap-3">
+                    <ChangeRequestMarkdown preview>{why}</ChangeRequestMarkdown>
+                    {whyOverflows && (
+                      <button
+                        type="button"
+                        className="shrink-0 text-detail font-medium text-ink-faint transition-colors hover:text-ink"
+                        onClick={() => setWhyExpanded(true)}
+                      >
+                        Read more
+                      </button>
+                    )}
+                  </div>
+                )}
+              </blockquote>
             )}
-            <div className="mt-2.5">
-              <ConflictHelp prompt={conflictResolutionPrompt(cr)} />
-            </div>
-          </Banner>
-        )}
 
-        {/* The target moved on IN A FILE THIS REQUEST CHANGES, and this reader
-            is not one of the people who can do anything about it. A target
-            that moved elsewhere says nothing here, because nothing about this
-            request has gone stale. Everyone who CAN update it never sees this
-            either: the dialog is already doing it, or has said so above.
-            "What everyone sees" is the phrase the Deployment page uses for
-            the same thing — a business user does not know what a branch is,
-            and this dialog never tells them. */}
-        {detail !== null &&
-          detail.needsUpdate &&
-          detail.state === 'open' &&
-          !detail.viewerCanUpdate &&
-          !blocked && (
-            <Banner tone="neutral" role="status" className="mx-8 mt-4">
-              What everyone sees has changed since this was proposed. Its author, or someone who
-              can apply it, brings it up to date by opening it.
-            </Banner>
-          )}
-
-        {/* It happened, and that is all: one neutral line, no banner, no
-            button. The reader did not ask for the update and has nothing to
-            decide about it — they only need to know the files below are the
-            proposal against the current text, not against the text it was
-            written on. */}
-        {broughtUpToDate && !bringingUpToDate && (
-          <p role="status" className="mt-3 px-8 text-detail text-ink-faint">
-            Brought up to date with what everyone sees.
-          </p>
-        )}
-
-        {/* The update the open is running, ABOVE the files rather than in
-            place of them. The proposal is on screen from the first render and
-            stays there: a merge into a file it changes can move a line or two
-            of it, which is worth saying and is not worth making every reader
-            wait through a merge to see anything at all. What the update can
-            change is the VERDICT, so Approve and Apply are the two things
-            that wait for it (below), and the reading does not. */}
-        {bringingUpToDate && (
-          <p role="status" className="mt-3 px-8 text-detail text-ink-faint">
-            Checking against the latest version…
-          </p>
-        )}
-
-        {/* A request that no longer changes anything — everything it proposed
-            has since landed on (or been removed from) the target, or its only
-            change was one the merge never takes (roles.yaml). The file grid
-            below would render a blank pill over an eternal "Loading…", which
-            reads as a hang; the truth is simpler and gets said instead. */}
-        {detail !== null && allFiles.length === 0 ? (
-          <div className="mt-4 min-h-0 flex-1 px-8">
-            <p className="mx-auto max-w-[52ch] py-10 text-center text-detail text-ink-faint">
-              This request doesn't change anything anymore. What it proposed is already part of
-              the current text, or has since been removed on its branch — there is nothing left
-              to review or apply.{' '}
-              {/* Withdraw is not in this dialog; Delete is, right below. Point
-                  at the verb the reader can actually reach from here. */}
-              {detail.viewerIsAuthor ? 'You can delete it below.' : `${firstName} can delete it.`}
+            {/* Never state a scale we do not have yet. `detail` can take many
+                seconds, and "0 files · +0 −0" is not a loading state — it is a
+                claim that this change request does nothing. */}
+            <p className="mt-5 px-4 text-detail tabular-nums text-ink-faint sm:px-8">
+              {detail === null ? (
+                'Measuring the change…'
+              ) : (
+                <>
+                  {scale.files} file{scale.files === 1 ? '' : 's'} ·{' '}
+                  <span className="text-ok">+{scale.plus}</span>{' '}
+                  <span className="text-danger">−{scale.minus}</span>
+                </>
+              )}
             </p>
-          </div>
-        ) : (
-        <>
-        {/* The folder on the left, the file with the change marked in it on the
-            right — the same reading as version history. */}
-        <div className="mt-4 grid min-h-0 flex-1 grid-cols-[17rem_minmax(0,1fr)] gap-7 px-8">
-          <Surface
-            tone="surface"
-            radius="lg"
-            elevation="none"
-            className="max-h-full self-start overflow-y-auto p-2"
-          >
-            <CrFileTree
-              files={treeFiles}
-              selected={selected}
-              currentUserEmail={viewerEmail}
-              onSelect={(p) => setSelected(p)}
-              onRevert={(p) => void revertFile(p)}
-              busy={verbBusy || applyBusy}
-            />
-          </Surface>
 
-          <div className="flex min-h-0 flex-col">
-            <div className="flex items-center gap-3 pb-1">
-              <span className="truncate font-mono text-meta text-ink-faint">
-                {selected}
-                {detail === null
-                  ? ''
-                  : touchesSelected
-                    ? // Nothing is marked in a rendered document: the pane
-                      // below shows the proposed version whole, and says so.
-                      selectedPreview !== null
-                      ? ''
-                      : ' · what changes is marked'
-                    : ' · not touched by this request'}
-              </span>
-              {/* Where the reviewer is reading, labelled — the tree's check is
-                  status only. Right after the header text in the tab order. */}
-              {headerVerb && (
-                <Button
-                  variant={headerVerb === 'approve' ? 'primary' : 'outline'}
-                  size="tiny"
-                  className="ml-auto shrink-0"
-                  disabled={verbBusy || applyBusy || bringingUpToDate}
-                  onClick={() => {
-                    setDeclineArmedFor(null);
-                    void toggleApprove(selected, headerVerb === 'undo');
-                  }}
-                >
-                  {headerVerb === 'approve' ? 'Approve this file' : 'Approved – Undo'}
-                </Button>
-              )}
-              {/* Approve's counterpart, beside it: the tree's right-click
-                  "Revert file…" was the only way to say no to one file, and
-                  nobody found it. Same verb, same gate (a changed file the
-                  viewer may decline: `viewerMayDecline`, which for a moved
-                  file is write on its path, not the approval rule), same
-                  armed second click. */}
-              {canDeclineSelected && (
-                <Button
-                  variant="danger"
-                  size="tiny"
-                  className={headerVerb ? 'shrink-0' : 'ml-auto shrink-0'}
-                  title="Take this file's changes out of the request. The other files stay in it."
-                  disabled={verbBusy || applyBusy || bringingUpToDate}
-                  onClick={() => {
-                    if (declineArmedFor === selected) {
-                      setDeclineArmedFor(null);
-                      void revertFile(selected);
-                    } else {
-                      setDeclineArmedFor(selected);
-                    }
-                  }}
-                >
-                  {declineArmedFor === selected ? 'Really decline this file?' : 'Decline this file'}
-                </Button>
-              )}
+            <div className="mx-4 mt-4 empty:hidden overflow-hidden rounded-lg sm:mx-8">
+              <GitSyncFailedBanner workspaceId={sourceWorkspaceId} />
             </div>
-            {/* The move, named. A rename's diff is otherwise unexplainable —
-                either it reads as an ordinary edit to a file that isn't there
-                under that name, or (a pure move) as no change at all. Sits
-                above the pane so it covers the rendered-markdown reading and
-                the marked-source one alike. */}
-            {movedFrom && (
-              <p className="truncate pb-1 font-mono text-meta text-ink-faint">
-                Moved: {movedFrom} → {selected}
-              </p>
+
+            {(error ?? carryNotice) && (
+              <div ref={errorBannerRef}>
+                <Banner tone="danger" role="alert" className="mx-4 mt-4 sm:mx-8">
+                  {error ?? carryNotice}
+                </Banner>
+              </div>
             )}
-            {isRemoved && selectedPreview !== null && (
-              <p className="pb-1 text-meta text-ink-faint">
-                This request DELETES this file. Below is the version everyone sees today, which
-                would go.
-              </p>
-            )}
-            {oldPathUnreadable && (
-              <p className="pb-1 text-meta text-ink-faint">
-                The old path couldn't be read, so there is nothing to mark this against —
-                showing the file's new content as it stands on the change request.
-              </p>
-            )}
-            {verbError && (
-              <Banner tone="danger" role="alert" className="mb-2">
-                {verbError}
+
+            {/* A refusal from an attempt this dialog did not make — another
+                owner's, an admin's, or this reader's own in another tab. Its own
+                attempt speaks through `error` / `blocked` above instead. */}
+            {!error && !blocked && !applyBusy && detail?.lastApplyFailure && (
+              <Banner tone="danger" role="alert" className="mx-4 mt-4 sm:mx-8">
+                <b className="font-semibold">
+                  {detail.lastApplyFailure.byName
+                    ? `${detail.lastApplyFailure.byName} could not apply this`
+                    : 'The last apply did not land'}
+                </b>
+                : {friendlyGitMessage(detail.lastApplyFailure.reason)}
               </Banner>
             )}
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              {/* The diff only needs the two file contents, so it renders as
-                  soon as those arrive rather than waiting on the (slow) detail
-                  fetch that tells us which files were touched. */}
-              {selectedIsBinary ? (
-                // Which branch this pane reads — and whether there is a
-                // current version to offer beside it — is a fact about the
-                // FILE LIST, so the pane waits for the detail rather than
-                // guessing and flipping branches under the reader.
-                detail === null ? (
-                  <p className="py-6 text-center text-detail text-ink-faint">Loading…</p>
-                ) : selectedPreview !== null ? (
-                  // The proposed document itself, with the viewer the file
-                  // page uses. A file the request does not touch reads from
-                  // the TARGET branch instead — there is no proposed version
-                  // of it, and the current one is what there is to show.
-                  <BranchFilePreview
-                    branch={selectedPreview.branch}
-                    repoRelativePath={selected}
-                    label={selectedPreview.label}
-                    currentVersionBranch={selectedPreview.currentVersionBranch}
-                    currentVersionPath={selectedPreview.currentVersionPath}
-                  />
-                ) : (
-                  <div className="flex flex-col items-center gap-4 py-6">
-                    <p className="text-center text-detail text-ink-faint">
-                      {isRemoved
-                        ? 'A binary file (an image, a document…) this request DELETES. There is no text to compare; the bytes below are the ones that would go.'
-                        : isAdded
-                          ? 'A new binary file (an image, a document…). There is no text to compare. Apply the request to take it as proposed.'
-                          : touchesSelected
-                            ? 'A binary file (an image, a document…) changed in this request. There is no text to compare.'
-                            : 'A binary file. No text to show, and this request does not touch it.'}
-                    </p>
-                    {/* No viewer renders this format, so the bytes themselves
-                        are the only honest offer — from the request's branch,
-                        so what downloads is what would be applied. */}
-                    <BranchFileDownload
-                      branch={touchesSelected && !isRemoved ? cr.branch : targetBranch}
-                      repoRelativePath={selected}
-                      label={
-                        touchesSelected && !isRemoved
-                          ? 'Download the proposed file'
-                          : 'Download the file'
-                      }
-                    />
+
+            {/* Git refused. Both refusals end in the same place — the proposal has
+                to be redone against the text as it stands — so both hand the
+                author's agent the prompt. What differs is what was attempted:
+                saying "can't apply" about an update nobody asked for sends the
+                reader looking for a decision that was never made. Neither
+                sentence names a branch. */}
+            {blockedBy !== null && (
+              <div ref={errorBannerRef}>
+                <Banner tone="wait" role="alert" className="mx-4 mt-4 sm:mx-8">
+                  {blockedBy === 'update' ? (
+                    <>
+                      <b className="font-semibold">Can't bring this up to date</b>: what everyone sees
+                      has changed since this was proposed, and the two can't be combined
+                      automatically. This request needs a hand.
+                    </>
+                  ) : (
+                    <>
+                      <b className="font-semibold">Can't apply</b>: files changed after {firstName}{' '}
+                      wrote this, so there is no honest before and after to apply. It has to be redone
+                      against the current text.
+                    </>
+                  )}
+                  <div className="mt-2.5">
+                    <ConflictHelp prompt={conflictResolutionPrompt(cr)} />
                   </div>
-                )
-              ) : mdPayload !== null && !branchFailure.has(selected) ? (
-                // An untouched file arrives here too and simply renders as a
-                // clean document — identical sides diff to all-same blocks —
-                // so the reader gets prose everywhere, marked or not.
-                //
-                // No link resolvers, deliberately. This dialog shows a diff of
-                // the CHANGE REQUEST's branch, while the navigation hooks
-                // resolve against the branch that is checked out — so wiring
-                // them through would send a reviewer to a different branch's
-                // copy of whatever they clicked, and an id-link to a node the
-                // change request itself creates would resolve to nothing with
-                // only a console warning. Links therefore render as inert
-                // anchors; everything else the KB pipeline brings (rendered
-                // details blocks, mermaid, sanitised HTML, escaped link
-                // destinations) applies here as it does in the document view.
-                // Navigating away from a modal mid-review would also lose the
-                // review context, so inert is the better default regardless.
-                //
-                // Images are named, not fetched, for the same reason: the
-                // bytes on the checked-out tree are not the request's, and a
-                // screenshot the request adds is not there at all (`?ref=` in
-                // TODOS.md).
-                <MarkdownDiffViewer payload={mdPayload} />
-              ) : (
-              <MarkedFile
-                diff={diff}
-                raw={rawFallback}
-                failure={selectedFailure}
-                onRetry={retrySelectedRead}
-              />
+                </Banner>
+              </div>
+            )}
+
+            {/* The target moved on IN A FILE THIS REQUEST CHANGES, and this reader
+                is not one of the people who can do anything about it. A target
+                that moved elsewhere says nothing here, because nothing about this
+                request has gone stale. Everyone who CAN update it never sees this
+                either: the dialog is already doing it, or has said so above.
+                "What everyone sees" is the phrase the Deployment page uses for
+                the same thing — a business user does not know what a branch is,
+                and this dialog never tells them. */}
+            {detail !== null &&
+              detail.needsUpdate &&
+              detail.state === 'open' &&
+              !detail.viewerCanUpdate &&
+              !blocked && (
+                <Banner tone="neutral" role="status" className="mx-4 mt-4 sm:mx-8">
+                  What everyone sees has changed since this was proposed. Its author, or someone who
+                  can apply it, brings it up to date by opening it.
+                </Banner>
               )}
+
+            {/* It happened, and that is all: one neutral line, no banner, no
+                button. The reader did not ask for the update and has nothing to
+                decide about it — they only need to know the files below are the
+                proposal against the current text, not against the text it was
+                written on. */}
+            {broughtUpToDate && !bringingUpToDate && (
+              <p role="status" className="mt-3 px-4 text-detail text-ink-faint sm:px-8">
+                Brought up to date with what everyone sees.
+              </p>
+            )}
+
+            {/* The update the open is running, ABOVE the files rather than in
+                place of them. The proposal is on screen from the first render and
+                stays there: a merge into a file it changes can move a line or two
+                of it, which is worth saying and is not worth making every reader
+                wait through a merge to see anything at all. What the update can
+                change is the VERDICT, so Approve and Apply are the two things
+                that wait for it (below), and the reading does not. */}
+            {bringingUpToDate && (
+              <p role="status" className="mt-3 px-4 text-detail text-ink-faint sm:px-8">
+                Checking against the latest version…
+              </p>
+            )}
+          </div>
+
+          {/* A request that no longer changes anything — everything it proposed
+              has since landed on (or been removed from) the target, or its only
+              change was one the merge never takes (roles.yaml). The file grid
+              below would render a blank pill over an eternal "Loading…", which
+              reads as a hang; the truth is simpler and gets said instead. */}
+          {detail !== null && allFiles.length === 0 ? (
+            <div className="mt-4 min-h-0 flex-1 px-4 sm:px-8">
+              <p className="mx-auto max-w-[52ch] py-10 text-center text-detail text-ink-faint">
+                This request doesn't change anything anymore. What it proposed is already part of
+                the current text, or has since been removed on its branch — there is nothing left
+                to review or apply.{' '}
+                {/* Withdraw is not in this dialog; Delete is, right below. Point
+                    at the verb the reader can actually reach from here. */}
+                {detail.viewerIsAuthor ? 'You can delete it below.' : `${firstName} can delete it.`}
+              </p>
+            </div>
+          ) : (
+          <>
+          {/* The folder on the left, the file with the change marked in it on the
+              right — the same reading as version history. */}
+          <div
+            className={cn(
+              'mt-4 grid flex-1 grid-cols-1 px-4 sm:px-8',
+              // A stable viewport for the file pane: the grid never shrinks below
+              // 60vh and its rows are bounded, so a long file still scrolls
+              // inside the pane while the body around it scrolls in the one
+              // scroll area.
+              'min-h-[60vh] grid-rows-[auto_minmax(0,1fr)] gap-3',
+              'md:grid-cols-[17rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:gap-7',
+            )}
+          >
+            <Surface
+              tone="surface"
+              radius="lg"
+              elevation="none"
+              className="max-h-[20vh] self-start overflow-y-auto p-2 md:max-h-full"
+            >
+              <CrFileTree
+                files={treeFiles}
+                selected={selected}
+                currentUserEmail={viewerEmail}
+                onSelect={(p) => setSelected(p)}
+                onRevert={(p) => void revertFile(p)}
+                busy={verbBusy || applyBusy}
+              />
+            </Surface>
+
+            <div className="flex min-h-0 flex-col">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-1">
+                <span className="basis-full truncate font-mono text-meta text-ink-faint md:basis-auto">
+                  {selected}
+                  {detail === null
+                    ? ''
+                    : touchesSelected
+                      ? // Nothing is marked in a rendered document: the pane
+                        // below shows the proposed version whole, and says so.
+                        selectedPreview !== null
+                        ? ''
+                        : ' · what changes is marked'
+                      : ' · not touched by this request'}
+                </span>
+                {/* Where the reviewer is reading, labelled — the tree's check is
+                    status only. Right after the header text in the tab order. */}
+                {headerVerb && (
+                  <Button
+                    variant={headerVerb === 'approve' ? 'primary' : 'outline'}
+                    size="tiny"
+                    className="ml-auto shrink-0"
+                    disabled={verbBusy || applyBusy || bringingUpToDate}
+                    onClick={() => {
+                      setDeclineArmedFor(null);
+                      void toggleApprove(selected, headerVerb === 'undo');
+                    }}
+                  >
+                    {headerVerb === 'approve' ? 'Approve this file' : 'Approved – Undo'}
+                  </Button>
+                )}
+                {/* Approve's counterpart, beside it: the tree's right-click
+                    "Revert file…" was the only way to say no to one file, and
+                    nobody found it. Same verb, same gate (a changed file the
+                    viewer may decline: `viewerMayDecline`, which for a moved
+                    file is write on its path, not the approval rule), same
+                    armed second click. */}
+                {canDeclineSelected && (
+                  <Button
+                    variant="danger"
+                    size="tiny"
+                    className={headerVerb ? 'shrink-0' : 'ml-auto shrink-0'}
+                    title="Take this file's changes out of the request. The other files stay in it."
+                    disabled={verbBusy || applyBusy || bringingUpToDate}
+                    onClick={() => {
+                      if (declineArmedFor === selected) {
+                        setDeclineArmedFor(null);
+                        void revertFile(selected);
+                      } else {
+                        setDeclineArmedFor(selected);
+                      }
+                    }}
+                  >
+                    {declineArmedFor === selected ? 'Really decline this file?' : 'Decline this file'}
+                  </Button>
+                )}
+              </div>
+              {/* The move, named. A rename's diff is otherwise unexplainable —
+                  either it reads as an ordinary edit to a file that isn't there
+                  under that name, or (a pure move) as no change at all. Sits
+                  above the pane so it covers the rendered-markdown reading and
+                  the marked-source one alike. */}
+              {movedFrom && (
+                <p className="truncate pb-1 font-mono text-meta text-ink-faint">
+                  Moved: {movedFrom} → {selected}
+                </p>
+              )}
+              {isRemoved && selectedPreview !== null && (
+                <p className="pb-1 text-meta text-ink-faint">
+                  This request DELETES this file. Below is the version everyone sees today, which
+                  would go.
+                </p>
+              )}
+              {oldPathUnreadable && (
+                <p className="pb-1 text-meta text-ink-faint">
+                  The old path couldn't be read, so there is nothing to mark this against —
+                  showing the file's new content as it stands on the change request.
+                </p>
+              )}
+              {verbError && (
+                <Banner tone="danger" role="alert" className="mb-2">
+                  {verbError}
+                </Banner>
+              )}
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {/* The diff only needs the two file contents, so it renders as
+                    soon as those arrive rather than waiting on the (slow) detail
+                    fetch that tells us which files were touched. */}
+                {selectedIsBinary ? (
+                  // Which branch this pane reads — and whether there is a
+                  // current version to offer beside it — is a fact about the
+                  // FILE LIST, so the pane waits for the detail rather than
+                  // guessing and flipping branches under the reader.
+                  detail === null ? (
+                    <p className="py-6 text-center text-detail text-ink-faint">Loading…</p>
+                  ) : selectedPreview !== null ? (
+                    // The proposed document itself, with the viewer the file
+                    // page uses. A file the request does not touch reads from
+                    // the TARGET branch instead — there is no proposed version
+                    // of it, and the current one is what there is to show.
+                    <BranchFilePreview
+                      branch={selectedPreview.branch}
+                      repoRelativePath={selected}
+                      label={selectedPreview.label}
+                      currentVersionBranch={selectedPreview.currentVersionBranch}
+                      currentVersionPath={selectedPreview.currentVersionPath}
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center gap-4 py-6">
+                      <p className="text-center text-detail text-ink-faint">
+                        {isRemoved
+                          ? 'A binary file (an image, a document…) this request DELETES. There is no text to compare; the bytes below are the ones that would go.'
+                          : isAdded
+                            ? 'A new binary file (an image, a document…). There is no text to compare. Apply the request to take it as proposed.'
+                            : touchesSelected
+                              ? 'A binary file (an image, a document…) changed in this request. There is no text to compare.'
+                              : 'A binary file. No text to show, and this request does not touch it.'}
+                      </p>
+                      {/* No viewer renders this format, so the bytes themselves
+                          are the only honest offer — from the request's branch,
+                          so what downloads is what would be applied. */}
+                      <BranchFileDownload
+                        branch={touchesSelected && !isRemoved ? cr.branch : targetBranch}
+                        repoRelativePath={selected}
+                        label={
+                          touchesSelected && !isRemoved
+                            ? 'Download the proposed file'
+                            : 'Download the file'
+                        }
+                      />
+                    </div>
+                  )
+                ) : mdPayload !== null && !branchFailure.has(selected) ? (
+                  // An untouched file arrives here too and simply renders as a
+                  // clean document — identical sides diff to all-same blocks —
+                  // so the reader gets prose everywhere, marked or not.
+                  //
+                  // No link resolvers, deliberately. This dialog shows a diff of
+                  // the CHANGE REQUEST's branch, while the navigation hooks
+                  // resolve against the branch that is checked out — so wiring
+                  // them through would send a reviewer to a different branch's
+                  // copy of whatever they clicked, and an id-link to a node the
+                  // change request itself creates would resolve to nothing with
+                  // only a console warning. Links therefore render as inert
+                  // anchors; everything else the KB pipeline brings (rendered
+                  // details blocks, mermaid, sanitised HTML, escaped link
+                  // destinations) applies here as it does in the document view.
+                  // Navigating away from a modal mid-review would also lose the
+                  // review context, so inert is the better default regardless.
+                  //
+                  // Images are named, not fetched, for the same reason: the
+                  // bytes on the checked-out tree are not the request's, and a
+                  // screenshot the request adds is not there at all (`?ref=` in
+                  // TODOS.md).
+                  <MarkdownDiffViewer payload={mdPayload} />
+                ) : (
+                <MarkedFile
+                  diff={diff}
+                  raw={rawFallback}
+                  failure={selectedFailure}
+                  onRetry={retrySelectedRead}
+                />
+                )}
+              </div>
             </div>
           </div>
+          </>
+          )}
         </div>
-        </>
-        )}
 
         {/* The verdict. Fixed to the bottom of the surface — a decision the
             reader has to scroll to find is one they will make without reading. */}
-        <div className="mt-4 border-t border-line bg-sunken px-8 py-4">
+        <div className="mt-4 shrink-0 border-t border-line bg-sunken px-4 py-4 sm:px-8">
           {/* What is the viewer's to approve, above the verdict: a count and
               one button for all of them, or who everyone is waiting on. */}
           {/* Shown during a running update too, with its button disabled: the
               files are on screen, so the line that says whose approval they
               are waiting on belongs on screen with them. Only the ACT of
               approving waits for the merge. */}
+          {/* Bounded: a long waiting-on list must not push the verdict row
+              with Apply and Delete out of reach. */}
           {!blocked &&
             detail !== null &&
             allFiles.length > 0 &&
             (mine.length > 0 || !canApply) && (
-            <div className="mb-3 flex flex-wrap items-center gap-3">
+            <div className="mb-3 flex max-h-[20vh] flex-wrap items-center gap-3 overflow-y-auto">
               <p className="text-meta font-medium text-ink">
                 {mine.length > 0
                   ? `Your approval is needed on ${mine.length} file${mine.length === 1 ? '' : 's'}`
