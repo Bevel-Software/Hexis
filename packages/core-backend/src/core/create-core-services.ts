@@ -2061,13 +2061,14 @@ async function buildCoreServices(
     // Named before its author is known: the commits must reach the host first.
     const draft = siblingBranchRef(defaultBranch, `conflict/${stamp}`);
     const by = await gitService.setUnpushedAside(workspaceId, gitBranchOf(defaultBranch), gitBranchOf(draft));
-    if (by === null) return;
+    if (by === null) return false;
     const user = by.email ? await authService.getUserByEmail(by.email) : null;
     const request = user ? await openConflictRequest(user, draft, defaultBranch, conflictedPaths) : null;
     logger('change-runner').warn(
       `"${gitBranchOf(defaultBranch)}" held changes that conflict with the git host's and cannot be merged. They are on the draft "${gitBranchOf(draft)}"` +
         `${request === null ? (user ? '' : ` (their author, ${by.name}, is no account, so no change request was opened)`) : `, in change request #${request}`}; the branch holds the host's version.`,
     );
+    return true;
   });
   // A merge into a default branch answers once the nodes hold it: what still
   // waits in the queue is committed first (a read of git into the nodes is

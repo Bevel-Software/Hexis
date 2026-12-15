@@ -4870,8 +4870,8 @@ export class VersionControlService implements IVersionControlService {
    * and cannot be merged. They leave the branch for a draft, and a change
    * request brings them back into it for a person to settle.
    */
-  private conflictAside: ((defaultBranch: string, conflictedPaths: string[]) => Promise<void>) | null = null;
-  setConflictAside(aside: (defaultBranch: string, conflictedPaths: string[]) => Promise<void>): void {
+  private conflictAside: ((defaultBranch: string, conflictedPaths: string[]) => Promise<boolean>) | null = null;
+  setConflictAside(aside: (defaultBranch: string, conflictedPaths: string[]) => Promise<boolean>): void {
     this.conflictAside = aside;
   }
 
@@ -4879,8 +4879,8 @@ export class VersionControlService implements IVersionControlService {
   private async asideOnConflict(branch: string, err: unknown): Promise<boolean> {
     if (!(err instanceof PullRebaseConflictError) || !this.conflictAside || !this.kb.isDefaultBranch(branch)) return false;
     try {
-      await this.conflictAside(branch, err.conflictedPaths);
-      return true;
+      // False when there was nothing of its own to set aside: the conflict stays, reported as before.
+      return await this.conflictAside(branch, err.conflictedPaths);
     } catch (asideErr) {
       log.warn(`the conflicting changes on "${branch}" could not be set aside as a change request; the conflict stays:`, { err: asideErr });
       return false;
