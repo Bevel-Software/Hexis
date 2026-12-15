@@ -157,7 +157,8 @@ export function registerEmbedTools(
       const heading = typeof args.heading === 'string' && args.heading.trim() ? args.heading.trim() : undefined;
       const repoRelative = toRepoRelative(raw, kbDirName);
       if (repoRelative === null) throw new ToolError(OUTSIDE_REPO(kbDirName), 400);
-      const branch = deps.kb.defaultBranch;
+      // No branch named: the default branch of the repository the page's space is in.
+      const branch = '';
       const wsPath = `${kbDirName}/${repoRelative}`;
 
       // The read comes FIRST, and it is `read_file`'s own: a path the caller

@@ -1211,8 +1211,8 @@ async function buildCoreServices(
     onDraftWorkingCopyRemoved: (workspaceId) => workspaceService.forgetClone(workspaceId),
     changesWaitFor: async (workspaceId) => (await new DbChangeQueue(db).pendingCount(workspaceId)) > 0,
     kbDirName,
-    defaultBranch: () => kb.defaultBranch,
-    protectedBranches: () => [...kb.protectedBranches],
+    defaultBranch: () => kb.defaultBranchOfRepository(kbRepository.key),
+    protectedBranches: () => [kb.defaultBranchOfRepository(kbRepository.key)].filter(Boolean),
     steps: kbStartupSteps,
     gitRunner,
     // The work on a working copy that is about to be set aside leaves first:
@@ -1795,7 +1795,7 @@ async function buildCoreServices(
       rootNames: async () => {
         // No repository from before spaces: no root, so no name a space could clash with.
         if (!firstRepository) return [];
-        const { stdout } = await gitRunner.run(kbRepository.dir, ['ls-tree', '--name-only', '-z', kb.defaultBranch]);
+        const { stdout } = await gitRunner.run(kbRepository.dir, ['ls-tree', '--name-only', '-z', kb.defaultBranchOfRepository(kbRepository.key)]);
         return stdout.split('\0').filter(Boolean);
       },
       // Made once: the deployment remembers it, so spaces all removed since do not come back.
@@ -2472,6 +2472,10 @@ async function buildCoreServices(
     kb,
     catalogs: [toolManualService, skillService, pluginIndexService, pluginLinkIndex],
     spaces: spaceDirectory,
+    inSkillsSpace: (branch, workspacePath) => {
+      const below = workspacePath.startsWith(`${kbDirName}/`) ? workspacePath.slice(kbDirName.length + 1) : null;
+      return below !== null && spaceDirectory.spaceHolding(repositoryKeyOfBranch(branch), below)?.app === 'skills';
+    },
   });
 
   // Admin = the access model's one answer (`isAdmin`): a member of the Admin
@@ -2772,7 +2776,7 @@ async function buildCoreServices(
   const fileBodies = fileBodyReader({
     workspaces: workspaceService,
     access: accessControl,
-    workspaceId: () => workspaceIdForBranch(kb.defaultBranch),
+    workspaceId: () => kb.defaultWorkspaceId(),
     kbDirName,
   });
   // The caller's catalog revision, computed once here and handed to both the
@@ -3030,10 +3034,10 @@ async function buildCoreServices(
   });
   const writeAccess = ports.writeAccess ?? alwaysWritable;
   // The branch every tool call runs on is resolved by the handler, before the
-  // tool: the default read live (a rename in the settings is the next call's
-  // default), the existence asked without cloning anything.
+  // tool. A call that names none runs on no branch in particular: the space
+  // of its path gives the default branch of its own repository.
   const toolHandlerFactory = createToolHandlerFactory(resolveToolContext, writeAccess, {
-    defaultBranch: () => kb.defaultBranch,
+    defaultBranch: () => '',
     // A plain name is in no repository yet: the space of the call's path places it, or opening it answers.
     isMissing: async (branch) => isBranchRef(branch) && (await workspaceService.isBranchMissing(branch)),
     // A plain draft name names one repository. The default branch's plain
@@ -3041,7 +3045,6 @@ async function buildCoreServices(
     // repository's. Anything else is passed on as it came.
     inward: async (name) => {
       if (isBranchRef(name)) return name;
-      if (name === kb.branchModel.defaultBranch) return kb.defaultBranch;
       const found = await workspaceService.branchesNamed(name);
       return found.length === 1 ? found[0]! : name;
     },
@@ -3177,7 +3180,7 @@ async function buildCoreServices(
   );
   /** A repository's default branch, as a branch reference; `''` when it is not known. */
   const defaultBranchRefOf = (repository: IKbRepository): string =>
-    repository === kbRepository ? kb.defaultBranch : kb.defaultBranchOfRepository(repository.key);
+    kb.defaultBranchOfRepository(repository.key);
   // A bundler is over ONE repository too: its folder, its default branch, its mirror.
   const draftBundlerOf = perRepository(kbRepositories, (repository) => new DraftBundler({
     saves: draftSaves,

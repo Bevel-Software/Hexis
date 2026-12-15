@@ -627,7 +627,7 @@ export class WorkspaceService implements IWorkspaceService {
      * none (the first repository's default), and each repository's own
      * default branch.
      */
-    private readonly kb: Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'layout'> & Partial<Pick<KbContext, 'defaultBranchOf' | 'landingBranch'>>,
+    private readonly kb: Pick<KbContext, 'kbDirName' | 'layout'> & Partial<Pick<KbContext, 'defaultBranchOf' | 'landingBranch'>>,
     private readonly disk: ITreeWalker,
     /**
      * How git is run — see `shared/git.contract.ts`. The composition root
@@ -728,8 +728,7 @@ export class WorkspaceService implements IWorkspaceService {
    * one default branch for it, and none for any other.
    */
   private defaultBranchOf(branch: string): string {
-    if (this.kb.defaultBranchOf) return this.kb.defaultBranchOf(branch);
-    return repositoryKeyOfBranch(branch) === PRIMARY_REPOSITORY_KEY ? this.kb.defaultBranch : '';
+    return this.kb.defaultBranchOf?.(branch) ?? '';
   }
 
   /** Whether `branch` is a draft: any branch but its repository's default. A draft has no working copy. */
@@ -827,7 +826,7 @@ export class WorkspaceService implements IWorkspaceService {
    * branch of its own repository. Named none, the first repository's.
    */
   async defaultBranchHead(ofBranch?: string): Promise<string | null> {
-    const defaultBranch = ofBranch === undefined ? this.kb.defaultBranch : this.defaultBranchOf(ofBranch);
+    const defaultBranch = ofBranch === undefined ? this.landingBranch() : this.defaultBranchOf(ofBranch);
     // A repository whose default branch is not known has no commit to answer.
     if (!defaultBranch) return null;
     const repository = this.repositories.ofBranch(defaultBranch);
@@ -1875,7 +1874,7 @@ export class WorkspaceService implements IWorkspaceService {
    * spaces have. `''` while the deployment has no repository at all.
    */
   landingBranch(): string {
-    return this.kb.landingBranch ?? this.kb.defaultBranch;
+    return this.kb.landingBranch ?? '';
   }
 
   /**

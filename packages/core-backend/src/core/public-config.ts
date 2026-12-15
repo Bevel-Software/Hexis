@@ -35,7 +35,7 @@ export function publicConfig(kb: KbContext, { marketplaceGitUrl, mcpUrl }: Publi
     // none while it has no space.
     branchModel: {
       defaultBranch: kb.landingBranch,
-      protectedBranches: kb.defaultBranch ? [...kb.protectedBranches] : kb.landingBranch ? [kb.landingBranch] : [],
+      protectedBranches: kb.landingBranch ? [kb.landingBranch] : [],
     },
     /**
      * The three renameable KB roots, for the same reason as the branch

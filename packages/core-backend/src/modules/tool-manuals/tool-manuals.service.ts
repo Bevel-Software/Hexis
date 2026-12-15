@@ -1081,7 +1081,7 @@ export class ToolManualService implements IToolManualService {
    * very next scan.
    */
   private async scanDisk(
-    branch: string = this.kb.defaultBranch,
+    branch: string = '',
     /**
      * What a workspace that cannot be opened means. For the catalog, an empty
      * scan: a listing surface answers "nothing released" and the next scan
@@ -1124,7 +1124,9 @@ export class ToolManualService implements IToolManualService {
         { parsed, refused, invalid },
       );
     };
-    if (branch === this.kb.defaultBranch) {
+    // No branch, or the default branch of any repository: what is released, in every space.
+    const released = branch === '' || this.kb.isDefaultBranch(branch);
+    if (released) {
       const spaces = await discoverInSpaces({ source: this.source, workspace: this.workspaceService, places: this.places });
       incomplete = !spaces.complete;
       for (const { space, tree, discovery } of spaces.found) await read(space, tree.repoDir, tree.store, discovery.plugins);
@@ -1170,7 +1172,7 @@ export class ToolManualService implements IToolManualService {
     // Only the CATALOG's scan talks. `listDeclaredOnlyOnBranch` re-scans a
     // draft workspace, and a draft's half-written `.tool` is not news about the
     // served catalog — it would also flap the log every time an agent saves.
-    if (branch === this.kb.defaultBranch) this.logInvalidOnChange(invalid);
+    if (released) this.logInvalidOnChange(invalid);
     return { manuals, invalid, refused, ...(incomplete ? { incomplete: true as const } : {}) };
   }
 
