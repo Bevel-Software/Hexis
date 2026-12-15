@@ -23,7 +23,7 @@ import {
   siblingBranchRef,
   workspaceIdForBranch,
 } from '../shared/workspace-id.js';
-import { fileBodyReader } from '../modules/code-mode/index.js';
+import { fileBodyReader, spaceFilePlaces } from '../modules/code-mode/index.js';
 import { getDb, type Database } from '../modules/database/connection.js';
 import { runCoreMigrations } from '../modules/database/migrate.js';
 import { coreMigrationsDir } from '../assets.js';
@@ -2778,13 +2778,7 @@ async function buildCoreServices(
   const fileBodies = fileBodyReader({
     workspaces: workspaceService,
     access: accessControl,
-    placeOf: (wsPath) => {
-      const below = wsPath.startsWith(`${kbDirName}/`) ? wsPath.slice(kbDirName.length + 1) : null;
-      if (below === null) return null;
-      const place = releasedPlaces.of(below);
-      if (!place.space || place.space.repositoryKey === null) return null;
-      return { workspaceId: place.wsId, wsPath: `${kbDirName}/${place.path}` };
-    },
+    placeOf: spaceFilePlaces(releasedPlaces, kbDirName),
     kbDirName,
   });
   // The caller's catalog revision, computed once here and handed to both the

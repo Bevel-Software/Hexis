@@ -4,12 +4,13 @@ Branch `test/ci-green-2`, cut from `feat/spaces-and-nodes` at 32e1287b3.
 
 ## 0. Where CI stands (read first)
 
+**Latest finished run: Test #4676 (run 49550558111), on 1965e8ef5.** lint and both hexis-mcp jobs passed; `test` **failed at `pnpm typecheck`, before any test ran**: `core-frontend/src/modules/spaces/__tests__/branch-label.test.ts` imports `defaultBranchOfRepository` and `isFirstRepositoryBranch`, which 1965e8ef5 removed. The next commit, 45b3f573c, fixes that. Locally, `pnpm typecheck` on 969829ca8 plus my commits passes (rc 0). Runs #4677–#4681 (45b3f573c … 969829ca8) were still in progress.
+
 **First run of PR #655 whose `test` job gets past core-frontend: Test #4671 (run 49544744550), on 8b161ccfe**, at 12:54Z.
 - mcp-core: 25 files, 502 tests, all passed. hexis-mcp: 30 files, 348 tests, all passed. core-frontend: **310 files, 4667 tests, all passed.**
 - **core-backend: failed. 59 of 607 files failed: 359 failed, 9750 passed, 40 skipped (10149).** apps/server was not reached.
-- 8b161ccfe had my branch only up to the core-frontend fixes, so most of those 359 are the core-backend failures fixed on this branch since then (sections 2 and 4). The rest are new on the head: see section 6.
-- The runs that follow (#4672–#4675: 2dbd47c85, ea43297b0, 2e88a86a3, 7b4d2d09a) were still in progress when I read this.
-- Runs #4669 and #4670 (61efda926, 9fab44e8b) still stopped in core-frontend, on HeaderAlignment (12) and header-band (3), which I fixed in e1004bb43.
+- 8b161ccfe had my branch only up to the core-frontend fixes, so most of those 359 are the core-backend failures fixed on this branch since then (sections 2 and 4). A full core-backend pass on the current head is the next step.
+- Runs #4672–#4675 (2dbd47c85, ea43297b0, 2e88a86a3, 7b4d2d09a) finished as failures; I have not read their logs yet.
 
 ## 1. Failing CI job (first look)
 
@@ -89,3 +90,18 @@ First pass: group A (access…kb-sync) 154 failed of 2208, in 7 files, all under
 - mcp-core: 25 files, 502 tests, all passed. hexis-mcp: 30 files, 348 tests, all passed.
 - apps/server: 7 of 27 failed, all in `server-workers.pg.test.ts`. Every write to `KnowledgeBase/...` answered `space-not-found` because a deployment has no space until one is made (2d63217bf). **Fixed (test, efe733808):** `connect()` makes the Knowledge space "KnowledgeBase" with `POST /api/spaces` through one worker. 10/10 pass, so a space made through one worker is read and written through all three.
 - packages/shared has no test script.
+
+## 6. Since the lead's decisions (head 969829ca8)
+- **Pin replaced (f9c0f8f3c).** "makes no repository when the settings name one on a host without a default branch and nothing was kept, and says the settings are ignored": no row, no `backups/managed-repository`, exactly one warning ("The environment still sets what used to name the deployment…"), no token in the logs, setup complete, no attempt on the host. The file's 6 tests pass.
+- **`fix:` 41826203e (comment only):** `tool-context.ts` now says that without `draftWrites` a tool call on a draft fails, a read as well as a write, because a draft has no working copy.
+- **The file-body commit (969829ca8):**
+  - **`refactor:` 833798539.** The `placeOf` closure in `create-core-services.ts` moved, unchanged, to `code-mode/file-bodies.ts` as `spaceFilePlaces(releasedPlaces, kbDirName)`, so it can be tested against the real `ReleasedPlaces`.
+  - **Tests (d93b6b8a8).** The stub now gives `placeOf`. New cases:
+    - a space that is a repository of its own reads in that repository's default branch at its path there;
+    - a folder space of the shared repository named "Handbook" over folder `KnowledgeBase` reads under the folder, and `KnowledgeBase/...` itself is refused;
+    - a path in no space is refused, with nothing asked or read;
+    - a personal space is refused, with nothing asked or read;
+    - a closed file is refused exactly as a missing one, and is never read.
+  - 22/22 pass, and `code-mode` plus the MCP file-body e2e pass 61/61.
+  - **Note:** personal spaces are kept in the database only (D33, `repositoryKey: null`). So a person cannot send a file of their own personal space as a tool call's body: they get the "not a file you can read" refusal. That is what the commit specifies; I'm flagging it in case it is not what you want.
+- Leaving these to their sessions: `branch-declaration.test.ts`, and the test files of 61efda926 (no deployment default branch), personal skills in the marketplace, retention, restoring a deleted file, and pictures by space (ea43297b0).

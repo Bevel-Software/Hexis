@@ -30,6 +30,7 @@ import type { IAccessControl } from '../access/index.js';
 import { canReadWorkspacePath } from '../access-model/index.js';
 import { isTmpRef, normalizeWorkspacePath } from '../kb-fs/index.js';
 import { rawMimeFor, type WorkspaceService } from '../workspace/index.js';
+import type { ReleasedPlaces } from '../spaces/index.js';
 import { PathNotFoundError, VersionControlDomainError } from '../../shared/domain-errors.js';
 import { isAbsence } from '../../shared/fs.contract.js';
 import { logger } from '../../shared/logging.js';
@@ -74,6 +75,23 @@ export interface FileBodySource {
   placeOf(wsPath: string): { workspaceId: string; wsPath: string } | null;
   /** The folder the knowledge base sits in, which a path may or may not carry. */
   kbDirName: string;
+}
+
+/**
+ * `FileBodySource.placeOf` over the deployment's spaces: a path below the
+ * knowledge-base folder names its space first, and is kept in the workspace
+ * of the default branch of the repository that space is in, at its path
+ * there. Null for a path in no space, and for a space kept in the database
+ * (it has no repository, so no workspace to read the file in).
+ */
+export function spaceFilePlaces(places: Pick<ReleasedPlaces, 'of'>, kbDirName: string): FileBodySource['placeOf'] {
+  return (wsPath) => {
+    const below = wsPath.startsWith(`${kbDirName}/`) ? wsPath.slice(kbDirName.length + 1) : null;
+    if (below === null) return null;
+    const place = places.of(below);
+    if (!place.space || place.space.repositoryKey === null) return null;
+    return { workspaceId: place.wsId, wsPath: `${kbDirName}/${place.path}` };
+  };
 }
 
 /** The person a file is read for: a staged ref resolves in their own tmp folder (by id), a repository path by their read access (by email). */
