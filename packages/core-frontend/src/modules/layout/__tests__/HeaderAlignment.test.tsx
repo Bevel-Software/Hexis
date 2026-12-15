@@ -18,7 +18,8 @@
  */
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import type { ReactNode } from 'react';
-import { render, screen } from '@testing-library/react';
+import { render as renderBare, screen, type RenderOptions } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -45,6 +46,10 @@ import {
 } from '../../../shared/theme/header';
 import { expectTitleKeepsItsInk } from '../../../__tests__/title-ink-room';
 import { declarationsOf } from '../../../__tests__/tailwindDeclarations';
+
+// The page title bar reads where it is (its Copy path names the file by its
+// space), so every tree here is drawn inside a router, as it is in the app.
+const render = (ui: ReactNode, options?: RenderOptions) => renderBare(<>{ui}</>, { wrapper: MemoryRouter, ...options });
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** `src/`, three levels up from `modules/layout/__tests__`. */
