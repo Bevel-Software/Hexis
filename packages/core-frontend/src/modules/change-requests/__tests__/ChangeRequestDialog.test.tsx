@@ -34,6 +34,14 @@ vi.mock('../../pr', async (importOriginal) => ({
   cancelPullRequest: vi.fn(),
   deleteChangeRequest: cancelApi.deleteChangeRequest,
 }));
+// The event bus, stubbed at the hook the apply listens on: null keeps the real
+// behavior (no connection); a fake bus delivers the merge outcome the server
+// otherwise sends over SSE.
+const around = vi.hoisted(() => ({ bus: null as unknown }));
+vi.mock('../../version-control', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../version-control')>()),
+  useEventBus: () => around.bus,
+}));
 
 import { ChangeRequestDialog } from '../components/ChangeRequestDialog';
 import { AuthContext } from '../../auth';
@@ -59,6 +67,13 @@ beforeEach(() => {
   detailMock.fetchPrDetail.mockReset();
   mergeApi.refreshChangeRequestFromTarget.mockReset();
   cancelApi.deleteChangeRequest.mockReset();
+  around.bus = null;
+});
+
+afterEach(() => {
+  // A spy on a prototype outlives the test that made it; every later test
+  // would inherit its behavior.
+  vi.restoreAllMocks();
 });
 
 describe('ChangeRequestDialog: a request with no remaining changes', () => {
@@ -103,6 +118,24 @@ const approval = (over: Partial<FileApprovalState>): FileApprovalState => ({
   inMergeGate: true,
   ...over,
 });
+
+function makeFakeBus() {
+  const handlers = new Map<string, (e: never) => void>();
+  return {
+    subscribe(kind: string, handler: (e: never) => void) {
+      handlers.set(kind, handler);
+      return () => handlers.delete(kind);
+    },
+    setFocus() {},
+    watchWorkspace() {
+      return () => {};
+    },
+    emit(e: { kind: string }) {
+      const handler = handlers.get(e.kind);
+      if (handler) handler(e as never);
+    },
+  };
+}
 
 function detailWith(approvals: FileApprovalState[]) {
   return {
@@ -788,13 +821,38 @@ describe('ChangeRequestDialog: the apply gate and the per-file verbs', () => {
       detailWith([approval({ isApproved: true })]),
     );
     mergeApi.mergePullRequest.mockRejectedValue(new GitApiError(500, 'The merge failed on the server.'));
-    const scrollIntoView = vi.fn();
-    Element.prototype.scrollIntoView = scrollIntoView as never;
+    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
     render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Apply changes' }));
     // The refusal banner sits in the scroll body, above the files; a reader
     // who clicked Apply while scrolled down would never see it on their own.
     expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+  });
+
+  it('brings the blocked banner into view when the merge refuses with conflicts', async () => {
+    around.bus = makeFakeBus();
+    detailMock.fetchPrDetail.mockResolvedValue(
+      detailWith([approval({ isApproved: true })]),
+    );
+    mergeApi.mergePullRequest.mockResolvedValue({ status: 'merging', number: CR.number });
+    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
+    render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply changes' }));
+    await waitFor(() => expect(mergeApi.mergePullRequest).toHaveBeenCalled());
+    // The conflict answer arrives on the event bus, not as a rejection: it
+    // routes to the blocked banner, not to an error.
+    act(() => {
+      (around.bus as ReturnType<typeof makeFakeBus>).emit({
+        kind: 'change-request-merge-failed',
+        forUserId: 'abc',
+        number: CR.number,
+        reason: 'Merge refused: conflicts',
+        conflicts: true,
+        at: new Date().toISOString(),
+      });
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent("Can't apply");
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
   });
 
@@ -821,6 +879,20 @@ describe('ChangeRequestDialog: the apply gate and the per-file verbs', () => {
     expect(link).toHaveAttribute('target', '_blank');
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
     expect(screen.queryByRole('button', { name: 'Read more' })).not.toBeInTheDocument();
+  });
+
+  it('keeps a same-page anchor on the page — a footnote scrolls instead of opening a new tab', async () => {
+    detailMock.fetchPrDetail.mockResolvedValue({
+      ...detailWith([approval({ isApproved: true })]),
+      body: 'A claim that needs a source[^1].\n\n[^1]: The source says otherwise.',
+    });
+    render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
+    const samePage = (await screen.findAllByRole('link')).filter((link) =>
+      (link.getAttribute('href') ?? '').startsWith('#'),
+    );
+    // The footnote reference and its back-reference both point inside this page.
+    expect(samePage.length).toBeGreaterThan(0);
+    for (const link of samePage) expect(link).not.toHaveAttribute('target');
   });
 
   it('bounds the fixed header text and the waiting line, so the files and the verdict stay reachable', async () => {
