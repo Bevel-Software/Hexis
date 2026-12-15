@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
+import AdmZip from 'adm-zip';
 import {
   createCoreServices,
   createCoreServer,
@@ -160,7 +161,7 @@ async function startPlatform(seeded: Record<string, string> = {}, opts: { keptBy
     eventually('every queued change applied', async () =>
       ((await core.db.execute(sql`select count(*)::int as n from change_queue where status <> 'applied'`)).rows[0] as { n: number }).n === 0,
     );
-  return { call, tool, core, repository, backupsRoot, committed, settled };
+  return { call, tool, core, repository, backupsRoot, committed, settled, baseUrl, token };
 }
 
 type Space = { id: string; name: string; app: string; source: string; repositoryKey: string; defaultBranch: string; folder: string };
@@ -993,6 +994,223 @@ describe.skipIf(!PG_ADMIN_URL)('the starter pack offer, through the whole server
       expect(((await p.call('GET', '/spaces')).body.spaces as Space[]).length).toBe(3);
       expect(((await p.call('GET', '/onboarding/starter-packs')).body as Status).offered).toBe(false);
       expect(await p.call('POST', '/onboarding/starter-pack', { id: 'sales' })).toEqual({ status: 409, body: { error: REFUSED } });
+    },
+    PG_TEST_TIMEOUT,
+  );
+});
+
+/**
+ * Ignore rules start at a space's root (f8aadc176), and the platform's own
+ * hide rules apply in every space (6a13f07e6): through the app's tree, a
+ * folder download and the folder size the agent's download answers with, on
+ * a default branch and on a draft. (`list_files` applies no ignore rule, by
+ * design, so it is not used here.)
+ */
+describe.skipIf(!PG_ADMIN_URL)('ignore rules of a space, through the whole server', () => {
+  type Tree = { name: string; relativePath: string; type: 'file' | 'directory'; children?: Tree[] };
+  type Platform = Awaited<ReturnType<typeof startPlatform>>;
+  const page = (id: string) => `---\nid: ${id}\n---\n# ${id}\n`;
+  /** The workspace of a branch the tools name by `branch`: a plain draft name is a draft of the first repository. */
+  const workspaceOf = (branch: string) => (branch === 'main' ? '~primary~main' : branch.startsWith('~') ? branch : `~primary~${branch}`);
+  const repositoryPathOf = (p: string) => p.replace(new RegExp(`^${KB}/`), '');
+  const filesIn = (tree: Tree): string[] =>
+    tree.type === 'file' ? [repositoryPathOf(tree.relativePath)] : (tree.children ?? []).flatMap(filesIn);
+
+  /**
+   * Where the app reads a space: the workspace of its repository's branch,
+   * and the space's folder in that repository (`''` for a space that is the
+   * whole repository, whose tree is its own).
+   */
+  type At = { workspace: string; inRepository: string };
+
+  /** The files under `folder` (as the tools name it), as the tree, the folder's zip and the folder's size each see them. */
+  async function seen(p: Platform, branch: string, folder: string, at: At = { workspace: workspaceOf(branch), inRepository: folder }, sized = true) {
+    const ws = encodeURIComponent(at.workspace);
+    const toToolPath = (repositoryPath: string) => (at.inRepository === '' ? `${folder}/${repositoryPath}` : repositoryPath);
+    const treeRes = await p.call('GET', `/workspace/${ws}/files`);
+    expect(treeRes.status, JSON.stringify(treeRes.body)).toBe(200);
+    const tree = filesIn(treeRes.body as unknown as Tree).map(toToolPath).filter((f) => f.startsWith(`${folder}/`));
+
+    const zipFolder = at.inRepository === '' ? KB : `${KB}/${at.inRepository}`;
+    const zipRes = await fetch(`${p.baseUrl}/api/workspace/${ws}/folder/zip?path=${encodeURIComponent(zipFolder)}&download=1`, {
+      headers: { Authorization: `Bearer ${p.token}` },
+    });
+    expect(zipRes.status, await zipRes.clone().text()).toBe(200);
+    const base = zipFolder.split('/').pop()!;
+    const zip = new AdmZip(Buffer.from(await zipRes.arrayBuffer()))
+      .getEntries()
+      .filter((e) => !e.isDirectory)
+      .map((e) => `${folder}/${e.entryName.replace(new RegExp(`^${base}/`), '')}`);
+
+    if (!sized) return { tree: tree.sort(), zip: zip.sort(), sized: null, bytes: 0 };
+    const size = await p.tool('request_file_download', { branch, paths: [`${KB}/${folder}`] });
+    expect(size.status, JSON.stringify(size.body)).toBe(200);
+    const folders = (size.body.folders ?? []) as Array<{ bytes: number; files: string[] }>;
+    const files = (folders[0]?.files ?? []).map(repositoryPathOf);
+    return { tree: tree.sort(), zip: zip.sort(), sized: files.sort(), bytes: folders[0]?.bytes ?? 0 };
+  }
+
+  /** Every view shows each of `shown` and none of `hidden`; the size counts exactly what the zip holds. */
+  /**
+   * `sized: false` leaves the folder size out: `request_file_download` does
+   * not find a space kept in a repository of its own (pinned below).
+   */
+  async function expectSeen(p: Platform, branch: string, folder: string, shown: string[], hidden: string[], at?: At, sized = true) {
+    const views = await seen(p, branch, folder, at, sized);
+    for (const view of sized ? (['tree', 'zip', 'sized'] as const) : (['tree', 'zip'] as const)) {
+      for (const file of shown) expect(views[view], `${branch} ${view}: ${file} shows`).toContain(file);
+      for (const file of hidden) expect(views[view], `${branch} ${view}: ${file} is hidden`).not.toContain(file);
+    }
+    if (sized) {
+      expect(views.zip).toEqual(views.sized);
+      // The size is the bytes of exactly the files shown.
+      const bytes = (await Promise.all(views.zip.map(async (file) => {
+        const read = await p.tool('read_file', { branch, path: `${KB}/${file}` });
+        return Buffer.byteLength(String(read.body.content ?? ''));
+      }))).reduce((a, b) => a + b, 0);
+      expect(views.bytes, `${branch}: the size of ${folder}`).toBe(bytes);
+    }
+    return views;
+  }
+
+  /** The default branch's tree is what its nodes say: wait until `file` is among them. */
+  const nodesHold = (p: Platform, file: string, workspace = '~primary~main') =>
+    eventually(`${file} in the tree`, async () => {
+      const res = await p.call('GET', `/workspace/${encodeURIComponent(workspace)}/files`);
+      return res.status === 200 && filesIn(res.body as unknown as Tree).includes(file);
+    });
+
+  async function draftOf(p: Platform, name: string, space?: string): Promise<string> {
+    const made = await p.tool('create_branch', { branch: 'main', name, ...(space ? { space } : {}) });
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    return (made.body.branch as { name: string }).name;
+  }
+
+  /** What the template gave a space before 6a13f07e6: the admin may download. Nothing grants it now (see the report). */
+  const ADMIN_DOWNLOADS = '---\n---\nwrite:\n  - role/Admin\ndownload:\n  - role/Admin\n';
+  const SEEDED: Record<string, string> = {
+    'KnowledgeBase/access.md': ADMIN_DOWNLOADS,
+    'Skills/access.md': ADMIN_DOWNLOADS,
+    // The repository root's file: in no space, so not read (1).
+    '.bevelignore': 'Visible.md\nKnowledgeBase/Root-named.md\nKnowledgeBase/Deep/\n',
+    'KnowledgeBase/Visible.md': page('visible'),
+    'KnowledgeBase/Root-named.md': page('root-named'),
+    // The space's own rules (2).
+    'KnowledgeBase/.bevelignore': 'Secret.md\n',
+    'KnowledgeBase/Secret.md': page('secret'),
+    'KnowledgeBase/Open/.bevelignore': '!Secret.md\n',
+    'KnowledgeBase/Open/Secret.md': page('open-secret'),
+    'KnowledgeBase/Notes.md': page('notes'),
+    'KnowledgeBase/Team/.bevelignore': 'Notes.md\n',
+    'KnowledgeBase/Team/Page.md': page('team-page'),
+    'KnowledgeBase/Team/Notes.md': page('team-notes'),
+    'KnowledgeBase/Team/Sub/Notes.md': page('team-sub-notes'),
+    // The platform's own hide rules, at any depth (4).
+    'KnowledgeBase/.gitattributes': '* text=auto\n',
+    'KnowledgeBase/.gitignore': '',
+    'KnowledgeBase/.github/workflows/ci.yml': 'on: push\n',
+    'KnowledgeBase/Deep/Page.md': page('deep-page'),
+    'KnowledgeBase/Deep/.gitkeep': '',
+    'KnowledgeBase/Deep/.claude/settings.json': '{}\n',
+    'KnowledgeBase/Deep/More/access.md': '---\n---\n',
+    'KnowledgeBase/Deep/More/.gitignore': '',
+    'KnowledgeBase/Deep/More/.gitattributes': '',
+    // `!access.md` in a space's own file shows it again.
+    'Skills/.bevelignore': '!access.md\n',
+    'Skills/Team/access.md': '---\n---\n',
+    'Skills/Team/.gitkeep': '',
+    'Skills/Team/Guide.md': page('skills-guide'),
+  };
+  const SHOWN = [
+    'KnowledgeBase/Guide.md', 'KnowledgeBase/Visible.md', 'KnowledgeBase/Root-named.md', 'KnowledgeBase/Notes.md',
+    'KnowledgeBase/Open/Secret.md', 'KnowledgeBase/Team/Page.md', 'KnowledgeBase/Deep/Page.md',
+  ];
+  const HIDDEN = [
+    'KnowledgeBase/Secret.md', 'KnowledgeBase/Team/Notes.md', 'KnowledgeBase/Team/Sub/Notes.md',
+    'KnowledgeBase/.gitattributes', 'KnowledgeBase/.gitignore', 'KnowledgeBase/.github/workflows/ci.yml',
+    'KnowledgeBase/Deep/.gitkeep', 'KnowledgeBase/Deep/.claude/settings.json', 'KnowledgeBase/Deep/More/access.md',
+    'KnowledgeBase/Deep/More/.gitignore', 'KnowledgeBase/Deep/More/.gitattributes', 'KnowledgeBase/access.md',
+  ];
+
+  it(
+    'reads no rule at the repository root, the space\'s own from its root down, and hides the platform\'s files, on the default branch and on a draft',
+    async () => {
+      const p = await startPlatform(SEEDED);
+      await nodesHold(p, 'KnowledgeBase/Deep/Page.md');
+      await nodesHold(p, 'Skills/Team/Guide.md');
+      await expectSeen(p, 'main', 'KnowledgeBase', SHOWN, HIDDEN);
+      await expectSeen(p, 'main', 'Skills', ['Skills/access.md', 'Skills/Team/access.md', 'Skills/Team/Guide.md'], ['Skills/Team/.gitkeep']);
+
+      const draft = await draftOf(p, 'admin/ignore-rules');
+      await expectSeen(p, draft, 'KnowledgeBase', SHOWN, HIDDEN);
+      await expectSeen(p, draft, 'Skills', ['Skills/access.md', 'Skills/Team/access.md', 'Skills/Team/Guide.md'], ['Skills/Team/.gitkeep']);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    "keeps the root .bevelignore of a space that is a whole repository, and hides the platform's files in a repository that never had one",
+    async () => {
+      const p = await startPlatform();
+      const made = await p.call('POST', '/spaces', { app: 'knowledge', name: 'Team Handbook' });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      await eventually('the space at the repository root', async () => {
+        const listed = await p.tool('list_files', { branch: 'main', path: KB });
+        return (listed.body.entries as Array<{ name: string }> | undefined)?.some((entry) => entry.name === 'Team Handbook');
+      });
+      const files: Record<string, string> = {
+        '.bevelignore': 'Hidden.md\n',
+        'Hidden.md': page('hidden'),
+        'Shown.md': page('shown'),
+        'Deep/Hidden.md': page('deep-hidden'),
+        'Deep/Page.md': page('deep-page'),
+        'Deep/.gitkeep': '',
+        '.gitattributes': '* text=auto\n',
+        '.github/workflows/ci.yml': 'on: push\n',
+        'Deep/.claude/settings.json': '{}\n',
+      };
+      const refused: string[] = [];
+      for (const [file, content] of Object.entries(files)) {
+        const wrote = await p.tool('write_file', { branch: 'main', path: `${KB}/Team Handbook/${file}`, content });
+        if (wrote.status !== 200) refused.push(`${file}: ${wrote.status} ${JSON.stringify(wrote.body)}`);
+      }
+      expect(refused).toEqual([]);
+      await p.settled();
+      const space = ((await p.call('GET', '/spaces')).body.spaces as Space[]).find((s) => s.name === 'Team Handbook')!;
+      expect(space).toMatchObject({ folder: '' });
+      await nodesHold(p, 'Deep/Page.md', '~team-handbook~main');
+      const shown = ['Team Handbook/Shown.md', 'Team Handbook/Deep/Page.md'];
+      const hidden = [
+        'Team Handbook/Hidden.md', 'Team Handbook/Deep/Hidden.md', 'Team Handbook/Deep/.gitkeep',
+        'Team Handbook/.gitattributes', 'Team Handbook/.github/workflows/ci.yml', 'Team Handbook/Deep/.claude/settings.json',
+        'Team Handbook/access.md',
+      ];
+      await expectSeen(p, 'main', 'Team Handbook', shown, hidden, { workspace: '~team-handbook~main', inRepository: '' }, false);
+      const draft = await draftOf(p, 'admin/handbook-ignore', 'Team Handbook');
+      await expectSeen(p, draft, 'Team Handbook', shown, hidden, { workspace: `~team-handbook~${draft}`, inRepository: '' }, false);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  // PIN: request_file_download resolves its workspace with
+  // `workspaceIdForBranch(branch)` (workspace.tools.ts, requestFileDownload),
+  // never the space's repository, so on `main` every path of a space kept in
+  // a repository of its own answers `refused: [{ reason: 'not found' }]`,
+  // while read_file and write_file reach the same path.
+  it.fails(
+    'request_file_download finds a file of a space kept in a repository of its own',
+    async () => {
+      const p = await startPlatform();
+      expect((await p.call('POST', '/spaces', { app: 'knowledge', name: 'Team Handbook' })).status).toBe(201);
+      await eventually('the space at the repository root', async () => {
+        const listed = await p.tool('list_files', { branch: 'main', path: KB });
+        return (listed.body.entries as Array<{ name: string }> | undefined)?.some((entry) => entry.name === 'Team Handbook');
+      });
+      expect((await p.tool('write_file', { branch: 'main', path: `${KB}/Team Handbook/Shown.md`, content: page('shown') })).status).toBe(200);
+      expect((await p.tool('read_file', { branch: 'main', path: `${KB}/Team Handbook/Shown.md` })).body.content).toBe(page('shown'));
+      const asked = await p.tool('request_file_download', { branch: 'main', paths: [`${KB}/Team Handbook/Shown.md`] });
+      expect(asked.body.refused).toEqual([]);
+      expect((asked.body.files as Array<{ path: string }>).map((file) => file.path)).toEqual([`${KB}/Team Handbook/Shown.md`]);
     },
     PG_TEST_TIMEOUT,
   );

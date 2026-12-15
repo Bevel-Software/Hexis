@@ -39,3 +39,20 @@ worktree), so they come from earlier commits on the feature branch, not from thi
   (an `it.fails` whose bug is now fixed).
 - `one-change-queue-whole-server.pg.test.ts`: 2 tests (merge out of the default branch with a waiting write).
 - `app-saves-without-checkout.pg.test.ts`: 1 test.
+
+## B. Ignore rules through the whole server (`core/__tests__/spaces-whole-server.pg.test.ts`, describe "ignore rules of a space")
+
+Views: the app's tree (`GET /api/workspace/:id/files`), the folder zip (`GET /api/workspace/:id/folder/zip`), and the
+folder size (`request_file_download`'s folder `bytes` and `files`, checked against the bytes of the files shown).
+Each check runs on the default branch and on a draft.
+
+- B1, B2, B4 (one platform): a repository-root `.bevelignore` naming files of the `KnowledgeBase` space hides
+  nothing; the space's own root file hides `Secret.md`, a sub-folder's file hides only below it, a deeper
+  `!Secret.md` brings one back; `access.md`, `.gitkeep`, `.gitignore`, `.gitattributes`, `.github/`, `.claude/` are
+  hidden at every depth; `!access.md` in the `Skills` space's file shows its `access.md` files again. Passed.
+- B3 + B4 in a repository that never had a root `.bevelignore`: a space kept in its own repository (folder `''`)
+  keeps its root `.bevelignore`; the platform's files are hidden there too. Passed through the tree and the zip;
+  the size could not be checked there (pin 1).
+
+Note: the space's `access.md` must be seeded with `download: role/Admin` for the admin to download a folder at all
+(see D: nothing grants download in a new space any more).
