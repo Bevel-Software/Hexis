@@ -52,12 +52,14 @@ import {
   type KnowledgeSuggestionTarget,
 } from '../services/propose.api';
 
+const HOME = primaryBranch('main');
 const BRANCH = primaryBranch('suggestions/biz2-05a2cfde/knowledge');
 const rae = { email: 'biz2@bevel.software', id: '05a2cfde-1111-2222-3333' };
 
 /** What both racing flows hold: no request of their own yet. */
 const target = (): KnowledgeSuggestionTarget => ({
   branch: BRANCH,
+  targetBranch: HOME,
   workspaceId: 'sugg-ws',
   kbDirName: 'knowledge-base',
   existingCr: null,
@@ -67,11 +69,11 @@ const target = (): KnowledgeSuggestionTarget => ({
 const duplicate409 = (existingNumber: number) =>
   new GitApiError(
     409,
-    `An open change request already exists from "${BRANCH}" to "main" (#${existingNumber}).`,
+    `An open change request already exists from "${BRANCH}" to "${HOME}" (#${existingNumber}).`,
     {
       kind: 'duplicate-change-request',
       sourceBranch: BRANCH,
-      targetBranch: 'main',
+      targetBranch: HOME,
       existingNumber,
     },
   );
@@ -159,8 +161,8 @@ describe('a second proposal started while the first is still loading', () => {
       }),
     );
 
-    const first = ensureKnowledgeSuggestionWorkspace(rae);
-    const second = ensureKnowledgeSuggestionWorkspace(rae);
+    const first = ensureKnowledgeSuggestionWorkspace(rae, HOME);
+    const second = ensureKnowledgeSuggestionWorkspace(rae, HOME);
     release([]);
 
     const [a, b] = await Promise.all([first, second]);
@@ -192,6 +194,7 @@ describe('a second proposal started while the first is still loading', () => {
     const proposal = (file: string) =>
       proposeKnowledgeChange({
         repoRelativePath: file,
+        homeBranch: HOME,
         content: '# hi',
         userEmail: rae.email,
         userId: rae.id,
@@ -253,8 +256,8 @@ describe('a second proposal started while the first is still loading', () => {
       )
       .mockResolvedValue([{ number: 5, state: 'open', branch: BRANCH }]);
 
-    const first = ensureKnowledgeSuggestionWorkspace(rae);
-    const second = ensureKnowledgeSuggestionWorkspace(rae);
+    const first = ensureKnowledgeSuggestionWorkspace(rae, HOME);
+    const second = ensureKnowledgeSuggestionWorkspace(rae, HOME);
     reject(new Error('offline'));
 
     await expect(first).rejects.toThrow('offline');
@@ -265,9 +268,9 @@ describe('a second proposal started while the first is still loading', () => {
   it('re-reads the list for a proposal made after the last one settled', async () => {
     // In-flight only, never a cache: a request withdrawn between two
     // proposals must not be remembered as still open.
-    await ensureKnowledgeSuggestionWorkspace(rae);
+    await ensureKnowledgeSuggestionWorkspace(rae, HOME);
     listMine.mockResolvedValue([{ number: 5, state: 'open', branch: BRANCH }]);
-    const later = await ensureKnowledgeSuggestionWorkspace(rae);
+    const later = await ensureKnowledgeSuggestionWorkspace(rae, HOME);
     expect(listMine).toHaveBeenCalledTimes(2);
     expect(later.existingCr).toMatchObject({ number: 5 });
   });

@@ -257,6 +257,8 @@ export function PluginsTree({
  */
 function repoRelative(workspacePath: string, kbDirName: string | null): string | null {
   if (kbDirName === null) return null;
+  // The checkout root itself: the root of a space that is the whole repository.
+  if (workspacePath === kbDirName) return '';
   const prefix = `${kbDirName}/`;
   return workspacePath.startsWith(prefix) ? workspacePath.slice(prefix.length) : null;
 }

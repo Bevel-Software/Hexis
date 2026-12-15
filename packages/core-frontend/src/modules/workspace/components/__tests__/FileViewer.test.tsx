@@ -1,5 +1,6 @@
 import { primaryBranch } from '../../../../__tests__/branch-refs';
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { configureOtherRepositoryDefaults } from '@bevel-software/platform-shared';
 import { render, screen, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route, useLocation, useNavigationType } from 'react-router-dom';
@@ -160,7 +161,9 @@ import { AppRegistryContext, makeRegistry, type FileRendererDef } from '../../..
 import { Dialog } from '../../../../shared/components';
 import type { FileRendererProps } from '../renderers';
 import { configureSpaces, firstSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
-import { SpacesContext, type SpacesState } from '../../../spaces';
+import { SpacesContext, anyDefaultBranch, type ReachableSpace, type SpacesState } from '../../../spaces';
+
+const stableReload = async (): Promise<void> => {};
 
 let injectPendingFromTest: ((value?: string) => void) | null = null;
 
@@ -247,11 +250,12 @@ function ViewerHarness({
   gitAvailability = 'ready',
   routeState,
   routePath,
-  workspaceBranch = 'main',
+  workspaceBranch: workspaceBranchGiven,
   onSaveFile,
   routeSearch,
   renderers,
   spacesState,
+  addressSpaces,
 }: {
   initialContent?: string;
   /** What git reports about itself; the history views need `'ready'`. */
@@ -289,7 +293,7 @@ function ViewerHarness({
   routeState?: unknown;
   /** The file the URL names, when it is not the open one. */
   routePath?: string;
-  /** The branch the workspace is on, as the workspace state reports it. */
+  /** The branch the workspace is on, as the workspace state reports it. Defaults to the branch git status reports. */
   workspaceBranch?: string | null;
   /** Observes every write the viewer asks the workspace to make. */
   onSaveFile?: (relativePath: string, content: string) => void;
@@ -299,8 +303,12 @@ function ViewerHarness({
   renderers?: FileRendererDef[];
   /** The spaces as the provider says them; with none given, no provider (the list not known). */
   spacesState?: Partial<SpacesState>;
+  /** The spaces addresses and default branches are read from; by default the first spaces, read on the URL's branch. */
+  addressSpaces?: ReachableSpace[];
 }) {
   branch = branch && !branch.startsWith('~') ? primaryBranch(branch) : branch;
+  // A reference, as the workspace state gives it: a default is read from the spaces of its repository.
+  const workspaceBranch = workspaceBranchGiven === undefined ? branch : workspaceBranchGiven;
 
   const [openFileContent, setOpenFileContent] = useState(initialContent);
   const [savedContent, setSavedContent] = useState(initialContent);
@@ -371,7 +379,8 @@ function ViewerHarness({
       setOpenFileContent(content);
       setSavedContent(content);
     },
-    reloadTabFromDisk: async () => {},
+    // Stable, as the workspace state's is: a callback that depends on it is not rebuilt by every render.
+    reloadTabFromDisk: stableReload,
     setPendingContent: (content: string) => {
       setPendingFileContent(content);
     },
@@ -411,7 +420,7 @@ function ViewerHarness({
   // offering to navigate. The space is read on `urlBranch` here, so the
   // address says no draft and its query is only what a test puts there.
   const urlBranch = routeBranch ?? branch ?? 'alice/draft';
-  configureSpaces(spacesReadOn(urlBranch));
+  configureSpaces(addressSpaces ?? spacesReadOn(urlBranch));
   const spaceRoot = '/knowledge/KnowledgeBase';
   const inSpace = (path: string) =>
     path.startsWith(`${IN_KNOWLEDGE_SPACE}/`)
@@ -1445,6 +1454,8 @@ describe('FileViewer: proposing a change without write access', () => {
       expect(proposeMock).toHaveBeenCalledWith({
         // kbDirName stripped: the propose service takes repo-relative paths.
         repoRelativePath: 'Knowledge/Foo.md',
+        // Proposed into the default branch of the repository on screen.
+        homeBranch: primaryBranch('target-company-state'),
         content: 'the corrected paragraph',
         userEmail: 'reader@example.com',
         userId: 'u9',
@@ -1898,7 +1909,8 @@ describe('FileViewer: Knowledge with no space', () => {
         <ViewerHarness
           filePath={null}
           authUser={{ id: 'u-admin', email: 'ada@example.com', name: 'Ada' }}
-          workspaceBranch={primaryBranch('target-company-state')}
+          // A deployment with no space has no repository: the workspace's branch is ''.
+          workspaceBranch=""
           spacesState={{ spaces: [], known: true, mayManage: true }}
         />,
       );
@@ -1927,8 +1939,8 @@ describe('FileViewer: the starter-pack question', () => {
     { id: 'engineering', name: 'Engineering', description: 'How you build.', order: 1 },
     { id: 'sales', name: 'Sales', description: 'What you sell.', order: 2 },
   ];
-  // The pack lands on the default branch, so the question is asked there —
-  // the branch the test setup pins as the default.
+  // The pack lands on the default branch, so the question is asked there:
+  // the harness reads the spaces on the branch on screen, so it is their repository's default.
   const DEFAULT = primaryBranch('target-company-state');
 
   afterEach(() => {
@@ -1942,14 +1954,14 @@ describe('FileViewer: the starter-pack question', () => {
 
   it('replaces the empty state while it is offered', async () => {
     starterPacksMock.fetchStarterPacks.mockResolvedValue({ offered: true, chosen: null, packs: PACKS, chosenPack: null });
-    render(<ViewerHarness filePath={null} authUser={admin()} workspaceBranch={DEFAULT} />);
+    render(<ViewerHarness filePath={null} authUser={admin()} branch={DEFAULT} workspaceBranch={DEFAULT} />);
     expect(await screen.findByRole('heading', { name: 'What does your team do?' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Engineering' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /Open a page/ })).toBeNull();
   });
 
   it('is not there when it is not offered — a member, or a question already answered', async () => {
-    render(<ViewerHarness filePath={null} authUser={admin()} workspaceBranch={DEFAULT} />);
+    render(<ViewerHarness filePath={null} authUser={admin()} branch={DEFAULT} workspaceBranch={DEFAULT} />);
     await waitFor(() => expect(starterPacksMock.fetchStarterPacks).toHaveBeenCalled());
     expect(await screen.findByRole('heading', { name: /Open a page/ })).toBeInTheDocument();
     expect(screen.queryByText('What does your team do?')).toBeNull();
@@ -1974,7 +1986,7 @@ describe('FileViewer: the starter-pack question', () => {
   it('shows no reading empty state before the server has answered: the question must not flash in after it', async () => {
     let answer!: (a: unknown) => void;
     starterPacksMock.fetchStarterPacks.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
-    render(<ViewerHarness filePath={null} authUser={admin()} workspaceBranch={DEFAULT} />);
+    render(<ViewerHarness filePath={null} authUser={admin()} branch={DEFAULT} workspaceBranch={DEFAULT} />);
     await waitFor(() => expect(starterPacksMock.fetchStarterPacks).toHaveBeenCalled());
     expect(screen.queryByRole('heading', { name: /Open a page/ })).toBeNull();
     expect(screen.queryByText('What does your team do?')).toBeNull();
@@ -1994,7 +2006,7 @@ describe('FileViewer: the starter-pack question', () => {
       summary: 'Added 6 pages and 37 skills for Sales.',
       spaces: ['Sales', 'Sales Skills and Tools'],
     });
-    render(<ViewerHarness filePath={null} authUser={admin()} workspaceBranch={DEFAULT} />);
+    render(<ViewerHarness filePath={null} authUser={admin()} branch={DEFAULT} workspaceBranch={DEFAULT} />);
 
     await userEvent.click(await screen.findByRole('button', { name: 'Sales' }));
 
@@ -2016,7 +2028,7 @@ describe('FileViewer: the starter-pack question', () => {
       summary: 'Added 2 pages for Sales.',
       spaces: ['Sales & Ops', 'Sales & Ops Skills and Tools'],
     });
-    render(<ViewerHarness filePath={null} authUser={admin()} workspaceBranch={DEFAULT} />);
+    render(<ViewerHarness filePath={null} authUser={admin()} branch={DEFAULT} workspaceBranch={DEFAULT} />);
 
     await userEvent.click(await screen.findByRole('button', { name: 'Sales' }));
 
@@ -2028,7 +2040,7 @@ describe('FileViewer: the starter-pack question', () => {
       .mockResolvedValueOnce({ offered: true, chosen: null, packs: PACKS, chosenPack: null })
       .mockResolvedValue({ offered: false, chosen: 'none', packs: PACKS, chosenPack: null });
     starterPacksMock.chooseStarterPack.mockResolvedValue({ id: 'none', name: null, pages: 0, skills: 0, summary: '', spaces: [] });
-    render(<ViewerHarness filePath={null} authUser={admin()} workspaceBranch={DEFAULT} />);
+    render(<ViewerHarness filePath={null} authUser={admin()} branch={DEFAULT} workspaceBranch={DEFAULT} />);
     const before = (await screen.findByTestId('location')).textContent;
 
     await userEvent.click(await screen.findByRole('button', { name: /Skip/ }));
@@ -2639,5 +2651,103 @@ describe('FileViewer full screen: Escape from inside a page', () => {
 
     await user.click(screen.getByRole('button', { name: 'Exit full screen' }));
     expect(document.querySelector('[aria-modal="true"]')).toBeNull();
+  });
+});
+
+/**
+ * Two repositories: A holds the first spaces, B a space of its own. A file
+ * of B's space is proposed into B, from B's default branch; nothing reads
+ * A's, which is only the first in the list.
+ */
+describe('FileViewer: a file of a space in another repository', () => {
+  const reader = { id: 'u9', email: 'reader@example.com', name: 'Rae Reader' };
+  const A_MAIN = '~alpha~main';
+  const B_MAIN = '~beta~trunk';
+  // The harness's address is `/knowledge/KnowledgeBase`: here that is B's space, listed after A's.
+  const twoRepositories = (): ReachableSpace[] => [
+    spaceFixture({ id: 'sp-a', name: 'Alpha', repositoryKey: 'alpha', defaultBranch: A_MAIN }),
+    spaceFixture({ id: 'sp-b', name: 'KnowledgeBase', repositoryKey: 'beta', defaultBranch: B_MAIN }),
+  ];
+
+  // What the spaces provider does once the list is read: B's default is protected like A's.
+  beforeEach(() => configureOtherRepositoryDefaults([A_MAIN, B_MAIN]));
+
+  function denyWrite() {
+    accessMock.result = { canWrite: false, canOwner: false, eligible: { roles: ['Admin'], users: [] }, owners: EMPTY_ELIGIBLE };
+  }
+
+  afterEach(() => {
+    configureOtherRepositoryDefaults([]);
+    accessMock.result = { canWrite: true, canOwner: false, eligible: { roles: ['Admin'], users: [] }, owners: EMPTY_ELIGIBLE };
+    proposeMock.mockClear();
+    myCrsMock.mockReset().mockResolvedValue([]);
+    readBranchMock.mockReset().mockResolvedValue('');
+  });
+
+  it("proposes into B's default branch, and seeds from B's suggestions branch", async () => {
+    denyWrite();
+    myCrsMock.mockResolvedValue([{ number: 4, state: 'open', branch: '~beta~suggestions/reader-u9/knowledge' }]);
+    readBranchMock.mockResolvedValue('proposed in B');
+    const user = userEvent.setup();
+    render(
+      <ViewerHarness
+        initialContent="official"
+        filePath="knowledge-base/KnowledgeBase/Foo.md"
+        branch={B_MAIN}
+        workspaceBranch={B_MAIN}
+        addressSpaces={twoRepositories()}
+        authUser={reader}
+        captureTyped
+      />,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Propose changes' }));
+    expect(await screen.findByRole('textbox')).toHaveValue('proposed in B');
+    expect(readBranchMock).toHaveBeenCalledWith('~beta~suggestions/reader-u9/knowledge', 'KnowledgeBase/Foo.md');
+    await user.type(screen.getByRole('textbox'), '!');
+    await user.click(screen.getByRole('button', { name: 'Send proposal' }));
+    await waitFor(() => expect(proposeMock).toHaveBeenCalledWith(expect.objectContaining({ homeBranch: B_MAIN })));
+    expect(JSON.stringify([...readBranchMock.mock.calls, ...proposeMock.mock.calls])).not.toContain('~alpha~');
+  });
+
+  it('proposes into the repository the workspace is on NOW, after it moved from A to B on the same path', async () => {
+    denyWrite();
+    const user = userEvent.setup();
+    const props = { initialContent: 'official', filePath: 'knowledge-base/KnowledgeBase/Foo.md', addressSpaces: twoRepositories(), authUser: reader, captureTyped: true };
+    // First drawn while the workspace is still on A (mid-switch: the address already names B's space).
+    const { rerender } = render(<ViewerHarness {...props} branch={A_MAIN} workspaceBranch={A_MAIN} />);
+    await screen.findByText('official');
+    rerender(<ViewerHarness {...props} branch={B_MAIN} workspaceBranch={B_MAIN} />);
+    await user.click(await screen.findByRole('button', { name: 'Propose changes' }));
+    await user.type(await screen.findByRole('textbox'), '!');
+    await user.click(screen.getByRole('button', { name: 'Send proposal' }));
+    await waitFor(() => expect(proposeMock).toHaveBeenCalled());
+    expect(proposeMock).toHaveBeenCalledWith(expect.objectContaining({ homeBranch: B_MAIN }));
+  });
+});
+
+describe('FileViewer: a deployment with no space', () => {
+  afterEach(() => {
+    starterPacksMock.fetchStarterPacks.mockReset().mockResolvedValue({ offered: false, chosen: null, packs: [], chosenPack: null });
+  });
+
+  it('has no default branch at all, and offers the starter question', async () => {
+    starterPacksMock.fetchStarterPacks.mockResolvedValue({
+      offered: true,
+      chosen: null,
+      packs: [{ id: 'sales', name: 'Sales', description: 'What you sell.', order: 1 }],
+      chosenPack: null,
+    });
+    render(
+      <ViewerHarness
+        filePath={null}
+        authUser={{ id: 'u-admin', email: 'ada@example.com', name: 'Ada' }}
+        workspaceBranch=""
+        addressSpaces={[]}
+        spacesState={{ spaces: [], known: true, mayManage: true }}
+      />,
+    );
+    expect(anyDefaultBranch()).toBe('');
+    expect(await screen.findByRole('heading', { name: 'What does your team do?' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sales' })).toBeInTheDocument();
   });
 });

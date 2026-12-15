@@ -788,7 +788,7 @@ export function FileViewer() {
       proposeBufferRef.current = seed ?? openFileContentRef.current;
       setProposeMode(true);
     })().finally(() => setIsEnteringPropose(false));
-  }, [proposeMode, isEnteringPropose, openFilePath, auth.user, kbDirName]);
+  }, [proposeMode, isEnteringPropose, openFilePath, auth.user, kbDirName, workspaceBranch]);
 
   /** Leave propose mode, throwing the typed text away and re-reading disk. */
   const handleDiscardProposal = useCallback(() => {
@@ -861,7 +861,7 @@ export function FileViewer() {
     } finally {
       setProposalBusy(false);
     }
-  }, [kbDirName, auth.user, proposalBusy, proposeSeed, reloadTabFromDisk]);
+  }, [kbDirName, auth.user, proposalBusy, proposeSeed, reloadTabFromDisk, workspaceBranch]);
 
   // Save flow (PLAN §2):
   //   - Lock is already held because we're in edit mode (handleEnterEditMode

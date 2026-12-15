@@ -1,16 +1,21 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { configureBranchModel } from '@bevel-software/platform-shared';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { configureSpaces, firstSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
 import { isPluginItemPath, shouldOpenBesideDiff } from '../ReviewPanel';
 
-const DEFAULT = 'target-company-state';
-const DRAFT = 'razvan/onboarding-tweaks';
+// Two repositories: A holds the first spaces, B a Plugins space of its own.
+// A default branch is the one of the branch's repository, read from the spaces.
+const DEFAULT = '~alpha~target-company-state';
+const DRAFT = '~alpha~razvan/onboarding-tweaks';
+const B_DEFAULT = '~beta~trunk';
+const B_DRAFT = '~beta~razvan/onboarding-tweaks';
 
 beforeEach(() => {
-  configureBranchModel({
-    defaultBranch: DEFAULT,
-    protectedBranches: ['current-company-state', DEFAULT],
-  });
+  configureSpaces([
+    ...firstSpaces(DEFAULT).map((s) => ({ ...s, repositoryKey: 'alpha' })),
+    spaceFixture({ id: 'sp-b-plugins', app: 'skills', name: 'Team plugins', folder: 'Plugins', repositoryKey: 'beta', defaultBranch: B_DEFAULT }),
+  ]);
 });
+afterEach(() => configureSpaces(firstSpaces()));
 
 const KB = 'knowledge-base';
 
@@ -101,8 +106,7 @@ describe('shouldOpenBesideDiff', () => {
   });
 
   /**
-   * Only the DEFAULT branch's `Plugins/` URLs are library locations
-   * (`isLibraryLocation` tests `segments[1] === DEFAULT_BRANCH`). On a draft
+   * Only the `Plugins/` URLs of a repository's DEFAULT branch are library locations. On a draft
    * branch the same skill opens in Knowledge and switches nothing, so the
    * guard must not fire — refusing there would cost the context this call
    * exists to give and buy nothing.
@@ -123,5 +127,22 @@ describe('shouldOpenBesideDiff', () => {
 
   it('treats an unknown branch as not-the-default, so it opens', () => {
     expect(shouldOpenBesideDiff({ ...base, branch: null, kind: 'modified', path: SKILL })).toBe(true);
+  });
+
+  it("does NOT open a plugin item on repository B's default branch — that switches apps too", () => {
+    expect(shouldOpenBesideDiff({ ...base, branch: B_DEFAULT, kind: 'modified', path: SKILL })).toBe(false);
+  });
+
+  it('DOES open the same plugin item on a draft of repository B', () => {
+    expect(shouldOpenBesideDiff({ ...base, branch: B_DRAFT, kind: 'modified', path: SKILL })).toBe(true);
+  });
+
+  it('opens it on the default branch of a repository no space is in: nothing says it is a default', () => {
+    expect(shouldOpenBesideDiff({ ...base, branch: '~gamma~main', kind: 'modified', path: SKILL })).toBe(true);
+  });
+
+  it('opens it with no space at all', () => {
+    configureSpaces([]);
+    expect(shouldOpenBesideDiff({ ...base, kind: 'modified', path: SKILL })).toBe(true);
   });
 });

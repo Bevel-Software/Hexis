@@ -1,4 +1,6 @@
 import { primaryBranch } from '../../../__tests__/branch-refs';
+
+const HOME = primaryBranch('main');
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const gitApi = vi.hoisted(() => ({
@@ -30,7 +32,7 @@ describe('ensureKnowledgeSuggestionWorkspace: branch reuse', () => {
 
   it('creates the branch fresh when nothing is in the way', async () => {
     gitApi.createBranch.mockResolvedValue(undefined);
-    const target = await ensureKnowledgeSuggestionWorkspace(rae);
+    const target = await ensureKnowledgeSuggestionWorkspace(rae, HOME);
     // The id slice keeps two users with colliding email localparts apart.
     expect(target.branch).toBe(primaryBranch('suggestions/reader-u9-1234-/knowledge'));
     expect(gitApi.deleteBranch).not.toHaveBeenCalled();
@@ -48,7 +50,7 @@ describe('ensureKnowledgeSuggestionWorkspace: branch reuse', () => {
       .mockResolvedValueOnce(undefined);
     gitApi.deleteBranch.mockResolvedValue(undefined);
 
-    const target = await ensureKnowledgeSuggestionWorkspace(rae);
+    const target = await ensureKnowledgeSuggestionWorkspace(rae, HOME);
 
     expect(gitApi.deleteBranch).toHaveBeenCalledWith(
       expect.any(String),
@@ -64,7 +66,7 @@ describe('ensureKnowledgeSuggestionWorkspace: branch reuse', () => {
 
     // No throw: the change request is what makes the branch reviewable, so a
     // refused reset degrades to the pre-existing reuse behaviour.
-    const target = await ensureKnowledgeSuggestionWorkspace(rae);
+    const target = await ensureKnowledgeSuggestionWorkspace(rae, HOME);
     expect(target.workspaceId).toBe('sugg-ws');
   });
 
@@ -76,7 +78,7 @@ describe('ensureKnowledgeSuggestionWorkspace: branch reuse', () => {
    */
   it('does not attempt a reset on a transient createBranch failure', async () => {
     gitApi.createBranch.mockRejectedValue(new Error('network down'));
-    const target = await ensureKnowledgeSuggestionWorkspace(rae);
+    const target = await ensureKnowledgeSuggestionWorkspace(rae, HOME);
     expect(gitApi.deleteBranch).not.toHaveBeenCalled();
     // The flow still proceeds — the write path surfaces anything real.
     expect(target.workspaceId).toBe('sugg-ws');
@@ -86,7 +88,7 @@ describe('ensureKnowledgeSuggestionWorkspace: branch reuse', () => {
     listMine.mockResolvedValue([
       { number: 12, state: 'open', branch: primaryBranch('suggestions/reader-u9-1234-/knowledge') },
     ]);
-    const target = await ensureKnowledgeSuggestionWorkspace(rae);
+    const target = await ensureKnowledgeSuggestionWorkspace(rae, HOME);
     expect(target.existingCr).not.toBeNull();
     expect(gitApi.createBranch).not.toHaveBeenCalled();
     expect(gitApi.deleteBranch).not.toHaveBeenCalled();

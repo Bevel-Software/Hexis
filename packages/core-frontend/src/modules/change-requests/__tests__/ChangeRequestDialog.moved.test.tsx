@@ -36,8 +36,8 @@ vi.mock('../../pr/services/pr-cancel.api', () => ({
 
 import { ChangeRequestDialog } from '../components/ChangeRequestDialog';
 
-/** What `test-setup.ts` pins the default branch to. */
-const MAIN = primaryBranch('target-company-state');
+/** The branch the request goes into: the dialog reads the before-side on `cr.base`. */
+const MAIN = primaryBranch('main');
 const CR_BRANCH = 'ali.raza/move-the-runbook';
 
 const OLD_PATH = 'Ops/runbook.yaml';
@@ -50,7 +50,7 @@ const CR: PullRequestSummary = {
   author: { login: 'user-abc', name: 'Ali' },
   appAuthor: { name: 'Ali' },
   branch: CR_BRANCH,
-  base: primaryBranch('main'),
+  base: MAIN,
   state: 'open',
   createdAt: '2026-08-07T00:00:00.000Z',
   touchedNodePaths: [],

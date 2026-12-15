@@ -116,7 +116,10 @@ export function AddMemberInput({
     // a row clickable that adds someone the current text never named.
     setSuggestions([]);
     const t = setTimeout(() => {
-      suggestPrincipals(suggestWorkspaceId(), q)
+      // No space yet: no repository, so no workspace to ask.
+      const workspaceId = suggestWorkspaceId();
+      if (!workspaceId) return;
+      suggestPrincipals(workspaceId, q)
         .then((res) => {
           if (myReq !== suggestReq.current) return;
           // People, and bots where asked for; drop anyone the caller already counts as a member.
