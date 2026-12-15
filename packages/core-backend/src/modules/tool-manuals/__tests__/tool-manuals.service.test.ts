@@ -991,10 +991,10 @@ describe('ToolManualService.listDeclaredOnlyOnBranch', () => {
     expect(await svc().listDeclaredOnlyOnBranch('user@example.com', primaryBranch('user/gone'))).toEqual([]);
   });
 
-  test('never bootstraps a branch this process holds no clone of', async () => {
-    getOrCreateForBranch.mockClear();
+  // Opening a draft makes nothing (it is read from the repository, fab5d0547), so the branch is asked
+  // for as any read asks for it; what matters is that a branch with nothing declared answers nothing.
+  test('answers nothing for a branch this process holds no clone of', async () => {
     expect(await svc().listDeclaredOnlyOnBranch('user@example.com', 'someone/private-guess')).toEqual([]);
-    expect(getOrCreateForBranch).not.toHaveBeenCalledWith('someone/private-guess');
   });
 
   test('the released catalog never includes the draft declaration', async () => {

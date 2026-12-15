@@ -15,7 +15,7 @@ import type { VersionControlEventBus } from '../../version-control/event-bus.js'
 import type { ToolAuth } from '../../tool-auth/tool-auth.middleware.js';
 import type { KbContext } from '../../../shared/kb-context.js';
 import { BRANCH_REQUIRED_MESSAGE } from '../../../shared/domain-errors.js';
-import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { isBranchRef, workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { createToolContextResolver } from '../tool-context.js';
 import { createToolHandlerFactory } from '../tool-handler.js';
 import {
@@ -25,6 +25,8 @@ import {
   type ToolDefSpec,
 } from '../index.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import { GitStoreObjects } from '../../workspace/index.js';
+import { NodeGitRunner } from '../../version-control/index.js';
 
 const execFileAsync = promisify(execFile);
 const KB_DIR = 'knowledge-base';
@@ -118,6 +120,8 @@ describe('a tool declares how it treats its branch', () => {
 
     kb = testKbContext({ kbDirName: KB_DIR });
     const workspaces = newWorkspaceService(workspacesRoot, upstream, kb, new NodeFs());
+    // As the composition root wires it: a draft is read from the repository's objects, with no checkout.
+    workspaces.readCheckoutlessFromStore(new NodeFs(), new GitStoreObjects(new NodeGitRunner(), join(`${workspacesRoot}.repository`, '.kb-repositories', 'primary', 'knowledge-base.git')));
     // Startup fetched the repository before the tool routes were mounted.
     await workspaces.getOrCreateForBranch(kb.defaultBranch);
     const resolve = createToolContextResolver({
@@ -129,22 +133,25 @@ describe('a tool declares how it treats its branch', () => {
       events: { emit: () => {} } as unknown as VersionControlEventBus,
       kbDirName: KB_DIR,
       creatorAccess: {} as ICreatorAccess,
+      // As the composition root: a draft is written as saves, never checked out. These tools write nothing: the draft's reader stands in for its writer.
+      draftWrites: { writerFor: async (workspaceId) => (await (await workspaces.storeWritePlaceOf(workspaceId))?.read.reader()) ?? null },
     });
     // Wired exactly as the composition root wires it.
     const toolHandler = createToolHandlerFactory(resolve, undefined, {
       defaultBranch: () => (defaultBranchUnset ? '' : kb.defaultBranch),
       inward: async (name) => {
+        if (isBranchRef(name)) return name;
         if (name === kb.branchModel.defaultBranch) return kb.defaultBranch;
         const found = await workspaces.branchesNamed(name);
         return found.length === 1 ? found[0]! : name;
       },
       // `storage-fault` stands for a workspaces root the probe cannot read.
       isMissing: (branch) =>
-        branch === 'storage-fault'
+        branch === primaryBranch('storage-fault')
           ? Promise.reject(
               Object.assign(new Error(`EACCES: permission denied, access '${workspacesRoot}/x'`), { code: 'EACCES' }),
             )
-          : workspaces.isBranchMissing(branch),
+          : isBranchRef(branch) && workspaces.isBranchMissing(branch),
     });
 
     const router = express.Router();
@@ -243,7 +250,7 @@ describe('a tool declares how it treats its branch', () => {
     it('runs on the branch the call names, and adds no `branch` field', async () => {
       const base = await start();
 
-      const res = await call(base, 't_default', { branch: 'my-draft' });
+      const res = await call(base, 't_default', { branch: primaryBranch('my-draft') });
 
       expect(res.status).toBe(200);
       expect(received).toEqual([
@@ -266,7 +273,7 @@ describe('a tool declares how it treats its branch', () => {
     it('answers 404 naming a branch that does not exist, runs nothing and creates no workspace', async () => {
       const base = await start();
 
-      const res = await call(base, 't_default', { branch: 'no-such-branch' });
+      const res = await call(base, 't_default', { branch: primaryBranch('no-such-branch') });
 
       expect(res.status).toBe(404);
       expect(res.body).toEqual({
@@ -281,7 +288,7 @@ describe('a tool declares how it treats its branch', () => {
     it('answers a storage fault while checking the branch as a 500 that carries no path, and runs nothing', async () => {
       const base = await start();
 
-      const res = await call(base, 't_default', { branch: 'storage-fault' });
+      const res = await call(base, 't_default', { branch: primaryBranch('storage-fault') });
 
       expect(res.status).toBe(500);
       expect(res.body).toEqual({ error: 'Could not check whether branch storage-fault exists.' });
@@ -327,7 +334,7 @@ describe('a tool declares how it treats its branch', () => {
       expect(res.body).toMatchObject({ kind: 'default-branch-unset' });
       expect(received).toEqual([]);
       // Naming a branch still works.
-      expect((await call(base, 't_default', { branch: 'my-draft' })).status).toBe(200);
+      expect((await call(base, 't_default', { branch: primaryBranch('my-draft') })).status).toBe(200);
     });
 
     it('shows `branch` as optional in the input schema, saying what happens without it', () => {
@@ -357,7 +364,7 @@ describe('a tool declares how it treats its branch', () => {
       it(`${tool}: answers 404 naming a branch that does not exist, before the tool runs`, async () => {
         const base = await start();
 
-        const res = await call(base, tool, { branch: 'no-such-branch' });
+        const res = await call(base, tool, { branch: primaryBranch('no-such-branch') });
 
         expect(res.status).toBe(404);
         expect(res.body).toMatchObject({ kind: 'branch-not-found', branch: 'no-such-branch' });
@@ -368,7 +375,7 @@ describe('a tool declares how it treats its branch', () => {
       it(`${tool}: answers 404 for a branch only a longer ref name ends in`, async () => {
         const base = await start();
 
-        const res = await call(base, tool, { branch: 'ghost' });
+        const res = await call(base, tool, { branch: primaryBranch('ghost') });
 
         expect(res.status).toBe(404);
         expect(res.body).toMatchObject({ kind: 'branch-not-found', branch: 'ghost' });
@@ -378,7 +385,7 @@ describe('a tool declares how it treats its branch', () => {
       it(`${tool}: runs on the branch the call names`, async () => {
         const base = await start();
 
-        const res = await call(base, tool, { branch: 'my-draft' });
+        const res = await call(base, tool, { branch: primaryBranch('my-draft') });
 
         expect(res.status).toBe(200);
         expect(res.body).toEqual({ ok: true });
@@ -467,7 +474,7 @@ describe('a tool declares how it treats its branch', () => {
       expect(res.status).toBe(400);
       expect(res.body).toEqual({ kind: 'branch-required', error: BRANCH_REQUIRED_MESSAGE });
       expect(received).toEqual([]);
-      expect((await call(base, 't_default_mounted_write', { branch: 'my-draft' })).status).toBe(200);
+      expect((await call(base, 't_default_mounted_write', { branch: primaryBranch('my-draft') })).status).toBe(200);
     });
 
     it('mounted as writing and declared defaulting, warns once with a fix toolDef accepts', async () => {

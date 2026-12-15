@@ -253,6 +253,10 @@ function deployment(env: Record<string, string>) {
     const minted = await request('POST', '/api/mcp/external-api-keys', { auth: token, body: { label: 'server-workers test' } });
     expect(minted.status, minted.text).toBeLessThan(300);
     key = minted.json.plaintext;
+    // A deployment has no space until one is made (2d63217bf): the space these files are written in,
+    // made by Hexis in a repository of its own, through one worker and known to every other.
+    const space = await request('POST', '/api/spaces', { auth: token, body: { app: 'knowledge', name: 'KnowledgeBase' } });
+    expect(space.status, space.text).toBeLessThan(300);
     await tool('start_session', {});
   }
 
