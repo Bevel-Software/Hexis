@@ -3538,12 +3538,15 @@ export class GitService implements IGitService {
   /**
    * Take the commits a default branch's working copy holds beyond the host
    * off it: they conflict with what the host has, so they will never push.
-   * They are pushed as the branch `draft` (a git branch name, new on the
-   * host), and the working copy goes back to the host's commit. Nothing is
-   * lost: the draft holds every one of them.
+   * What they changed is put on the branch `draft` (a git branch name, new
+   * on the host) as ONE commit on top of the host's: each file they touched,
+   * as they left it. So the draft differs from the branch by exactly those
+   * files, and a change request from it can be opened and merged like any
+   * other. Then the working copy goes back to the host's commit. Nothing is
+   * lost: the draft holds every file as it was saved.
    *
-   * Answers who made the newest of them, for the change request that brings
-   * them back, or null when the working copy holds no commit of its own.
+   * Answers who made the newest of the commits, for the change request that
+   * brings them back, or null when the working copy holds none of its own.
    */
   async setUnpushedAside(workspaceId: string, branch: string, draft: string): Promise<{ name: string; email: string } | null> {
     assertValidBranchName(branch);
@@ -3555,8 +3558,37 @@ export class GitService implements IGitService {
       if (Number(ahead.trim()) === 0) return null;
       const { stdout: by } = await this.git(cwd, ['log', '-1', '--format=%an%x00%ae', 'HEAD']);
       const [name = '', email = ''] = by.trim().split('\0');
-      // The draft first: only once the host holds the commits does the working copy let go of them.
-      await this.git(cwd, ['push', 'origin', `HEAD:refs/heads/${draft}`]);
+      const local = (await this.git(cwd, ['rev-parse', 'HEAD'])).stdout.trim();
+      const base = (await this.git(cwd, ['merge-base', host, local])).stdout.trim();
+      // What the commits changed since they left the host's history, renames as a removal and an addition.
+      const { stdout: changedOut } = await this.git(cwd, ['diff', '--name-status', '--no-renames', '-z', base, local]);
+      const parts = changedOut.split('\0').filter(Boolean);
+      const kept: string[] = [];
+      const removed: string[] = [];
+      for (let i = 0; i + 1 < parts.length; i += 2) (parts[i] === 'D' ? removed : kept).push(parts[i + 1]!);
+      // Built beside the working copy, in a folder made for it, on top of the host's commit.
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'hexis-conflict-'));
+      try {
+        await this.git(cwd, ['worktree', 'add', '--detach', '--force', dir, host]);
+        await this.git(dir, ['config', 'user.name', BOT_NAME]);
+        await this.git(dir, ['config', 'user.email', BOT_EMAIL]);
+        if (kept.length > 0) await this.git(dir, ['checkout', local, '--', ...kept]);
+        if (removed.length > 0) await this.git(dir, ['rm', '-q', '--ignore-unmatch', '--', ...removed]);
+        await this.git(dir, ['add', '-A']);
+        await this.git(dir, [
+          'commit',
+          '--allow-empty',
+          `--author=${name || BOT_NAME} <${email || BOT_EMAIL}>`,
+          '-m',
+          `Changes that could not be merged into ${branch}`,
+        ]);
+        // The draft first: only once the host holds the change does the working copy let go of its commits.
+        await this.git(dir, ['push', 'origin', `HEAD:refs/heads/${draft}`]);
+      } finally {
+        await this.git(cwd, ['worktree', 'remove', '--force', dir]).catch(() => undefined);
+        await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+        await this.git(cwd, ['worktree', 'prune']).catch(() => undefined);
+      }
       await this.resetHard(cwd, host);
       return { name, email };
     });
