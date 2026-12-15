@@ -85,16 +85,6 @@ function detailOf(files: Record<string, unknown>[]): Record<string, unknown> {
 const BIG = () => detailOf(Array.from({ length: 27 }, (_, i) => addedFile(i)));
 
 let calls: unknown[][] = [];
-/** A merge refused over a save the repository is not known to hold, as the service answers it. */
-const STUCK_REFUSAL = {
-  kind: 'pending-commits',
-  branch: 'me/stuck',
-  pending: 3,
-  needsAttention: '422 the repository host refused the push',
-  stuck: { files: ['knowledge-base/Notes/A.md'], more: 2 },
-  message: 'A save on "me/stuck" failed and the shared repository is not known to hold it.',
-};
-
 /** The name the stub service answers for an asked draft name; a test sets the one it needs. */
 const draftNames = new Map<string, string>();
 /** What the service answers `openChangeRequest` with; a test replaces it. */
@@ -206,7 +196,6 @@ const versionControlService = {
   mergeBranch: async (user: { id: string }, source: string, target: string) => {
     calls.push(['mergeBranch', user.id, source, target]);
     if (source === 'me/conflicting') return { kind: 'conflicts-need-resolution', conflictedPaths: ['A.md'] };
-    if (source === 'me/stuck') return STUCK_REFUSAL;
     if (source === 'me/proposed') {
       throw new OpenChangeRequestBlocksMergeError(source, target, 12);
     }
@@ -293,7 +282,6 @@ const versionControlService = {
     opts: { from?: string; resolutions?: { path: string; content?: string }[] },
   ) => {
     calls.push(['updateBranch', ws, user.id, opts]);
-    if (opts.from === 'me/stuck') return STUCK_REFUSAL;
     if (opts.from === 'me/conflicting' && opts.resolutions?.length) {
       return { kind: 'merged', sha: 'resolved-sha', from: 'me/conflicting', resolvedPaths: opts.resolutions.map((r) => r.path) };
     }
@@ -668,24 +656,23 @@ describe('registerVersionControlTools', () => {
       expect(body).toMatch(/Apply #12 with `merge_change_request`/);
     });
 
-    it('merge_branch and update_branch hand the caller the stuck files the service named, and document the field', async () => {
-      const base = await start();
-      const merged = await post(`${base}/api/agent/tools/merge_branch`, writeTok(), { source: 'me/stuck', target: 'me/draft' });
-      expect(merged.status).toBe(200);
-      expect(await merged.json()).toEqual({ outcome: STUCK_REFUSAL });
-      const updated = await post(`${base}/api/agent/tools/update_branch`, writeTok(), { branch: 'me/draft', from: 'me/stuck' });
-      expect(updated.status).toBe(200);
-      expect(await updated.json()).toEqual(STUCK_REFUSAL);
+    it('merge_branch and update_branch never name a `pending-commits` answer: what waits on a branch is committed before the merge', async () => {
+      await start();
       for (const tools of [await registryRef!.listInternal(), await registryRef!.listExternal()]) {
         const mergeTool = tools.find((t) => t.name === 'merge_branch')!;
         const updateTool = tools.find((t) => t.name === 'update_branch')!;
-        const mergeOut = (mergeTool.outputs as { properties: { outcome: { properties: Record<string, unknown> } } }).properties.outcome.properties;
-        const updateOut = (updateTool.outputs as { properties: Record<string, unknown> }).properties;
-        for (const stuck of [mergeOut.stuck, updateOut.stuck] as Array<{ description: string; properties: Record<string, unknown> }>) {
-          expect(Object.keys(stuck.properties)).toEqual(['files', 'more']);
-          expect(stuck.description).toMatch(/at most ten you may read/);
+        const mergeOutcome = (mergeTool.outputs as { properties: { outcome: { properties: Record<string, { enum?: string[] }> } } }).properties.outcome;
+        const updateOutcome = updateTool.outputs as { properties: Record<string, { enum?: string[] }> };
+        expect(mergeOutcome.properties.kind.enum).toEqual(['merged', 'nothing-to-merge', 'conflicts-need-resolution']);
+        expect(updateOutcome.properties.kind.enum).toEqual(['merged', 'nothing-to-merge', 'conflicts']);
+        for (const t of [mergeTool, updateTool]) {
+          const whole = JSON.stringify({ description: t.description, outputs: t.outputs });
+          expect(whole, t.name).not.toMatch(/pending-commits|pendingCommits|needsAttention|\bstuck\b|waits up to/);
         }
-        for (const t of [mergeTool, updateTool]) expect(t.description, t.name).toMatch(/`stuck` names the files to save again/);
+        // Neither the field the old refusal carried nor its stuck files are in either answer.
+        for (const props of [mergeOutcome.properties, updateOutcome.properties]) {
+          for (const gone of ['pending', 'needsAttention', 'stuck', 'message']) expect(Object.keys(props)).not.toContain(gone);
+        }
       }
     });
 
@@ -711,19 +698,16 @@ describe('registerVersionControlTools', () => {
         expect(mergeBranch.description).toMatch(/never lands a change request/);
         expect(mergeBranch.description).toMatch(/`merge_change_request` applies that one/);
         expect(mergeBranch.description).toMatch(/SYNC/);
-        // Every outcome is named, and the asynchronous commit the merge waits for.
-        for (const kind of ['merged', 'nothing-to-merge', 'pending-commits', 'conflicts-need-resolution']) {
+        // Every outcome is named, and what waits on `source` is committed before the merge.
+        for (const kind of ['merged', 'nothing-to-merge', 'conflicts-need-resolution']) {
           expect(mergeBranch.description, kind).toContain(`\`${kind}\``);
         }
-        expect(mergeBranch.description).toMatch(/committed asynchronously/);
-        expect(mergeBranch.description).toMatch(/waits up to 20s/);
+        expect(mergeBranch.description).not.toContain('`pending-commits`');
+        expect(mergeBranch.description).toMatch(/is not committed yet is committed first/);
         const outcome = (mergeBranch.outputs as { properties: { outcome: { description: string; properties: Record<string, { enum?: string[] }> } } })
           .properties.outcome;
-        expect(outcome.properties.kind.enum).toEqual(['merged', 'nothing-to-merge', 'pending-commits', 'conflicts-need-resolution']);
-        expect(Object.keys(outcome.properties)).toEqual(
-          expect.arrayContaining(['sha', 'conflictedPaths', 'branch', 'pending', 'needsAttention', 'message']),
-        );
-        expect(outcome.description).toMatch(/committed asynchronously and the merge waits/);
+        expect(outcome.properties.kind.enum).toEqual(['merged', 'nothing-to-merge', 'conflicts-need-resolution']);
+        expect(Object.keys(outcome.properties)).toEqual(expect.arrayContaining(['sha', 'conflictedPaths']));
       }
     });
   });

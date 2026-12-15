@@ -6,7 +6,6 @@ import type { IChangeRequestReviewService } from '../change-request-review/chang
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
 import type { IAccessControl } from '../../access/access-control.interface.js';
 import type { FileLockService } from '../file-lock.service.js';
-import type { PendingCommitsService } from '../pending-commits.service.js';
 import type { Database } from '../../database/connection.js';
 import { VersionControlService } from '../version-control.service.js';
 import { openChangeGate } from '../../../__tests__/open-change-gate.js';
@@ -56,7 +55,6 @@ function makeDb(passes: ClosedRow[][], sets: Record<string, unknown>[], openCoun
 function makeService(passes: ClosedRow[][], openCount = passes.flat().length) {
   const sets: Record<string, unknown>[] = [];
   const unlocked: string[] = [];
-  const dequeued: string[] = [];
   const invalidated: number[] = [];
   const emitted: unknown[] = [];
   const fileLocks = {
@@ -65,12 +63,6 @@ function makeService(passes: ClosedRow[][], openCount = passes.flat().length) {
       return 2;
     }),
   } as unknown as FileLockService;
-  const pendingCommits = {
-    markNeedsAttentionOnBranch: vi.fn(async (branch: string) => {
-      dequeued.push(branch);
-      return 1;
-    }),
-  } as unknown as PendingCommitsService;
   const prs = {
     invalidateDetailCache: vi.fn((n: number) => invalidated.push(n)),
   } as unknown as PullRequestService;
@@ -82,14 +74,13 @@ function makeService(passes: ClosedRow[][], openCount = passes.flat().length) {
     {} as WorkspaceService,
     {} as IAccessControl,
     fileLocks,
-    pendingCommits,
     testKbContext(),
     openChangeGate(),
   );
   (svc as unknown as { events?: { emit(e: unknown): void } }).events = {
     emit: (e: unknown) => emitted.push(e),
   };
-  return { svc, sets, unlocked, dequeued, invalidated, emitted, fileLocks, pendingCommits };
+  return { svc, sets, unlocked, invalidated, emitted, fileLocks };
 }
 
 describe('closeOpenChangeRequestsAsRepositoryReplaced', () => {
@@ -151,7 +142,7 @@ describe('closeOpenChangeRequestsAsRepositoryReplaced', () => {
     // The guard is the statement's own `where state = 'open'`: #9 was closed by
     // somebody else between the count and this call, so it is not in the
     // returned set — and nothing is done on its behalf.
-    const { svc, unlocked, dequeued, invalidated, emitted } = makeService(
+    const { svc, unlocked, invalidated, emitted } = makeService(
       [[{ number: 7, sourceBranch: 'alice/draft' }]],
       2,
     );
@@ -159,7 +150,6 @@ describe('closeOpenChangeRequestsAsRepositoryReplaced', () => {
     await expect(svc.closeOpenChangeRequestsAsRepositoryReplaced()).resolves.toBe(1);
 
     expect(unlocked).toEqual(['alice/draft']);
-    expect(dequeued).toEqual(['alice/draft']);
     expect(invalidated).toEqual([7]);
     expect(emitted).toEqual([{ kind: 'change-request-rejected', number: 7 }]);
   });
@@ -179,23 +169,6 @@ describe('closeOpenChangeRequestsAsRepositoryReplaced', () => {
     expect(unlocked).toEqual(['alice/draft', 'bob/draft']);
   });
 
-  it('takes the commits already queued for those branches off the worker', async () => {
-    const { svc, dequeued, pendingCommits } = makeService([
-      [{ number: 7, sourceBranch: 'alice/draft' }],
-    ]);
-
-    await svc.closeOpenChangeRequestsAsRepositoryReplaced();
-
-    // A release ENQUEUES the bytes and only then drops its lock, so dropping
-    // the locks can leave rows waiting. Left pending, the worker would commit
-    // them onto a same-named branch of a different repository after the
-    // re-clone.
-    expect(dequeued).toEqual(['alice/draft']);
-    expect(vi.mocked(pendingCommits.markNeedsAttentionOnBranch).mock.calls[0]?.[1]).toMatch(
-      /repository was replaced/,
-    );
-  });
-
   it('still closes the requests when a lock release fails', async () => {
     const { svc, fileLocks } = makeService([[{ number: 7, sourceBranch: 'alice/draft' }]]);
     vi.mocked(fileLocks.releaseAllOnBranch).mockRejectedValueOnce(new Error('lock table is down'));
@@ -209,27 +182,10 @@ describe('closeOpenChangeRequestsAsRepositoryReplaced', () => {
     }
   });
 
-  it('still closes the requests when the queued commits cannot be set aside', async () => {
-    const { svc, pendingCommits, unlocked } = makeService([
-      [{ number: 7, sourceBranch: 'alice/draft' }],
-    ]);
-    vi.mocked(pendingCommits.markNeedsAttentionOnBranch).mockRejectedValueOnce(
-      new Error('pending_commits is down'),
-    );
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      await expect(svc.closeOpenChangeRequestsAsRepositoryReplaced()).resolves.toBe(1);
-      expect(unlocked).toEqual(['alice/draft']);
-    } finally {
-      vi.restoreAllMocks();
-    }
-  });
-
   it('closes nothing, and asks nothing of the lock table, when no request is open', async () => {
-    const { svc, unlocked, dequeued, emitted } = makeService([]);
+    const { svc, unlocked, emitted } = makeService([]);
     await expect(svc.closeOpenChangeRequestsAsRepositoryReplaced()).resolves.toBe(0);
     expect(unlocked).toEqual([]);
-    expect(dequeued).toEqual([]);
     expect(emitted).toEqual([]);
   });
 });

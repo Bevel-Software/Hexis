@@ -35,7 +35,6 @@ const TABLES = [
   'pr_file_approvals',
   'pr_merge_log',
   'change_requests',
-  'pending_commits',
   'file_locks',
 ] as const;
 
@@ -96,8 +95,6 @@ async function plantLegacyRows(q: Query): Promise<void> {
   await q(`insert into pr_merge_log (pr_number, triggered_by_email, triggered_by_name, head_sha_at_merge, merge_method, succeeded, error)
     values (1, 'ada@example.com', 'Ada', 'abc', 'merge', true, null),
            (1, 'bo@example.com', 'Bo', 'abc', 'merge', false, 'Bo has no push right')`);
-  await q(`insert into pending_commits (workspace_id, branch, path, author_email, author_name, last_error)
-    values ('w', 'main', 'a.md', 'ada@example.com', 'Ada', 'rejected for Ada')`);
   await q(`insert into file_locks (workspace_id, branch, path, holder_user_id, holder_name, expires_at)
     select 'w', 'main', 'a.md', id, 'Ada', now() + interval '1 hour' from users where email = 'Ada@Example.com'`);
   // One person's approval and join request, twice, under two spellings of
@@ -294,10 +291,6 @@ describe.skipIf(!ADMIN_URL)('personal data, on a real Postgres', () => {
         expect(log.map((r) => (r.error === null ? null : opened(r.error))).sort()).toEqual(['Bo has no push right', null]);
         expect(log.every((r) => r.error === null || sealed(r.error))).toBe(true);
         expect(log.every((r) => r.triggered_by_email_bidx === keys.index(opened(r.triggered_by_email)))).toBe(true);
-
-        const [queued] = await q(`select * from pending_commits`);
-        expect([queued!.author_email, queued!.author_name, queued!.last_error].every(sealed)).toBe(true);
-        expect(queued!.author_email_bidx).toBe(keys.index('ada@example.com'));
 
         const [lock] = await q(`select * from file_locks`);
         expect(sealed(lock!.holder_name)).toBe(true);

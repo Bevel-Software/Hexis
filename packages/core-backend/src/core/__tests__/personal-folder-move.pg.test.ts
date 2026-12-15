@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
 import { setLogger } from '../../shared/logging.js';
+import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import type { ILogger, LogFields } from '../../shared/logger.contract.js';
 import { KB, startPersonalPlatform, type Answer, type Person, type PersonalPlatform } from './personal-platform.js';
 
@@ -121,7 +122,7 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
   const settled = async () => {
     let last = '';
     await eventually('the default branch to settle', async () => {
-      if (await p.core.pendingCommitsService.hasAnyForWorkspace(p.core.kb.defaultBranch)) return false;
+      if ((await p.core.changeQueue.pendingCount(workspaceIdForBranch(p.core.kb.defaultBranch))) > 0) return false;
       if ((await status()) !== '') return false;
       const now = await head();
       const same = now === last;

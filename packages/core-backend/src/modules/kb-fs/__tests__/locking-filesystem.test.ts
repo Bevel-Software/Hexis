@@ -558,16 +558,6 @@ describe('LockingFilesystem — the caller judges under the lock', () => {
     expect(await fs.readFile(path.join(root, 'knowledge-base/c.md'), 'utf-8')).toBe('C');
   });
 
-  it('leaves a batch\'s push to the commit queue only when its context says so (the agent\'s file tools)', async () => {
-    const versionControl = makeVersionControl();
-    const queued = new LockingFilesystem(
-      { basePath: root, contained: true },
-      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, queueBatchPush: true },
-    );
-    await queued.writeFiles([{ path: 'knowledge-base/a.md', content: 'A' }], 'batch');
-    expect(versionControl.commitChanges).toHaveBeenCalledWith('ws-feat', USER, 'batch', ['knowledge-base/a.md'], { push: 'queued' });
-  });
-
   it('a `refused` that throws refuses the whole batch with what it threw, untouched', async () => {
     const versionControl = gateRefusing('knowledge-base/b.md', Object.assign(new Error('no write access'), { status: 403 }));
     const verdict = new Error('the archive is refused');

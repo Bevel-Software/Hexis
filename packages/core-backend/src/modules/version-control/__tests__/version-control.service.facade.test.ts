@@ -17,8 +17,6 @@ import type { IChangeRequestReviewService } from '../change-request-review/chang
 import type { WorkspaceService } from '../../workspace/index.js';
 import type { IAccessControl } from '../../access/index.js';
 import { FileLockService } from '../file-lock.service.js';
-import { PendingCommitsService, type PendingCommit } from '../pending-commits.service.js';
-import { PendingCommitsWorker } from '../pending-commits.worker.js';
 import { HttpCommunicationProtocol } from '@utcp/http';
 import { VersionControlService } from '../version-control.service.js';
 import type { ChangeRequestOpenedEvent, IChangeRequestHooks } from '../change-request-hooks.js';
@@ -129,25 +127,6 @@ function makeFileLockService(): FileLockService {
   } as unknown as FileLockService;
 }
 
-function makePendingCommits(): PendingCommitsService {
-  // Stub — the facade-level tests verify delegation only; queue-side
-  // behavior is covered by `pending-commits.service.test.ts`.
-  return {
-    enqueue: vi.fn().mockResolvedValue(undefined),
-    enqueueIfAbsent: vi.fn().mockResolvedValue(true),
-    claimNext: vi.fn().mockResolvedValue(null),
-    markSucceeded: vi.fn().mockResolvedValue(undefined),
-    markTransientFailure: vi.fn().mockResolvedValue(undefined),
-    markRecoveryStarted: vi.fn().mockResolvedValue(undefined),
-    markNeedsAttention: vi.fn().mockResolvedValue(undefined),
-    listNeedsAttention: vi.fn().mockResolvedValue([]),
-    countPending: vi.fn().mockResolvedValue(0),
-    queuedOnBranch: vi.fn().mockResolvedValue({ queued: 0, stuck: [], needsAttention: null }),
-    hasAnyForWorkspace: vi.fn().mockResolvedValue(false),
-    startupReconcile: vi.fn().mockResolvedValue(undefined),
-  } as unknown as PendingCommitsService;
-}
-
 function makeAccessControl(): IAccessControl {
   // Stub returns an all-allow map for the rejection broaden path; the
   // delegation-style tests don't exercise that branch.
@@ -253,7 +232,7 @@ describe('VersionControlService — branch delegation', () => {
     const branches = [{ name: primaryBranch('main'), isCurrent: true, isProtected: true, hasRemote: true }];
     (git.listBranches as ReturnType<typeof vi.fn>).mockResolvedValue(branches);
 
-    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate());
     await expect(svc.listBranches(primaryWorkspaceId('w1'))).resolves.toBe(branches);
     // listBranches(workspaceId, opts?) forwards opts — undefined when omitted.
     expect(git.listBranches).toHaveBeenCalledWith(primaryWorkspaceId('w1'), undefined);
@@ -263,7 +242,7 @@ describe('VersionControlService — branch delegation', () => {
     const git = makeGit();
     (git.createBranch as ReturnType<typeof vi.fn>).mockResolvedValue({ name: primaryBranch('feat') });
 
-    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate());
     await svc.createBranch(primaryWorkspaceId('w1'), 'feat', primaryBranch('current-company-state'));
     expect(git.createBranch).toHaveBeenCalledWith(primaryWorkspaceId('w1'), primaryBranch('feat'), primaryBranch('current-company-state'));
   });
@@ -273,7 +252,7 @@ describe('VersionControlService — branch delegation', () => {
     const status = { branch: primaryBranch('main'), isDirty: false, hasUpstream: true, unpushedCommits: 0, conflicted: [], unmergedFromUpstream: false };
     (git.status as ReturnType<typeof vi.fn>).mockResolvedValue(status);
 
-    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate());
     await expect(svc.branchStatus(primaryWorkspaceId('w1'))).resolves.toBe(status);
     expect(git.status).toHaveBeenCalledWith(primaryWorkspaceId('w1'));
   });
@@ -288,8 +267,8 @@ describe('VersionControlService.updateBranch', () => {
     (git as unknown as { mergeIntoBranch: unknown }).mergeIntoBranch = vi.fn().mockResolvedValue(outcome);
     return git;
   };
-  const build = (git: GitService, pending = makePendingCommits()) =>
-    new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), pending, testKbContext(), openChangeGate());
+  const build = (git: GitService) =>
+    new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate());
 
   it('refuses a protected branch before asking git anything', async () => {
     const git = gitThatMerges({ kind: 'merged', sha: 'm', from: 'x', resolvedPaths: [] });
@@ -304,7 +283,7 @@ describe('VersionControlService.updateBranch', () => {
   it('refuses an update that would land an open change request from `from` into the draft, as the merge tool refuses it', async () => {
     const git = gitThatMerges({ kind: 'merged', sha: 'm', from: primaryBranch('target-company-state'), resolvedPaths: [] });
     const open = [{ number: 5, sourceBranch: primaryBranch('target-company-state'), targetBranch: primaryBranch('ada/draft'), state: 'open' }];
-    const svc = new VersionControlService(makeDb(open), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(open), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate());
     const err = await svc.updateBranch(primaryWorkspaceId('ada/draft'), user, { from: primaryBranch('target-company-state') }).catch((e: unknown) => e);
     expect(err).toMatchObject({ status: 409, payload: { kind: 'open-change-request-blocks-merge', number: 5 } });
     expect((git as unknown as { mergeIntoBranch: ReturnType<typeof vi.fn> }).mergeIntoBranch).not.toHaveBeenCalled();
@@ -312,7 +291,7 @@ describe('VersionControlService.updateBranch', () => {
     // The other direction — the draft's own request, open INTO `from` — is
     // how a draft under review stays current: never blocked.
     const reverse = [{ number: 6, sourceBranch: primaryBranch('ada/draft'), targetBranch: primaryBranch('target-company-state'), state: 'open' }];
-    const syncing = new VersionControlService(makeDb(reverse), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const syncing = new VersionControlService(makeDb(reverse), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate());
     expect(await syncing.updateBranch(primaryWorkspaceId('ada/draft'), user, { from: primaryBranch('target-company-state') })).toMatchObject({ kind: 'merged' });
   });
 
@@ -442,7 +421,7 @@ describe('VersionControlService.updateBranch', () => {
     gate.assertMayChange = async (...args: unknown[]) => {
       asked.push(args);
     };
-    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), access, makeFileLockService(), makePendingCommits(), testKbContext(), gate);
+    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), access, makeFileLockService(), testKbContext(), gate);
     await svc.updateBranch(primaryWorkspaceId('ada/draft'), user, {
       from: primaryBranch('target-company-state'),
       resolutions: [{ path: 'knowledge-base/A.md', content: 'x' }, { path: 'B.md', choose: 'theirs' }],
@@ -473,16 +452,30 @@ describe('VersionControlService.updateBranch', () => {
     expect(git.push).not.toHaveBeenCalled();
   });
 
-  it('answers pending-commits, merging nothing, while writes on the source are still being committed', async () => {
+  it("commits what waits in the default branch's change queue (its runner drained) before merging it into the draft", async () => {
+    const order: string[] = [];
     const git = gitThatMerges({ kind: 'merged', sha: 'm', from: 'x', resolvedPaths: [] });
-    const pending = makePendingCommits();
-    (pending.queuedOnBranch as ReturnType<typeof vi.fn>).mockImplementation(async (branch: string) =>
-      branch === primaryBranch('target-company-state') ? { queued: 2, stuck: [], needsAttention: null } : { queued: 0, stuck: [], needsAttention: null },
-    );
-    const svc = build(git, pending);
-    svc.mergeWaitForPendingCommits = { timeoutMs: 30, pollMs: 5 };
+    (git as unknown as { mergeIntoBranch: ReturnType<typeof vi.fn> }).mergeIntoBranch.mockImplementation(async () => {
+      order.push('merge');
+      return { kind: 'merged', sha: 'm', from: 'x', resolvedPaths: [] };
+    });
+    const svc = build(git);
+    svc.setQueueDrain(async (branch) => void order.push(`drain ${branch}`));
+    svc.bundleDraftsWith({ bundle: async (_ws, branch) => void order.push(`bundle ${branch}`), pending: async () => false });
     const outcome = await svc.updateBranch(primaryWorkspaceId('ada/draft'), user, { from: primaryBranch('target-company-state') });
-    expect(outcome).toMatchObject({ kind: 'pending-commits', branch: primaryBranch('target-company-state'), pending: 2 });
+    expect(outcome).toMatchObject({ kind: 'merged' });
+    expect(order).toEqual([`drain ${primaryBranch('target-company-state')}`, `bundle ${primaryBranch('ada/draft')}`, 'merge']);
+  });
+
+  it("merges nothing, and says why, when the default branch's change queue cannot be drained", async () => {
+    const git = gitThatMerges({ kind: 'merged', sha: 'm', from: 'x', resolvedPaths: [] });
+    const svc = build(git);
+    svc.setQueueDrain(async () => {
+      throw new Error('a change waiting on the default branch could not be committed');
+    });
+    await expect(svc.updateBranch(primaryWorkspaceId('ada/draft'), user, { from: primaryBranch('target-company-state') })).rejects.toThrow(
+      'could not be committed',
+    );
     expect((git as unknown as { mergeIntoBranch: ReturnType<typeof vi.fn> }).mergeIntoBranch).not.toHaveBeenCalled();
   });
 
@@ -532,7 +525,7 @@ describe('VersionControlService — change delegation', () => {
     const commit = { sha: 'abc', authorName: 'Alice',   authorEmail: 'alice@example.com', subject: 'tweak owner', committedAt: '2026-01-01T00:00:00Z' };
     (git.commit as ReturnType<typeof vi.fn>).mockResolvedValue(commit);
 
-    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate());
     await expect(svc.commitChange(primaryWorkspaceId('w1'), user, input)).resolves.toBe(commit);
     expect(git.commit).toHaveBeenCalledWith(primaryWorkspaceId('w1'), user, input);
   });
@@ -541,7 +534,7 @@ describe('VersionControlService — change delegation', () => {
     const git = makeGit();
     (git.logForFile as ReturnType<typeof vi.fn>).mockResolvedValue([]);
 
-    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate());
     await svc.listChangesForFile(primaryWorkspaceId('w1'), 'Knowledge/Foo.md', 5);
     expect(git.logForFile).toHaveBeenCalledWith(primaryWorkspaceId('w1'), 'Knowledge/Foo.md', 5);
   });
@@ -550,7 +543,7 @@ describe('VersionControlService — change delegation', () => {
     const git = makeGit();
     (git.diffFileBetweenBranches as ReturnType<typeof vi.fn>).mockResolvedValue({ diff: '@@ diff', from: 'a1', to: 'b1' });
 
-    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate());
     // The caller's verdict travels down to the git layer, which asks it at
     // the pinned commits; those commits travel back with the diff.
     const authorize = vi.fn(async () => {});
@@ -565,7 +558,7 @@ describe('VersionControlService — change request delegation + cache invalidati
     const prs = makePrs();
     (prs.listOpenPrs as ReturnType<typeof vi.fn>).mockResolvedValue([]);
 
-    const svc = new VersionControlService(makeDb(), makeGit(), prs, makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), makeGit(), prs, makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate());
     await svc.listChangeRequests({ fresh: true });
     expect(prs.listOpenPrs).toHaveBeenCalledWith({ fresh: true });
   });
@@ -575,7 +568,7 @@ describe('VersionControlService — change request delegation + cache invalidati
     const changeRequestReview = makeChangeRequestReview();
     (changeRequestReview.approveFile as ReturnType<typeof vi.fn>).mockResolvedValue([]);
 
-    const svc = new VersionControlService(makeDb(), makeGit(), prs, changeRequestReview, makeWorkspaceService(), makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), makeGit(), prs, changeRequestReview, makeWorkspaceService(), makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate());
     await svc.approveFile(7, 'Foo.md', makeUser(), [], 'sha', primaryBranch('main'), null, primaryWorkspaceId('w1'));
     expect(prs.invalidateDetailCache).toHaveBeenCalledWith(7);
     expect(prs.invalidateDetailCache).toHaveBeenCalledTimes(1);
@@ -589,7 +582,7 @@ describe('VersionControlService — change request delegation + cache invalidati
     const access = makeAccessControl();
     (access.canWrite as ReturnType<typeof vi.fn>).mockResolvedValue(false);
 
-    const svc = new VersionControlService(makeDb(), makeGit(), prs, changeRequestReview, makeWorkspaceService(), access, makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), makeGit(), prs, changeRequestReview, makeWorkspaceService(), access, makeFileLockService(), testKbContext(), openChangeGate());
     const user = makeUser();
     await svc.rejectChangeRequest(9, user, 'open', null, primaryBranch('main'), primaryWorkspaceId('w1'));
     // Passed through unchanged: `cancelPr` is the one that refuses it.
@@ -611,7 +604,7 @@ describe('VersionControlService — change request delegation + cache invalidati
     );
     const workspaceService = makeWorkspaceService();
 
-    const svc = new VersionControlService(makeDb(), makeGit(), prs, changeRequestReview, workspaceService, access, makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), makeGit(), prs, changeRequestReview, workspaceService, access, makeFileLockService(), testKbContext(), openChangeGate());
     const user = makeUser();
     await svc.rejectChangeRequest(9, user, 'open', 'someone-else', primaryBranch('main'), primaryWorkspaceId('w1'));
     expect(workspaceService.ensureRemotesFetched).toHaveBeenCalledWith(primaryWorkspaceId('w1'), { strict: true, force: true });
@@ -625,7 +618,7 @@ describe('VersionControlService — change request delegation + cache invalidati
     (workspaceService.ensureRemotesFetched as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('offline'));
     const access = makeAccessControl();
 
-    const svc = new VersionControlService(makeDb(), makeGit(), makePrs(), changeRequestReview, workspaceService, access, makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), makeGit(), makePrs(), changeRequestReview, workspaceService, access, makeFileLockService(), testKbContext(), openChangeGate());
     await expect(svc.rejectChangeRequest(9, makeUser(), 'open', 'someone-else', primaryBranch('main'), primaryWorkspaceId('w1'))).rejects.toMatchObject({
       status: 409,
       message: expect.stringContaining('origin was unreachable'),
@@ -639,7 +632,7 @@ describe('VersionControlService — change request delegation + cache invalidati
     (changeRequestReview.cancelPr as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('already-applied'));
     const workspaceService = makeWorkspaceService();
 
-    const svc = new VersionControlService(makeDb(), makeGit(), makePrs(), changeRequestReview, workspaceService, makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), makeGit(), makePrs(), changeRequestReview, workspaceService, makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate());
     await expect(svc.rejectChangeRequest(9, makeUser(), 'merged', null, primaryBranch('main'), primaryWorkspaceId('w1'))).rejects.toThrow('already-applied');
     expect(workspaceService.ensureRemotesFetched).not.toHaveBeenCalled();
   });
@@ -653,7 +646,7 @@ describe('VersionControlService — change request delegation + cache invalidati
 
     const git = makeGit();
     const workspaceService = makeWorkspaceService();
-    const svc = new VersionControlService(makeDb(), git, prs, changeRequestReview, workspaceService, makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), git, prs, changeRequestReview, workspaceService, makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate());
     // Conflicts are surfaced by the local merge inside `changeRequestReview.mergePr`
     // (mocked here), so there's no provider "mergeable" pre-check to stub.
     const outcome = await svc.mergeChangeRequest(
@@ -685,7 +678,7 @@ describe('VersionControlService — change request delegation + cache invalidati
     expect(prs.invalidateDetailCache).toHaveBeenCalledWith(4);
   });
 
-  it('mergeChangeRequest still merges when the post-merge pull conflicts, and queues recovery on the TARGET workspace', async () => {
+  it('mergeChangeRequest still merges when the post-merge pull conflicts: the merge already landed on origin', async () => {
     const prs = makePrs();
     const changeRequestReview = makeChangeRequestReview();
     const mergeResult = { prNumber: 4, sha: 'abc', mergedAt: 't' };
@@ -707,8 +700,7 @@ describe('VersionControlService — change request delegation + cache invalidati
     (workspaceService.getOrCreateForBranch as ReturnType<typeof vi.fn>).mockResolvedValue({
       id: 'resolved-target-ws',
     });
-    const pending = makePendingCommits();
-    const svc = new VersionControlService(makeDb(), git, prs, changeRequestReview, workspaceService, makeAccessControl(), makeFileLockService(), pending, testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), git, prs, changeRequestReview, workspaceService, makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate());
 
     const outcome = await svc.mergeChangeRequest(
       4, makeUser(), 'sha', [], 'open', 'PR title', primaryBranch('main'), primaryWorkspaceId('w1'), { bypass: true },
@@ -717,33 +709,27 @@ describe('VersionControlService — change request delegation + cache invalidati
     // The merge already landed on origin — a stuck target workspace must not
     // fail the response.
     expect(outcome).toEqual({ kind: 'merged', result: mergeResult });
-    expect(pending.enqueueIfAbsent).toHaveBeenCalledTimes(1);
-    expect(pending.enqueueIfAbsent).toHaveBeenCalledWith({
-      workspaceId: 'resolved-target-ws',
-      branch: primaryBranch('main'),
-      path: 'a-first.md',
-      authorEmail: 'alice@example.com',
-      authorName: 'Alice',
-    });
+    // The pull was asked of the TARGET's workspace, as `getOrCreateForBranch` named it; nothing is queued for its conflict.
+    expect(git.pull).toHaveBeenCalledWith('resolved-target-ws', expect.anything());
   });
 });
 
 describe('VersionControlService — file lock delegation', () => {
   it('acquireLock delegates to FileLockService.acquire', async () => {
     const fileLocks = makeFileLockService();
-    const svc = new VersionControlService(makeDb(), makeGit(), makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), fileLocks, makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), makeGit(), makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), fileLocks, testKbContext(), openChangeGate());
     await svc.acquireLock(primaryWorkspaceId('w1'), 'b', 'p', makeUser());
     expect(fileLocks.acquire).toHaveBeenCalledWith(primaryWorkspaceId('w1'), 'b', 'p', expect.objectContaining({ email: 'alice@example.com' }));
   });
 
   it('getLock delegates to FileLockService.get', async () => {
     const fileLocks = makeFileLockService();
-    const svc = new VersionControlService(makeDb(), makeGit(), makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), fileLocks, makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), makeGit(), makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), fileLocks, testKbContext(), openChangeGate());
     await expect(svc.getLock(primaryWorkspaceId('w1'), 'b', 'p')).resolves.toBeNull();
     expect(fileLocks.get).toHaveBeenCalledWith(primaryWorkspaceId('w1'), 'b', 'p');
   });
 
-  it('releaseLock enqueues a pending commit then drops the lock (no synchronous commit)', async () => {
+  it('releaseLock drops the lock and asks for no commit: the write is already on the change queue', async () => {
     const git = makeGit();
     const fileLocks = makeFileLockService();
     // releaseLock guards on ownership via fileLocks.get — stub it to
@@ -752,18 +738,10 @@ describe('VersionControlService — file lock delegation', () => {
       branch: 'feat', path: 'Foo.md', holderUserId: 'u1', holderName: 'Alice',
       acquiredAt: '', lastHeartbeatAt: '', expiresAt: '',
     });
-    const pending = makePendingCommits();
-    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), fileLocks, pending, testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), fileLocks, testKbContext(), openChangeGate());
     await expect(svc.releaseLock(primaryWorkspaceId('w1'), 'feat', 'Foo.md', makeUser())).resolves.toBeUndefined();
-    // No inline git work — the worker handles that out of band.
     expect(git.commitFile).not.toHaveBeenCalled();
-    expect(pending.enqueue).toHaveBeenCalledWith({
-      workspaceId: primaryWorkspaceId('w1'),
-      branch: 'feat',
-      path: 'Foo.md',
-      authorEmail: 'alice@example.com',
-      authorName: 'Alice',
-    });
+    expect(git.push).not.toHaveBeenCalled();
     expect(fileLocks.release).toHaveBeenCalledWith(primaryWorkspaceId('w1'), 'feat', 'Foo.md', expect.any(Object));
   });
 
@@ -772,28 +750,28 @@ describe('VersionControlService — file lock delegation', () => {
     // One open request rides the branch — deleting it would strand the request.
     // `sourceBranch` matters to the guard now: it decides whether the refusal
     // says "withdraw yours" (source) or names the other request's actors (target).
-    const svc = new VersionControlService(makeDb([{ number: 7, sourceBranch: 'feat/x', targetBranch: 'dev', state: 'open' }]), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb([{ number: 7, sourceBranch: 'feat/x', targetBranch: 'dev', state: 'open' }]), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate());
     await expect(svc.deleteBranch(primaryWorkspaceId('w1'), 'feat/x', makeUser())).rejects.toThrow(/open change request \(#7\)/);
     expect(git.deleteBranch).not.toHaveBeenCalled();
   });
 
   it('deleteBranch refuses when an open request proposes INTO the branch (target end)', async () => {
     const git = makeGit();
-    const svc = new VersionControlService(makeDb([{ number: 9, sourceBranch: 'other/y', targetBranch: 'feat/x', state: 'open' }]), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb([{ number: 9, sourceBranch: 'other/y', targetBranch: 'feat/x', state: 'open' }]), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate());
     await expect(svc.deleteBranch(primaryWorkspaceId('w1'), 'feat/x', makeUser())).rejects.toThrow(/proposes changes into/);
     expect(git.deleteBranch).not.toHaveBeenCalled();
   });
 
   it('deleteBranch proceeds past a CLOSED request — the guard filters on state, not mere mention', async () => {
     const git = makeGit();
-    const svc = new VersionControlService(makeDb([{ number: 7, sourceBranch: 'feat/x', targetBranch: 'dev', state: 'closed' }]), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb([{ number: 7, sourceBranch: 'feat/x', targetBranch: 'dev', state: 'closed' }]), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate());
     await expect(svc.deleteBranch(primaryWorkspaceId('w1'), 'feat/x', makeUser())).resolves.toBeUndefined();
     expect(git.deleteBranch).toHaveBeenCalled();
   });
 
   it('deleteBranch deletes when the branch has no open change request', async () => {
     const git = makeGit();
-    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate());
     await expect(svc.deleteBranch(primaryWorkspaceId('w1'), 'feat/x', makeUser())).resolves.toBeUndefined();
     expect(git.deleteBranch).toHaveBeenCalledWith(primaryWorkspaceId('w1'), 'feat/x', expect.objectContaining({ email: 'alice@example.com' }), undefined);
   });
@@ -813,7 +791,7 @@ describe('VersionControlService — file lock delegation', () => {
     vi.mocked(git.deleteBranch)
       .mockImplementationOnce(async () => { order.push('first:start'); await gate; order.push('first:end'); return { lastCommit: null }; })
       .mockImplementationOnce(async () => { order.push('second'); return { lastCommit: null }; });
-    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate());
     const first = svc.deleteBranch(primaryWorkspaceId('w1'), 'feat/x', makeUser());
     const second = svc.deleteBranch(primaryWorkspaceId('w1'), 'feat/x', makeUser());
     // Only release the gate once the first operation is provably inside its
@@ -828,7 +806,7 @@ describe('VersionControlService — file lock delegation', () => {
   it('releaseLock refuses when the caller does not hold the lock', async () => {
     const git = makeGit();
     const fileLocks = makeFileLockService(); // default: get → null
-    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), fileLocks, makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), fileLocks, testKbContext(), openChangeGate());
     await expect(svc.releaseLock(primaryWorkspaceId('w1'), 'feat', 'Foo.md', makeUser())).rejects.toThrow(/not held by you/);
     // The commit must NOT run when the caller doesn't hold the lock —
     // otherwise a non-holder could trigger a commit attributed as them.
@@ -890,7 +868,7 @@ describe('VersionControlService — revertChangeRequestFile / closeEmptyChangeRe
       returning: vi.fn(async () => updateRows),
     });
     const db = chain as unknown as Database;
-    const svc = new VersionControlService(db, git, prs, makeChangeRequestReview(), makeWorkspaceService(), access, fileLocks, makePendingCommits(), testKbContext(), openChangeGate(), opts.events);
+    const svc = new VersionControlService(db, git, prs, makeChangeRequestReview(), makeWorkspaceService(), access, fileLocks, testKbContext(), openChangeGate(), opts.events);
     return { svc, git, prs, access, fileLocks, db: chain };
   }
 
@@ -1346,7 +1324,7 @@ describe('VersionControlService — deleteChangeRequest (the author’s and the 
       returning: vi.fn(async () => [{ id: 1 }]),
     });
     const workspaces = makeWorkspaceService();
-    const svc = new VersionControlService(chain as unknown as Database, git, prs, makeChangeRequestReview(), workspaces, access, makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate());
+    const svc = new VersionControlService(chain as unknown as Database, git, prs, makeChangeRequestReview(), workspaces, access, makeFileLockService(), testKbContext(), openChangeGate());
     return { svc, prs, db: chain, access, workspaces, git };
   }
 
@@ -1532,7 +1510,7 @@ describe('VersionControlService.mergeBranch — an agent merges branches, never 
   // being published.
   const TARGET_TIP = 'target-tip-sha';
 
-  function harness(opts: { canWrite?: Map<string, boolean> | null; pending?: PendingCommitsService } = {}) {
+  function harness(opts: { canWrite?: Map<string, boolean> | null } = {}) {
     const git = makeGit();
     (git as unknown as Record<string, unknown>).remoteBranchExists = vi.fn().mockResolvedValue(true);
     (git as unknown as Record<string, unknown>).hasUnpushedCommits = vi.fn().mockResolvedValue(false);
@@ -1582,10 +1560,9 @@ describe('VersionControlService.mergeBranch — an agent merges branches, never 
     const access = makeAccessControl();
     (access.canWriteBatch as ReturnType<typeof vi.fn>).mockResolvedValue(opts.canWrite ?? new Map());
     const workspaceService = makeWorkspaceService();
-    const pending = opts.pending ?? makePendingCommits();
-    const svc = new VersionControlService(makeDb([OPEN_REQUEST]), git, makePrs(), makeChangeRequestReview(), workspaceService, access, makeFileLockService(), pending, testKbContext(), openChangeGate());
+    const svc = new VersionControlService(makeDb([OPEN_REQUEST]), git, makePrs(), makeChangeRequestReview(), workspaceService, access, makeFileLockService(), testKbContext(), openChangeGate());
     const merge = (git as unknown as { mergeChangeRequest: ReturnType<typeof vi.fn> }).mergeChangeRequest;
-    return { svc, git, access, merge, pending };
+    return { svc, git, access, merge };
   }
 
   it('refuses to merge a source into the target of its open change request, naming the request', async () => {
@@ -1713,7 +1690,7 @@ describe('VersionControlService.openChangeRequest — when the repository host r
     const db = { insert: vi.fn(() => ({ values })) } as unknown as Database;
     const svc = new VersionControlService(
       db, git, prs, makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(),
-      makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate(),
+      makeFileLockService(), testKbContext(), openChangeGate(),
       { emit } as unknown as VersionControlEventBus,
     );
     return { svc, git, prs, values, emit };
@@ -1753,7 +1730,7 @@ describe('VersionControlService.openChangeRequest — when the repository host r
   it("bundleChangeRequestSource bundles the request's source draft; an unknown number bundles nothing", async () => {
     const svc = new VersionControlService(
       makeDb([{ number: 7, sourceBranch: primaryBranch('ali/x') }]), makeGit(), makePrs(), makeChangeRequestReview(), makeWorkspaceService(),
-      makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate(),
+      makeAccessControl(), makeFileLockService(), testKbContext(), openChangeGate(),
     );
     const bundle = vi.fn(async () => {});
     svc.bundleDraftsWith({ bundle, pending: async () => false });
@@ -1859,7 +1836,7 @@ describe('VersionControlService.openChangeRequest — refused while the reverse 
     const db = { insert: vi.fn(() => ({ values })) } as unknown as Database;
     const svc = new VersionControlService(
       db, git, prs, makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(),
-      makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate(),
+      makeFileLockService(), testKbContext(), openChangeGate(),
     );
     const bundle = vi.fn(async () => {});
     svc.bundleDraftsWith({ bundle, pending: async () => false, writesToStore: async () => inStore });
@@ -2034,7 +2011,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
           };
     const svc = new VersionControlService(
       db, git, prs, makeChangeRequestReview(), workspaces, access,
-      makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate(),
+      makeFileLockService(), testKbContext(), openChangeGate(),
       { emit: vi.fn() } as unknown as VersionControlEventBus, undefined, hooks, accounts,
     );
     return { svc, run, prs, access, accounts, values };
@@ -2364,263 +2341,94 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
 });
 
 /**
- * Writes are committed asynchronously: a write tool answers once the bytes are
- * on disk, and the pending-commits worker commits and pushes them seconds
- * later. `mergeBranch` merges what the REMOTE holds of the source, so it waits
- * for the source's queue first — bounded, outside the lifecycle locks — and
- * says plainly when there was nothing to merge.
+ * A write is committed after it is answered: a default branch's as an entry
+ * of the change queue its runner commits, a draft's as a save its bundle
+ * commits. `mergeBranch` merges what the REMOTE holds of the source, so it
+ * settles the source's writes first — the runner drained, or the bundle made
+ * — outside the lifecycle locks, and answers no `pending-commits`: there is
+ * no other queue to wait on.
  */
-describe('VersionControlService.mergeBranch — waits for the source branch\'s pending commits', () => {
+describe('VersionControlService.mergeBranch — settles the source branch\'s writes first', () => {
   const SOURCE = primaryBranch('alice/other');
   const TARGET = primaryBranch('alice/feat');
 
-  function row(over: Partial<PendingCommit> = {}): PendingCommit {
-    return {
-      id: `row-${Math.random()}`,
-      workspaceId: encodeURIComponent(SOURCE),
-      branch: SOURCE,
-      path: 'knowledge-base/Notes/New.md',
-      authorEmail: 'alice@example.com',
-      authorName: 'Alice', madeByEmail: null, madeByName: null,
-      queuedAt: new Date(),
-      status: 'pending',
-      attempts: 0,
-      recoveryAgentRuns: 0,
-      lastAttemptedAt: null,
-      lastError: null,
-      ...over,
-    };
-  }
-
-  /**
-   * An in-memory `pending_commits` table with the methods the worker and
-   * `mergeBranch` use — the same rules as the SQL: `markSucceeded` deletes the
-   * row, `queuedOnBranch` counts `pending` + `running` and reports the first
-   * `needs_attention` row's message.
-   */
-  function memoryQueue(rows: PendingCommit[] = []) {
-    const table = [...rows];
-    const service = {
-      enqueue: vi.fn(async (input: { workspaceId: string; branch: string; path: string; authorEmail: string; authorName: string }) => {
-        table.push(row({ ...input }));
-      }),
-      claimNext: vi.fn(async (workspaceId: string) => {
-        const next = table.find((r) => r.workspaceId === workspaceId && r.status === 'pending');
-        if (next) next.status = 'running';
-        return next ?? null;
-      }),
-      hasReadyRow: vi.fn(async (workspaceId: string) => table.some((r) => r.workspaceId === workspaceId && r.status === 'pending')),
-      markSucceeded: vi.fn(async (id: string) => {
-        table.splice(table.findIndex((r) => r.id === id), 1);
-      }),
-      markTransientFailure: vi.fn(async () => undefined),
-      markRecoveryStarted: vi.fn(async () => undefined),
-      markNeedsAttention: vi.fn(async () => undefined),
-      queuedOnBranch: vi.fn(async (branch: string) => {
-        const mine = table.filter((r) => r.branch === branch);
-        const stuck = mine.filter((r) => r.status === 'needs_attention');
-        return {
-          queued: mine.filter((r) => r.status === 'pending' || r.status === 'running').length,
-          stuck: stuck.map((r) => ({ workspaceId: r.workspaceId, path: r.path })),
-          needsAttention: stuck[0] ? stuck[0].lastError : null,
-        };
-      }),
-      listNeedsAttention: vi.fn(async (branch?: string) =>
-        table.filter((r) => r.status === 'needs_attention' && (branch === undefined || r.branch === branch)),
-      ),
-      removeEscalated: vi.fn(async (ids: readonly string[]) => {
-        const gone = table.filter((r) => r.status === 'needs_attention' && ids.includes(r.id));
-        for (const r of gone) table.splice(table.indexOf(r), 1);
-        return gone;
-      }),
-    };
-    return { service: service as unknown as PendingCommitsService & typeof service, table };
-  }
-
-  function harness(pending: PendingCommitsService, wait = { timeoutMs: 20_000, pollMs: 20 }, access = makeAccessControl()) {
+  function harness(access = makeAccessControl()) {
     const git = makeGit();
     (git as unknown as Record<string, unknown>).remoteBranchExists = vi.fn().mockResolvedValue(true);
     const merge = vi.fn(async (): Promise<unknown> => ({ kind: 'merged', sha: 'merge-sha', mergeCommit: 'merge-sha' }));
     (git as unknown as Record<string, unknown>).mergeChangeRequest = merge;
-    // Every working copy exists, and every path asked about is still missing from the repository:
-    // a row that needs attention stays, as these tests are about the wait, not the clearing.
-    (git as unknown as Record<string, unknown>).unpublishedPaths = vi.fn(async (_ws: string, _b: string, paths: string[]) => new Set(paths));
     const workspaces = makeWorkspaceService();
     (workspaces.hasBootstrappedWorkspace as ReturnType<typeof vi.fn>).mockResolvedValue(true);
     const svc = new VersionControlService(
       makeDb([{ number: 12, sourceBranch: primaryBranch('alice/feat'), targetBranch: DEFAULT_BRANCH, state: 'open' }]),
       git, makePrs(), makeChangeRequestReview(), workspaces, access, makeFileLockService(),
-      pending, testKbContext(), openChangeGate(),
+      testKbContext(), openChangeGate(),
     );
-    svc.mergeWaitForPendingCommits = wait;
-    return { svc, git, merge };
+    const drain = vi.fn(async (_branch: string) => {});
+    const bundle = vi.fn(async (_ws: string, _branch: string) => {});
+    svc.setQueueDrain(drain);
+    svc.bundleDraftsWith({ bundle, pending: async () => false });
+    return { svc, git, merge, drain, bundle };
   }
 
-  it('lands a write still queued on the source: the worker commits it while the merge waits, no retry', async () => {
+  it("lands a write still waiting on the default branch: its runner is drained before the one merge", async () => {
     // The shared remote, as `mergeChangeRequest` sees it: what each branch has
-    // been PUSHED with. The write below is on disk, not here yet.
-    const remote = new Map<string, Set<string>>([[SOURCE, new Set()], [TARGET, new Set()]]);
-    const { service } = memoryQueue();
-    const { svc, merge } = harness(service);
+    // been PUSHED with. The write below is in the nodes, not here yet.
+    const remote = new Map<string, Set<string>>([[DEFAULT_BRANCH, new Set()], [TARGET, new Set()]]);
+    const { svc, merge, drain, bundle } = harness();
+    drain.mockImplementation(async (branch: string) => {
+      await new Promise((r) => setTimeout(r, 50));
+      remote.get(branch)!.add('knowledge-base/Notes/New.md');
+    });
     merge.mockImplementation(async () => {
-      const missing = [...remote.get(SOURCE)!].filter((p) => !remote.get(TARGET)!.has(p));
+      const missing = [...remote.get(DEFAULT_BRANCH)!].filter((p) => !remote.get(TARGET)!.has(p));
       if (missing.length === 0) return { kind: 'merged', sha: 'target-tip', mergeCommit: null };
       missing.forEach((p) => remote.get(TARGET)!.add(p));
       return { kind: 'merged', sha: 'merge-commit', mergeCommit: 'merge-commit' };
     });
 
-    // The REAL worker drains the queue; its commit driver pushes to the remote
-    // after a moment, the way a commit + push takes a few seconds.
-    const worker = new PendingCommitsWorker({
-      service,
-      versionControl: {
-        runPendingCommit: async (_ws: string, branch: string, path: string) => {
-          await new Promise((r) => setTimeout(r, 150));
-          remote.get(branch)!.add(path);
-        },
-      },
-      recoveryAgent: { run: vi.fn() } as never,
-      feedback: { notify: vi.fn() } as never,
-      workspaces: { knownWorkspaces: () => [{ id: encodeURIComponent(SOURCE), branch: SOURCE }] },
-      recoveryBot: { id: 'bot', email: 'bot@example.com', name: 'Bot' },
-    });
-
-    // The write tool answered: the bytes are on disk and a row is queued.
-    await service.enqueue({
-      workspaceId: encodeURIComponent(SOURCE),
-      branch: SOURCE,
-      path: 'knowledge-base/Notes/New.md',
-      authorEmail: 'alice@example.com',
-      authorName: 'Alice',
-    });
-    worker.start();
-    try {
-      // …and the agent merges in the same breath.
-      const outcome = await svc.mergeBranch(makeUser(), SOURCE, TARGET);
-      expect(outcome).toEqual({ kind: 'merged', sha: 'merge-commit' });
-      expect(remote.get(TARGET)!.has('knowledge-base/Notes/New.md')).toBe(true);
-      // One merge, after the commit landed — not an empty one first.
-      expect(merge).toHaveBeenCalledTimes(1);
-      expect(service.queuedOnBranch.mock.calls.length).toBeGreaterThan(1);
-    } finally {
-      await worker.stop();
-    }
+    const outcome = await svc.mergeBranch(makeUser(), DEFAULT_BRANCH, TARGET);
+    expect(outcome).toEqual({ kind: 'merged', sha: 'merge-commit' });
+    expect(remote.get(TARGET)!.has('knowledge-base/Notes/New.md')).toBe(true);
+    expect(drain).toHaveBeenCalledWith(DEFAULT_BRANCH);
+    expect(bundle).not.toHaveBeenCalled();
+    expect(merge).toHaveBeenCalledTimes(1);
   });
 
-  it('answers pending-commits after the bound when the source\'s commit cannot land, and merges nothing', async () => {
-    // The worker is stopped: the row stays queued.
-    const { service } = memoryQueue([row()]);
-    const { svc, merge, git } = harness(service, { timeoutMs: 200, pollMs: 20 });
-    const started = Date.now();
-    const outcome = await svc.mergeBranch(makeUser(), SOURCE, TARGET);
-    expect(Date.now() - started).toBeGreaterThanOrEqual(190);
-    expect(outcome).toEqual({
-      kind: 'pending-commits',
-      branch: SOURCE,
-      pending: 1,
-      message: expect.stringMatching(/still being committed.*Nothing was merged.*Retry the merge shortly/),
+  it("bundles a draft source's saves before the merge, and drains no runner", async () => {
+    const order: string[] = [];
+    const { svc, merge, drain, bundle } = harness();
+    bundle.mockImplementation(async (_ws, branch) => void order.push(`bundle ${branch}`));
+    merge.mockImplementation(async () => {
+      order.push('merge');
+      return { kind: 'merged', sha: 'merge-sha', mergeCommit: 'merge-sha' };
     });
+    expect(await svc.mergeBranch(makeUser(), SOURCE, TARGET)).toEqual({ kind: 'merged', sha: 'merge-sha' });
+    expect(order).toEqual([`bundle ${SOURCE}`, 'merge']);
+    expect(drain).not.toHaveBeenCalled();
+  });
+
+  it('merges nothing, and throws what the runner said, when the default branch cannot be drained', async () => {
+    const { svc, merge, drain } = harness();
+    drain.mockRejectedValue(new Error('a change waiting on the default branch could not be committed'));
+    await expect(svc.mergeBranch(makeUser(), DEFAULT_BRANCH, TARGET)).rejects.toThrow('could not be committed');
     expect(merge).not.toHaveBeenCalled();
-    expect(git.pull).not.toHaveBeenCalled();
-  });
-
-  it('bounds the wait well inside the timeout an agent\'s call is forwarded under', () => {
-    const svc = new VersionControlService(
-      makeDb(), makeGit(), makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(),
-      makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate(),
-    );
-    // Over `/api/mcp` the call reaches the tool through `@utcp/http`, whose
-    // request timeout cannot be set per template. A wait that ran to that
-    // ceiling answered "timeout of 30000ms exceeded" instead of
-    // `pending-commits` (Local Testing, attempt 1). The wait and the merge after
-    // it must both fit, so the bound leaves ten seconds for the merge.
-    const forwarding = (new HttpCommunicationProtocol() as unknown as { _axiosInstance: { defaults: { timeout: number } } })
-      ._axiosInstance.defaults.timeout;
-    expect(forwarding).toBe(30_000);
-    expect(svc.mergeWaitForPendingCommits.timeoutMs).toBe(20_000);
-    expect(forwarding - svc.mergeWaitForPendingCommits.timeoutMs).toBeGreaterThanOrEqual(10_000);
-  });
-
-  it('answers pending-commits at once, with the worker\'s message, when a queued commit needs attention', async () => {
-    const { service } = memoryQueue([
-      row({ status: 'needs_attention', lastError: 'push rejected: protected ref' }),
-      row(),
-    ]);
-    // The default 20-second bound: an answer well inside it shows no wait.
-    const { svc, merge } = harness(service, { timeoutMs: 20_000, pollMs: 20 });
-    const started = Date.now();
-    const outcome = await svc.mergeBranch(makeUser(), SOURCE, TARGET);
-    expect(Date.now() - started).toBeLessThan(1_000);
-    expect(outcome).toEqual({
-      kind: 'pending-commits',
-      branch: SOURCE,
-      pending: 2,
-      needsAttention: 'push rejected: protected ref',
-      // The access stub reads nothing as readable: the file is counted, never named.
-      stuck: { files: [], more: 1 },
-      message: expect.stringContaining('push rejected: protected ref'),
-    });
-    // Asked once, then once more after the rows with nothing left to push were cleared.
-    expect(service.queuedOnBranch).toHaveBeenCalledTimes(2);
-    expect(merge).not.toHaveBeenCalled();
-  });
-
-  /** An access stub that reads exactly these repository paths. */
-  const reading = (...repoPaths: string[]) => {
-    const access = makeAccessControl();
-    (access.canReadBatch as ReturnType<typeof vi.fn>).mockImplementation(async (_ws: string, _email: string, asked: string[]) =>
-      new Map(asked.map((p) => [p, repoPaths.includes(p)])),
-    );
-    return access;
-  };
-
-  // A pull conflict's row carries the path as git names it, from the
-  // repository's root. It is a file of the repository like any other stuck
-  // save, under the same read rules, not a path outside it that has none.
-  it('asks the read rules of a stuck file spelled from the repository\'s root, as of one spelled from the workspace', async () => {
-    const rows = () => [
-      row({ status: 'needs_attention', lastError: 'push rejected', path: 'Plugins/x/SKILL.md' }),
-      row({ status: 'needs_attention', lastError: 'push rejected', path: 'knowledge-base/Secret.md' }),
-    ];
-    // Nothing readable: both are counted, neither is named.
-    const closed = makeAccessControl();
-    const refused = await harness(memoryQueue(rows()).service, undefined, closed).svc.mergeBranch(makeUser(), SOURCE, TARGET);
-    expect(refused).toMatchObject({ kind: 'pending-commits', stuck: { files: [], more: 2 } });
-    expect((closed.canReadBatch as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[2])).toEqual([
-      ['Plugins/x/SKILL.md', 'Secret.md'],
-    ]);
-    // Each one readable is named as its row spells it.
-    const named = await harness(memoryQueue(rows()).service, undefined, reading('Plugins/x/SKILL.md')).svc.mergeBranch(makeUser(), SOURCE, TARGET);
-    expect(named).toMatchObject({ kind: 'pending-commits', stuck: { files: ['Plugins/x/SKILL.md'], more: 1 } });
-    const other = await harness(memoryQueue(rows()).service, undefined, reading('Secret.md')).svc.mergeBranch(makeUser(), SOURCE, TARGET);
-    expect(other).toMatchObject({ kind: 'pending-commits', stuck: { files: ['knowledge-base/Secret.md'], more: 1 } });
-  });
-
-  it('names the stuck files from the read that refused, so a failing second read cannot turn the refusal into an error', async () => {
-    const { service } = memoryQueue([row({ status: 'needs_attention', lastError: 'push rejected', path: 'Plugins/x/SKILL.md' })]);
-    service.listNeedsAttention.mockRejectedValue(new Error('connection reset'));
-    const { svc } = harness(service, undefined, reading('Plugins/x/SKILL.md'));
-    await expect(svc.mergeBranch(makeUser(), SOURCE, TARGET)).resolves.toMatchObject({
-      kind: 'pending-commits',
-      needsAttention: 'push rejected',
-      stuck: { files: ['Plugins/x/SKILL.md'], more: 0 },
-    });
   });
 
   it('answers nothing-to-merge with the target\'s tip when the source has nothing the target lacks', async () => {
-    const { svc, merge } = harness(memoryQueue().service);
+    const { svc, merge } = harness();
     merge.mockResolvedValue({ kind: 'merged', sha: 'target-tip', mergeCommit: null });
     expect(await svc.mergeBranch(makeUser(), SOURCE, TARGET)).toEqual({ kind: 'nothing-to-merge', sha: 'target-tip' });
     expect(merge).toHaveBeenCalledTimes(1);
   });
 
-  it('answers merged with the merge commit when the source has commits the target lacks and nothing is pending', async () => {
-    const { svc } = harness(memoryQueue().service);
+  it('answers merged with the merge commit when the source has commits the target lacks', async () => {
+    const { svc } = harness();
     expect(await svc.mergeBranch(makeUser(), SOURCE, TARGET)).toEqual({ kind: 'merged', sha: 'merge-sha' });
   });
 
   it('answers conflicts-need-resolution with the paths, as before', async () => {
-    const { svc, merge } = harness(memoryQueue().service);
+    const { svc, merge } = harness();
     merge.mockResolvedValue({ kind: 'conflicts', paths: ['A.md'] });
     expect(await svc.mergeBranch(makeUser(), SOURCE, TARGET)).toEqual({
       kind: 'conflicts-need-resolution',
@@ -2628,47 +2436,31 @@ describe('VersionControlService.mergeBranch — waits for the source branch\'s p
     });
   });
 
-  it('refuses a merge an open change request proposes before any waiting', async () => {
-    // A queued commit that would hold the merge for the full bound.
-    const { service } = memoryQueue([row({ branch: primaryBranch('alice/feat') })]);
-    const { svc, merge } = harness(service, { timeoutMs: 20_000, pollMs: 20 });
-    const started = Date.now();
+  it('refuses a merge an open change request proposes before settling anything', async () => {
+    const { svc, merge, drain, bundle } = harness();
     const err = await svc.mergeBranch(makeUser(), primaryBranch('alice/feat'), DEFAULT_BRANCH).catch((e: unknown) => e);
-    expect(Date.now() - started).toBeLessThan(1_000);
     expect(err).toMatchObject({ status: 409, payload: { kind: 'open-change-request-blocks-merge', number: 12 } });
-    expect(service.queuedOnBranch).not.toHaveBeenCalled();
+    expect(drain).not.toHaveBeenCalled();
+    expect(bundle).not.toHaveBeenCalled();
     expect(merge).not.toHaveBeenCalled();
   });
 
-  it('holds neither branch\'s lifecycle lock while it waits', async () => {
-    const { service, table } = memoryQueue([row()]);
-    const { svc, git } = harness(service, { timeoutMs: 5_000, pollMs: 20 });
+  it('holds neither branch\'s lifecycle lock while the source\'s writes are settled', async () => {
+    const { svc, git, drain } = harness();
+    let letGo: () => void = () => {};
+    drain.mockImplementation(() => new Promise<void>((resolve) => (letGo = resolve)));
     (git.createBranch as ReturnType<typeof vi.fn>).mockResolvedValue({ name: 'x' });
-    const merging = svc.mergeBranch(makeUser(), SOURCE, TARGET);
+    const merging = svc.mergeBranch(makeUser(), DEFAULT_BRANCH, TARGET);
     let mergeDone = false;
     void merging.then(() => (mergeDone = true));
     await new Promise((r) => setTimeout(r, 50));
-    // Both keys `runOnBranchPair` takes: work under either completes while
-    // the merge is still waiting on the source's queue.
+    expect(drain).toHaveBeenCalledTimes(1);
+    // The draft's key `runOnBranchPair` takes: work under it completes while
+    // the merge is still settling the source.
     await svc.createBranch(encodeURIComponent(TARGET), TARGET);
-    await svc.createBranch(encodeURIComponent(SOURCE), SOURCE);
-    expect(git.createBranch).toHaveBeenCalledTimes(2);
+    expect(git.createBranch).toHaveBeenCalledTimes(1);
     expect(mergeDone).toBe(false);
-    // The commit lands; the merge goes on.
-    table.splice(0, table.length);
+    letGo();
     expect(await merging).toEqual({ kind: 'merged', sha: 'merge-sha' });
-  });
-
-  it('leaves the app\'s change-request apply as it was: no wait, same outcome', async () => {
-    const { service } = memoryQueue([row({ branch: primaryBranch('alice/feat') })]);
-    const prs = makePrs();
-    const changeRequestReview = makeChangeRequestReview();
-    const mergeResult = { prNumber: 4, sha: 'abc', mergedAt: 't' };
-    (changeRequestReview.mergePr as ReturnType<typeof vi.fn>).mockResolvedValue(mergeResult);
-    (prs.getPr as ReturnType<typeof vi.fn>).mockResolvedValue({ branch: primaryBranch('alice/feat'), base: primaryBranch('main') });
-    const svc = new VersionControlService(makeDb(), makeGit(), prs, changeRequestReview, makeWorkspaceService(), makeAccessControl(), makeFileLockService(), service, testKbContext(), openChangeGate());
-    const outcome = await svc.mergeChangeRequest(4, makeUser(), 'sha', [], 'open', 'PR title', primaryBranch('main'), primaryWorkspaceId('w1'), { bypass: true });
-    expect(outcome).toEqual({ kind: 'merged', result: mergeResult });
-    expect(service.queuedOnBranch).not.toHaveBeenCalled();
   });
 });

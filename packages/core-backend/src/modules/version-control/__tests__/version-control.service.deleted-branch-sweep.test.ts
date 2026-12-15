@@ -7,7 +7,6 @@ import type { IChangeRequestReviewService } from '../change-request-review/chang
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
 import type { IAccessControl } from '../../access/access-control.interface.js';
 import type { FileLockService } from '../file-lock.service.js';
-import type { PendingCommitsService } from '../pending-commits.service.js';
 import type { Database } from '../../database/connection.js';
 import { VersionControlService } from '../version-control.service.js';
 import { openChangeGate } from '../../../__tests__/open-change-gate.js';
@@ -67,7 +66,6 @@ function makeService(open: OpenRow[], listBranches: () => Promise<{ name: string
     {} as WorkspaceService,
     {} as IAccessControl,
     {} as FileLockService,
-    {} as PendingCommitsService,
     testKbContext(),
     openChangeGate(),
   );

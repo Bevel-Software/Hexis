@@ -7,7 +7,6 @@ import type { IChangeRequestReviewService } from '../change-request-review/chang
 import type { WorkspaceService } from '../../workspace/index.js';
 import type { IAccessControl } from '../../access/index.js';
 import type { FileLockService } from '../file-lock.service.js';
-import type { PendingCommitsService } from '../pending-commits.service.js';
 import type { Database } from '../../database/index.js';
 import { VersionControlService } from '../version-control.service.js';
 import { openChangeGate } from '../../../__tests__/open-change-gate.js';
@@ -120,7 +119,6 @@ function harness(opts: {
     .mockResolvedValueOnce(opts.first === undefined ? detail() : opts.first)
     .mockResolvedValue(refreshed);
   const prs = { getPrDetail, invalidateDetailCache: vi.fn() };
-  const pendingCommits = { enqueueIfAbsent: vi.fn().mockResolvedValue(true) };
   const changeRequestReview = {
     carryApprovalsForward: vi.fn().mockResolvedValue(opts.carried ?? 0),
   };
@@ -136,12 +134,11 @@ function harness(opts: {
     {} as unknown as WorkspaceService,
     {} as unknown as IAccessControl,
     {} as unknown as FileLockService,
-    pendingCommits as unknown as PendingCommitsService,
     testKbContext(),
     openChangeGate(),
     { emit } as unknown as VersionControlEventBus,
   );
-  return { svc, git, prs, pendingCommits, changeRequestReview, refreshed, emit };
+  return { svc, git, prs, changeRequestReview, refreshed, emit };
 }
 
 describe('VersionControlService.updateFromTarget', () => {
@@ -284,13 +281,10 @@ describe('VersionControlService.updateFromTarget', () => {
     expect(nothingToDo.git.push).not.toHaveBeenCalled();
   });
 
-  it('a rebase conflict refreshing the checkout queues recovery for the saves, then refuses', async () => {
+  it('a rebase conflict refreshing the checkout is thrown before any merge, and nothing is queued for it', async () => {
     const conflict = new PullRebaseConflictError('alice/deal', ['Sales/Deal.md'], 'rebase stopped');
     const h = harness({ pullError: conflict });
     await expect(h.svc.updateFromTarget(WS, USER, 7)).rejects.toBe(conflict);
-    expect(h.pendingCommits.enqueueIfAbsent).toHaveBeenCalledWith(
-      expect.objectContaining({ workspaceId: WS, branch: 'alice/deal', path: 'Sales/Deal.md', authorEmail: USER.email }),
-    );
     expect(h.git.mergeFromOrigin).not.toHaveBeenCalled();
   });
 

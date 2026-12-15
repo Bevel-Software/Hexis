@@ -625,14 +625,21 @@ describe('KbStartupRunner', () => {
     // dropped, not adopted into the phase's commit.
     await git(local, ['add', '--', 'stray.md']);
 
-    await makeRunner([
-      step('write', async (ctx) => {
-        const b = await ctx.defaultBranch();
-        b.write('managed.md', 'phase');
-        b.note('Add managed.md');
-        return { outcome: 'ok' };
-      }),
-    ]).runAll();
+    // The change queue holds an entry for the default branch: the start's
+    // carry-over of what the working copy holds beyond its commits leaves it
+    // alone (the runner is writing that entry's files), so the dirt is still
+    // there when the phase commits.
+    await makeRunner(
+      [
+        step('write', async (ctx) => {
+          const b = await ctx.defaultBranch();
+          b.write('managed.md', 'phase');
+          b.note('Add managed.md');
+          return { outcome: 'ok' };
+        }),
+      ],
+      { changesWaitFor: async () => true },
+    ).runAll();
 
     // The commit carries ONLY the phase's path.
     const committed = (await git(local, ['show', '--name-only', '--format=', 'HEAD'])).trim();
@@ -740,6 +747,9 @@ describe('KbStartupRunner', () => {
 
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
+      // An entry of the change queue waits for the default branch, so the
+      // start's carry-over does not push the AHEAD commit: it is still only
+      // here when the race is lost.
       await makeRunner([
         step('dirty-and-race', async (ctx) => {
           const b = await ctx.defaultBranch();
@@ -754,7 +764,7 @@ describe('KbStartupRunner', () => {
           await git(other, ['push', 'origin', DEFAULT_BRANCH]);
           return { outcome: 'ok' };
         }),
-      ]).runAll(); // resolves — the carve-out rolls back and continues
+      ], { changesWaitFor: async () => true }).runAll(); // resolves — the carve-out rolls back and continues
     } finally {
       vi.restoreAllMocks();
     }

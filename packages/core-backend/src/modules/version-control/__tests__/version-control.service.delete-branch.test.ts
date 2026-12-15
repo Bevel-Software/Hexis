@@ -16,7 +16,6 @@ import type { IChangeRequestReviewService } from '../change-request-review/chang
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
 import type { IAccessControl } from '../../access/access-control.interface.js';
 import { FileLockService } from '../file-lock.service.js';
-import type { PendingCommitsService } from '../pending-commits.service.js';
 import type { Database } from '../../database/connection.js';
 import { VersionControlHooks } from '../version-control-hooks.js';
 import { VersionControlService } from '../version-control.service.js';
@@ -133,8 +132,6 @@ function harness(opts: {
   ancestry?: [string, string][];
   admins?: string[];
   savesLanding?: string[];
-  /** Branches whose checkout has a commit queued (no lock held). */
-  commitsQueued?: string[];
   fetchFails?: boolean;
   /** The changes each open request proposes, by its source branch; absent, one file. `error`: undeterminable. */
   changes?: Record<string, string[] | 'error'>;
@@ -181,7 +178,6 @@ function harness(opts: {
     if (opts.fetchFails) throw new Error('git fetch origin failed — remote refs could not be refreshed');
   });
   const landing = new Set((opts.savesLanding ?? []).map(workspaceIdForBranch));
-  const queued = new Set((opts.commitsQueued ?? []).map(workspaceIdForBranch));
   // The real service, for its gate on acquiring; what is held is mocked.
   const fileLocks = new FileLockService(opts.realLocks ? makeFakeLockDb().db : ({} as Database));
   const hasAnyActive = opts.realLocks
@@ -217,7 +213,6 @@ function harness(opts: {
     } as unknown as WorkspaceService,
     {} as IAccessControl,
     fileLocks,
-    { hasAnyForWorkspace: vi.fn(async (ws: string) => queued.has(ws)) } as unknown as PendingCommitsService,
     testKbContext(),
     openChangeGate(),
     { emit: (e: { kind: string; number?: number }) => void emitted.push(e) } as unknown as VersionControlEventBus,
@@ -434,18 +429,6 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
     h.svc.bundleDraftsWith({ bundle, pending: async () => false });
     await refusal(h.svc.deleteBranchChecked(ADMIN, DEFAULT));
     expect(bundle).not.toHaveBeenCalled();
-  });
-
-  it('refuses a branch with a commit still queued and no file held, with or without discardUnmerged', async () => {
-    const h = harness({
-      branches: { [primaryBranch('ali/draft')]: { exists: true, lastCommit: 'a3', unmergedCommits: 3 } },
-      commitsQueued: [primaryBranch('ali/draft')],
-    });
-    for (const discardUnmerged of [false, true]) {
-      const err = await refusal(h.svc.deleteBranchChecked(ADMIN, primaryBranch('ali/draft'), { discardUnmerged }));
-      expect((err as BranchDeleteBlockedError).payload).toMatchObject({ reason: 'saves-landing' });
-    }
-    expect(h.deleted).toEqual([]);
   });
 
   it('refuses a save whose lock was taken after the first check, and grants no lock while it deletes', async () => {
@@ -1163,7 +1146,6 @@ describe('deleteBranchChecked over real git — a delete made from another works
       workspaces,
       {} as IAccessControl,
       { hasAnyActive: async () => false, whileNoneAcquired: (_b: string, fn: () => Promise<unknown>) => fn() } as unknown as FileLockService,
-      { hasAnyForWorkspace: async () => false } as unknown as PendingCommitsService,
       testKbContext(),
       openChangeGate(),
     );

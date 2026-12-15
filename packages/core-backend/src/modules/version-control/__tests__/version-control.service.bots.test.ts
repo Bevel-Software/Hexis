@@ -8,7 +8,6 @@ import type { IChangeRequestReviewService } from '../change-request-review/chang
 import type { WorkspaceService } from '../../workspace/index.js';
 import type { IAccessControl } from '../../access/index.js';
 import type { FileLockService } from '../file-lock.service.js';
-import type { PendingCommitsService } from '../pending-commits.service.js';
 import { VersionControlEventBus } from '../event-bus.js';
 import { VersionControlService } from '../version-control.service.js';
 import type { Database } from '../../database/index.js';
@@ -107,7 +106,6 @@ function makeService(
     } as unknown as WorkspaceService,
     { canWriteBatch } as unknown as IAccessControl,
     { acquire, get: vi.fn(async () => null) } as unknown as FileLockService,
-    { queuedOnBranch: vi.fn(async () => ({ queued: 0, stuck: 0, needsAttention: null })) } as unknown as PendingCommitsService,
     testKbContext({ kbDirName: KB }),
     gate,
     new VersionControlEventBus(),

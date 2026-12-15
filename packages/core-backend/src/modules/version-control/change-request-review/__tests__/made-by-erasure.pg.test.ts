@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
-import { changeRequests, pendingCommits, prFileApprovals, users, type Database } from '../../../database/index.js';
+import { changeQueue, changeRequests, prFileApprovals, users, type Database } from '../../../database/index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../../../__tests__/pg-scratch.js';
 import { ChangeRequestReviewService } from '../change-request-review.service.js';
 import { madeByColumns, writeNamingActor } from '../../made-by.js';
-import { PendingCommitsService } from '../../pending-commits.service.js';
+import { DbChangeQueue } from '../../../change-queue/index.js';
 
 /**
  * A record of a bot's action names the person who made its connection
@@ -40,7 +40,7 @@ describe.skipIf(!PG_ADMIN_URL)('a record naming the person behind a bot, against
   }, PG_TEST_TIMEOUT);
 
   beforeEach(async () => {
-    for (const table of [prFileApprovals, changeRequests, pendingCommits, users] as const) await db.delete(table);
+    for (const table of [prFileApprovals, changeRequests, changeQueue, users] as const) await db.delete(table);
     const [bot] = await db
       .insert(users)
       .values({ email: BOT, emailBidx: BOT, name: 'Coder', botId: 'coder' })
@@ -141,22 +141,28 @@ describe.skipIf(!PG_ADMIN_URL)('a record naming the person behind a bot, against
     expect(await madeByOf()).toEqual([ERASED.email]);
   });
 
-  // A queued save's bytes are already on disk, possibly on top of another
-  // save of the same path still queued, so the queue never refuses it for the
-  // person behind the bot: there would be nothing safe to put back. Erasure's
-  // passes rewrite the row instead (`account-erasure.approval-gate.test.ts`).
+  // A queued save is already in the nodes, so the change queue never refuses
+  // it for the person behind the bot: there would be nothing safe to put
+  // back. Erasure's passes rewrite the entry instead.
+  const save = (queue: DbChangeQueue, path: string) =>
+    queue.enqueue({
+      workspaceId: 'main',
+      branch: 'main',
+      kind: 'save',
+      author: { email: BOT, name: 'Coder' },
+      madeBy: botUser.madeBy,
+      items: [{ operation: 'write', path, content: 'x' }],
+    });
+  const queuedMadeBy = async () =>
+    (await db.select().from(changeQueue)).map((r) => [r.id, r.madeByEmail]).sort((a, b) => Number(a[0]) - Number(b[0])).map((r) => r[1]);
+
   it("queues a bot's save even once the person behind it has no account, naming the address it was made with", async () => {
-    const queue = new PendingCommitsService(db);
-    const save = (path: string) =>
-      queue.enqueue({ workspaceId: 'main', branch: 'main', path, authorEmail: BOT, authorName: 'Coder', madeBy: botUser.madeBy });
-    await save('a.md');
+    const queue = new DbChangeQueue(db);
+    await save(queue, 'a.md');
     await db.delete(users).where(eq(users.emailBidx, PERSON));
-    await save('b.md');
-    await expect(
-      queue.enqueueIfAbsent({ workspaceId: 'main', branch: 'main', path: 'c.md', authorEmail: BOT, authorName: 'Coder', madeBy: botUser.madeBy }),
-    ).resolves.toBe(true);
-    const rows = (await db.select().from(pendingCommits)).map((r) => [r.path, r.madeByEmail]);
-    expect(rows.sort()).toEqual([['a.md', PERSON], ['b.md', PERSON], ['c.md', PERSON]]);
+    await save(queue, 'b.md');
+    // Lowercased, as every address the queue keeps.
+    expect(await queuedMadeBy()).toEqual([PERSON, PERSON]);
   });
 
   it('answers a wait past the bound on an erasure as a retryable busy refusal, not a database error', async () => {
@@ -170,18 +176,18 @@ describe.skipIf(!PG_ADMIN_URL)('a record naming the person behind a bot, against
       await held;
     });
     await locked.opened;
-    const queue = new PendingCommitsService(db);
+    const queue = new DbChangeQueue(db);
     const busy = { status: 503, payload: { kind: 'record-write-busy', retryable: true } };
     try {
       // A queued save does not wait on that lock at all: it lands at once,
       // while the request gives up after the bound.
-      await queue.enqueue({ workspaceId: 'main', branch: 'main', path: 'a.md', authorEmail: BOT, authorName: 'Coder', madeBy: botUser.madeBy });
+      await save(queue, 'a.md');
       await expect(openRequest('waiting')).rejects.toMatchObject(busy);
     } finally {
       release();
       await erasure;
     }
     expect(await madeByOf()).toEqual([]);
-    expect((await db.select().from(pendingCommits)).map((r) => r.path)).toEqual(['a.md']);
+    expect(await queuedMadeBy()).toEqual([PERSON]);
   }, 20_000);
 });

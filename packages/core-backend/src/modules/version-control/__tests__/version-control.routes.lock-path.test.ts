@@ -12,7 +12,6 @@ import type { GitService } from '../git/git.service.js';
 import type { PullRequestService } from '../git/pull-request.service.js';
 import type { IChangeRequestReviewService } from '../change-request-review/change-request-review.interface.js';
 import { FileLockService } from '../file-lock.service.js';
-import type { PendingCommitsService } from '../pending-commits.service.js';
 import { VersionControlEventBus } from '../event-bus.js';
 import { VersionControlService } from '../version-control.service.js';
 import { createVersionControlRoutes } from '../version-control.routes.js';
@@ -52,7 +51,6 @@ interface Harness {
   server: Server;
   baseUrl: string;
   fake: FakeLockDb;
-  enqueue: ReturnType<typeof vi.fn>;
   commitFile: ReturnType<typeof vi.fn>;
   /** The service behind the routes, for the in-process callers (an agent's edits) that use it directly. */
   versionControl: IVersionControlService;
@@ -64,17 +62,12 @@ interface Harness {
 
 async function makeHarness(): Promise<Harness> {
   const fake = makeFakeLockDb();
-  const enqueue = vi.fn().mockResolvedValue(undefined);
   const commitFile = vi.fn().mockResolvedValue(CHANGE);
   const git = {
     commitFile,
     push: vi.fn().mockResolvedValue(undefined),
     discardPath: vi.fn().mockResolvedValue(undefined),
   } as unknown as GitService;
-  const pending = {
-    enqueue,
-    hasLiveRowFor: vi.fn().mockResolvedValue(false),
-  } as unknown as PendingCommitsService;
   const events = new VersionControlEventBus();
   const versionControl = new VersionControlService(
     {} as unknown as Database,
@@ -82,10 +75,8 @@ async function makeHarness(): Promise<Harness> {
     {} as PullRequestService,
     {} as IChangeRequestReviewService,
     {} as WorkspaceService,
-    // A release reports the file whose commit it queues.
     { filesChanged: () => undefined } as unknown as IAccessControl,
     new FileLockService(fake.db),
-    pending,
     testKbContext({ kbDirName: KB }),
     openChangeGate(),
     events,
@@ -122,7 +113,6 @@ async function makeHarness(): Promise<Harness> {
     server,
     baseUrl: `http://127.0.0.1:${addr.port}`,
     fake,
-    enqueue,
     commitFile,
     versionControl: versionControl as unknown as IVersionControlService,
     canRead,
@@ -203,16 +193,14 @@ describe('lock routes coordinate on one file identity', () => {
     expect(h.fake.rows()).toHaveLength(1);
   });
 
-  it('releases across spellings, and queues the commit for the canonical path', async () => {
+  it('releases across spellings, and asks for no commit: the write is already on the change queue', async () => {
     await acquire(RAW);
 
     const released = await release(CANONICAL);
 
     expect(released.status).toBe(200);
     expect(await released.json()).toEqual({ queued: true });
-    expect(h.enqueue).toHaveBeenCalledWith(
-      expect.objectContaining({ branch: BRANCH, path: CANONICAL }),
-    );
+    expect(h.commitFile).not.toHaveBeenCalled();
     expect(h.fake.rows()).toEqual([]);
   });
 
@@ -279,7 +267,7 @@ describe('lock routes coordinate on one file identity', () => {
 
     it.each(REFUSED)('release refuses a path that %s', async (_why, badPath, expected) => {
       expect((await release(badPath)).status).toBe(expected);
-      expect(h.enqueue).not.toHaveBeenCalled();
+      expect(h.commitFile).not.toHaveBeenCalled();
     });
 
     it.each(REFUSED)('heartbeat refuses a path that %s', async (_why, badPath, expected) => {
@@ -318,7 +306,6 @@ describe('lock routes coordinate on one file identity', () => {
 
       expect(responses.map((r) => r.status)).toEqual([400, 400, 400, 400]);
       expect(h.fake.rows()).toEqual([]);
-      expect(h.enqueue).not.toHaveBeenCalled();
       expect(h.commitFile).not.toHaveBeenCalled();
     });
   });
