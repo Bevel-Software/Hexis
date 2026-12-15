@@ -87,7 +87,7 @@ const SPACES = [
   spaceFixture({ id: 'sp-kb', name: 'KnowledgeBase', defaultBranch: primaryBranch('main') }),
   spaceFixture({ id: 'sp-agents', name: 'Agents', defaultBranch: primaryBranch('main') }),
   spaceFixture({ id: 'sp-workflows', name: 'Workflows', defaultBranch: primaryBranch('main') }),
-  // Kept in another repository, in a folder named like a root an app claims.
+  // Kept in another repository, in a folder named like a root an app claims: the app claims it there too.
   spaceFixture({
     id: 'sp-field',
     name: 'Field',
@@ -342,12 +342,13 @@ describe('CoreAppShell: a root folder an app claims', () => {
   });
 
   /* A claim is on a root of the repository the deployment was set up with. */
-  it('opens a file of a space kept in another repository in Knowledge, even in a folder with a claimed name', async () => {
+  // A claim is on a root folder by its name, in whichever repository holds it (1965e8ef5): no repository is the first.
+  it('opens a file of a space kept in another repository in the claiming app when its folder has a claimed name', async () => {
     session.workspace = workspaceOn(AGENT, 'role: coder');
     renderShellAt('/knowledge/Field/coder.agent', [agentsApp]);
 
-    await waitFor(() => expect(screen.getByLabelText('active app')).toHaveTextContent('knowledge'));
-    expect(screen.queryByTestId('agents-frame')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('active app')).toHaveTextContent('agents'));
+    expect(await screen.findByTestId('agents-frame')).toBeInTheDocument();
   });
 });
 
