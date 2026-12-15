@@ -160,8 +160,7 @@ function services(kept: ReturnType<typeof tables>) {
   const deps = { store: new GitDraftStore(runner, repositoryDir()), saves: kept.saves, pluginsDir: 'Plugins', review: kept.review };
   ws.writeDraftsToStoreWith(deps);
   ws.readDraftsOverDefaultBranch(new FloatingReads(runner, repositoryDir()));
-  const diff = new DiffService(ws, new WorkspaceMutex(), workspacesRoot, path.join(root, 'backups'), KB_DIR, realDisk());
-  diff.readCheckoutlessFromStore();
+  const diff = new DiffService(ws, new WorkspaceMutex(), KB_DIR);
   diff.reviewDraftsWith(kept.review);
   /** An agent's change of files of the draft (null removes one), as its filesystem records it. */
   const agent = async (files: Record<string, string | null>) => {
@@ -278,14 +277,11 @@ describe('the review of a draft with no checkout', () => {
     expect(await nothingOnDisk()).toBe(true);
   }, 120_000);
 
-  it('removes copies left from when the draft had a checkout, and forgets a draft that is deleted', async () => {
+  // The review no longer keeps or removes copies under the backups folder (3758ff149).
+  it('forgets a draft that is deleted', async () => {
     const kept = tables();
     const { diff, agent, pending } = services(kept);
-    const stale = path.join(root, 'backups', WS, KB_DIR, 'KnowledgeBase');
-    await fs.mkdir(stale, { recursive: true });
-    await fs.writeFile(path.join(stale, 'Guide.md'), 'a copy from long ago\n');
     expect(await pending()).toEqual([]);
-    expect(await exists(path.join(root, 'backups', WS))).toBe(false);
 
     await agent({ 'KnowledgeBase/Guide.md': 'by the agent\n' });
     expect(kept.rows.size).toBe(1);
