@@ -3172,7 +3172,8 @@ export function registerWorkspaceTools(
         if (!tmp) await notifyAgentRead(agentAccessGate, ctx, a.branch as string, searchRoot);
         const notifyRead = (p: string): Promise<void> => notifyAgentRead(agentAccessGate, ctx, a.branch as string, p);
         if (kind === 'directory') {
-          out.push(...(await grepTree(fs, look, searchRoot, search, max, gate, notifyRead, docs)));
+          // One more than asked for: a match past the cap is what says the answer was cut.
+          out.push(...(await grepTree(fs, look, searchRoot, search, max + 1, gate, notifyRead, docs)));
         } else {
           // Not a directory: the permission verdict comes BEFORE every other
           // one, and it is `read_file`'s own gate on the same path — so grep
@@ -3198,7 +3199,7 @@ export function registerWorkspaceTools(
             : fileBytes(fs);
           const found =
             (!tmp && readers.readerFor(searchRoot) instanceof TextReader
-              ? await grepTextFile(look, searchRoot, search, max, out)
+              ? await grepTextFile(look, searchRoot, search, max + 1, out)
               : null) ?? (await orNotFound(searchRoot, () => searchableText(bytesOf, searchRoot, docs), 'Nothing to search'));
           if (found.kind === 'text') {
             const [hits] = await search.matchingLines([found.text]);
@@ -3222,7 +3223,8 @@ export function registerWorkspaceTools(
         out.sort((x, y) => compareSearchPaths(x.path, y.path) || x.line - y.line);
         return {
           matches: out.slice(0, max),
-          truncated: out.length >= max,
+          // Cut only when a match was left out, as a search of a default branch says it.
+          truncated: out.length > max,
           ...(note !== undefined ? { note } : {}),
         };
       },
