@@ -1409,7 +1409,8 @@ describe('FileExplorer rows: the prototype tree', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('menuitem', { name: /Copy path/i }));
     });
-    expect(writeText).toHaveBeenCalledWith(`/${kbPath('brief.md')}`);
+    // By its space (D31): the whole-repository space `Everything`.
+    expect(writeText).toHaveBeenCalledWith(`/${kbPath('Everything/brief.md')}`);
   });
 
   it('copies a nested entry as its full root-anchored path', async () => {
@@ -1424,7 +1425,7 @@ describe('FileExplorer rows: the prototype tree', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('menuitem', { name: /Copy path/i }));
     });
-    expect(writeText).toHaveBeenCalledWith(`/${kbPath('docs/a.md')}`);
+    expect(writeText).toHaveBeenCalledWith(`/${kbPath('Everything/docs/a.md')}`);
   });
 
   // The root row is the CHECKOUT folder — copying its path hands over the
@@ -4413,4 +4414,49 @@ describe('FileExplorer: Knowledge is its spaces', () => {
       expect(moveEntry).toHaveBeenCalledWith(kbPath('Teams/Sales/playbook.md'), kbPath('Teams/Sales/Deals/playbook.md'));
     });
   });
+});
+
+// D31: Copy path names a file by its space, `/<kb folder>/<Space>/<path in the space>`.
+describe('Copy path by its space (D31)', () => {
+  const SALES = spaceFixture({ id: 'sp-sales', name: 'Sales Team', folder: 'sales' });
+  const SALES_TREE: FileTreeEntry = {
+    name: '.',
+    relativePath: '.',
+    type: 'directory',
+    children: [
+      {
+        name: 'sales',
+        relativePath: 'sales',
+        type: 'directory',
+        children: [{ name: 'deal.md', relativePath: 'sales/deal.md', type: 'file' }],
+      },
+    ],
+  };
+
+  async function copied(name: string): Promise<ReturnType<typeof vi.fn>> {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    fireEvent.contextMenu(await screen.findByText(name));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: /Copy path/i }));
+    });
+    return writeText;
+  }
+
+  it('a file of a folder space whose name differs from its folder: by the space name, not the folder', async () => {
+    configureSpaces([...firstSpaces(), SALES]);
+    renderExplorer({ fileTree: SALES_TREE, spaces: [SALES] });
+    expect(await copied('deal.md')).toHaveBeenCalledWith('/knowledge-base/Sales Team/deal.md');
+  });
+
+  it('a file of a whole-repository space: the space name before the repository path', async () => {
+    renderExplorer({ fileTree: SALES_TREE });
+    expectSalesRowOpen();
+    expect(await copied('deal.md')).toHaveBeenCalledWith('/knowledge-base/Everything/sales/deal.md');
+  });
+
+  function expectSalesRowOpen() {
+    const row = document.querySelector('[data-tree-path="knowledge-base/sales"][aria-expanded="false"]');
+    if (row) fireEvent.click(row);
+  }
 });

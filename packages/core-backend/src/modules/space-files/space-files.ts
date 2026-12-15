@@ -526,6 +526,34 @@ export class SpaceFiles {
     return removed ?? 0;
   }
 
+  /** The files removed from the space that can still be brought back, last removed first (D60). */
+  async removed(spaceId: string): Promise<NodeRecord[]> {
+    return (await this.deps.nodes.deletedIn(spaceId)).filter((node) => node.kind !== FOLDER_NODE_KIND && !isFolderPlaceholder(node.name));
+  }
+
+  /**
+   * Bring a removed file back, where it was and with its versions. For a
+   * space kept in the database: one kept in a repository has its history
+   * there. Refused when something is at its path now. Null when the space
+   * has no such removed file.
+   */
+  async bringBack(spaceId: string, nodeId: string, by: string | null): Promise<NodeRecord | null> {
+    if (this.deps.repositoryOf?.(spaceId)) {
+      refuse('This space is kept in a repository: a removed file is brought back from its history there.', 'space-kept-in-repository');
+    }
+    const back = await this.changing(null, async (tx) => {
+      const node = (await this.deps.nodes.deletedIn(spaceId, tx)).find((removed) => removed.id === nodeId && removed.kind !== FOLDER_NODE_KIND);
+      if (!node || node.path === null) return null;
+      if (await this.deps.nodes.byPath(spaceId, node.path, tx)) {
+        refuse(`"${node.path}" is taken now. Move or rename what is there, then bring the file back.`, 'space-path-taken', 409);
+      }
+      await this.ensureFolders(spaceId, node.path, by, tx);
+      return this.deps.nodes.restore(node.id, tx);
+    });
+    if (back?.path) this.told(spaceId, null, [back.path]);
+    return back;
+  }
+
   /**
    * Move a file, or a folder with everything in it, to `toPath`. Refused when
    * something is already there. A file keeps its node, and so its versions.
