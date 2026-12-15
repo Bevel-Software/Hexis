@@ -231,11 +231,23 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     if (!(await isFolderAt(at, 'Nothing to list'))) throw notFound(at.value, 'Nothing to list');
     const nodes = await files.list(at.space.id, at.path);
     if (at.inRepository === null) return { path: at.value, entries: nodes.map(entryOf) };
-    // A folder is always named, as in a listing from git; a file only to who may read it.
+    // A file is named only to who may read it. So is a folder, unless
+    // something below it is theirs to read: the name of a folder closed to
+    // a person tells them it exists, and whose it is.
     const entries = [];
     for (const node of nodes) {
       const repoPath = repoPathOf(at, node);
-      if (node.kind !== FOLDER_NODE_KIND && !(await mayRead(at, ctx, repoPath))) continue;
+      if (!(await mayRead(at, ctx, repoPath))) {
+        if (node.kind !== FOLDER_NODE_KIND || node.path === null) continue;
+        let holdsSomething = false;
+        for (const below of await files.filesBelow(at.space.id, node.path)) {
+          if (await mayRead(at, ctx, repoPathOf(at, below))) {
+            holdsSomething = true;
+            break;
+          }
+        }
+        if (!holdsSomething) continue;
+      }
       entries.push({ ...entryOf(node), canWrite: await mayWrite(at, ctx, repoPath) });
     }
     return { path: at.value, entries };
