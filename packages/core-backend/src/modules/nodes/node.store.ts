@@ -267,6 +267,24 @@ export class DbNodeStore implements INodeStore {
     return gone.length > 0;
   }
 
+  async findFilesByName(text: string, limit: number, tx?: DbExecutor): Promise<NodeRecord[]> {
+    const rows = await (tx ?? this.db)
+      .select()
+      .from(nodes)
+      .where(
+        and(
+          isNotNull(nodes.spaceId),
+          isNotNull(nodes.path),
+          isNull(nodes.deletedAt),
+          sql`${nodes.kind} <> 'folder'`,
+          sql`${nodes.name} ilike ${`%${likeLiteral(text)}%`}`,
+        ),
+      )
+      .orderBy(sql`char_length(${nodes.name})`, nodes.name, nodes.id)
+      .limit(limit);
+    return rows.map(toRecord);
+  }
+
   async deletedIn(spaceId: string, tx?: DbExecutor): Promise<NodeRecord[]> {
     const rows = await (tx ?? this.db)
       .select()

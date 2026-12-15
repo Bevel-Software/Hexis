@@ -167,7 +167,10 @@ export function registerEmbedTools(
       // may not read, or one that is not there, is refused here in the words
       // `read_file` refuses it — and no token is minted, because the mint is
       // below this line.
-      const result = await deps.readForTool(branch, wsPath, ctx);
+      // A page with no branch of its own (a space kept in the database, or a
+      // path in no space) is read as `read_file` reads it on the default
+      // branch, so it is answered, or refused, in `read_file`'s words.
+      const result = await deps.readForTool(branch || deps.kb.defaultBranchName, wsPath, ctx);
       const content =
         result.kind === 'text' ? result.text : result.kind === 'image' ? result.note : result.message;
 

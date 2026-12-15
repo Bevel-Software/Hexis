@@ -15,9 +15,11 @@ import { MenuPanel, useDismissableMenu, useLatestRef } from '../../../shared/com
 import { cn } from '../../../lib/utils';
 import { useWorkspace, useMergedWorkspaceTree, useFileNav, fileHasAddress, knowledgeFiles } from '../../workspace';
 import { listSkills, listPlugins } from '../../library';
+import { addressInSpace, findFilesInSpaces, inSameRepository, personalSpaceAddress, useSpaces, type FoundFile } from '../../spaces';
 import { listToolSecrets } from '../../secrets-vault';
 import { rankByName, rankByNames } from '../search/rank';
 import {
+  foundPageResults,
   libraryResults,
   pageResults,
   type LibraryCatalog,
@@ -351,6 +353,42 @@ function SearchPanel({
       ),
     [tree, kbDirName, suggestionOnlyPaths, branch],
   );
+  // The tree above is the repository on screen. Pages of every other
+  // Knowledge space are found by name on the server, once two letters are
+  // typed and the typing pauses. A slow or failed answer leaves them out.
+  const { spaces, personal } = useSpaces();
+  const [found, setFound] = useState<{ text: string; files: FoundFile[] }>({ text: '', files: [] });
+  const asked = query.trim();
+  useEffect(() => {
+    if (asked.length < 2) return;
+    let stale = false;
+    const timer = window.setTimeout(() => {
+      // Pages only: a skill or a tool is found through the catalogue below.
+      findFilesInSpaces(asked, 'knowledge').then(
+        (files) => {
+          if (!stale) setFound({ text: asked, files });
+        },
+        () => undefined,
+      );
+    }, 200);
+    return () => {
+      stale = true;
+      window.clearTimeout(timer);
+    };
+  }, [asked]);
+  const pagesElsewhere = useMemo(() => {
+    // An answer to an earlier text is shown while the next one loads only if it still fits what is typed.
+    if (asked.length < 2 || !asked.toLowerCase().startsWith(found.text.toLowerCase()) || found.text === '') return [];
+    return foundPageResults(found.files, (file) => {
+      // The person's own personal space has an address of its own.
+      const own = personal.find((candidate) => candidate.id === file.spaceId);
+      if (own) return personalSpaceAddress(own.app, file.path);
+      const space = spaces.find((candidate) => candidate.id === file.spaceId);
+      // The repository on screen is already listed from its tree, drafts included.
+      if (!space || (branch && inSameRepository(space.defaultBranch, branch))) return null;
+      return addressInSpace(space, file.path);
+    });
+  }, [asked, found, spaces, personal, branch]);
   const items = useMemo(
     () => (catalogState.catalog ? libraryResults(catalogState.catalog, kbDirName) : []),
     [catalogState.catalog, kbDirName],
@@ -365,7 +403,10 @@ function SearchPanel({
       ),
     [actions, ctx, query],
   );
-  const pageHits = useMemo(() => rankByName(pages, query, byName, GROUP_LIMIT).map(resultRow), [pages, query]);
+  const pageHits = useMemo(
+    () => rankByName([...pages, ...pagesElsewhere], query, byName, GROUP_LIMIT).map(resultRow),
+    [pages, pagesElsewhere, query],
+  );
   const itemHits = useMemo(() => rankByName(items, query, byName, GROUP_LIMIT).map(resultRow), [items, query]);
   const flat = useMemo(() => [...actionHits, ...pageHits, ...itemHits], [actionHits, pageHits, itemHits]);
   // Clamped rather than reset when the rows change under it: the catalog can

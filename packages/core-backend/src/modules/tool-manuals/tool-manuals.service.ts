@@ -1091,12 +1091,20 @@ export class ToolManualService implements IToolManualService {
      */
     workspaceFailure: 'empty' | 'throw' = 'empty',
   ): Promise<ScanResult> {
+    // No branch, or the default branch of any repository: what is released, in every space.
+    const released = branch === '' || this.kb.isDefaultBranch(branch);
+    // What is released is read space by space, each in its own repository:
+    // no one workspace is opened for it. A draft is one branch of one.
     let wsId: string;
-    try {
-      wsId = (await this.workspaceService.getOrCreateForBranch(branch)).id;
-    } catch (err) {
-      if (workspaceFailure === 'throw') throw err;
-      return emptyScan();
+    if (released) {
+      wsId = this.kb.defaultWorkspaceId();
+    } else {
+      try {
+        wsId = (await this.workspaceService.getOrCreateForBranch(branch)).id;
+      } catch (err) {
+        if (workspaceFailure === 'throw') throw err;
+        return emptyScan();
+      }
     }
 
     const parsed: ToolManualDescriptor[] = [];
@@ -1124,8 +1132,6 @@ export class ToolManualService implements IToolManualService {
         { parsed, refused, invalid },
       );
     };
-    // No branch, or the default branch of any repository: what is released, in every space.
-    const released = branch === '' || this.kb.isDefaultBranch(branch);
     if (released) {
       const spaces = await discoverInSpaces({ source: this.source, workspace: this.workspaceService, places: this.places });
       incomplete = !spaces.complete;

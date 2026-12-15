@@ -215,7 +215,7 @@ describe('the skill tools read a branch when asked', () => {
       expect(await res.json()).toMatchObject({
         kind: 'branch-not-found',
         branch: 'juan/typo',
-        error: 'There is no branch named juan/typo.',
+        error: `There is no branch named juan/typo. A branch belongs to the repository of a space: when several spaces could hold it, name the space (\`space\`) or a file in it.`,
       });
     }
   });

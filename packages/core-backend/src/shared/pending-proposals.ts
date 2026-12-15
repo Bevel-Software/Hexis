@@ -37,14 +37,23 @@ export interface ProposalSources {
   versionControl: Pick<IVersionControlService, 'listChangeRequests'>;
   /** Which branch of each repository is the released one. */
   kb: Pick<KbContext, 'isDefaultBranch'>;
+  /**
+   * The catalogue path (`<Space>/<path in it>`) of a path of the repository
+   * `base` is a branch of, when it lies in a Skills & Tools space; null when
+   * it does not. Absent (a harness with one repository and no spaces): the
+   * path itself.
+   */
+  listedAs?: (base: string, repoRelPath: string) => string | null;
 }
 
 /** One file an open change request proposes, already read at that request's branch. */
 export interface ProposedFile {
   /** The open change request that would release it. */
   cr: ChangeRequest;
-  /** Repo-root-relative path of the proposed file. */
+  /** Repo-root-relative path of the proposed file: where it is read and judged. */
   path: string;
+  /** The same file as the catalogue names it, its space first. */
+  listed: string;
   /** The file's content at the request's branch. */
   content: string;
   /** True when the caller opened the request themselves. */
@@ -69,7 +78,8 @@ export interface ProposedFile {
 export async function visibleProposedFiles(
   sources: ProposalSources,
   userEmail: string,
-  matches: (repoRelPath: string) => boolean,
+  /** Asked of a file's catalogue path. */
+  matches: (listedPath: string) => boolean,
 ): Promise<ProposedFile[]> {
   const email = canonicalEmail(userEmail);
   if (!email) return [];
@@ -90,8 +100,13 @@ export async function visibleProposedFiles(
   }
   if (crs.length === 0) return [];
 
+  // A proposal is a file in a Skills & Tools space, of whichever repository
+  // the request is in. Anything else a request touches is no skill or tool.
   const candidates = crs.flatMap((cr) =>
-    cr.touchedNodePaths.filter(matches).map((path) => ({ cr, path })),
+    cr.touchedNodePaths.flatMap((path) => {
+      const listed = sources.listedAs ? sources.listedAs(cr.base, path) : path;
+      return listed !== null && matches(listed) ? [{ cr, path, listed }] : [];
+    }),
   );
   if (candidates.length === 0) return [];
 
@@ -110,7 +125,7 @@ export async function visibleProposedFiles(
   }
 
   const out: ProposedFile[] = [];
-  for (const { cr, path } of candidates) {
+  for (const { cr, path, listed } of candidates) {
     const isAuthor = !!cr.authorId && cr.authorId === authorHash;
     // Fail closed, matching the catalog: only an explicit `true` admits a
     // reviewer. A missing entry (the batch skipped the path, the tree could not
@@ -121,7 +136,7 @@ export async function visibleProposedFiles(
     // Nothing to describe: the request touched the path but the file is gone at
     // its head (proposed then withdrawn within the branch), or unreadable.
     if (content === null) continue;
-    out.push({ cr, path, content, isAuthor });
+    out.push({ cr, path, listed, content, isAuthor });
   }
   return out;
 }

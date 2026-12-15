@@ -2453,6 +2453,14 @@ async function buildCoreServices(
     versionControlService,
     kb,
   );
+  // A proposal is a file in a Skills & Tools space, of whichever repository
+  // its change request is in, and is named as the catalogue names it.
+  const listedInSkillsSpace = (base: string, repoRelPath: string): string | null => {
+    const key = repositoryKeyOfBranch(base);
+    return spaceDirectory.spaceHolding(key, repoRelPath)?.app === 'skills' ? spaceDirectory.spacePathOf(key, repoRelPath) : null;
+  };
+  pendingSkillsService.setSpaces(listedInSkillsSpace);
+  pendingToolsService.setSpaces(listedInSkillsSpace);
 
   // Catalog freshness: the skill / tool-manual / plugin-index caches all scan
   // the DEFAULT branch's working tree, and all three go stale on the same

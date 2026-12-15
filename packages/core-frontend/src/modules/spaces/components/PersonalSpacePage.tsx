@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, ChevronRight, File, Folder, FolderPlus, History, Pencil, Plus, Trash2 } from 'lucide-react';
-import { Banner, Button, IconButton, useConfirm } from '../../../shared/components';
+import { Banner, Button, Dialog, IconButton, TextField, useConfirm } from '../../../shared/components';
 import { Markdown } from '../../../shared/markdown/Markdown';
 import { formatRelativeTime } from '../../../lib/utils';
 import {
@@ -69,6 +69,53 @@ function RemovedFiles({ spaceId, busy, restore }: { spaceId: string; busy: boole
   );
 }
 
+/** A name the page asks for: of a new page or folder, or a new name for something. */
+interface NameQuestion {
+  title: string;
+  initial: string;
+  confirmLabel: string;
+  /** Called with the name, trimmed and not empty. */
+  run: (name: string) => void;
+}
+
+/** The question, in the app's own dialog. Enter answers it; an empty name cannot be given. */
+function NameDialog({ question, onClose }: { question: NameQuestion; onClose: () => void }) {
+  const [name, setName] = useState(question.initial);
+  const given = name.trim();
+  const answer = () => {
+    if (!given) return;
+    onClose();
+    question.run(given);
+  };
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={question.title}
+      size="sm"
+      footer={
+        <span className="flex justify-end gap-2">
+          <Button size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button size="sm" variant="primary" disabled={!given} onClick={answer}>
+            {question.confirmLabel}
+          </Button>
+        </span>
+      }
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          answer();
+        }}
+      >
+        <TextField aria-label="Name" autoFocus className="w-full" value={name} onChange={(e) => setName(e.target.value)} />
+      </form>
+    </Dialog>
+  );
+}
+
 const parentOf = (path: string): string => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 const joined = (folder: string, name: string): string => (folder ? `${folder}/${name}` : name);
@@ -97,6 +144,8 @@ export function PersonalSpacePage() {
   const [shown, setShown] = useState<{ version: number; content: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** The name being asked for, in the app's own dialog. */
+  const [asking, setAsking] = useState<NameQuestion | null>(null);
 
   const spaceId = space?.id ?? null;
 
@@ -206,10 +255,16 @@ export function PersonalSpacePage() {
           title="Rename this space"
           aria-label="Rename this space"
           disabled={busy}
-          onClick={() => {
-            const name = window.prompt('Name of your space', space.name)?.trim();
-            if (name && name !== space.name) void change(async () => put(await updateSpace(space.id, { name })));
-          }}
+          onClick={() =>
+            setAsking({
+              title: 'Rename your space',
+              initial: space.name,
+              confirmLabel: 'Rename',
+              run: (name) => {
+                if (name !== space.name) void change(async () => put(await updateSpace(space.id, { name })));
+              },
+            })
+          }
         >
           <Pencil size={13} />
         </IconButton>
@@ -254,15 +309,20 @@ export function PersonalSpacePage() {
                 title="New page"
                 aria-label="New page"
                 disabled={busy}
-                onClick={() => {
-                  const name = window.prompt('Name of the new page', 'Untitled.md')?.trim();
-                  if (!name) return;
-                  const to = joined(folder, name);
-                  void change(async () => {
-                    await savePersonalFile(space.id, to, '');
-                    open(to);
-                  });
-                }}
+                onClick={() =>
+                  setAsking({
+                    title: 'New page',
+                    initial: 'Untitled.md',
+                    confirmLabel: 'Create',
+                    run: (name) => {
+                      const to = joined(folder, name);
+                      void change(async () => {
+                        await savePersonalFile(space.id, to, '');
+                        open(to);
+                      });
+                    },
+                  })
+                }
               >
                 <Plus size={13} />
               </IconButton>
@@ -271,10 +331,14 @@ export function PersonalSpacePage() {
                 title="New folder"
                 aria-label="New folder"
                 disabled={busy}
-                onClick={() => {
-                  const name = window.prompt('Name of the new folder')?.trim();
-                  if (name) void change(() => makePersonalFolder(space.id, joined(folder, name)));
-                }}
+                onClick={() =>
+                  setAsking({
+                    title: 'New folder',
+                    initial: '',
+                    confirmLabel: 'Create',
+                    run: (name) => void change(() => makePersonalFolder(space.id, joined(folder, name))),
+                  })
+                }
               >
                 <FolderPlus size={13} />
               </IconButton>
@@ -305,15 +369,21 @@ export function PersonalSpacePage() {
                   title="Rename"
                   aria-label={`Rename ${entry.name}`}
                   disabled={busy}
-                  onClick={() => {
-                    const name = window.prompt('New name', entry.name)?.trim();
-                    if (!name || name === entry.name) return;
-                    const to = joined(parentOf(entry.path), name);
-                    void change(async () => {
-                      await movePersonalEntry(space.id, entry.path, to);
-                      if (entry.path === path) open(to);
-                    });
-                  }}
+                  onClick={() =>
+                    setAsking({
+                      title: `Rename ${entry.name}`,
+                      initial: entry.name,
+                      confirmLabel: 'Rename',
+                      run: (name) => {
+                        if (name === entry.name) return;
+                        const to = joined(parentOf(entry.path), name);
+                        void change(async () => {
+                          await movePersonalEntry(space.id, entry.path, to);
+                          if (entry.path === path) open(to);
+                        });
+                      },
+                    })
+                  }
                 >
                   <Pencil size={12} />
                 </IconButton>
@@ -437,6 +507,8 @@ export function PersonalSpacePage() {
           )}
         </main>
       </div>
+      {/* Keyed by the question, so each one starts from its own first text. */}
+      {asking && <NameDialog key={asking.title} question={asking} onClose={() => setAsking(null)} />}
     </div>
   );
 }

@@ -90,7 +90,7 @@ import {
   createGitHubFacadeAdminRoutes,
   createGitHubFacadeRoutes,
 } from '../modules/marketplace/github-facade/index.js';
-import type { AuthUser } from '@bevel-software/platform-shared';
+import { isFolderPlaceholder, type AuthUser } from '@bevel-software/platform-shared';
 import { GIT_SHA } from '../version.js';
 import { publicConfig } from './public-config.js';
 import { createReadiness } from './readiness.js';
@@ -830,6 +830,24 @@ export async function createCoreServer(
     owns: async (email, space) =>
       space.kind === 'personal' ||
       (space.defaultBranch !== null && core.accessControl.canOwner(workspaceIdForBranch(space.defaultBranch), email, space.folder)),
+    // By name, over the nodes of every space's default branch. A file is
+    // answered only when the person may read it: a shared space's by the
+    // rules of the repository that holds it, a personal space's by being its owner.
+    findFiles: async ({ email, userId }, text, app) => {
+      const found = (await core.spaces.nodes.findFilesByName(text, 400)).flatMap((node) => {
+        const space = node.spaceId === null ? null : core.spaces.directory.byId(node.spaceId);
+        if (!space || node.path === null || isFolderPlaceholder(node.name) || node.name === 'access.md') return [];
+        if (app !== undefined && space.app !== app) return [];
+        if (space.repositoryKey === null && (space.kind !== 'personal' || space.ownerUserId !== userId)) return [];
+        return [{ space, path: node.path, name: node.name, listed: `${space.name}/${node.path}` }];
+      });
+      const shared = found.filter((file) => file.space.repositoryKey !== null).map((file) => file.listed);
+      const readable = await core.spaces.released.judge(shared, (wsId, paths) => core.accessControl.canReadBatch(wsId, email, paths));
+      return found
+        .filter((file) => file.space.repositoryKey === null || readable.get(file.listed) === true)
+        .slice(0, 30)
+        .map((file) => ({ spaceId: file.space.id, space: file.space.name, app: file.space.app, path: file.path, name: file.name }));
+    },
   }));
   // The files of a personal space, for its owner: the same storage the file tools reach.
   app.use('/api/spaces', core.authMiddleware, createSpaceFilesRoutes({

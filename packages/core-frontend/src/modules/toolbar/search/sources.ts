@@ -76,6 +76,31 @@ export function pageResults(
 }
 
 /**
+ * Page rows for files the server found by name in other spaces. Each opens
+ * at its own address, in its own space, and says which space it is in.
+ * `addressOf` is null for a file whose space cannot be opened: no row.
+ */
+export function foundPageResults(
+  found: readonly { spaceId: string; space: string; path: string; name: string }[],
+  addressOf: (file: { spaceId: string; path: string }) => string | null,
+): SearchResult[] {
+  return found.flatMap((file) => {
+    const url = addressOf(file);
+    if (url === null) return [];
+    const folders = file.path.split('/').slice(0, -1);
+    return [
+      {
+        key: `found:${file.spaceId}:${file.path}`,
+        kind: 'page' as const,
+        name: file.name.replace(/\.(md|markdown)$/i, ''),
+        location: [file.space, ...folders].join(' / '),
+        target: { kind: 'url' as const, url },
+      },
+    ];
+  });
+}
+
+/**
  * Where a skill or tool lives, as the Library names it: its plugin's display
  * name (the inline membership a skill carries, else the plugin whose folder
  * holds the path), the shared `Skills/` root by its own name, else

@@ -695,7 +695,7 @@ describe('SkillService', () => {
         status: 404,
         kind: 'branch-not-found',
         branch: 'juan/typo',
-        message: 'There is no branch named juan/typo.',
+        message: `There is no branch named juan/typo. A branch belongs to the repository of a space: when several spaces could hold it, name the space (\`space\`) or a file in it.`,
       });
       await expect(service.getSkill(user, 'rfi', undefined, { branch: 'juan/typo' })).rejects.toMatchObject({
         status: 404,

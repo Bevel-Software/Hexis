@@ -47,11 +47,15 @@ export class DbRolesGroupsStore implements IRolesGroupsStore {
   }
 
   private async read(on: DbExecutor): Promise<StoredRolesGroups> {
-    const [roles, groups, [source]] = await Promise.all([
-      this.nodes.listOutsideSpaces(ROLE_KIND, on),
-      this.nodes.listOutsideSpaces(GROUP_KIND, on),
-      on.select({ value: deploymentSettings.value }).from(deploymentSettings).where(eq(deploymentSettings.key, GROUPS_SOURCE_SETTING)).limit(1),
-    ]);
+    // One after the other: inside a transaction `on` is one connection, and
+    // a connection runs one query at a time.
+    const roles = await this.nodes.listOutsideSpaces(ROLE_KIND, on);
+    const groups = await this.nodes.listOutsideSpaces(GROUP_KIND, on);
+    const [source] = await on
+      .select({ value: deploymentSettings.value })
+      .from(deploymentSettings)
+      .where(eq(deploymentSettings.key, GROUPS_SOURCE_SETTING))
+      .limit(1);
     return {
       principals: [...roles.map((node) => stored(node, ROLE_KIND)), ...groups.map((node) => stored(node, GROUP_KIND))],
       groupsSource: source?.value === 'directory' ? 'directory' : 'manual',
