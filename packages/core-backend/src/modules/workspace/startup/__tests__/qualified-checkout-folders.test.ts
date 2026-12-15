@@ -59,7 +59,10 @@ describe('old checkout folder names at startup', () => {
     expect(await git(upstream, 'rev-parse', 'alice/a^')).toBe(tip);
     for (const name of ['main']) {
       await expect(fs.stat(f.old(name))).rejects.toThrow();
-      expect(await git(f.qualified(name), 'rev-parse', 'HEAD')).toBe(tip);
+      // What an earlier release saved into it and never committed is committed at the start (fab5d0547).
+      // Its push is refused here (this fixture's upstream has `main` checked out) and tried again at the next start.
+      expect(await git(f.qualified(name), 'rev-parse', 'HEAD^')).toBe(tip);
+      expect(await git(f.qualified(name), 'show', 'HEAD:unsaved.md')).toBe('Not lost on main');
       expect(await git(f.qualified(name), 'branch', '--show-current')).toBe(name);
       const gitdir = await git(f.qualified(name), 'rev-parse', '--absolute-git-dir');
       expect((await fs.readFile(path.join(gitdir, 'gitdir'), 'utf8')).trim()).toBe(path.join(f.qualified(name), '.git'));
@@ -69,7 +72,8 @@ describe('old checkout folder names at startup', () => {
     await f.run();
     expect((await fs.readdir(workspacesRoot)).sort()).toEqual(entries);
     expect(await fs.readFile(path.join(f.qualified('main'), 'unsaved.md'), 'utf8')).toBe('Not lost on main');
-    await git(f.qualified('main'), 'add', 'unsaved.md');
+    await fs.writeFile(path.join(f.qualified('main'), 'later.md'), 'Written after the start');
+    await git(f.qualified('main'), 'add', 'later.md');
     await git(f.qualified('main'), '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'Still works');
     expect(await git(f.qualified('main'), 'show', 'HEAD:unsaved.md')).toBe('Not lost on main');
   });

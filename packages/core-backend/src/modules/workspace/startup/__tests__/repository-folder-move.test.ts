@@ -81,13 +81,14 @@ async function oldLayout(override?: string) {
 const gitfileOf = async (dir: string) => (await fs.readFile(path.join(dir, '.git'), 'utf8')).replace(/^gitdir: /, '').trim();
 
 async function expectWorkingAt(repositoryDir: string) {
-  // The default branch's working copy, repaired to the repository's place, its unsaved change kept.
+  // The default branch's working copy, repaired to the repository's place, its unsaved change kept:
+  // committed at the start, as what an earlier release saved and never committed is (fab5d0547).
   expect(await git(checkout('main'), 'branch', '--show-current')).toBe('main');
   expect(path.relative(repositoryDir, await gitfileOf(checkout('main'))).startsWith('..')).toBe(false);
   const gitdir = await git(checkout('main'), 'rev-parse', '--absolute-git-dir');
   expect(await fs.realpath(path.dirname(path.dirname(gitdir)))).toBe(await fs.realpath(repositoryDir));
-  expect(await git(checkout('main'), 'status', '--porcelain')).toBe('?? main-unsaved.md');
-  expect(await fs.readFile(path.join(checkout('main'), 'main-unsaved.md'), 'utf8')).toBe('Not lost either');
+  expect(await git(checkout('main'), 'status', '--porcelain')).toBe('');
+  expect(await git(checkout('main'), 'show', 'HEAD:main-unsaved.md')).toBe('Not lost either');
   await expectDraftFoldedIn();
 }
 
@@ -134,8 +135,10 @@ describe('the start-up phase moves the first repository from where a release bef
     expect(await f.repository.listWorktrees()).toEqual(expect.arrayContaining([checkout('main')]));
     expect(await f.repository.listWorktrees()).not.toContain(checkout('alice/a'));
     // A commit in the repaired checkout of the default branch lands in the repository at its new place.
+    await fs.writeFile(path.join(checkout('main'), 'after-move.md'), 'Written after the move');
     await git(checkout('main'), 'add', '.');
     await git(checkout('main'), '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'After the move');
+    expect(await git(f.now, 'show', `refs/heads/main:after-move.md`)).toBe('Written after the move');
     expect(await git(f.now, 'show', `refs/heads/main:main-unsaved.md`)).toBe('Not lost either');
   });
 
@@ -189,7 +192,7 @@ describe('the start-up phase moves the first repository from where a release bef
     // The default branch's checkout, and its unsaved change, are where they were.
     expect(await gitfileOf(checkout('main'))).toBe(gitfile);
     expect(await fs.readFile(path.join(checkout('main'), 'main-unsaved.md'), 'utf8')).toBe('Not lost either');
-    expect(await git(checkout('main'), 'status', '--porcelain')).toBe('?? main-unsaved.md');
+    expect(await git(checkout('main'), 'show', 'HEAD:main-unsaved.md')).toBe('Not lost either');
     // The draft's working copy, a worktree of the folder that was not moved, is folded in all the same: its change is on the host.
     await expectDraftFoldedIn();
   });
