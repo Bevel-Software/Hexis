@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -38,7 +39,8 @@ describe.skipIf(!PG_ADMIN_URL)('a draft never has a working copy, on a whole ser
 
   beforeAll(async () => {
     process.env.KB_SAVE_BUNDLE_WINDOW_MS = '1000';
-    p = await startPersonalPlatform();
+    // An existing deployment's root access.md, as the old template seeded it: Admin may download (the zip route).
+    p = await startPersonalPlatform({ seeded: { 'access.md': '---\n# The access a new knowledge base starts with.\n---\nwrite:\n  - role/Admin\ndownload:\n  - role/Admin\n' } });
   }, PG_TEST_TIMEOUT);
   afterAll(async () => {
     await p?.stop();
@@ -117,9 +119,8 @@ describe.skipIf(!PG_ADMIN_URL)('a draft never has a working copy, on a whole ser
     await noFolder(draft, 'merge');
   }, PG_TEST_TIMEOUT * 3);
 
-  // Pre-existing (fails the same at 1fad888f0, the commit before): grep with no `path` on a draft answers
-  // no match for a file saved on the draft and not bundled yet; with a `path` it finds it.
-  it.fails('finds a file saved on a draft and not bundled yet with a grep that names no path', async () => {
+  // Fixed in e65f0045b (was pin 5 of round 1).
+  it('finds a file saved on a draft and not bundled yet with a grep that names no path', async () => {
     const draft = await draftOf('admin/grep-saved');
     const file = `${KB}/KnowledgeBase/Grep/saved.md`;
     ok(await p.admin.tool('write_file', { branch: draft, path: file, content: 'zebra crossing\n' }), 'write_file');
@@ -228,8 +229,8 @@ describe.skipIf(!PG_ADMIN_URL)('a draft whose saves are held, on a whole server'
   };
   const identity = ['-c', 'user.name=Old Release', '-c', 'user.email=old@example.com'];
 
-  // Finding C, before the bundle: compare_file answers the draft's commit and not its saves.
-  it.fails('compares a file that is only a save on the draft (not bundled yet) through compare_file, with plain names and references', async () => {
+  // Finding C, fixed in 466b24d65: what waits on either side is committed before the diff.
+  it('compares a file that is only a save on the draft (not bundled yet) through compare_file, with plain names and references', async () => {
     const draft = await draftOf('admin/compare-saved');
     const file = `${KB}/KnowledgeBase/Compare/only-saved.md`;
     ok(await p.admin.tool('write_file', { branch: draft, path: file, content: 'saved, not bundled\n' }), 'write_file');
@@ -240,7 +241,7 @@ describe.skipIf(!PG_ADMIN_URL)('a draft whose saves are held, on a whole server'
     expect(String(cmp.diff)).toContain('+saved, not bundled');
   }, PG_TEST_TIMEOUT);
 
-  it.fails('compares a file that is only a save on the draft (not bundled yet) through the app compare route', async () => {
+  it('compares a file that is only a save on the draft (not bundled yet) through the app compare route', async () => {
     const draft = await draftOf('admin/compare-saved-route');
     const file = `${KB}/KnowledgeBase/Compare/only-saved.md`;
     ok(await p.admin.tool('write_file', { branch: draft, path: file, content: 'saved, not bundled\n' }), 'write_file');
@@ -313,9 +314,19 @@ describe.skipIf(!PG_ADMIN_URL)('a draft whose saves are held, on a whole server'
     expect(await fs.readdir(path.join(p.workspacesRoot, workspaceIdForBranch(refOf(draft)))).catch(() => [])).toEqual([]);
   }, PG_TEST_TIMEOUT);
 
-  // Production: ChangeRequestReviewService.merge (change-request-review.service.ts:790) opens the TARGET's workspace and
-  // GitService.mergeChangeRequest merges in its working copy: for a draft target, "Merge failed: \"…\" is a draft: it has no working copy on disk" (502).
-  it.fails('merges a change request whose target is a draft', async () => {
+  /** The `hexis-merge-*` folders in the system's temporary folder. */
+  const mergeDirs = async (): Promise<string[]> => (await fs.readdir(os.tmpdir())).filter((n) => n.startsWith('hexis-merge-')).sort();
+  /** The worktrees of the server's repository other than itself. */
+  const worktrees = async (): Promise<string[]> => {
+    const repo = await repositoryDir();
+    return (await run('git', ['-C', repo, 'worktree', 'list', '--porcelain'])).stdout
+      .split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice('worktree '.length)).filter((w) => path.resolve(w) !== path.resolve(repo));
+  };
+
+  // Fixed in fab5d0547: GitService.mergeChangeRequest runs in a working copy made for that one merge, detached at the target's tip.
+  it('merges a change request whose target is a draft, and leaves no working copy of the merge behind', async () => {
+    const dirsBefore = await mergeDirs();
+    const worktreesBefore = await worktrees();
     const target = await draftOf('admin/cr-target');
     const source = await draftOf('admin/cr-source');
     await share(target);
@@ -326,6 +337,49 @@ describe.skipIf(!PG_ADMIN_URL)('a draft whose saves are held, on a whole server'
     expect(JSON.stringify(files)).toContain('KnowledgeBase/Cr/proposed.md');
     ok(await p.admin.tool('merge_change_request', { number: cr.number }), 'merge_change_request');
     expect(await gitOf(['show', `${plain(target)}:KnowledgeBase/Cr/proposed.md`])).toBe('proposed');
+    expect(String(ok(await p.admin.tool('read_file', { branch: target, path: `${KB}/KnowledgeBase/Cr/proposed.md` }), 'read on target').content)).toBe('proposed\n');
+    // No working copy of the merge is left: not in the temporary folder, not among the repository's worktrees.
+    expect((await mergeDirs()).filter((d) => !dirsBefore.includes(d))).toEqual([]);
+    expect(await worktrees()).toEqual(worktreesBefore);
+    expect(await fs.readdir(path.join(p.workspacesRoot, workspaceIdForBranch(refOf(target)))).catch(() => [])).toEqual([]);
+  }, PG_TEST_TIMEOUT);
+
+  // Production: after the merge, VersionControlService.retireMergedSourceBranch (version-control.service.ts:5185) opens the
+  // TARGET with getOrCreateForBranch, which throws for a draft ("… is a draft: it has no working copy on disk"); the warning
+  // "could not retire the merged source branch of change request #N (non-fatal)" is logged and the source stays on the host.
+  // pullMergeTarget (:4721) fails the same way, logged and harmless (a draft is read from the repository).
+  it.fails('retires the source branch of a change request merged into a draft, as into a default branch', async () => {
+    const target = await draftOf('admin/cr-retire-target');
+    const source = await draftOf('admin/cr-retire-source');
+    await share(target);
+    ok(await p.admin.tool('write_file', { branch: source, path: `${KB}/KnowledgeBase/Cr/retire.md`, content: 'retire\n' }), 'write source');
+    await share(source);
+    const cr = ok(await p.admin.tool('open_change_request', { sourceBranch: source, targetBranch: target, title: 'Retire after' }), 'open_change_request');
+    ok(await p.admin.tool('merge_change_request', { number: cr.number }), 'merge_change_request');
+    expect(await gitOf(['show', `${plain(target)}:KnowledgeBase/Cr/retire.md`])).toBe('retire');
+    await eventually('source retired on the host', async () => (await gitOf(['branch', '--list', plain(source)])) === '', 10_000);
+  }, PG_TEST_TIMEOUT);
+
+  it('answers the conflicts of a change request into a draft, merges nothing, and leaves no working copy behind', async () => {
+    const dirsBefore = await mergeDirs();
+    const worktreesBefore = await worktrees();
+    const target = await draftOf('admin/cr-conflict-target');
+    const source = await draftOf('admin/cr-conflict-source');
+    const file = `${KB}/KnowledgeBase/Cr/both.md`;
+    await share(target);
+    ok(await p.admin.tool('write_file', { branch: source, path: file, content: 'on the source\n' }), 'write source');
+    await share(source);
+    // Opened while it merges clean (a conflicting request is refused at opening); the target moves after.
+    const cr = ok(await p.admin.tool('open_change_request', { sourceBranch: source, targetBranch: target, title: 'Conflicts into a draft' }), 'open_change_request');
+    ok(await p.admin.tool('write_file', { branch: target, path: file, content: 'on the target\n' }), 'write target');
+    await share(target);
+    const targetTip = await gitOf(['rev-parse', plain(target)]);
+    const merged = ok(await p.admin.tool('merge_change_request', { number: cr.number }), 'merge_change_request');
+    expect(merged).toMatchObject({ outcome: { kind: 'conflicts-need-resolution', conflictedPaths: ['KnowledgeBase/Cr/both.md'] } });
+    expect(await gitOf(['rev-parse', plain(target)])).toBe(targetTip);
+    expect(await gitOf(['show', `${plain(target)}:KnowledgeBase/Cr/both.md`])).toBe('on the target');
+    expect((await mergeDirs()).filter((d) => !dirsBefore.includes(d))).toEqual([]);
+    expect(await worktrees()).toEqual(worktreesBefore);
   }, PG_TEST_TIMEOUT);
 
   it('lists and loads a skill saved on a draft, and makes no folder', async () => {
@@ -341,15 +395,32 @@ describe.skipIf(!PG_ADMIN_URL)('a draft whose saves are held, on a whole server'
     expect(await fs.readdir(path.join(p.workspacesRoot, workspaceIdForBranch(refOf(draft)))).catch(() => [])).toEqual([]);
   }, PG_TEST_TIMEOUT);
 
-  // Production: ToolManualService.listDeclaredOnlyOnBranch (tool-manuals.service.ts:486) answers [] unless the draft
-  // `hasBootstrappedWorkspace`, which a draft never has now; and `scanDisk` resolves the branch's folder (getWorkspacePath).
-  it.fails('names a tool declared only on a draft in list_tool_setup (onBranchOnly)', async () => {
+  // Fixed in fab5d0547: `scanDisk` reads a draft through `readPlaceOf`.
+  it('names a tool declared only on a draft in list_tool_setup (onBranchOnly)', async () => {
     const draft = await draftOf('admin/tool-draft');
     ok(await p.admin.tool('write_file', { branch: draft, path: `${KB}/Plugins/Draft Tools/plugin.json`, content: '{"name":"draft-tools"}\n' }), 'plugin.json');
     ok(await p.admin.tool('write_file', { branch: draft, path: `${KB}/Plugins/Draft Tools/mcp.json`, content: JSON.stringify({ mcpServers: { draftcrm: { type: 'streamable-http', url: 'https://draftcrm.example.com/mcp' } } }) }), 'mcp.json');
     await share(draft);
     const setup = ok(await p.admin.tool('list_tool_setup', { branch: draft }), 'list_tool_setup');
     expect(JSON.stringify(setup.onBranchOnly)).toContain('draftcrm');
+    // Not on the default branch, and no folder made for the asking.
+    expect(JSON.stringify(ok(await p.admin.tool('list_tool_setup', {}), 'list_tool_setup main'))).not.toContain('draftcrm');
+    expect(await fs.readdir(path.join(p.workspacesRoot, workspaceIdForBranch(refOf(draft)))).catch(() => [])).toEqual([]);
+  }, PG_TEST_TIMEOUT);
+
+  it('names a tool declared only on a draft while it is a save, before the bundle', async () => {
+    const draft = await draftOf('admin/tool-draft-saved');
+    ok(await p.admin.tool('write_file', { branch: draft, path: `${KB}/Plugins/Saved Tools/plugin.json`, content: '{"name":"saved-tools"}\n' }), 'plugin.json');
+    ok(await p.admin.tool('write_file', { branch: draft, path: `${KB}/Plugins/Saved Tools/mcp.json`, content: JSON.stringify({ mcpServers: { savedcrm: { type: 'streamable-http', url: 'https://savedcrm.example.com/mcp' } } }) }), 'mcp.json');
+    await expect(gitOf(['show', `${plain(draft)}:Plugins/Saved Tools/mcp.json`])).rejects.toThrow();
+    const setup = ok(await p.admin.tool('list_tool_setup', { branch: draft }), 'list_tool_setup');
+    expect(JSON.stringify(setup.onBranchOnly)).toContain('savedcrm');
+  }, PG_TEST_TIMEOUT);
+
+  it('answers onBranchOnly [] for a branch that does not exist', async () => {
+    const res = await p.admin.tool('list_tool_setup', { branch: 'admin/no-such-branch' });
+    if (res.status === 200) expect(res.body.onBranchOnly ?? []).toEqual([]);
+    else expect(res.status, JSON.stringify(res.body)).toBe(404);
   }, PG_TEST_TIMEOUT);
 
   it('answers conflicts when a draft is brought up to date with update_branch, and resolves them, with no folder', async () => {

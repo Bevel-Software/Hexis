@@ -357,39 +357,18 @@ describe.skipIf(!PG_ADMIN_URL)('one queue of changes, through the whole server',
   );
 
   /**
-   * The runner fails on the write's entry. `settleWrites` says "a failure is
-   * said, never acted past", and UPGRADING says "what waits on a branch is
-   * committed before the merge". `ChangeRunner.drain` never rejects: it
-   * marks the entry failed (three attempts) and resolves, so the merge goes
-   * on without the write. Pinned: the merge answers as if nothing waited.
+   * The runner fails on the write's entry. Fixed in fab5d0547: a merge or an
+   * update out of the default branch is refused (409 `branch-busy`) rather
+   * than answered without the write. An entry only waiting behind a live
+   * runner is not refused: the merge waits for it (the two "at once" tests
+   * above, which hold the runner and answer 200 `merged` with the write).
    */
-  it.fails(
-    'a merge out of the default branch whose waiting write cannot be committed refuses, or says so, instead of answering without it',
-    async () => {
-      const { p } = await started();
-      ok(await p.tool('create_branch', { branch: 'main', name: 'admin/ocq-failing' }));
-      const runner = runnerControl(p);
-      const e = page('cannot-commit.md');
-      runner.hold();
-      ok(await p.tool('write_file', { branch: 'main', path: e.tool, content: '# Cannot commit\n' }));
-      await eventually('the runner held at the write', async () => runner.waiting() > 0);
-      runner.fail('the working copy is away');
-      runner.go();
-
-      const res = await p.tool('merge_branch', { source: 'main', target: 'admin/ocq-failing' });
-      // What the merge should do: not answer a merge that lacks the write.
-      const answeredWithoutTheWrite =
-        res.status === 200 && (await p.committed(e.repo, 'admin/ocq-failing')) === null;
-      expect(answeredWithoutTheWrite).toBe(false);
-    },
-    PG_TEST_TIMEOUT,
-  );
-
   it(
-    'what the merge answers when the runner fails on the waiting write, and that nothing is lost',
+    'a merge or update out of the default branch whose waiting write cannot be committed is refused with 409 branch-busy; once requeued and committed, the same merge holds the write',
     async () => {
       const { p, knowledge } = await started();
       ok(await p.tool('create_branch', { branch: 'main', name: 'admin/ocq-failing' }));
+      ok(await p.tool('create_branch', { branch: 'main', name: 'admin/ocq-failing-follower' }));
       const runner = runnerControl(p);
       const e = page('cannot-commit.md');
       runner.hold();
@@ -398,25 +377,33 @@ describe.skipIf(!PG_ADMIN_URL)('one queue of changes, through the whole server',
       runner.fail('the working copy is away');
       runner.go();
 
-      const res = await p.tool('merge_branch', { source: 'main', target: 'admin/ocq-failing' });
-      // Observed: answered 200, `nothing-to-merge`, and the draft lacks the write.
-      expect(res.status, JSON.stringify(res.body)).toBe(200);
-      expect((res.body.outcome as { kind: string }).kind).toBe('nothing-to-merge');
+      const busy = { kind: 'branch-busy', branch: 'main', error: "A change saved on \"main\" could not be committed yet, so this would go ahead without it. Nothing was done; try again in a minute." };
+      const merge = await p.tool('merge_branch', { source: 'main', target: 'admin/ocq-failing' });
+      expect(merge.status, JSON.stringify(merge.body)).toBe(409);
+      expect(merge.body).toMatchObject(busy);
+      const update = await p.tool('update_branch', { branch: 'admin/ocq-failing-follower', from: 'main' });
+      expect(update.status, JSON.stringify(update.body)).toBe(409);
+      expect(update.body).toMatchObject(busy);
+      // Nothing was done: neither target moved, and neither holds the write.
       expect(await p.committed(e.repo, 'admin/ocq-failing')).toBeNull();
+      expect(await p.committed(e.repo, 'admin/ocq-failing-follower')).toBeNull();
       // Nothing is lost: the nodes have the write, the entry stays failed with its reason.
       expect((await p.nodes.byPath(knowledge.id, 'OCQ/cannot-commit.md'))?.content).toContain('# Cannot commit');
       const waiting = await unsettled(p);
       expect(waiting).toEqual([expect.objectContaining({ status: 'failed' })]);
       expect(waiting[0]!.last_error).toContain('the working copy is away');
 
-      // Once the cause passes, the next pass of the runner commits it, and the next merge holds it.
+      // Once the cause passes and the entry is requeued, the same merge and update go ahead and hold the write.
       runner.heal();
-      const requeued = await p.core.changeQueue.requeueFailed();
-      expect(requeued).toBe(1);
+      expect(await p.core.changeQueue.requeueFailed()).toBe(1);
       const again = ok(await p.tool('merge_branch', { source: 'main', target: 'admin/ocq-failing' })).outcome as { kind: string };
       expect(again.kind).toBe('merged');
       expect(await p.committed(e.repo, 'admin/ocq-failing')).toContain('# Cannot commit');
+      const updated = ok(await p.tool('update_branch', { branch: 'admin/ocq-failing-follower', from: 'main' })) as { kind: string };
+      expect(updated.kind).toBe('merged');
+      expect(await p.committed(e.repo, 'admin/ocq-failing-follower')).toContain('# Cannot commit');
       expect(await p.commitsOf(e.repo)).toEqual([`${ADMIN}|Add OCQ/cannot-commit.md`]);
+      expect(await unsettled(p)).toEqual([]);
     },
     PG_TEST_TIMEOUT,
   );
