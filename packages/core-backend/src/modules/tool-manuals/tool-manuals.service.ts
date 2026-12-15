@@ -1093,15 +1093,18 @@ export class ToolManualService implements IToolManualService {
   ): Promise<ScanResult> {
     // No branch, or the default branch of any repository: what is released, in every space.
     const released = branch === '' || this.kb.isDefaultBranch(branch);
-    // No branch is no branch to open: the released catalogue opens the
-    // landing branch (each space is still read on its own repository's
-    // default below), and a claim is dated in its history.
+    // What is released is read space by space, each in its own repository:
+    // no one workspace is opened for it. A draft is one branch of one.
     let wsId: string;
-    try {
-      wsId = (await this.workspaceService.getOrCreateForBranch(released ? this.kb.landingBranch : branch)).id;
-    } catch (err) {
-      if (workspaceFailure === 'throw') throw err;
-      return emptyScan();
+    if (released) {
+      wsId = this.kb.defaultWorkspaceId();
+    } else {
+      try {
+        wsId = (await this.workspaceService.getOrCreateForBranch(branch)).id;
+      } catch (err) {
+        if (workspaceFailure === 'throw') throw err;
+        return emptyScan();
+      }
     }
 
     const parsed: ToolManualDescriptor[] = [];

@@ -40,6 +40,14 @@ export class PendingSkillsService implements IPendingSkillService {
     private readonly kb: KbContext,
   ) {}
 
+  /** See `ProposalSources.listedAs`. Until told: every path is its own catalogue path. */
+  private listedAs: ((base: string, repoRelPath: string) => string | null) | null = null;
+
+  /** Say how a repository path is named in the catalogue. The spaces are built after this service. */
+  setSpaces(listedAs: (base: string, repoRelPath: string) => string | null): void {
+    this.listedAs = listedAs;
+  }
+
   async listPendingSkills(userEmail: string): Promise<PendingSkill[]> {
     // The released set, UNFILTERED by the caller's read access. A skill someone
     // else can read and this caller cannot is still released — counting it as
@@ -59,13 +67,14 @@ export class PendingSkillsService implements IPendingSkillService {
         accessControl: this.accessControl,
         versionControl: this.versionControl,
         kb: this.kb,
+        listedAs: this.listedAs ?? undefined,
       },
       userEmail,
       (p) => isSkillDoc(p, layout) && !released.has(folderOf(p)),
     );
 
-    const out: PendingSkill[] = proposed.map(({ cr, path, content, isAuthor }) => {
-      const folder = folderOf(path);
+    const out: PendingSkill[] = proposed.map(({ cr, listed, content, isAuthor }) => {
+      const folder = folderOf(listed);
       const fm = parseSkillFrontmatter(content);
       const folderName = folder.split('/').pop() ?? folder;
       const declared = resolveDeclaredId(fm.frontmatter, folderName);
@@ -96,12 +105,14 @@ export class PendingSkillsService implements IPendingSkillService {
  * catalog already supports. `Plugins/<plugin>/SKILL.md` is NOT a skill — a plugin
  * folder is not itself one.
  */
-function isSkillDoc(repoRelPath: string, layout: KbLayout): boolean {
-  const segments = repoRelPath.split('/');
+function isSkillDoc(listedPath: string, layout: KbLayout): boolean {
+  const segments = listedPath.split('/');
   if (segments[segments.length - 1] !== SKILL_DOC) return false;
-  // Under `Skills/` a skill may sit directly below the root: `Skills/<skill>/SKILL.md`.
-  if (segments[0] === layout.skillsDir) return segments.length >= 3;
-  return segments.length >= 4 && segments[0] === layout.pluginsDir;
+  // In the plugins folder of a deployment from before spaces, the folder
+  // directly below is a plugin, which is no skill itself.
+  if (segments[0] === layout.pluginsDir) return segments.length >= 4;
+  // In any other Skills & Tools space a skill may sit directly below its top: `<Space>/<skill>/SKILL.md`.
+  return segments.length >= 3;
 }
 
 /** The skill folder holding a SKILL.md. */

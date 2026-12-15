@@ -1,0 +1,108 @@
+{
+  "pages": {
+    "KnowledgeBase/Engineering/Runbook.md": "# Runbook\n\nRestart the service with `systemctl restart demo`.\n\nBack to [Overview](./Overview.md).\n",
+    "KnowledgeBase/Sales/Pricing.md": "# Pricing\n\nStandard plan: 42 EUR per seat per month.\n\nEnterprise plan: on request.\n",
+    "KnowledgeBase/Engineering/Overview.md": "# Engineering overview\n\nSee the [Runbook](Runbook.md) (relative link) and [Pricing](/KnowledgeBase/Sales/Pricing.md) (root-absolute link).\n\n![logo](../Images/logo.png)\n",
+    "KnowledgeBase/Engineering/History.md": "# History\n\nversion 4\n",
+    "KnowledgeBase/Secret/Plan.md": "# Secret plan\n\nCodename: BLUEFIN.\n",
+    "KnowledgeBase/Secret/access.md": "---\nowner:\n  - role/Admin\n---\nread:\n  - deny Bob Tester <bob@example.test>\n  - everyone\n",
+    ".bevelignore": "# test ignore\n*.tmp\nscratch/\n",
+    "Skills/Engineering/release-notes/SKILL.md": "---\nname: release-notes\ndescription: Write release notes for a demo release.\n---\n\n# Release notes\n\n1. Read the Runbook.\n2. List the changes.\n",
+    "Plugins/Weather/skills/forecast/SKILL.md": "---\nname: forecast\ndescription: Give a weather forecast with the weather tool.\n---\n\n# Forecast\n\nCall the weather tool for the city.\n",
+    "Plugins/Weather/software.bevel.hexis/tools/weather.tool": "---\nid: weather_api\ntype: inline\ndescription: Demo weather API.\ntools:\n  - name: current\n    description: Current weather for a city.\n    inputs:\n      type: object\n      properties:\n        city: { type: string }\n      required: [city]\n    outputs:\n      type: object\n      properties: {}\n    tool_call_template:\n      call_template_type: http\n      url: https://example.invalid/weather\n      http_method: GET\n---\n\nNotes: a demo tool for the upgrade proof.\n",
+    "KnowledgeBase/access.md": "---\nowner:\n  - role/Admin\n---\nread:\n  - everyone\n",
+    "KnowledgeBase/personal/admin-ab796c11-4555-4695-8a62-08c84a5bfe94/Todo.md": "# My todo\n\n- Finish the upgrade proof.\n"
+  },
+  "skills": {
+    "release-notes": "Skills/Engineering/release-notes/SKILL.md",
+    "forecast": "Plugins/Weather/skills/forecast/SKILL.md"
+  },
+  "plugins": {},
+  "tools": {
+    "weather_api": "Plugins/Weather/software.bevel.hexis/tools/weather.tool"
+  },
+  "branches": {
+    "draft": {
+      "name": "admin/draft-edits",
+      "committed": [
+        "KnowledgeBase/Engineering/Runbook.md (adds DRAFT EDIT line)",
+        "KnowledgeBase/Engineering/DraftOnly.md"
+      ],
+      "uncommittedAtStop": [
+        "KnowledgeBase/Engineering/PendingSave.md"
+      ]
+    },
+    "openCr": "admin/open-cr",
+    "mergedCrBranch": "admin/merged-cr (retired on merge)"
+  },
+  "changeRequests": {
+    "open": {
+      "number": 1,
+      "title": "Add discounts page",
+      "file": "KnowledgeBase/Sales/Discounts.md"
+    },
+    "merged": {
+      "number": 2,
+      "title": "Add enterprise plan",
+      "sha": "5e7456f93d47f1f0794aea0a994be9b9a13cee02"
+    }
+  },
+  "oldVersion": "v0.46.0 (c071a5fd5)",
+  "gitMode": "managed",
+  "folders": {
+    "knowledgeBaseDir": "KnowledgeBase",
+    "skillsDir": "Skills",
+    "pluginsDir": "Plugins"
+  },
+  "users": {
+    "admin": {
+      "email": "admin@example.test",
+      "id": "ab796c11-4555-4695-8a62-08c84a5bfe94"
+    },
+    "bob": {
+      "email": "bob@example.test",
+      "id": "57a5a6be-a0af-4642-9718-02b106c5f87d"
+    }
+  },
+  "accessRule": {
+    "file": "KnowledgeBase/Secret/access.md",
+    "deniedUser": "bob@example.test",
+    "protectedPage": "KnowledgeBase/Secret/Plan.md",
+    "openFolderRule": "KnowledgeBase/access.md (read everyone)"
+  },
+  "png": {
+    "path": "KnowledgeBase/Images/logo.png",
+    "bytes": 120,
+    "sha256": "cb853cb0531ff8c82d937724cf7ba9d0895ee313ff0baf1e2ce70617a7378d7d"
+  },
+  "personal": {
+    "plugin": "Plugins/personal/admin-ab796c11-4555-4695-8a62-08c84a5bfe94",
+    "pluginSkill": "Plugins/personal/admin-ab796c11-4555-4695-8a62-08c84a5bfe94/skills/my-notes/SKILL.md",
+    "pluginTool": "Plugins/personal/admin-ab796c11-4555-4695-8a62-08c84a5bfe94/software.bevel.hexis/tools/mytool.tool (id my_personal_tool)",
+    "knowledge": "KnowledgeBase/personal/admin-ab796c11-4555-4695-8a62-08c84a5bfe94",
+    "knowledgePage": "KnowledgeBase/personal/admin-ab796c11-4555-4695-8a62-08c84a5bfe94/Todo.md"
+  },
+  "links": {
+    "page": "KnowledgeBase/Engineering/Overview.md",
+    "relative": "Runbook.md",
+    "rootAbsolute": "/KnowledgeBase/Sales/Pricing.md",
+    "image": "../Images/logo.png",
+    "runbookBack": "./Overview.md"
+  },
+  "history": {
+    "page": "KnowledgeBase/Engineering/History.md",
+    "commits": [
+      "4b93ef6f28ba7bb1d7c1324a2b949b1da0e24b5c",
+      "2d9ab7228d11efbac3b684581c5241ee3a8a28e5"
+    ]
+  },
+  "skillsCatalogue": [
+    "forecast",
+    "release-notes",
+    "my-notes (personal)"
+  ],
+  "toolsCatalogue": [
+    "weather_api",
+    "my_personal_tool (personal)"
+  ]
+}

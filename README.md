@@ -278,6 +278,16 @@ it in the app:
 See the [approval process](../Processes/Approval.md#steps).
 ```
 
+To link a page in another space, write the path from the root, starting with
+the space's name. **Copy path** in a file's menu gives exactly this:
+
+```md
+See the [price list](/knowledge-base/Sales/Pricing.md).
+```
+
+It opens the page on that space's default branch. Moving a page rewrites the
+links that point at it, in both forms.
+
 Images work the same way. Keep them in an `assets/` folder next to the pages
 that use them, and link them relatively:
 

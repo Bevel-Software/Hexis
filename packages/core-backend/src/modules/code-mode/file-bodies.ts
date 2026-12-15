@@ -30,6 +30,7 @@ import type { IAccessControl } from '../access/index.js';
 import { canReadWorkspacePath } from '../access-model/index.js';
 import { isTmpRef, normalizeWorkspacePath } from '../kb-fs/index.js';
 import { rawMimeFor, type WorkspaceService } from '../workspace/index.js';
+import type { ReleasedPlaces } from '../spaces/index.js';
 import { PathNotFoundError, VersionControlDomainError } from '../../shared/domain-errors.js';
 import { isAbsence } from '../../shared/fs.contract.js';
 import { logger } from '../../shared/logging.js';
@@ -66,10 +67,31 @@ export class FileBodyError extends Error {
 export interface FileBodySource {
   workspaces: Pick<WorkspaceService, 'readFileBinary' | 'readTmpFile'>;
   access: Pick<IAccessControl, 'canRead'>;
-  /** The workspace of the default branch, asked on each read. */
-  workspaceId(): string;
+  /**
+   * Where a knowledge-base path is kept: the workspace of the default branch
+   * of the repository its space is in, and its path there. Null for a path
+   * in no space, or in a space with no repository.
+   */
+  placeOf(wsPath: string): { workspaceId: string; wsPath: string } | null;
   /** The folder the knowledge base sits in, which a path may or may not carry. */
   kbDirName: string;
+}
+
+/**
+ * `FileBodySource.placeOf` over the deployment's spaces: a path below the
+ * knowledge-base folder names its space first, and is kept in the workspace
+ * of the default branch of the repository that space is in, at its path
+ * there. Null for a path in no space, and for a space kept in the database
+ * (it has no repository, so no workspace to read the file in).
+ */
+export function spaceFilePlaces(places: Pick<ReleasedPlaces, 'of'>, kbDirName: string): FileBodySource['placeOf'] {
+  return (wsPath) => {
+    const below = wsPath.startsWith(`${kbDirName}/`) ? wsPath.slice(kbDirName.length + 1) : null;
+    if (below === null) return null;
+    const place = places.of(below);
+    if (!place.space || place.space.repositoryKey === null) return null;
+    return { workspaceId: place.wsId, wsPath: `${kbDirName}/${place.path}` };
+  };
 }
 
 /** The person a file is read for: a staged ref resolves in their own tmp folder (by id), a repository path by their read access (by email). */
@@ -112,8 +134,10 @@ export function fileBodyReader(source: FileBodySource): { read(owner: FileBodyOw
     read: async (owner, ref) => {
       if (!owner) throw notReadable(ref);
       if (isTmpRef(ref)) return orNotReadable(ref, () => source.workspaces.readTmpFile(owner.id, ref));
-      const workspaceId = source.workspaceId();
-      const wsPath = normalizeWorkspacePath(ref, source.kbDirName);
+      // The path names its space first, as every agent path does; it is judged and read where that space keeps it.
+      const place = source.placeOf(normalizeWorkspacePath(ref, source.kbDirName));
+      if (!place) throw notReadable(ref);
+      const { workspaceId, wsPath } = place;
       const canRead = (w: string, email: string, rel: string) => source.access.canRead(w, email, rel);
       if (!(await canReadWorkspacePath(canRead, workspaceId, owner.email, source.kbDirName, wsPath))) throw notReadable(ref);
       return orNotReadable(ref, () => source.workspaces.readFileBinary(workspaceId, wsPath));

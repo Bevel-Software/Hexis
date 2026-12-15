@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { FILE_PATH_FORMAT, FileBodyError, fileBodyPlan, fileBodyReader, installFileBodies } from '../file-bodies.js';
+import { FILE_PATH_FORMAT, FileBodyError, fileBodyPlan, fileBodyReader, installFileBodies, spaceFilePlaces } from '../file-bodies.js';
 import { PathNotFoundError } from '../../../shared/domain-errors.js';
+import { branchRefFor, workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { releasedPlacesOf } from '../../../__tests__/released-places.js';
+import type { SpaceView } from '../../spaces/index.js';
 
 /**
  * A tool whose body is declared a file path goes out with the file's bytes in
@@ -289,7 +292,8 @@ describe('fileBodyReader', () => {
           return path.split('/')[0] !== 'Private';
         },
       },
-      workspaceId: () => 'main',
+      // Every path is kept where it is written: this gate's workspace, as it came.
+      placeOf: (wsPath) => ({ workspaceId: 'main', wsPath }),
       kbDirName: 'knowledge-base',
     });
     return { r, asked, read, staged };
@@ -327,5 +331,99 @@ describe('fileBodyReader', () => {
     await expect(r.read(owner, 'Sales/../Private/report.pdf')).rejects.toThrow(/outside the knowledge base repository/);
     expect(asked).toEqual([]);
     expect(read).toEqual([]);
+  });
+});
+
+describe('fileBodyReader over the spaces (spaceFilePlaces, as the composition root wires it)', () => {
+  const owner = { id: 'u1', email: 'ana@example.com' };
+  const KB = 'knowledge-base';
+  const defaults = { defaultBranchName: 'main', defaultBranchOfRepository: (key: string) => branchRefFor(key, 'main') };
+  const space = (over: Partial<SpaceView> & Pick<SpaceView, 'name' | 'repositoryKey' | 'folder'>): SpaceView => ({
+    id: `space-${over.name}`,
+    app: 'knowledge',
+    kind: 'space',
+    formerNames: [],
+    ...over,
+  });
+  const SPACES: SpaceView[] = [
+    // A folder of the shared first repository, named otherwise than its folder.
+    space({ name: 'Handbook', repositoryKey: 'primary', folder: 'KnowledgeBase' }),
+    // A space that is a whole repository of its own.
+    space({ name: 'Legal', repositoryKey: 'legal', folder: '' }),
+    // A personal space: kept in the database only, so in no repository.
+    space({ name: "Ana's Knowledge", kind: 'personal', ownerUserId: 'u1', repositoryKey: null, folder: '' }),
+  ];
+  const PRIMARY = workspaceIdForBranch(branchRefFor('primary', 'main'));
+  const LEGAL = workspaceIdForBranch(branchRefFor('legal', 'main'));
+
+  /** A gate that closes `Contract-secret.pdf` to the caller; files are read as `<workspace>|<path>`. */
+  function reader() {
+    const asked: string[] = [];
+    const read: string[] = [];
+    const r = fileBodyReader({
+      workspaces: {
+        readFileBinary: async (ws, wsPath) => {
+          read.push(`${ws}|${wsPath}`);
+          if (wsPath.endsWith('gone.pdf')) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+          return Buffer.from(`bytes of ${ws}|${wsPath}`);
+        },
+        readTmpFile: async () => Buffer.from('staged'),
+      },
+      access: {
+        canRead: async (ws, _email, path) => {
+          asked.push(`${ws}|${path}`);
+          return !path.endsWith('Contract-secret.pdf');
+        },
+      },
+      placeOf: spaceFilePlaces(releasedPlacesOf(defaults, SPACES), KB),
+      kbDirName: KB,
+    });
+    return { r, asked, read };
+  }
+  const refusal = (ref: string) => `"${ref}" is not a file you can read, so it cannot be sent`;
+
+  it('reads a file of a space that is a repository of its own in the default branch of that repository, at its path there', async () => {
+    const { r, asked, read } = reader();
+    expect(Buffer.from(await r.read(owner, 'Legal/Contracts/Lease.pdf')).toString()).toBe(`bytes of ${LEGAL}|${KB}/Contracts/Lease.pdf`);
+    expect(asked).toEqual([`${LEGAL}|Contracts/Lease.pdf`]);
+    expect(read).toEqual([`${LEGAL}|${KB}/Contracts/Lease.pdf`]);
+    // Written with the knowledge-base folder in front, it is the same file.
+    expect(Buffer.from(await r.read(owner, `/${KB}/Legal/Contracts/Lease.pdf`)).toString()).toBe(`bytes of ${LEGAL}|${KB}/Contracts/Lease.pdf`);
+  });
+
+  it('reads a file of a folder space of the shared repository under its folder, not under the name of the space', async () => {
+    const { r, asked, read } = reader();
+    expect(Buffer.from(await r.read(owner, 'Handbook/Onboarding/Welcome.pdf')).toString()).toBe(`bytes of ${PRIMARY}|${KB}/KnowledgeBase/Onboarding/Welcome.pdf`);
+    expect(asked).toEqual([`${PRIMARY}|KnowledgeBase/Onboarding/Welcome.pdf`]);
+    expect(read).toEqual([`${PRIMARY}|${KB}/KnowledgeBase/Onboarding/Welcome.pdf`]);
+    // The folder's own name is no space: it is refused, and nothing is asked or read.
+    const viaFolder = reader();
+    await expect(viaFolder.r.read(owner, 'KnowledgeBase/Onboarding/Welcome.pdf')).rejects.toThrow(refusal('KnowledgeBase/Onboarding/Welcome.pdf'));
+    expect([...viaFolder.asked, ...viaFolder.read]).toEqual([]);
+  });
+
+  it('refuses a path in no space with the one refusal, asking and reading nothing', async () => {
+    const { r, asked, read } = reader();
+    for (const ref of ['Nowhere/report.pdf', 'report.pdf']) await expect(r.read(owner, ref)).rejects.toThrow(refusal(ref));
+    expect([...asked, ...read]).toEqual([]);
+  });
+
+  it('refuses a file of a personal space, which is kept in the database and has no repository to read it in', async () => {
+    const { r, asked, read } = reader();
+    const ref = "Ana's Knowledge/Notes/plan.pdf";
+    await expect(r.read(owner, ref)).rejects.toThrow(refusal(ref));
+    expect([...asked, ...read]).toEqual([]);
+  });
+
+  it('answers a file the caller may not read exactly as one that is not there, and reads it not at all', async () => {
+    const { r, read } = reader();
+    const closed = await r.read(owner, 'Legal/Contract-secret.pdf').catch((err: unknown) => err as Error);
+    const missing = await r.read(owner, 'Legal/gone.pdf').catch((err: unknown) => err as Error);
+    expect(closed).toBeInstanceOf(FileBodyError);
+    expect(missing).toBeInstanceOf(FileBodyError);
+    expect(closed.message).toBe(refusal('Legal/Contract-secret.pdf'));
+    expect(missing.message).toBe(refusal('Legal/gone.pdf'));
+    expect((closed as FileBodyError).data).toEqual({ ...(missing as FileBodyError).data, error: closed.message });
+    expect(read).toEqual([`${LEGAL}|${KB}/gone.pdf`]);
   });
 });

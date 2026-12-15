@@ -50,8 +50,18 @@ releases did at every start: `Groups/` becomes `Plugins/`, each plugin folder
 gets its `plugin.json`, and personal plugins move to `Plugins/personal/`.
 After that first start the layout is not checked again.
 
-Apart from that one migration, the start no longer writes files into a
-repository:
+The first start on this release also commits to the repository, once, as
+`Bevel Workflow`:
+
+- Each Markdown page that has no id gets one, as an `id:` line at its top.
+  The rest of the page is unchanged. One commit per page.
+- Each `access.md` is rewritten as a copy of the access settings, which now
+  live in the database. Edits made to an `access.md` by hand are no longer
+  read.
+
+Expect a number of small commits after the upgrade. A later start adds none.
+
+Apart from that, the start no longer writes files into a repository:
 
 - No `.bevelignore`, `.gitignore` or `access.md` is added at its root. An
   empty repository gets one empty commit, so its default branch exists.
