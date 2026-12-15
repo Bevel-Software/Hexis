@@ -3068,7 +3068,6 @@ export class WorkspaceService implements IWorkspaceService {
     await this.withResolvedPathTurn(absolutePath, async () => {
       await assertNotGitInternals(workspaceDir, relativePath, absolutePath);
       await fs.rm(absolutePath, { recursive: true, force: true });
-      await this.diffService?.markUserDeleted(workspaceId, relativePath);
     });
   }
 
@@ -3185,10 +3184,6 @@ export class WorkspaceService implements IWorkspaceService {
         throw new EntryExistsError(err.entryKind, newRelativePath);
       }
       throw err;
-    }
-    if (this.diffService) {
-      await this.diffService.markUserDeleted(workspaceId, oldRelativePath);
-      await this.diffService.syncFromDisk(workspaceId, newRelativePath);
     }
   }
 
@@ -3531,8 +3526,6 @@ export class WorkspaceService implements IWorkspaceService {
         }
         throw err;
       }
-      // Inside the turn, so the baseline follows the order the writes landed in.
-      await this.diffService?.syncFromDisk(workspaceId, relativePath);
     });
   }
 
@@ -3644,7 +3637,6 @@ export class WorkspaceService implements IWorkspaceService {
       await this.assertNotThroughLink(absolutePath, workspaceDir);
       await fs.mkdir(path.dirname(absolutePath), { recursive: true });
       await fs.writeFile(absolutePath, data);
-      await this.diffService?.syncFromDisk(workspaceId, relativePath);
     });
   }
 
@@ -4156,8 +4148,6 @@ export class WorkspaceService implements IWorkspaceService {
       }
     });
     const landed = extracted.filter((p) => !refusedAtLock.has(p) && !obstructed.has(p));
-    // The diff baseline is a checkout's.
-    if (!files) for (const written of new Set(landed)) await this.diffService?.syncFromDisk(workspaceId, written);
     if (sharingPending) throw sharingPending;
 
     return {

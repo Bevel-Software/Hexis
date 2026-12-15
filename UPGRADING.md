@@ -67,6 +67,22 @@ connection are on the admin's **Deployment** page.
 If you copied a compose file from an earlier release, take this release's:
 it still passes the variables above through, which the first start needs.
 
+### Agent changes are reviewed on drafts only (next release)
+
+The panel that lists what an agent changed, with accept and revert, works on
+a draft. On a default branch a change is live at once and there is nothing to
+review; the panel stays empty there. Earlier releases kept a copy of every
+page of each branch under the backups volume to compare against. Those copies
+are no longer read or written.
+
+### A change that cannot be merged becomes a change request (next release)
+
+When a change saved in Hexis and a change on the git host touch the same
+file and cannot be merged, the branch keeps the host's version. The Hexis
+change is put on a draft, and a change request into the default branch is
+opened as its author, where the conflict is resolved. Nobody is notified:
+look for it in the list of change requests. The server log names it too.
+
 ### Ignore rules start at a space's root (next release)
 
 A `.bevelignore` applies from the folder it is in, down. The first one that

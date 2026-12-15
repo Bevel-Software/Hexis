@@ -1,6 +1,6 @@
 import type { LocalFilesystem } from '@mastra/core/workspace';
 import type { IVersionControlService } from '@bevel-software/platform-shared';
-import { LockingFilesystem, ReadOnlyFilesystem } from '../kb-fs/index.js';
+import { ReadOnlyFilesystem } from '../kb-fs/index.js';
 import type { ICreatorAccess } from '../access-model/index.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { LockingFilesystemContext } from '../kb-fs/index.js';
@@ -129,7 +129,9 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
       const fs =
         auth.scope === 'write'
           ? // A default branch answers its own: inside a space its changes are changes to the nodes.
-            ((await deps.draftWrites?.writerFor(workspaceId, lock)) ?? new LockingFilesystem({ basePath, contained: true }, lock))
+            // With no writer the branch is the default branch of a repository
+            // that has no space: nothing can be written there, so it is read only.
+            ((await deps.draftWrites?.writerFor(workspaceId, lock)) ?? new ReadOnlyFilesystem({ basePath, contained: true }))
           : new ReadOnlyFilesystem({ basePath, contained: true });
       fsCache.set(branch, fs);
       return fs;

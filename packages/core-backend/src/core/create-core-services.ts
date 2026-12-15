@@ -1442,16 +1442,8 @@ async function buildCoreServices(
     // So a change made through one server-worker drops the others' cached requests.
     state.signal,
   );
-  const diffService = new DiffService(
-    workspaceService,
-    workspaceMutex,
-    config.workspacesRoot,
-    config.backupsRoot,
-    kbDirName,
-    disk,
-  );
-  // The review panel a draft opens with reads a draft with no checkout from the repository too.
-  diffService.readCheckoutlessFromStore();
+  // The review of what an agent changed on a draft: read from the repository, kept as rows.
+  const diffService = new DiffService(workspaceService, workspaceMutex, kbDirName);
   diffService.reviewDraftsWith(draftReview);
   // Neither a save not in a commit yet nor what a review row holds is named by a branch: the repository keeps them through its collections.
   // Each repository keeps what its own drafts hold (see `kbRepositories` for the others).

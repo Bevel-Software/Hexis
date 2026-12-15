@@ -6,7 +6,7 @@ import type { Router, RequestHandler } from 'express';
 import { createAuthRoutes } from '../modules/auth/auth.routes.js';
 import { authCookieSecure } from '../modules/auth/auth.middleware.js';
 import { createWorkspaceRoutes } from '../modules/workspace/workspace.routes.js';
-import { LockingFilesystem } from '../modules/kb-fs/index.js';
+import type { LockingFilesystem } from '../modules/kb-fs/index.js';
 import {
   createAgentUploadRoutes,
   isAgentUploadRawBodyPath,
@@ -763,11 +763,11 @@ export async function createCoreServer(
         kbDirName: core.kb.kbDirName,
         creatorAccess: core.creatorAccess,
       };
-      return (
-        // The person's own writes: nothing of them is left for that person to review.
-        ((await core.draftWrites.writerFor(workspaceId, lock, 'person')) as LockingFilesystem | null) ??
-        new LockingFilesystem({ basePath: await core.workspaceService.getWorkspacePath(workspaceId), contained: true }, lock)
-      );
+      // The person's own writes: nothing of them is left for that person to review.
+      const writer = (await core.draftWrites.writerFor(workspaceId, lock, 'person')) as LockingFilesystem | null;
+      // No writer: the default branch of a repository with no space, where nothing can be written.
+      if (!writer) throw Object.assign(new Error('Nothing can be written here: this repository has no space.'), { status: 404 });
+      return writer;
     },
   ));
   // Version control is the only branches / changes / change-request surface. The
