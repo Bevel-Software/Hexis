@@ -10,7 +10,8 @@ import { type IGitRunner } from '../../shared/git.contract.js';
 
 /** What the repo service asks the compiler for — the one seam it has. */
 export interface MarketplaceCompiler {
-  sourceCommit(): Promise<string>;
+  /** What the next compile for this person would read: the shared source, and their own skills. */
+  sourceCommit(audience: { userEmail: string }): Promise<string>;
   compileFor(
     audience: { userEmail: string },
     /** The commit the tree is compiled from, when the caller already read it. */
@@ -115,7 +116,7 @@ export class MarketplaceRepoService {
     return this.locks.run(`ns:${namespace}`, async () => {
       const last = await this.readSidecar(namespace);
       const head = await this.headOf(namespace);
-      let current = await this.compiler.sourceCommit();
+      let current = await this.compiler.sourceCommit({ userEmail: user.email });
       if (last === current && head !== null) {
         // Unchanged source is still a served namespace: its HEAD is checked
         // on every fetch (a read) and written only when it is missing, so a
@@ -135,7 +136,7 @@ export class MarketplaceRepoService {
       // served the latest attempt rather than never.
       let tree = await this.compiler.compileFor({ userEmail: user.email }, current);
       for (let attempt = 0; attempt < 3; attempt++) {
-        const after = await this.compiler.sourceCommit();
+        const after = await this.compiler.sourceCommit({ userEmail: user.email });
         if (after === current) break;
         current = after;
         tree = await this.compiler.compileFor({ userEmail: user.email }, current);

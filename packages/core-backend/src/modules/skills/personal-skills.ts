@@ -22,6 +22,8 @@ import { isSafeSkillName, parseSkillFrontmatter } from './skills.service.js';
 export interface PersonalSkill {
   /** `path` is the catalogue path: `<Space name>/<folder>`. */
   readonly summary: SkillSummary;
+  /** The whole `SKILL.md`, as it is kept. */
+  readonly raw: string;
   readonly body: string;
   readonly allowedTools?: string[];
   /** Catalogue paths of the bundled files. */
@@ -85,6 +87,7 @@ export class PersonalSkills {
       const texts = new Map(bundled.map((node) => [below(node), node.content]));
       out.push({
         summary: { name, description: parsed.description, version: parsed.version, path: listed },
+        raw: skillMd.content,
         body: parsed.body,
         allowedTools: parsed.allowedTools,
         files: bundled.map((node) => `${listed}/${below(node)}`).sort(),

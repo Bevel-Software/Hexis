@@ -60,7 +60,6 @@ describe('membership by link', () => {
       'deploy',
       'outreach',
     ]);
-    expect(filterLibraryItems(items, { kind: 'ungrouped' }, '').map((i) => i.name)).toEqual(['mine']);
     expect(pluginCounts(items)).toEqual([
       { plugin: 'GTM', count: 2 },
       { plugin: 'Ops', count: 1 },

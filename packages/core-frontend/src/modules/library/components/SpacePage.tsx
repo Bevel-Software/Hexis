@@ -21,7 +21,6 @@ import { useLibrary, type LibraryItem } from '../state/library-data';
 import { urlForLibraryItem } from '../routes/library-paths';
 import { filterLibraryItems } from '../utils/status';
 import { pluginEntriesFor } from '../utils/plugin-entries';
-import { personalPluginName } from '../utils/personal-plugin';
 import { kindOfEntry } from '../utils/row-kind';
 import { useSpaceFiles } from '../hooks/useSpaceFiles';
 import { PluginRows } from './PluginRows';
@@ -78,7 +77,6 @@ function CatalogueSlice({ space, query }: { space: ReachableSpace; query: string
   const data = useLibrary();
   const navigate = useNavigate();
   const { kbDirName } = useWorkspace();
-  const personalLabel = personalPluginName();
   // The catalogue names every item by its space's name and the path inside it.
   const holder = cataloguePrefixOf(space);
   const items = useMemo(
@@ -91,10 +89,10 @@ function CatalogueSlice({ space, query }: { space: ReachableSpace; query: string
   );
   const plugins = useMemo(
     () =>
-      pluginEntriesFor(data.items, data.pluginSummaries, { kind: 'all' }, data.teams, query, personalLabel).filter(
+      pluginEntriesFor(data.items, data.pluginSummaries, { kind: 'all' }, data.teams, query).filter(
         (entry) => entry.summary?.folders.some((folder) => folderHolds(holder, folder)) ?? false,
       ),
-    [data.items, data.pluginSummaries, data.teams, query, personalLabel, holder],
+    [data.items, data.pluginSummaries, data.teams, query, holder],
   );
   const count = plugins.length + items.length;
   const open = (item: LibraryItem) => {

@@ -11,8 +11,8 @@ import { filterLibraryItems, isInPlugin, pluginsOfItem, type LibraryFilter, type
  * summaries missed still proves the plugin is there).
  */
 export interface PluginEntry {
-  /** Identity — what the row navigates by. `null` for the caller's own space. */
-  name: string | null;
+  /** Identity — what the row navigates by. */
+  name: string;
   label: string;
   summary: PluginSummary | null;
   skillCount: number;
@@ -33,11 +33,10 @@ export function ownedLensOf(
   items: readonly LibraryItem[],
   summaries: readonly PluginSummary[],
   teams: readonly TeamAccess[],
-  personalLabel: string,
 ): { count: number; attention: number } {
   const filter: LibraryFilter = { kind: 'owned' };
   const cards = filterLibraryItems(items, filter, '', teams);
-  const plugins = pluginEntriesFor(items, summaries, filter, teams, '', personalLabel);
+  const plugins = pluginEntriesFor(items, summaries, filter, teams, '');
   return {
     count: cards.length + plugins.length,
     attention: cards.filter((i) => i.status.state !== 'ok').length,
@@ -64,9 +63,8 @@ export function pluginEntriesFor(
   filter: LibraryFilter,
   teams: readonly TeamAccess[],
   query: string,
-  personalLabel: string,
 ): PluginEntry[] {
-  if (filter.kind === 'group' || filter.kind === 'ungrouped') return [];
+  if (filter.kind === 'group') return [];
   const q = query.trim().toLowerCase();
   const matches = (label: string) => !q || label.toLowerCase().includes(q);
 
@@ -79,18 +77,6 @@ export function pluginEntriesFor(
   const teamItems = filter.kind === 'team' ? filterLibraryItems(items, filter, '', teams) : null;
 
   const entries: PluginEntry[] = [];
-  if (filter.kind !== 'team') {
-    entries.push({
-      name: null,
-      label: personalLabel,
-      summary: null,
-      skillCount: countKind(items, null, 'skill'),
-      toolCount: countKind(items, null, 'integration'),
-      attention: 0,
-      urgent: false,
-      member: true,
-    });
-  }
   for (const name of [...names].sort((a, b) => a.localeCompare(b))) {
     const summary = summaries.find((g) => g.name === name) ?? null;
     const derivedSkills = countKind(items, name, 'skill');
