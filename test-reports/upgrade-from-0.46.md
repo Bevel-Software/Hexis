@@ -64,3 +64,84 @@ UPGRADING.md says "You can upgrade from any earlier release"; the newest assumed
 
 ## Not tested
 On the new server bob (not an admin) sees the folder name `admin-<id>` under `KnowledgeBase/personal` but cannot read in it; whether 0.46 showed that name too was not checked. Also not checked: whether `list_tool_setup` is empty on a fresh deployment of this branch.
+
+---
+
+# Round 2: new head 4c06e8c03
+
+Snapshot restored with `reset.sh`. `new` is at `feat/spaces-and-nodes` 4c06e8c03 (includes 8013ad667 "the tool catalogue is read with no workspace of its own"), rebuilt (shared, mcp-core, core-backend). The server was started with `NODE_OPTIONS="--require test-reports/upgrade-from-0.46/pg-overlap-probe.cjs --trace-deprecation --stack-trace-limit=200"`. The probe is a test-only preload that logs both SQL texts when a query is sent on a busy pg client. No production code was changed.
+
+## Parts 4–6 again
+| Check | Result |
+|---|---|
+| Start, `/api/ready` | PASS: 200 after ~4 s. Warn lines: only the `gitMode` warning; plus the pg DeprecationWarning (item 2) |
+| First-start commits | 13 × Bevel Workflow, as in round 1 (now documented) |
+| Spaces | PASS: KnowledgeBase, Plugins, Skills, plus admin's two personal spaces after `my_plugin` |
+| Page text | Body unchanged after the `id` block on all pages; access.md files rewritten (now intended) |
+| PNG | PASS: sha256 cb853cb0…, 120 bytes |
+| `list_skills` / `get_skill` | PASS |
+| Access rule | PASS: bob refused `Secret/Plan.md`; admin allowed |
+| Draft | PASS: still holds Runbook, DraftOnly and PendingSave edits; CR #3 merged bdd1e186 |
+| Open / merged CR | PASS: #1 open → merged 66bf8e53; #2 still merged |
+| Links | PASS: `resolve-path` gives runbook, pricing, overview |
+| History | PASS: History.md shows c149b466 (id), 4b93ef6f, 2d9ab722 |
+| Personal plugin / folder | PASS: `my_plugin` → `{"path":"admin's Skills and Tools","created":true}`; `my_knowledge_folder` → `{"path":"admin's Knowledge","created":true}`; old content is now in those spaces |
+| Second restart | PASS: no new commit on any branch (only the `refs/kb-kept/content` tree ref moved, as in round 1). Same gitMode warning and the same pg overlap again |
+| After the upgrade | PASS: new page, `move_file` (3 links rewritten, none left), draft `admin/after-upgrade`, CR #4 merged |
+| UPGRADING.md vs 0.46 | Unchanged: nothing in it assumes a version newer than 0.46 |
+
+## 1. Tool catalogue — PASS (fixed)
+- Before `my_plugin`, `list_tool_setup` (admin) lists `my_personal_tool` and `weather_api`, and `invalid` is `[]`. `GET /api/tools` returns 200 with the same two. `GET /api/tools/weather_api/manual` returns 200 with the UTCP manual (tool `current`).
+- After `my_plugin`, `my_personal_tool` is listed at `admin's Skills and Tools/software.bevel.hexis/tools/mytool.tool`, and `GET /api/tools/my_personal_tool/manual` returns 200.
+- A `.tool` written after the upgrade (`after.tool`, id `after_upgrade_tool`) shows up in both `list_tool_setup` and `GET /api/tools`; its manual returns 200.
+
+## 2. pg DeprecationWarning — the code path
+`--trace-deprecation` alone stops at an async boundary. This is the full trace (drizzle frames kept, 200-frame limit):
+```
+DeprecationWarning: Calling client.query() when the client is already executing a query is deprecated and will be removed in pg@9.0. ...
+    at KeyedClient.query (node_modules/.pnpm/pg@8.22.0/node_modules/pg/lib/client.js:715:7)
+    at KeyedClient.query (packages/core-backend/src/modules/database/connection.ts:167:26)
+    at drizzle-orm/src/node-postgres/session.ts:161:26
+    at NodePgPreparedQuery.queryWithCache (drizzle-orm/src/pg-core/session.ts:71:18)
+    at drizzle-orm/src/node-postgres/session.ts:160:17
+    at Object.startActiveSpan (drizzle-orm/src/tracing.ts:27:11)
+    at drizzle-orm/src/node-postgres/session.ts:154:32
+    at Object.startActiveSpan (drizzle-orm/src/tracing.ts:27:11)
+    at NodePgPreparedQuery.execute (drizzle-orm/src/node-postgres/session.ts:134:17)
+    at drizzle-orm/src/pg-core/query-builders/select.ts:1120:27
+    at Object.startActiveSpan (drizzle-orm/src/tracing.ts:27:11)
+    at PgSelectBase.execute (drizzle-orm/src/pg-core/query-builders/select.ts:1119:17)
+    at PgSelectBase.then (drizzle-orm/src/query-promise.ts:31:15)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+```
+The trace has no Hexis frame above `connection.ts`, because drizzle's thenable is awaited. The probe printed the queries that collided on one client, at every start (first and second):
+- `#1` NEW and ACTIVE are both `select "id", "public_id", … from "nodes" where ("nodes"."kind" = $1 and "nodes"."space_id" is null and "nodes"."path" is null and "nodes"."deleted_at" is null) order by "nodes"."created_at", "nodes"."name", "nodes"."id"`, which is `NodeStore.listOutsideSpaces` (`modules/nodes/node.store.ts:84`).
+- `#2` NEW is `select "value" from "deployment_settings" where "deployment_settings"."key" = $1 limit $2`, while the nodes query is still active and a second one is queued.
+
+These are exactly the three queries of `DbRolesGroupsStore.read()` (`modules/roles-groups/db-roles-groups.store.ts:49-54`), which runs them in `Promise.all` on one executor `on`. Within one process the three can only share a pg client when `on` is a transaction. That is `change()` (same file, line ~65): `this.db.transaction(async (tx) => { … pg_advisory_xact_lock … const before = await this.read(tx); …`. So three queries run at once inside the roles-groups transaction. Which start-up step calls `change()` was not traced.
+
+## 3. Bob sees `admin-<id>` under `KnowledgeBase/personal` — FAIL (new behaviour)
+- **0.46** (same snapshot, same call): `list_files {branch:"main",path:"KnowledgeBase/personal"}` as bob → `{"path":"knowledge-base/KnowledgeBase/personal","entries":[]}`.
+- **New head**, before `my_plugin`, the same call as bob → `{"entries":[{"name":"admin-ab796c11-4555-4695-8a62-08c84a5bfe94","type":"directory","canWrite":false}]}`.
+- Only that call shows it. Bob gets "You don't have permission" from `list_files` and `file_stat` on the folder itself. `grep {pattern:"todo",ignore_case:true}` → `[]`. `GET /api/workspace/~primary~main/files` (the app's tree) lists `personal` but not `admin-<id>`. `resolve-path` → 404. `kb-files` does not include it.
+- Both versions show bob the `personal` folder itself under `KnowledgeBase`. Bob cannot read `Plugins` at all in either version.
+
+## 4. Marketplace — PASS
+Fetched with a connection key from `POST /api/mcp/external-api-keys`, through `git clone http://127.0.0.1:3101/git/marketplace.git` (Bearer key), and the GitHub-shaped `GET /api/v3/repos/git/marketplace/zipball/HEAD` (200).
+- **Admin, 0.46 baseline:** `skills/{forecast,my-notes,release-notes}`, `plugins/weather/skills/forecast`, `plugins/skills-and-knowledge/skills/{my-notes,release-notes}`, `plugins/hexis-all/skills/{3}`.
+- **Admin, new head before `my_plugin`:** identical file list.
+- **Admin, after `my_plugin`:** the marketplace was recompiled, still with the same SKILL.md list, `my-notes` included. The zipball returns the same 9 SKILL.md files.
+
+## 5. Bob sees nothing of admin's — PASS
+`list_skills` → `{"skills":[]}`. `list_tool_setup` → `{"tools":[]}`. `GET /api/tools` → `{"tools":[],"invalid":[]}`. `GET /api/tools/my_personal_tool/manual` → 404. Bob's marketplace (git and zipball) has no SKILL.md, and no file mentions `my-notes`, `my_personal_tool` or `personal`, before or after the move. These match bob's 0.46 baseline.
+
+## 6. App endpoints over HTTP (admin and bob)
+| Call | Answer |
+|---|---|
+| `GET /api/config` | 200: `branchModel.defaultBranch` `~primary~main`, `kbLayout` KnowledgeBase/Skills/Plugins |
+| `GET /api/spaces` | 200 (admin: 5 spaces incl. personal; bob: KnowledgeBase only, `mayManage:false`) |
+| `GET /api/workspace` (the bootstrap `getOrCreateWorkspace`), also `?branch=~primary~main` | 200, workspace `~primary~main` |
+| `GET /api/workspace?branch=main` | **404 `{"kind":"branch-not-found","branch":"main","error":"There is no branch named main."}`**. 0.46's app URLs were `/workspace/main/<path>`. Whether the new frontend turns such a URL into `~primary~main` before calling was not checked (the frontend was not run). MCP tools still accept `main` |
+| `GET /api/workspace/~primary~main/files`, `/kb-files`, `/file?path=…Overview.md`, `/workflow/branches`, `GET /api/auth/me` | 200 for both. Bob's `kb-files` has no Secret or personal file |
+
+Scripts added: `pg-overlap-probe.cjs`, `marketplace-clone.sh`.
