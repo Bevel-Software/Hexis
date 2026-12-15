@@ -1181,7 +1181,7 @@ export function registerVersionControlTools(
         throw new ToolError('Give `from` and `to` (two branches), or `at` (one commit).', 400);
       }
       // A branch named plainly is one of the repository the file is in, as `branch` is.
-      const inRepository = (name: string): string => (isBranchRef(name) ? name : siblingBranchRef(branch, name));
+      const inRepository = (name: string): string => (isBranchRef(name) || !isBranchRef(branch) ? name : siblingBranchRef(branch, name));
       const from = inRepository(args.from);
       const to = inRepository(args.to);
       const compared = await ctx.versionControlService.compareFile(workspaceId, path, from, to, async (sides) => {
