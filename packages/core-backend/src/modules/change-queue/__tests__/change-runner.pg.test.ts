@@ -544,12 +544,15 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
   });
 
   describe('a runner that starts while another is applying', () => {
-    // reviveApplying puts back every applying entry, also one a live runner
-    // holds. Here the live runner was paused before it put the entry's files
-    // into the tree (checkoutDir); the new one applies both entries; the
-    // live one then writes the first entry's older text and commits it over
-    // the second. Git ends with the text the nodes left behind.
-    it.fails('commits nothing twice and leaves git with the last text', async () => {
+    // Was pinned: reviveApplying put back every applying entry, also one a
+    // live runner held, and the live runner then committed the first entry's
+    // older text over the second. Since 40bf61b0b a claim is timed
+    // (`claimedAt`): only one older than STALE_CLAIM_MS is put back, and a
+    // runner asks `holds` before it commits. The live runner is paused before
+    // it puts the entry's files into the tree (checkoutDir); the runner that
+    // starts meanwhile leaves its young claim alone, and so the second entry
+    // too, which waits behind it.
+    it('commits nothing twice and leaves git with the last text', async () => {
       const repo = newRepo();
       const first = await save(repo, 'One', [write('f/n.md', '1')]);
       await save(repo, 'Two', [write('f/n.md', '2')]);
@@ -575,7 +578,8 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
       await reached;
       const started = new ChangeRunner({ queue, bytes: noBytes, checkoutDir: async () => repo.work, commit: (entry, paths) => commitAs(repo, entry, paths) });
       await started.drainAll();
-      expect(history(repo).map((c) => c.message)).toEqual(['One', 'Two']);
+      // Nothing: the first entry is the live runner's, and the second waits behind it.
+      expect(history(repo).map((c) => c.message)).toEqual([]);
       release();
       await running;
       expect(history(repo).map((c) => c.message)).toEqual(['One', 'Two']);
