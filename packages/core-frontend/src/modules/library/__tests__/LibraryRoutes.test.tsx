@@ -1003,6 +1003,23 @@ describe('LibraryRoutes: spaces', () => {
     expect(within(nav()).getByRole('button', { name: /^Everything/ })).toHaveAttribute('aria-current', 'false');
   });
 
+  // D121: an item in no plugin has no personal row to live under; it is listed
+  // where it lies, on Everything and on its space's page, and no personal row
+  // stands on either.
+  it('lists an item in no plugin on Everything and on its space\'s page, with no personal row', async () => {
+    renderWithSpaces('/skills-and-tools', [SKILLS, PLUGINS_SPACE]);
+    await screen.findByRole('heading', { name: 'Everything', level: 1 });
+    expect(await within(main()).findByTestId('library-card-skill-scratch')).toBeInTheDocument();
+    expect(within(main()).queryByRole('button', { name: new RegExp(`^${TEST_PERSONAL_GROUP}`) })).toBeNull();
+
+    fireEvent.click(within(nav()).getByRole('button', { name: 'Skills' }));
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/Skills'));
+    expect(await screen.findByRole('heading', { name: 'Skills', level: 1 })).toBeInTheDocument();
+    expect(await within(main()).findByTestId('library-row-skill-scratch')).toBeInTheDocument();
+    expect(within(main()).queryByTestId('library-row-skill-outreach')).toBeNull();
+    expect(screen.queryByText(TEST_PERSONAL_GROUP)).toBeNull();
+  });
+
   it('goes home when the address names no space the person may open, in this app', async () => {
     renderWithSpaces('/skills-and-tools/Gone', [SKILLS, OF_KNOWLEDGE]);
     await waitFor(() => expect(pathname()).toBe('/skills-and-tools'));
