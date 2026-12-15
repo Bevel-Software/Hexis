@@ -126,9 +126,12 @@ export function useLibraryData(): LibraryData {
       const BATCH_LIMIT = 500;
       const verdicts = async (paths: string[], verb: 'write' | 'owner') => {
         const results: Record<string, boolean> = {};
+        // No space yet: no workspace to ask, and no verdicts (fail closed).
+        const workspaceId = defaultWorkspaceId();
+        if (!workspaceId) return { results };
         for (let i = 0; i < paths.length && !cancelled; i += BATCH_LIMIT) {
           const part = await fetchFileAccessBatch(
-            defaultWorkspaceId(),
+            workspaceId,
             paths.slice(i, i + BATCH_LIMIT),
             verb,
           ).catch(() => ({ results: {} as Record<string, boolean> }));
