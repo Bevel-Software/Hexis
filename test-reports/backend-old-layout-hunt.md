@@ -35,6 +35,7 @@ R3-3. **The agent is told about the old layout on a new deployment.** `get_agent
 
 ## Notes
 
+- **Unit tests red at `20d25d206` (from `58a748b9b`, not this branch):** `workspace.routes.delete.test.ts` "refuses a reserved top-level folder as delete_folder does…" and `workspace.routes.read-gate.test.ts` "keeps the structural root folders visible…", "legacy layout: root-level Knowledge/ is forced visible…". They use plain workspace ids (`feature-branch`, `target-company-state`), whose repository key is `''`, so `reservedRootsOf` gives no reserved roots. No production impact: through the server a plain id is refused (`DELETE /workspace/main/file?path=knowledge-base/Plugins` gives 404 `branch-not-found` and `Plugins` stays). Suggested fix: give those tests `~primary~…` ids. Status nit: `GET /workspace/main/files` answers 500 with the same "no branch named main" message where the delete answers 404.
 - Embed propose 409 "Conflicts merging main into suggestions/…" right after a write: seen once at `8e7dc4f5d`, not reproduced at `20d25d206` (7 runs, a busy queue included). Kept as a passing guard.
 - On an old deployment the tools refuse the old top folders as spaces on `main` (400 `is_space`) and as platform folders on a draft (400): both refusals, two wordings.
 - `md-links-rooted.test.ts` "an image root link in the space form is followed too" failed at `8e7dc4f5d` before any change of mine.
