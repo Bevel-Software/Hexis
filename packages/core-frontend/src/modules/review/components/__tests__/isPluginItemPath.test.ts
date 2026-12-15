@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { configureSpaces, firstSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
-import { isPluginItemPath, shouldOpenBesideDiff } from '../ReviewPanel';
+import { shouldOpenBesideDiff } from '../ReviewPanel';
 
 // Two repositories: A holds the first spaces, B a Plugins space of its own.
 // A default branch is the one of the branch's repository, read from the spaces.
@@ -18,6 +18,14 @@ beforeEach(() => {
 afterEach(() => configureSpaces(firstSpaces()));
 
 const KB = 'knowledge-base';
+
+/**
+ * Whether the rule reads a path as one that opens in Skills & Tools: on the
+ * default branch that is exactly what it refuses to open beside the diff.
+ * Asked through the rule itself, the one thing the panel exports for this.
+ */
+const isPluginItemPath = (path: string, kbDirName: string | null): boolean =>
+  !shouldOpenBesideDiff({ kind: 'modified', path, kbDirName, branch: DEFAULT });
 
 /**
  * The predicate behind "selecting a changed skill must not switch apps".
@@ -63,11 +71,10 @@ describe('isPluginItemPath', () => {
     expect(isPluginItemPath(`some/prefix/${KB}/Plugins/GTM/x/SKILL.md`, KB)).toBe(true);
   });
 
-  it('does not treat the Plugins folder itself as an item', () => {
-    // `pluginOfPath` needs a segment BELOW the plugin; `Plugins/GTM` is the
-    // folder, and a bare `Plugins/x.tool` names no plugin at all.
-    expect(isPluginItemPath(`${KB}/Plugins/GTM`, KB)).toBe(false);
-    expect(isPluginItemPath(`${KB}/Plugins/slack.tool`, KB)).toBe(false);
+  it('reads anything of a Skills & Tools space the same way: a tool loose at its top opens there too', () => {
+    // The address decides, not how deep the path lies below a plugin.
+    expect(isPluginItemPath(`${KB}/Plugins/GTM`, KB)).toBe(true);
+    expect(isPluginItemPath(`${KB}/Plugins/slack.tool`, KB)).toBe(true);
   });
 
   /**
@@ -81,8 +88,8 @@ describe('isPluginItemPath', () => {
     expect(isPluginItemPath(`${KB}-backup/Plugins/GTM/x/SKILL.md`, KB)).toBe(false);
   });
 
-  it('handles a null kbDirName', () => {
-    expect(isPluginItemPath('Plugins/GTM/x/SKILL.md', null)).toBe(true);
+  it('says nothing switches apps while the checkout has no name: no address can be told', () => {
+    expect(isPluginItemPath('Plugins/GTM/x/SKILL.md', null)).toBe(false);
     expect(isPluginItemPath('KnowledgeBase/Thing.md', null)).toBe(false);
   });
 });

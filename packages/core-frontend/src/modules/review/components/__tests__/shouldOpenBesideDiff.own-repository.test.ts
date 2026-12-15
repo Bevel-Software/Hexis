@@ -34,7 +34,8 @@ describe('shouldOpenBesideDiff in spaces of their own repositories', () => {
   // session vanish because a row of the list was clicked. The rule answers
   // `true` (open it) because `isPluginItemPath` (ReviewPanel.tsx:46) only
   // knows a skill by a top `Plugins/` folder.
-  it.fails('does not open a skill of a Skills & Tools space on its default branch', () => {
+  // Fixed: the rule asks the address the file opens at.
+  it('does not open a skill of a Skills & Tools space on its default branch', () => {
     expect(kbFileUrl('~team-tools~main', `${KB}/gtm/skills/rfi/SKILL.md`)).toMatch(/^\/skills-and-tools\//);
     expect(open(`${KB}/gtm/skills/rfi/SKILL.md`, '~team-tools~main')).toBe(false);
   });
@@ -42,7 +43,8 @@ describe('shouldOpenBesideDiff in spaces of their own repositories', () => {
   // FAULT, the other way. A Knowledge space with a folder a person called
   // `Plugins`: its page stays in Knowledge, yet the rule answers `false`, so
   // clicking the changed page shows the diff without the page beside it.
-  it.fails('opens a page under a folder called Plugins in a Knowledge space', () => {
+  // Fixed, the other way: a folder's name decides nothing.
+  it('opens a page under a folder called Plugins in a Knowledge space', () => {
     expect(kbFileUrl('~field-notes~main', `${KB}/Plugins/Vendors/Acme.md`)).toMatch(/^\/knowledge\//);
     expect(open(`${KB}/Plugins/Vendors/Acme.md`, '~field-notes~main')).toBe(true);
   });

@@ -143,7 +143,8 @@ describe('SearchPalette in a space of its own repository', () => {
   // `Skills`, reads the checkout as the old split layout and keeps only
   // `KnowledgeBase/` plus non-reserved folders: loose top files are gone.
   // A person types the name of the space's front page and search finds nothing.
-  it.fails('finds the page at the top of a space that has a folder called Skills', async () => {
+  // Fixed: pages are found by the space a file lies in (`fileIsKnowledge`).
+  it('finds the page at the top of a space that has a folder called Skills', async () => {
     expect((await search(WITH_A_SKILLS_FOLDER, 'welcome', [inNotes('Welcome.md')])).some((r) => r.startsWith('Welcome'))).toBe(true);
   });
 
@@ -151,7 +152,8 @@ describe('SearchPalette in a space of its own repository', () => {
   // space is the person's own folder, but `knowledgeFiles` skips every folder
   // named like a reserved root (`KnowledgeBase`, `Skills`, `Plugins`, `Data`,
   // `Agents`, `Workflows`) at every depth.
-  it.fails('finds a page in a top folder the person called Skills', async () => {
+  // Fixed: no folder is skipped for its name.
+  it('finds a page in a top folder the person called Skills', async () => {
     expect(
       (await search(WITH_A_SKILLS_FOLDER, 'interviewing', [inNotes('Skills/Interviewing.md')])).some((r) => r.startsWith('Interviewing')),
     ).toBe(true);

@@ -6,10 +6,10 @@ import { useWorkspace, useWorkspaceImageResolver } from '../../workspace';
 import {
   useFileNav,
   useNodeIdNav,
+  kbFileUrl,
   stripJunkBeforeKbDir,
 } from '../../workspace';
-import { pluginOfPath, currentKbLayout } from '@bevel-software/platform-shared';
-import { isDefaultBranchOfItsRepository } from '../../spaces';
+import { SPACE_APP_ROOT, isDefaultBranchOfItsRepository } from '../../spaces';
 import { cn } from '../../../lib/utils';
 import { DOCUMENT_COLUMN, documentGutters } from '../../../shared/theme/measure';
 import { ReviewFileRow } from './ReviewFileRow';
@@ -22,28 +22,19 @@ function isMarkdownPath(p: string): boolean {
 }
 
 /**
- * Whether a review-session path is a skill or tool — anything under `Plugins/`.
+ * Whether a review-session path opens in Skills & Tools on `branch`: it lies
+ * in a space of that app. Judged by the address the file opens at, never by
+ * a folder's name: a space of its own repository has no `Plugins/` at its
+ * top, and a Knowledge space may hold a folder a person called `Plugins`.
  *
- * The paths in a review session are WORKSPACE-relative: the diff module
- * resolves them against the workspace directory, so they arrive carrying the
- * KB clone as their first segment (`knowledge-base/Plugins/GTM/x/SKILL.md`).
- * `pluginOfPath` wants them REPO-relative, and `stripJunkBeforeKbDir` does not
- * get there on its own — it only drops junk BEFORE the kb dir and keeps the
- * segment itself, so it returns an already-well-formed path unchanged. Asking
- * `pluginOfPath` about the workspace-relative form gets `null` for every path,
- * plugin or not, which is a check that silently never fires.
- *
- * Exported so it can be tested directly. The behaviour it guards lives behind
- * a dropdown the component tests cannot open, and a first attempt at covering
- * it through the UI passed with the guard deleted.
+ * The paths in a review session are WORKSPACE-relative, carrying the KB clone
+ * as their first segment (`knowledge-base/…`), sometimes with junk before
+ * it; some callers hand over a repository-relative one. Both are read.
  */
-export function isPluginItemPath(path: string, kbDirName: string | null): boolean {
+function opensInSkillsAndTools(path: string, kbDirName: string | null, branch: string): boolean {
   const withoutJunk = stripJunkBeforeKbDir(path, kbDirName);
-  const repoRelative =
-    kbDirName && withoutJunk.startsWith(`${kbDirName}/`)
-      ? withoutJunk.slice(kbDirName.length + 1)
-      : withoutJunk;
-  return pluginOfPath(repoRelative, currentKbLayout()) !== null;
+  const workspacePath = !kbDirName || withoutJunk.startsWith(`${kbDirName}/`) ? withoutJunk : `${kbDirName}/${withoutJunk}`;
+  return kbFileUrl(branch, workspacePath)?.startsWith(`${SPACE_APP_ROOT.skills}/`) ?? false;
 }
 
 /**
@@ -56,15 +47,13 @@ export function isPluginItemPath(path: string, kbDirName: string | null): boolea
  * Two reasons not to:
  *   - DELETED: navigating to a missing path lands FileRoute on its
  *     file-not-found state.
- *   - a plugin item ON THE DEFAULT BRANCH: that URL is a library location, so
- *     opening it switches the whole shell to Skills & Tools and the panel,
- *     the diff and the review vanish because someone clicked a row in a list.
+ *   - a file of a Skills & Tools space ON THE DEFAULT BRANCH: that URL is a
+ *     library location, so opening it switches the whole shell to Skills &
+ *     Tools and the panel, the diff and the review vanish because someone
+ *     clicked a row in a list.
  *
- * The branch is part of it, and this is the easy half to get wrong: only the
- * `Plugins/` URLs of a repository's DEFAULT branch are library locations.
- * The same skill on a draft branch opens in Knowledge like any other file
- * and switches nothing, so refusing to open it there would cost the context
- * this call exists to give and buy nothing.
+ * The branch is part of it, and this is the easy half to get wrong: on a
+ * draft branch the same skill is opened beside the diff, as it always was.
  */
 export function shouldOpenBesideDiff(input: {
   kind: PendingChange['kind'];
@@ -73,7 +62,10 @@ export function shouldOpenBesideDiff(input: {
   branch: string | null;
 }): boolean {
   if (input.kind === 'deleted') return false;
-  const switchesApp = isDefaultBranchOfItsRepository(input.branch) && isPluginItemPath(input.path, input.kbDirName);
+  const switchesApp =
+    input.branch !== null &&
+    isDefaultBranchOfItsRepository(input.branch) &&
+    opensInSkillsAndTools(input.path, input.kbDirName, input.branch);
   return !switchesApp;
 }
 
