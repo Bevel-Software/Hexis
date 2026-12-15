@@ -56,3 +56,72 @@ Each check runs on the default branch and on a draft.
 
 Note: the space's `access.md` must be seeded with `download: role/Admin` for the admin to download a folder at all
 (see D: nothing grants download in a new space any more).
+- B5: a starter pack's knowledge space gets the first-run note although the first repository's root `.bevelignore`
+  names `Sales/` and `*.md`; a page of the person's ends it (whole server). Unit: `first-run.test.ts` "reads no rule
+  at the repository root" (a root rule naming a page or the knowledge folder changes nothing). Passed.
+- B6: a draft's tree of a repository holding `README.md`, `roles.yaml`, `Archive/` and `Customers/Other`,
+  `Customers/Loose.md` beside its spaces lists none of them; a space `Customers/Acme` (made through the space store
+  and the directory's `changed()`) shows `Customers/` with only `Acme`; the default branch's tree hides the same. Passed.
+
+## C. The start (`startup/__tests__/kb-startup-runner.writes-nothing.test.ts`, 6 tests; whole server in
+`spaces-whole-server.pg.test.ts`, describe "the start writes nothing into a repository")
+
+- C1 empty remote: one commit "Start the repository", empty tree, the same on every protected branch; a second
+  start changes no ref. Passed (runner; also the adapted test in `kb-startup-runner.test.ts`). Not through the
+  whole server: its harness always seeds a commit.
+- C2 0.46 layout: two starts, no ref moves, no file changes, the default branch's working copy clean (also with
+  `--ignored`). Whole server: the only commits after the seed are the distribution's and the access mirror's;
+  every seeded file is byte for byte the same; the default working copy is clean; `GET /api/plugins` lists `sales`.
+  Passed.
+- C3 no root `.bevelignore` / `.gitignore`: the start adds neither (remote and working copy). Passed.
+- C4 legacy plugin folder without `plugin.json`: none written (runner, two starts; whole server), not listed. Passed.
+- C5 a distribution step (`kbStartupSteps`) runs after the roles import (it sees the Admin role) and its write is
+  committed; whole server through `createCoreServices(config, { kbStartupSteps })`. Passed.
+- C6 roles and groups imported once from `roles.yaml` / `groups.yaml`; after the file changes on the host a second
+  start leaves them (same stamp) and writes nothing. Passed (runner; groups through the whole server).
+
+## D. What else writes into a repository at start
+
+Confirmed: a distribution's steps; the fold-in "Keep the changes saved before the upgrade" (also for a DEFAULT
+branch's working copy: any file no commit holds is committed and pushed at every start, `foldInDraftWorkingCopies`,
+kb-startup-runner.ts ~l.870); the access mirror's `access.md` ("Update access.md from the access settings").
+
+Not on the lead's list:
+1. The node projection's id repair (D87, `modules/node-projection/id-repair.ts`): right after the start, every
+   Markdown file with no `id` gets one, a commit each, "Give <file> an id of its own", by the platform. Shown by the
+   test "gives a Markdown file with no id one after the start, in a commit of its own".
+2. Not a write, but a consequence: the template's root `access.md` granted `write` and `download` to `role/Admin`.
+   Nothing grants them now, so on a new or seeded repository whose space has no `access.md` the admin gets
+   `403 Download permission required` from `GET /api/workspace/:id/folder/zip`. The B tests seed an `access.md`
+   with that grant. Worth a decision.
+
+## Pins (`it.fails`)
+
+1. `core/__tests__/spaces-whole-server.pg.test.ts` > "ignore rules of a space, through the whole server" >
+   "request_file_download finds a file of a space kept in a repository of its own". `request_file_download` with
+   `branch: 'main'` and `paths: ['knowledge-base/Team Handbook/Shown.md']` answers
+   `{"files":[],"folders":[],"refused":[{"path":"knowledge-base/Team Handbook/Shown.md","reason":"not found"}]}`,
+   while `read_file` reads it. Source: `modules/workspace/workspace.tools.ts`, `requestFileDownload`:
+   `const workspaceId = workspaceIdForBranch(branch);` is used for every path, never the space's repository.
+   Predates this feature; not fixed (the fix is a per-path workspace choice, not a few lines).
+
+## Production fixes for the lead to review
+
+None.
+
+## Lint
+
+`pnpm lint:check --base origin/dev`: nothing from my files. It still reports 4 files I did not touch
+(`version-control.service.facade.test.ts`, `version-control.service.folder-proposals.test.ts`,
+`version-control.service.releaseLock.test.ts`, `workspace.service.store-reads.test.ts`: unused imports/vars).
+
+## Final run (2 workers)
+
+Suites: `core/__tests__/spaces-whole-server.pg.test.ts`, `modules/workspace/startup/__tests__/*` (7 files),
+`modules/workspace/__tests__/first-run.test.ts`, `__tests__/packaged-assets-ship.test.ts`,
+`tenancy/__tests__/static-tenant-source.test.ts`: 219 tests, 211 passed (1 of them the pin), 8 failed. The 8 are
+the `repository-folder-move` (6), `qualified-checkout-folders` (1) and store fold-in (1) failures above, which fail
+the same way at `6a13f07e6~1`. Part A's other touched suites (the 14 Postgres whole-server suites and
+`workspace.service.several-repositories`) were run once in part A (287 passed, 14 failed, all 14 pre-existing).
+
+Not run: no full package run (by instruction); C1 through the whole server (harness has no empty remote).
