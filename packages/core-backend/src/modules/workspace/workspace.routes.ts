@@ -13,11 +13,9 @@ import {
   canonicalRelativePath,
   folderPlaceholderPath,
   isPlatformFile,
-  isPlatformFolder,
   platformFileCreationRefusal,
   platformFileRefusal,
   platformFolderRefusal,
-  reservedRootDirNames,
 } from '@bevel-software/platform-shared';
 import { FolderTooLargeError, type ArchiveLandingFor, type ReadTreeFilter, EntryExistsError, type WorkspaceService } from './workspace.service.js';
 import { branchForWorkspaceId } from '../../shared/workspace-id.js';
@@ -709,16 +707,16 @@ export function createWorkspaceRoutes(
         kbDirName,
         wsRelPaths,
       );
-      // The structural top-level folders are always shown as folders, even to
-      // a user who can't read into them. Their existence isn't sensitive
-      // (every KB has them), and keeping them visible lets the explorer render
-      // its Knowledge/Plugins section view instead of collapsing to an empty
-      // flat tree. A ROOT-LEVEL `Knowledge/` is the legacy pre-split layout's
-      // knowledge root (kb-layout.ts calls it the neutral bucket) and gets the
-      // same treatment so legacy clones don't collapse. Only the folders
-      // themselves are forced visible — their contents stay gated by the
-      // verdict above.
-      const structuralRoots = new Set([...reservedRootDirNames(kb.layout), KNOWLEDGE_DIR]);
+      // In the repository a deployment had before spaces, the top folders its
+      // layout names are always shown as folders, even to a user who can't
+      // read into them: every such deployment has them, so their existence
+      // tells nothing. A ROOT-LEVEL `Knowledge/` is the legacy pre-split
+      // layout's knowledge root and gets the same treatment. Only the folders
+      // themselves are forced visible; their contents stay gated by the
+      // verdict above. In any other repository the top is a space's own, and
+      // a folder of one of those names is shown by its rules like any other.
+      const reserved = kb.reservedRootsOf(branchForWorkspaceId(workspaceId));
+      const structuralRoots = reserved.size === 0 ? reserved : new Set([...reserved, KNOWLEDGE_DIR]);
       for (const wp of wsRelPaths) {
         const rel = toKbRelative(wp, kbDirName);
         if (rel !== null && structuralRoots.has(rel)) verdict.set(wp, true);
@@ -1119,11 +1117,11 @@ export function createWorkspaceRoutes(
         // is refused here as `delete_folder` refuses it, by the same rule.
         const trimmedFolder = filePath.replace(/\/+$/, '');
         const folderRel = trimmedFolder === kbDirName ? '' : toKbRelative(trimmedFolder, kbDirName);
-        if (folderRel !== null && isPlatformFolder(folderRel, kb.layout)) {
+        const branch = branchForWorkspaceId(id);
+        if (folderRel !== null && kb.isPlatformFolder(branch, folderRel)) {
           res.status(409).json({ error: platformFolderRefusal(folderRel) });
           return;
         }
-        const branch = branchForWorkspaceId(id);
         // In the folder's turn: keeping a folder under this one (a file delete
         // racing this one) waits until the sweep is done, and then finds the
         // folder gone instead of writing it back.
