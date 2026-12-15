@@ -170,6 +170,16 @@ describe('a draft with no checkout is read over the default branch as it stands 
     expect((await service().readPlaceOf(WS)).store!.commit).toBe(place.store!.commit);
   }, 120_000);
 
+  it('reads access rules the draft did not change as the default branch has them today', async () => {
+    // The startup maintenance on a protected-only boot writes access.md on the
+    // default branch; the draft never touched the file.
+    await commit('main', 'access rule', { 'Team/access.md': 'read: [alice@example.com]\ndeny: [everyone]\n' });
+    const svc = service();
+    expect(await read(svc, 'Team/access.md')).toBe('read: [alice@example.com]\ndeny: [everyone]\n');
+    // The draft's branch did not move: only its served view carries the default branch's rules.
+    expect((await git(upstream, ['rev-parse', `refs/heads/${DRAFT}`])).trim()).toBe(draftTip);
+  }, 120_000);
+
   it('reads the draft at its own commit while the default branch has nothing new, and as the default branch when it has no commit of its own', async () => {
     const svc = service();
     const place = await svc.readPlaceOf(WS);

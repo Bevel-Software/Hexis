@@ -789,13 +789,22 @@ export class KbStartupRunner {
       handles.set(branch, h);
       return h;
     };
+    // A repository shared with people who push their own branches (a pull
+    // request's source branch) is not Hexis's to rewrite: with this set, the
+    // steps that walk every branch see the protected ones only, and the phase
+    // commits to no other branch.
+    const protectedOnly = process.env.KB_STARTUP_PROTECTED_BRANCHES_ONLY === '1';
+    if (protectedOnly) startupLog.info('KB_STARTUP_PROTECTED_BRANCHES_ONLY=1: startup maintenance skips every branch that is not protected.');
     return {
       templateDir: this.opts.templateDir,
       defaultBranch: async () => handleFor(this.opts.defaultBranch()),
       protectedBranches: async () => this.opts.protectedBranches().map(handleFor),
       allBranches: async () => {
         const out: PhaseBranch[] = [];
-        for (const branch of [...heads].sort()) out.push(protectedSet.has(branch) ? handleFor(branch) : await draftFor(branch));
+        for (const branch of [...heads].sort()) {
+          if (protectedSet.has(branch)) out.push(handleFor(branch));
+          else if (!protectedOnly) out.push(await draftFor(branch));
+        }
         return out;
       },
     };

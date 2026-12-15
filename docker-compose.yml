@@ -158,6 +158,11 @@ services:
       - KB_KNOWLEDGE_BASE_DIR
       - KB_SKILLS_DIR
       - KB_PLUGINS_DIR
+      # Startup maintenance kept off the branches people push
+      # (docs/configuration.md). Pass-through like the rows above: the
+      # documented `-f docker-compose.yml` deployments never read the
+      # override file, so .env is the way to set it.
+      - KB_STARTUP_PROTECTED_BRANCHES_ONLY
       # 32-byte key (base64 or hex) encrypting secrets-vault values + MCP
       # OAuth client secrets/tokens.
       - SECRETS_ENC_KEY=${SECRETS_ENC_KEY}

@@ -10,6 +10,7 @@ import { NodeGitRunner } from '../../../version-control/git/node-git-runner.js';
 import { ClassifiedFailure, classifyGitFailure, failureOf } from '../../../../shared/git-failure.js';
 import { GitRunError, gitCredentials } from '../../../../shared/git.contract.js';
 import type { OnServerStart, ServerStartContext, StepResult } from '../on-server-start.js';
+import { BOT_NAME } from '../kb-git.js';
 import { newKbStartupRunner, newWorkspaceService } from '../../../../__tests__/workspace-service.js';
 
 /**
@@ -49,10 +50,12 @@ beforeEach(async () => {
   upstream = path.join(root, 'upstream.git');
   await git(root, ['init', '--bare', '-b', DEFAULT_BRANCH, upstream]);
   delete process.env.KB_SAFE_BOOT;
+  delete process.env.KB_STARTUP_PROTECTED_BRANCHES_ONLY;
 });
 
 afterEach(async () => {
   delete process.env.KB_SAFE_BOOT;
+  delete process.env.KB_STARTUP_PROTECTED_BRANCHES_ONLY;
   await fs.rm(root, { recursive: true, force: true });
 });
 
@@ -104,6 +107,9 @@ async function checkout(branch: string): Promise<string> {
   await git(root, ['clone', '-b', branch, upstream, dir]);
   return dir;
 }
+
+/** The remote's tip of a branch, as ls-remote sees it. */
+const tipOf = async (branch: string) => (await git(root, ['ls-remote', upstream, `refs/heads/${branch}`])).split('\t')[0];
 
 /**
  * The configured repository was replaced while working copies of the old one
@@ -667,6 +673,74 @@ describe('KbStartupRunner', () => {
     const draft = await checkout('alice/draft');
     expect(await fs.readFile(path.join(draft, 'uniform.md'), 'utf8')).toBe('maintained alice/draft');
     expect(await fs.readFile(path.join(draft, 'draft.md'), 'utf8')).toBe('draft');
+  });
+
+  it('KB_STARTUP_PROTECTED_BRANCHES_ONLY=1: the default branch gets the repair, a developer branch is left exactly as pushed', async () => {
+    await populatedUpstream();
+    const seed = path.join(root, '.seed');
+    await git(seed, ['checkout', '-b', 'dev/feature']);
+    await fs.writeFile(path.join(seed, 'feature.md'), 'developer work', 'utf8');
+    await git(seed, ['add', '-A']);
+    await git(seed, ['commit', '-m', 'developer work']);
+    await git(seed, ['push', 'origin', 'dev/feature']);
+    const developerTipBefore = await tipOf('dev/feature');
+    const defaultTipBefore = await tipOf(DEFAULT_BRANCH);
+    process.env.KB_STARTUP_PROTECTED_BRANCHES_ONLY = '1';
+
+    const seen: string[] = [];
+    await makeRunner([
+      step('repair', async (ctx) => {
+        for (const b of await ctx.allBranches()) {
+          seen.push(b.name);
+          b.write('repair.md', `repaired ${b.name}`);
+          b.note(`Repair ${b.name}`);
+        }
+        return { outcome: 'ok' };
+      }),
+    ]).runAll();
+
+    expect(seen).toEqual([...PROTECTED].sort());
+    expect(await tipOf(DEFAULT_BRANCH)).not.toBe(defaultTipBefore);
+    const main = await checkout(DEFAULT_BRANCH);
+    expect(await fs.readFile(path.join(main, 'repair.md'), 'utf8')).toBe(`repaired ${DEFAULT_BRANCH}`);
+    expect((await git(main, ['log', '-1', '--format=%an'])).trim()).toBe(BOT_NAME);
+    expect(await tipOf('dev/feature')).toBe(developerTipBefore);
+    const developer = await checkout('dev/feature');
+    expect((await git(developer, ['ls-files'])).trim().split('\n').sort()).toEqual(['feature.md', 'marker.txt']);
+  });
+
+  it('KB_STARTUP_PROTECTED_BRANCHES_ONLY=1: a Hexis draft made before the boot keeps its tip, its access rules and its content', async () => {
+    await populatedUpstream();
+    const seed = path.join(root, '.seed');
+    const draftBranch = 'alice/propose-notes';
+    await git(seed, ['checkout', '-b', draftBranch]);
+    await fs.mkdir(path.join(seed, 'Team'));
+    await fs.writeFile(path.join(seed, 'Team', 'access.md'), 'read: [alice@example.com]\n', 'utf8');
+    await fs.writeFile(path.join(seed, 'Team', 'notes.md'), 'draft notes', 'utf8');
+    await git(seed, ['add', '-A']);
+    await git(seed, ['commit', '-m', 'draft work']);
+    await git(seed, ['push', 'origin', draftBranch]);
+    const draftTipBefore = await tipOf(draftBranch);
+    const targetTipBefore = await tipOf(DEFAULT_BRANCH);
+    process.env.KB_STARTUP_PROTECTED_BRANCHES_ONLY = '1';
+
+    await makeRunner([
+      step('access-repair', async (ctx) => {
+        for (const b of await ctx.allBranches()) {
+          b.write('Team/access.md', 'read: [alice@example.com]\ndeny: [everyone]\n');
+          b.note(`Repair access on ${b.name}`);
+        }
+        return { outcome: 'ok' };
+      }),
+    ]).runAll();
+
+    expect(await tipOf(DEFAULT_BRANCH)).not.toBe(targetTipBefore);
+    const target = await checkout(DEFAULT_BRANCH);
+    expect(await fs.readFile(path.join(target, 'Team', 'access.md'), 'utf8')).toBe('read: [alice@example.com]\ndeny: [everyone]\n');
+    expect(await tipOf(draftBranch)).toBe(draftTipBefore);
+    const draft = await checkout(draftBranch);
+    expect(await fs.readFile(path.join(draft, 'Team', 'access.md'), 'utf8')).toBe('read: [alice@example.com]\n');
+    expect(await fs.readFile(path.join(draft, 'Team', 'notes.md'), 'utf8')).toBe('draft notes');
   });
 
   it('refuses op paths that escape, target .git, or traverse a symlink', async () => {
