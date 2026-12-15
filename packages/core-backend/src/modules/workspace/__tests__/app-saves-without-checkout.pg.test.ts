@@ -14,7 +14,6 @@ import {
   createCoreServices,
   createCoreServer,
   stopCore,
-  defaultKbTemplateDir,
   defaultStarterPacksDir,
   type TenantConfig,
 } from '../../../index.js';
@@ -96,7 +95,7 @@ async function startPlatform(opts: { mirror?: boolean; spaces?: boolean } = {}) 
     jwtSecret: 'app-saves-test-secret', adminEmail: 'admin@example.com', adminPassword: 'test-password',
     oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
     kbRepoUrl: repository, kbDirName: KB, gitUsername: '', gitToken: '',
-    kbTemplateDir: defaultKbTemplateDir(), starterPacksDir: defaultStarterPacksDir(),
+    starterPacksDir: defaultStarterPacksDir(),
     updateCheckEnabled: false, loginPasswordEnabled: true, allowedEmailDomains: [],
     secretsEncKey: randomBytes(32).toString('base64'), internalTokenSecret: 'app-saves-internal-secret',
     embedSharedSecret: '', trustProxy: '', gitTimeoutMs: 30_000,

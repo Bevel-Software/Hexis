@@ -7,7 +7,6 @@ import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   createCoreServices,
-  defaultKbTemplateDir,
   defaultStarterPacksDir,
   stopCore,
   type CoreServices,
@@ -79,7 +78,7 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
       jwtSecret: 'two-workers-test-secret', adminEmail: 'admin@example.com', adminPassword: 'test-password',
       oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
       kbRepoUrl: repository, kbDirName: 'knowledge-base', gitUsername: '', gitToken: '',
-      kbTemplateDir: defaultKbTemplateDir(), starterPacksDir: defaultStarterPacksDir(),
+      starterPacksDir: defaultStarterPacksDir(),
       updateCheckEnabled: false, loginPasswordEnabled: true, allowedEmailDomains: [],
       secretsEncKey, internalTokenSecret: 'two-workers-internal-secret',
       embedSharedSecret: '', trustProxy: '', gitTimeoutMs: 30_000,

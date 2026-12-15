@@ -15,21 +15,18 @@ import { newKbStartupRunner, newWorkspaceService } from '../../../../__tests__/w
 import type { OnServerStart, ServerStartContext, StepResult } from '../on-server-start.js';
 import { StartupFs } from '../startup-fs.js';
 import { GitStoreObjects } from '../store-tree.js';
-import { GroupsToPluginsStep } from '../steps/groups-to-plugins.step.js';
-import { PluginManifestsStep } from '../steps/plugin-manifests.step.js';
-import { PluginDisplayNamesStep } from '../steps/plugin-display-names.step.js';
 
 /**
  * The startup phase with a draft that has no working copy: the draft is read
  * from the repository, its changes are committed from there, and no checkout
  * of it is made. What lands on the remote must be exactly what the phase
- * lands for the same draft read from a checkout: the core steps are run over
- * the same knowledge base both ways and the trees compared. Real git.
+ * lands for the same draft read from a checkout: a distribution's step that
+ * reads, writes, moves and removes is run over the same knowledge base both
+ * ways and the trees compared. Real git.
  */
 
 const execFileAsync = promisify(execFile);
 const credentials = gitCredentials('x-access-token', () => null);
-const kbContext = testKbContext();
 
 const DEFAULT_BRANCH = 'current-company-state';
 const PROTECTED = [DEFAULT_BRANCH, 'target-company-state'];
@@ -44,7 +41,7 @@ async function git(cwd: string, args: string[]): Promise<string> {
 
 const LEGACY_PERSONAL = '---\nread:\n  - Ali Vega <ali@x.io>\nwrite:\n  - Ali Vega <ali@x.io>\nowner:\n  - Ali Vega <ali@x.io>\n---\nread: []\n';
 
-/** A draft still on the Groups layout: every core step has something to do on it. */
+/** A draft still on the Groups layout. */
 const LEGACY_DRAFT: Record<string, string> = {
   '.bevelignore': 'Groups/\nPlugins/\nnotes/\n',
   'Groups/GTM/access.md': '---\nread:\n  - everyone\n---\n',
@@ -56,7 +53,7 @@ const LEGACY_DRAFT: Record<string, string> = {
   'Groups/personal-u1/plugin.json': '{"name":"personal-u1"}',
 };
 
-/** A draft on the current layout, still missing what the later steps add. */
+/** A draft on the current layout. */
 const CURRENT_DRAFT: Record<string, string> = {
   'Plugins/Sales Team/plugin.json': '{\n  "name": "sales-team",\n  "version": "1.2.0"\n}\n',
   'Plugins/Teams/EU Field/plugin.json': '{"name":"eu-field"}',
@@ -106,12 +103,37 @@ async function seedRemote(name: string): Promise<{ upstream: string; seed: strin
   return { upstream, seed };
 }
 
+/**
+ * A distribution's step with work on every draft: each markdown file read
+ * and written back with a line more, each `plugin.json` moved beside
+ * itself, the `.bevelignore` removed. The core start no longer has a step
+ * that writes (D: the start writes nothing), so the comparison runs on one.
+ */
 function coreSteps(disk: ReturnType<typeof realDisk> | StartupFs): OnServerStart[] {
-  return [
-    new GroupsToPluginsStep(disk, kbContext),
-    new PluginManifestsStep(disk, kbContext),
-    new PluginDisplayNamesStep(disk, kbContext),
-  ];
+  return [{
+    name: 'distribution-touch',
+    run: async (ctx) => {
+      for (const h of await ctx.allBranches()) {
+        // Every branch is opened, as a step that reads each one does.
+        const dir = await h.repoDir();
+        const files = DRAFTS[gitBranchOf(h.name)];
+        if (!files) continue;
+        // Idempotent, as a start-up step must be: a second start finds nothing to do.
+        const read = (rel: string) => disk.readTextFile(path.join(dir, rel)).catch(() => null);
+        let changes = 0;
+        for (const rel of Object.keys(files)) {
+          const text = await read(rel);
+          if (text === null) continue;
+          if (rel.endsWith('.md')) {
+            if (!text.endsWith('\nTouched.\n')) { h.write(rel, `${text}\nTouched.\n`); changes++; }
+          } else if (rel.endsWith('/plugin.json')) { h.move(rel, rel.replace(/plugin\.json$/, 'manifest.json')); changes++; }
+          else if (rel === '.bevelignore') { h.remove(rel); changes++; }
+        }
+        if (changes > 0) h.note('Touched by the distribution');
+      }
+      return { outcome: 'ok' };
+    },
+  }];
 }
 
 function makeRunner(
@@ -126,12 +148,10 @@ function makeRunner(
     workspacesRoot,
     setAsideRoot: path.join(root, 'set-aside'),
     kbDirName: 'knowledge-base',
-    templateDir: path.join(root, 'template'),
     defaultBranch: () => primaryBranch(DEFAULT_BRANCH),
     protectedBranches: () => PROTECTED.map(primaryBranch),
     unfinishedCloneQuietMs: 0,
     steps,
-    buildSeedTree: async () => [],
     ...(extra.startupFs ? { startupFs: extra.startupFs, storeObjects: (dir: string) => new GitStoreObjects(extra.gitRunner ?? new NodeGitRunner(undefined, credentials), dir) } : {}),
     ...(extra.onDraftWorkingCopyRemoved ? { onDraftWorkingCopyRemoved: extra.onDraftWorkingCopyRemoved } : {}),
   });

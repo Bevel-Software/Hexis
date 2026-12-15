@@ -12,14 +12,13 @@ import {
   createCoreServices,
   createCoreServer,
   stopCore,
-  defaultKbTemplateDir,
   defaultStarterPacksDir,
   type TenantConfig,
 } from '../../index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
 import { DbNodeStore } from '../../modules/nodes/index.js';
 import { DbPrincipalStore } from '../../modules/access-index/index.js';
-import { seedExistingDeployment } from '../../__tests__/existing-deployment.js';
+import { seedExistingDeployment, seedNewDeployment } from '../../__tests__/existing-deployment.js';
 
 /**
  * Spaces through the whole server: HTTP, the agent tools, real git and a
@@ -73,7 +72,7 @@ async function startPlatform(seeded: Record<string, string> = {}, opts: { keptBy
   const root = await mkdtemp(join(tmpdir(), 'spaces-whole-'));
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const seed = join(root, 'seed');
-  if (opts.newDeployment) await cp(defaultKbTemplateDir(), seed, { recursive: true });
+  if (opts.newDeployment) await seedNewDeployment(seed);
   else await seedExistingDeployment(seed);
   await writeFile(join(seed, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
   if (!opts.newDeployment) await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '---\nid: guide\n---\n# Guide\n');
@@ -110,7 +109,7 @@ async function startPlatform(seeded: Record<string, string> = {}, opts: { keptBy
     jwtSecret: 'spaces-whole-test-secret', adminEmail: 'admin@example.com', adminPassword: 'test-password',
     oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
     kbRepoUrl: opts.keptByHexis ? '' : repository, kbDirName: KB, gitUsername: '', gitToken: '',
-    kbTemplateDir: defaultKbTemplateDir(), starterPacksDir: defaultStarterPacksDir(),
+    starterPacksDir: defaultStarterPacksDir(),
     updateCheckEnabled: false, loginPasswordEnabled: true, allowedEmailDomains: [],
     secretsEncKey: randomBytes(32).toString('base64'), internalTokenSecret: 'spaces-whole-internal-secret',
     embedSharedSecret: '', trustProxy: '', gitTimeoutMs: 30_000,

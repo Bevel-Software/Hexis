@@ -98,12 +98,10 @@ function makeRunner(steps: OnServerStart[], overrides: Record<string, unknown> =
     workspacesRoot,
     setAsideRoot: path.join(root, 'set-aside'),
     kbDirName: 'knowledge-base',
-    templateDir: path.join(root, 'template'),
     defaultBranch: () => primaryBranch(DEFAULT_BRANCH),
     protectedBranches: () => PROTECTED.map(primaryBranch),
     unfinishedCloneQuietMs: 0,
     steps,
-    buildSeedTree: async () => [],
     ...overrides,
   });
 }

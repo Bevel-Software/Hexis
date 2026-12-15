@@ -89,7 +89,6 @@ describe.skipIf(!PG_ADMIN_URL)('the index of roles and groups', () => {
     const repo = path.join(root, KB);
     const branch = { name: BRANCH, isProtected: true, repoDir: async () => repo, write() {}, move() {}, remove() {}, note() {} };
     await new RolesGroupsImportStep({ readTextFile: (p) => fs.readFile(p, 'utf-8') }, rolesGroups, []).run({
-      templateDir: '',
       defaultBranch: async () => branch,
       protectedBranches: async () => [branch],
       allBranches: async () => [branch],
