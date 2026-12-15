@@ -1,11 +1,14 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { configureSpaces, firstSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
 import { render, screen, act, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { KbPageHeader, type KbPageHeaderProps } from '../KbPageHeader';
 import { PAGE_HEADER_TESTID } from '../../../../shared/theme/header';
 import { expectTitleKeepsItsInk } from '../../../../__tests__/title-ink-room';
 
-function renderHeader(overrides: Partial<KbPageHeaderProps> = {}) {
+// The header reads the space and branch the address names (Copy path, D31), so it is drawn under a router.
+function renderHeader(overrides: Partial<KbPageHeaderProps> = {}, at = "/") {
   const props: KbPageHeaderProps = {
     path: 'knowledge-base/Knowledge/Invariant.md',
     kbDirName: 'knowledge-base',
@@ -31,7 +34,14 @@ function renderHeader(overrides: Partial<KbPageHeaderProps> = {}) {
     onCopyLink: vi.fn(async () => true),
     ...overrides,
   };
-  return { props, ...render(<KbPageHeader {...props} />) };
+  return {
+    props,
+    ...render(
+      <MemoryRouter initialEntries={[at]}>
+        <KbPageHeader {...props} />
+      </MemoryRouter>,
+    ),
+  };
 }
 
 describe('KbPageHeader', () => {
@@ -250,5 +260,42 @@ describe('KbPageHeader', () => {
     });
     expect(screen.queryByRole('menu', { name: 'Sharing options' })).not.toBeInTheDocument();
     expect(document.activeElement).toBe(trigger);
+  });
+});
+
+// D31: the page menu's Copy path names the file by its space, as the tree does.
+describe('KbPageHeader Copy path by its space (D31)', () => {
+  const SALES = spaceFixture({ id: 'sp-sales', name: 'Sales Team', folder: 'sales' });
+  const HANDBOOK = spaceFixture({
+    id: 'sp-handbook', name: 'Team Handbook', repositoryKey: 'team-handbook', defaultBranch: '~team-handbook~main', folder: '',
+  });
+  beforeEach(() => configureSpaces([...firstSpaces(), SALES, HANDBOOK]));
+
+  async function copyFrom(path: string, at: string) {
+    const user = userEvent.setup();
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    renderHeader({ path }, at);
+    await user.click(screen.getByRole('button', { name: 'More sharing options' }));
+    await user.click(screen.getByRole('menuitem', { name: /Copy path/ }));
+    return writeText;
+  }
+
+  it('a folder space whose name differs from its folder', async () => {
+    expect(await copyFrom('knowledge-base/sales/deal.md', '/knowledge/Sales%20Team/deal.md')).toHaveBeenCalledWith(
+      '/knowledge-base/Sales Team/deal.md',
+    );
+  });
+
+  it('a folder space, read on a draft', async () => {
+    expect(
+      await copyFrom('knowledge-base/sales/deal.md', '/knowledge/Sales%20Team/deal.md?draft=alice%2Fdraft'),
+    ).toHaveBeenCalledWith('/knowledge-base/Sales Team/deal.md');
+  });
+
+  it('a whole-repository space of another repository', async () => {
+    expect(await copyFrom('knowledge-base/guide/access.md', '/knowledge/Team%20Handbook/guide/access.md')).toHaveBeenCalledWith(
+      '/knowledge-base/Team Handbook/guide/access.md',
+    );
   });
 });
