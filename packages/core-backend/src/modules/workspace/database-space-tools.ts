@@ -74,6 +74,16 @@ export interface DatabaseSpaceToolsDeps {
  */
 export const IN_GIT = Symbol('the content is in git, not in the node');
 
+/**
+ * `grep` of one space as the draft the call names holds it, by the tool's
+ * own handler: at most `max` matches. Null when the space's repository has
+ * no such draft.
+ */
+export type SearchOnDraft = (
+  spacePath: string,
+  max: number,
+) => Promise<{ matches: { path: string; line: number; text: string }[]; truncated: boolean } | null>;
+
 export interface DatabaseSpaceTools {
   /**
    * The answer of `tool` for a call whose path leads into a space kept in the
@@ -81,7 +91,7 @@ export interface DatabaseSpaceTools {
    * handler answers. `args` are the tool's arguments with their paths
    * normalised: each starts with `kbDirName`.
    */
-  answer(tool: string, args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> | undefined;
+  answer(tool: string, args: Record<string, unknown>, ctx: ToolContext, onDraft?: SearchOnDraft): Promise<unknown> | undefined;
   /** A listing of the root, on any branch, with the caller's own such spaces added as folders. */
   withOwnSpaces<T>(result: T, args: Record<string, unknown>, ctx: ToolContext): Promise<T>;
 }
@@ -286,12 +296,12 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
   };
 
   /**
-   * A search of the root: every space the caller may read, each as its
-   * default branch holds it, in the order of their names. A draft holds
-   * changes to the spaces of one repository; to search it, the call names
-   * one of those spaces.
+   * A search of the root: every space the caller may read, in the order of
+   * their names. A draft holds changes to the spaces of one repository:
+   * those spaces are searched as the draft holds them (`onDraft`, the tool's
+   * own handler), and every other space as its default branch does.
    */
-  const grepEverySpace = async (args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> => {
+  const grepEverySpace = async (args: Record<string, unknown>, ctx: ToolContext, onDraft?: SearchOnDraft): Promise<unknown> => {
     const pattern = grepPatternOf(args);
     const max = grepMaxOf(args);
     const matches: GrepMatch[] = [];
@@ -299,6 +309,26 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     for (const space of everywhere) {
       const defaultBranch = space.repositoryKey === null ? String(args.branch) : deps.defaultBranchOf(space.repositoryKey);
       if (!defaultBranch) continue;
+      if (onDraft && space.repositoryKey !== null) {
+        // The branch the call names, in this space's repository: a draft of
+        // it when it is not its default branch. A reference to another
+        // repository's draft is not one of this repository.
+        let named: string | null = null;
+        try {
+          named = spaces.resolve(String(args.branch ?? ''), space.name).branch;
+        } catch {
+          named = null;
+        }
+        if (named !== null && !deps.isDefaultBranch(named)) {
+          // Null: this repository has no such draft, and the space is searched as its default branch holds it.
+          const onIt = await onDraft(`${kbDirName}/${space.name}`, max - matches.length);
+          if (onIt !== null) {
+            matches.push(...onIt.matches.slice(0, max - matches.length));
+            if (onIt.truncated || matches.length >= max) return { matches, truncated: true };
+            continue;
+          }
+        }
+      }
       const at = placeOf(`${kbDirName}/${space.name}`, defaultBranch);
       if (at === null) continue;
       // Somebody else's personal space, or a space the caller may not read at its top, is not there for them.
@@ -577,10 +607,10 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
   };
 
   return {
-    answer(tool, args, ctx) {
+    answer(tool, args, ctx, onDraft) {
       const branch = typeof args.branch === 'string' ? args.branch : '';
       // A search that names no place, or the root, is a search of every space.
-      if (tool === 'grep' && (args.path === undefined || args.path === '' || args.path === kbDirName)) return grepEverySpace(args, ctx);
+      if (tool === 'grep' && (args.path === undefined || args.path === '' || args.path === kbDirName)) return grepEverySpace(args, ctx, onDraft);
       const placed = new Map<string, Placed | null>();
       const values: unknown[] = PATH_INPUTS.map((key) => args[key]);
       if (Array.isArray(args.files)) {
