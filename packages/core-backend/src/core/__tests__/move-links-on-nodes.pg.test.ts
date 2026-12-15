@@ -309,10 +309,11 @@ describe.skipIf(!PG_ADMIN_URL).each([
   }, PG_TEST_TIMEOUT);
 
   // A 409 is seen when the edit lands between the plan and the change (round 0 in every run so far), and the
-  // edit is never lost. Pinned: when edit_file reads the page before the move's change and writes after it,
-  // its write (`files.write` with no expectation, database-space-tools.ts `edit`) drops the link the move
-  // rewrote, and the page links to where the file was.
-  it.fails('A6 a page edited at the same moment as the move: the edit is never lost, a 409 moves nothing, and a move that lands leaves the page linking to where the file is', async () => {
+  // edit is never lost. Was pinned: when edit_file read the page before the move's change and wrote after it,
+  // its write dropped the link the move rewrote. Since 5a55c8104 edit_file writes only over the text it edited
+  // and answers 409 (space-file-stale) when the page changed since: the edit is then made again, as an agent
+  // told so would, and is never lost.
+  it('A6 a page edited at the same moment as the move: the edit is never lost, a 409 moves nothing, and a move that lands leaves the page linking to where the file is', async () => {
     // Many pages that name the file make the plan take a while, so an edit can land between the plan and the change.
     const files: Record<string, string> = { 'A6/t.md': '# T\n', 'A6/in.md': '[t](t.md) tail\n' };
     for (let i = 0; i < 60; i++) files[`A6/pages/p${i}.md`] = `${'Mentions t.md in prose. '.repeat(40)}\n`;
@@ -328,7 +329,12 @@ describe.skipIf(!PG_ADMIN_URL).each([
         p.admin.tool('move_file', { branch: 'main', src: at(from), dest: at(to) }),
         new Promise((r) => setTimeout(r, round * 15)).then(() => p.admin.tool('edit_file', { branch: 'main', path: at('A6/in.md'), old_string: 'tail', new_string: `${stamp} tail` })),
       ]);
-      expect(ed.status, JSON.stringify(ed.body)).toBe(200);
+      if (ed.status === 409) {
+        expect(ed.body.kind, JSON.stringify(ed.body)).toBe('space-file-stale');
+        const again = await p.admin.tool('edit_file', { branch: 'main', path: at('A6/in.md'), old_string: 'tail', new_string: `${stamp} tail` });
+        expect(again.status, JSON.stringify(again.body)).toBe(200);
+        outcomes.push('edit refused, made again');
+      } else expect(ed.status, JSON.stringify(ed.body)).toBe(200);
       const page = body(await textOf('A6/in.md'));
       expect(page, `round ${round}: the edit is never lost`).toContain(stamp);
       if (mv.status === 409) {
@@ -353,7 +359,8 @@ describe.skipIf(!PG_ADMIN_URL).each([
     console.info(`A6 ${tag} outcomes: ${outcomes.join(', ')}; broken: ${JSON.stringify(broken)}`);
     await settled();
     expect(await committed('A6/in.md')).toBe(await textOf('A6/in.md'));
-    expect(outcomes).toContain('409');
+    // The two met at least once: the move refused (409), or the edit refused and made again.
+    expect(outcomes.some((o) => o === '409' || o.startsWith('edit refused')), outcomes.join(', ')).toBe(true);
     expect(broken).toEqual([]);
   }, PG_TEST_TIMEOUT * 2);
 
