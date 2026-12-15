@@ -75,3 +75,8 @@ First pass: group A (access…kb-sync) 154 failed of 2208, in 7 files, all under
 - `workspace.service.test.ts` (2): the diff-baseline case went with the removed review, and the unzip case now checks the file landed. `app-saves-without-checkout.pg` (1): opening the draft makes no checkout. `folder-zip-access` (2): `access.md` is never content (PLATFORM_HIDDEN, 6a13f07e6), so archives no longer carry it (d26ff6ae9).
 - `qualified-checkout-folders` (1) and `repository-folder-move` (6): since fab5d0547 the start commits a default branch's uncommitted files, which the tests expected to stay untracked. **Updated:** they now find the file in HEAD (ea2225d0c).
 - Left alone: `workspace/__tests__/md-links-rooted.test.ts` (1 failed, "an image root link in the space form is followed too"), which belongs to the links-by-space session.
+
+## 5. apps/server, mcp-core, hexis-mcp
+- mcp-core: 25 files, 502 tests, all passed. hexis-mcp: 30 files, 348 tests, all passed.
+- apps/server: 7 of 27 failed, all in `server-workers.pg.test.ts`. Every write to `KnowledgeBase/...` answered `space-not-found` because a deployment has no space until one is made (2d63217bf). **Fixed (test, efe733808):** `connect()` makes the Knowledge space "KnowledgeBase" with `POST /api/spaces` through one worker. 10/10 pass, so a space made through one worker is read and written through all three.
+- packages/shared has no test script.
