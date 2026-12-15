@@ -144,7 +144,7 @@ export function RootFolderTree({
       // Drawn as a space, each row says what it is. The two roots on their own keep their plain rows.
       iconFor: asSpace ? (entry) => <KindIcon kind={kindOfEntry(entry)} size={13} /> : undefined,
     }),
-    [onScreen, navigate, menuItems, reloadLibrary, asSpace],
+    [onScreen, navigate, menuItems, reloadLibrary, asSpace, treeBranch],
   );
 
   // No checkout: no root row to draw, and `EmptyTreeNotice` says why — the
