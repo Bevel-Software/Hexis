@@ -120,19 +120,21 @@ const approval = (over: Partial<FileApprovalState>): FileApprovalState => ({
 });
 
 function makeFakeBus() {
-  const handlers = new Map<string, (e: never) => void>();
+  // Every subscriber of a kind is kept and called, as the real bus does.
+  const handlers = new Map<string, Set<(e: never) => void>>();
   return {
     subscribe(kind: string, handler: (e: never) => void) {
-      handlers.set(kind, handler);
-      return () => handlers.delete(kind);
+      const forKind = handlers.get(kind) ?? new Set();
+      forKind.add(handler);
+      handlers.set(kind, forKind);
+      return () => forKind.delete(handler);
     },
     setFocus() {},
     watchWorkspace() {
       return () => {};
     },
     emit(e: { kind: string } & Record<string, unknown>) {
-      const handler = handlers.get(e.kind);
-      if (handler) handler(e as never);
+      for (const handler of handlers.get(e.kind) ?? []) handler(e as never);
     },
   };
 }
@@ -893,6 +895,8 @@ describe('ChangeRequestDialog: the apply gate and the per-file verbs', () => {
     // The footnote reference and its back-reference both point inside this page.
     expect(samePage.length).toBeGreaterThan(0);
     for (const link of samePage) expect(link).not.toHaveAttribute('target');
+    // The one-line view flattens the footnote section, but its targets keep their ids.
+    for (const link of samePage) expect(document.getElementById(decodeURIComponent(link.getAttribute('href')!.slice(1)))).not.toBeNull();
   });
 
   it('bounds the fixed header text and the waiting line, so the files and the verdict stay reachable', async () => {

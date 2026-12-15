@@ -7,8 +7,9 @@ type Components = NonNullable<ComponentProps<typeof Markdown>['components']>;
 const components: Components = {
   // A same-page anchor (a GFM footnote reference) must scroll in place; only
   // a destination that leaves the page opens a new tab.
-  a: ({ href, children }) => (
+  a: ({ id, href, children }) => (
     <a
+      id={id}
       href={href}
       {...(href?.startsWith('#') ? {} : { target: '_blank', rel: 'noopener noreferrer' })}
     >
@@ -18,8 +19,9 @@ const components: Components = {
   img: ({ alt }) => <>{alt}</>,
 };
 
-function InlineBlock({ children }: ComponentProps<'span'>) {
-  return <span>{children}{' '}</span>;
+// The id is kept: a footnote reference in the one-line view points at it.
+function InlineBlock({ id, children }: ComponentProps<'span'>) {
+  return <span id={id}>{children}{' '}</span>;
 }
 
 // The one-line preview renders every block element inline, so an essay shows
