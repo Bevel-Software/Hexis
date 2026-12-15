@@ -18,9 +18,9 @@ import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { ANSWERED_PATH_KEYS, toWorkspaceArgs, withOutwardPaths, type ISpaceDirectory } from '../spaces/index.js';
 import { parseNodeAddress, type AddressableKinds } from '../nodes/index.js';
 import { createNodeAddressTools } from './node-address-tools.js';
-import { IN_GIT, createDatabaseSpaceTools } from './database-space-tools.js';
+import { IN_GIT, createDatabaseSpaceTools, type SearchOnDraft } from './database-space-tools.js';
 import type { SpaceFiles } from '../space-files/index.js';
-import { GitInternalsError, PushNeedsAgentResolutionError, VersionControlValidationError } from '../../shared/domain-errors.js';
+import { BranchNotFoundError, GitInternalsError, PushNeedsAgentResolutionError, VersionControlValidationError } from '../../shared/domain-errors.js';
 import { landingObstacle } from './landing-obstacle.js';
 // Leaf-level shared primitive (same exception `workspace.service.ts` already
 // relies on) — not a version-control service, so this stays inside the module boundary.
@@ -2161,6 +2161,17 @@ export function registerWorkspaceTools(
           workspaceIdOf: workspaceIdForBranch,
           access: accessControl,
           assertTextWritable: (path) => assertNotDocumentEdit(readers, path),
+          // A document's text is its extraction, made once and remembered by
+          // content (`searchableText`): the same one a draft's search reads.
+          documentText: async (ctx, branch, path, budget) => {
+            if (!(readers.readerFor(path) instanceof DocumentReader)) return null;
+            const fs = await ctx.getFilesystem(branch);
+            const docs: DocGrepState = { readers, origin: { workspaceId: workspaceIdForBranch(branch) }, uncachedBudget: budget.left, skippedUncached: 0 };
+            // A document that cannot be read (gone since the listing, damaged) holds nothing to search.
+            const found = await searchableText(async (p) => (await fs.readFile(p)) as Buffer, path, docs).catch(() => ({ kind: 'no-text' as const }));
+            budget.left = docs.uncachedBudget;
+            return found.kind === 'text' ? found.text : found.kind === 'budget-skipped' ? 'later' : null;
+          },
         })
       : null;
 
@@ -2275,7 +2286,7 @@ export function registerWorkspaceTools(
       // exactly the inputs `TMP_REF_INPUTS` names and refused in every other
       // one first, so no tool sees one it does not resolve itself.
       toolHandler(
-        async (args, ctx) => {
+        async function run(args, ctx): Promise<unknown> {
           // BEFORE the normaliser: see `assertToolPathsNotGitInternals`.
           if (spec.fileTool !== false) await assertToolPathsNotGitInternals(args, ctx);
           // The normaliser admits a tmp ref in exactly the inputs
@@ -2295,7 +2306,29 @@ export function registerWorkspaceTools(
           if (ofNode !== undefined) return ofNode;
           // A space kept in the database only (a personal space) has no
           // branch either: a call into one is answered from its nodes.
-          const ofDatabaseSpace = spec.everyBranch ? undefined : databaseSpaces?.answer(spec.name, named, ctx);
+          // A search of the root on a draft looks at the draft: each space of
+          // the draft's repository is searched by this same tool, called
+          // with that space as its path.
+          const searchOnDraft: SearchOnDraft | undefined =
+            spec.name === 'grep'
+              ? async (spacePath, max) => {
+                  try {
+                    const found = (await run({ ...args, path: spacePath, max_results: max }, ctx)) as {
+                      matches?: { path: string; line: number; text: string }[];
+                      truncated?: boolean;
+                    };
+                    return { matches: found.matches ?? [], truncated: found.truncated === true };
+                  } catch (err) {
+                    const status = (err as { status?: unknown }).status;
+                    // No such draft in that space's repository: it is searched as its default branch holds it.
+                    if (err instanceof BranchNotFoundError || (err as { payload?: { kind?: unknown } }).payload?.kind === 'branch-not-found') return null;
+                    // A space the caller may not read at its top is not there for them.
+                    if (status === 403) return { matches: [], truncated: false };
+                    throw err;
+                  }
+                }
+              : undefined;
+          const ofDatabaseSpace = spec.everyBranch ? undefined : databaseSpaces?.answer(spec.name, named, ctx, searchOnDraft);
           if (ofDatabaseSpace !== undefined) {
             const fromNodes = await ofDatabaseSpace;
             // What a node does not keep is read by the handler below, from git.

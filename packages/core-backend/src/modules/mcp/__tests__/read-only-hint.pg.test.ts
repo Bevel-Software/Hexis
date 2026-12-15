@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
@@ -11,12 +11,13 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { promptsForSkills, skillPromptText, type LoadedSkill, type SkillSummary } from '@bevel-software/platform-mcp-core';
-import { createCoreServices, createCoreServer, stopCore, defaultKbTemplateDir, defaultStarterPacksDir, type TenantConfig } from '../../../index.js';
+import { createCoreServices, createCoreServer, stopCore, defaultStarterPacksDir, type TenantConfig } from '../../../index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../../__tests__/pg-scratch.js';
 import { startFakeDownstreamMcpServer, type FakeDownstreamMcpServer } from './fake-downstream-mcp-server.js';
 import type { IBotDirectory } from '../../bots/index.js';
 import { eq } from 'drizzle-orm';
 import { externalApiKeys } from '../../database/index.js';
+import { seedNewDeployment } from '../../../__tests__/existing-deployment.js';
 
 /**
  * A client of the public server composition, over real Streamable HTTP and a
@@ -49,7 +50,7 @@ async function startPlatform(opts: PlatformOptions = {}) {
   // fails with ENOTEMPTY (seen on CI, on several branches).
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const repository = join(root, 'repository');
-  await cp(defaultKbTemplateDir(), repository, { recursive: true });
+  await seedNewDeployment(repository);
   await writeFile(join(repository, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
   // Two skills. Read is default-deny, so an admin reads both and anyone else
   // reads only the one whose folder is opened to everyone.
@@ -95,7 +96,7 @@ async function startPlatform(opts: PlatformOptions = {}) {
     jwtSecret: 'hosted-hints-test-secret', adminEmail: 'admin@example.com', adminPassword: 'test-password',
     oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
     kbRepoUrl: repository, kbDirName: 'knowledge-base', gitUsername: '', gitToken: '',
-    kbTemplateDir: defaultKbTemplateDir(), starterPacksDir: defaultStarterPacksDir(),
+    starterPacksDir: defaultStarterPacksDir(),
     updateCheckEnabled: false, loginPasswordEnabled: true, allowedEmailDomains: [],
     secretsEncKey: randomBytes(32).toString('base64'), internalTokenSecret: 'hosted-hints-internal-secret',
     embedSharedSecret: '', trustProxy: '', gitTimeoutMs: 30_000,

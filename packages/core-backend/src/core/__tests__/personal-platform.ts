@@ -14,7 +14,7 @@ import {
   type TenantConfig,
 } from '../../index.js';
 import { scratchDatabaseUrl } from '../../__tests__/pg-scratch.js';
-import { seedExistingDeployment } from '../../__tests__/existing-deployment.js';
+import { seedExistingDeployment, seedNewDeployment } from '../../__tests__/existing-deployment.js';
 
 /**
  * One whole server for the tests of personal spaces: HTTP, the agent tools,
@@ -85,7 +85,7 @@ export async function startPersonalPlatform(opts: {
   const root = await mkdtemp(join(tmpdir(), 'personal-spaces-'));
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const seed = join(root, 'seed');
-  if (opts.existing === false) await mkdir(seed, { recursive: true });
+  if (opts.existing === false) await seedNewDeployment(seed);
   else await seedExistingDeployment(seed);
   await writeFile(join(seed, 'roles.yaml'), `roles:\n  Admin:\n    - ${ADMIN_EMAIL}\n  Create Spaces:\n    - ${MAKER_EMAIL}\n`);
   if (opts.existing !== false) await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '---\nid: guide\n---\n# Guide\n');

@@ -66,13 +66,34 @@ export interface DatabaseSpaceToolsDeps {
   };
   /** Refuses text written at `path` when its kind is not text (a document, an image), as `write_file` refuses it. */
   assertTextWritable?(path: string): void;
+  /**
+   * The text to search of a document (a Word, PDF or email file) on a
+   * default branch: its extraction, made once and kept (D45). Null: not a
+   * document, or nothing in it can be searched. `later`: its text is not
+   * extracted yet and `budget.left`, the extractions this call may still
+   * make, ran out. `path` starts with `kbDirName` and is the repository's.
+   */
+  documentText?(ctx: ToolContext, branch: string, path: string, budget: { left: number }): Promise<string | null | 'later'>;
 }
+
+/** How many documents one search may extract: the ones extracted before cost nothing. */
+const DOCUMENTS_EXTRACTED_PER_GREP = 20;
 
 /**
  * The answer for a file whose content is not kept in its node: the tool's
  * own handler reads it from git.
  */
 export const IN_GIT = Symbol('the content is in git, not in the node');
+
+/**
+ * `grep` of one space as the draft the call names holds it, by the tool's
+ * own handler: at most `max` matches. Null when the space's repository has
+ * no such draft.
+ */
+export type SearchOnDraft = (
+  spacePath: string,
+  max: number,
+) => Promise<{ matches: { path: string; line: number; text: string }[]; truncated: boolean } | null>;
 
 export interface DatabaseSpaceTools {
   /**
@@ -81,7 +102,7 @@ export interface DatabaseSpaceTools {
    * handler answers. `args` are the tool's arguments with their paths
    * normalised: each starts with `kbDirName`.
    */
-  answer(tool: string, args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> | undefined;
+  answer(tool: string, args: Record<string, unknown>, ctx: ToolContext, onDraft?: SearchOnDraft): Promise<unknown> | undefined;
   /** A listing of the root, on any branch, with the caller's own such spaces added as folders. */
   withOwnSpaces<T>(result: T, args: Record<string, unknown>, ctx: ToolContext): Promise<T>;
 }
@@ -263,12 +284,23 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     typeof args.max_results === 'number' ? Math.min(args.max_results, GREP_MAX_MATCHES) : GREP_MAX_MATCHES;
 
   /** The matching lines of the files at and below `at`, added to `matches`; false when `max` was reached and more is left. */
-  const grepInto = async (matches: GrepMatch[], max: number, pattern: RegExp, at: Placed, ctx: ToolContext): Promise<boolean> => {
+  const grepInto = async (matches: GrepMatch[], max: number, pattern: RegExp, at: Placed, ctx: ToolContext, docs: DocumentSearch): Promise<boolean> => {
     const searched = (await isFolderAt(at, 'Nothing to search')) ? await files.filesBelow(at.space.id, at.path) : [await fileAt(at)];
     for (const node of searched) {
-      // A file with no text in its node holds nothing to search here.
-      if (node.content === null || !(await mayRead(at, ctx, repoPathOf(at, node)))) continue;
-      const lines = node.content.split('\n');
+      if (!(await mayRead(at, ctx, repoPathOf(at, node)))) continue;
+      let text = node.content;
+      if (deps.documentText && at.inRepository !== null) {
+        // A document of a space in a repository is searched by its extraction, as read_file shows it, whatever its node keeps.
+        const found = await deps.documentText(ctx, branchForWorkspaceId(at.inRepository.workspaceId), `${kbDirName}/${repoPathOf(at, node)}`, docs);
+        if (found === 'later') {
+          docs.later++;
+          continue;
+        }
+        if (found !== null) text = found;
+      }
+      // No text in its node, and no document: nothing to search.
+      if (text === null) continue;
+      const lines = text.split('\n');
       for (let i = 0; i < lines.length; i++) {
         if (!pattern.test(lines[i]!)) continue;
         if (matches.length === max) return false;
@@ -278,34 +310,69 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     return true;
   };
 
+  /** What one search may still extract, and how many documents it had to leave for a later call. */
+  type DocumentSearch = { left: number; later: number };
+  const newDocumentSearch = (): DocumentSearch => ({ left: DOCUMENTS_EXTRACTED_PER_GREP, later: 0 });
+  /** Said with the answer when documents were left unsearched: no match in them is not known yet. */
+  const laterNote = (docs: DocumentSearch): { note?: string } =>
+    docs.later === 0
+      ? {}
+      : {
+          note:
+            `${docs.later} document${docs.later === 1 ? ' was' : 's were'} not searched: their text is not extracted yet, and one search extracts ` +
+            `at most ${DOCUMENTS_EXTRACTED_PER_GREP}. Run the search again to cover them.`,
+        };
+
   const grep = async (args: Record<string, unknown>, at: Placed, ctx: ToolContext): Promise<unknown> => {
     await assertMayRead(at, ctx);
     const matches: GrepMatch[] = [];
-    const whole = await grepInto(matches, grepMaxOf(args), grepPatternOf(args), at, ctx);
-    return { matches, truncated: !whole };
+    const docs = newDocumentSearch();
+    const whole = await grepInto(matches, grepMaxOf(args), grepPatternOf(args), at, ctx, docs);
+    return { matches, truncated: !whole, ...laterNote(docs) };
   };
 
   /**
-   * A search of the root: every space the caller may read, each as its
-   * default branch holds it, in the order of their names. A draft holds
-   * changes to the spaces of one repository; to search it, the call names
-   * one of those spaces.
+   * A search of the root: every space the caller may read, in the order of
+   * their names. A draft holds changes to the spaces of one repository:
+   * those spaces are searched as the draft holds them (`onDraft`, the tool's
+   * own handler), and every other space as its default branch does.
    */
-  const grepEverySpace = async (args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> => {
+  const grepEverySpace = async (args: Record<string, unknown>, ctx: ToolContext, onDraft?: SearchOnDraft): Promise<unknown> => {
     const pattern = grepPatternOf(args);
     const max = grepMaxOf(args);
     const matches: GrepMatch[] = [];
+    const docs = newDocumentSearch();
     const everywhere = [...spaces.spaces()].sort((a, b) => a.name.localeCompare(b.name));
     for (const space of everywhere) {
       const defaultBranch = space.repositoryKey === null ? String(args.branch) : deps.defaultBranchOf(space.repositoryKey);
       if (!defaultBranch) continue;
+      if (onDraft && space.repositoryKey !== null) {
+        // The branch the call names, in this space's repository: a draft of
+        // it when it is not its default branch. A reference to another
+        // repository's draft is not one of this repository.
+        let named: string | null = null;
+        try {
+          named = spaces.resolve(String(args.branch ?? ''), space.name).branch;
+        } catch {
+          named = null;
+        }
+        if (named !== null && !deps.isDefaultBranch(named)) {
+          // Null: this repository has no such draft, and the space is searched as its default branch holds it.
+          const onIt = await onDraft(`${kbDirName}/${space.name}`, max - matches.length);
+          if (onIt !== null) {
+            matches.push(...onIt.matches.slice(0, max - matches.length));
+            if (onIt.truncated || matches.length >= max) return { matches, truncated: true };
+            continue;
+          }
+        }
+      }
       const at = placeOf(`${kbDirName}/${space.name}`, defaultBranch);
       if (at === null) continue;
       // Somebody else's personal space, or a space the caller may not read at its top, is not there for them.
       if (at.inRepository === null ? !isOwn(space, ctx) : !(await mayRead(at, ctx))) continue;
-      if (!(await grepInto(matches, max, pattern, at, ctx))) return { matches, truncated: true };
+      if (!(await grepInto(matches, max, pattern, at, ctx, docs))) return { matches, truncated: true, ...laterNote(docs) };
     }
-    return { matches, truncated: false };
+    return { matches, truncated: false, ...laterNote(docs) };
   };
 
   const write = async (args: Record<string, unknown>, at: Placed, ctx: ToolContext): Promise<unknown> => {
@@ -577,10 +644,10 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
   };
 
   return {
-    answer(tool, args, ctx) {
+    answer(tool, args, ctx, onDraft) {
       const branch = typeof args.branch === 'string' ? args.branch : '';
       // A search that names no place, or the root, is a search of every space.
-      if (tool === 'grep' && (args.path === undefined || args.path === '' || args.path === kbDirName)) return grepEverySpace(args, ctx);
+      if (tool === 'grep' && (args.path === undefined || args.path === '' || args.path === kbDirName)) return grepEverySpace(args, ctx, onDraft);
       const placed = new Map<string, Placed | null>();
       const values: unknown[] = PATH_INPUTS.map((key) => args[key]);
       if (Array.isArray(args.files)) {

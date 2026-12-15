@@ -79,7 +79,6 @@ export function rolesFromFixture(repoDir: string | (() => string | Promise<strin
       const dir = typeof repoDir === 'function' ? await repoDir() : repoDir;
       const branch = { name: 'main', isProtected: true, repoDir: async () => dir, write() {}, move() {}, remove() {}, note() {} };
       await new RolesGroupsImportStep({ readTextFile: (p) => fs.readFile(p, 'utf-8') }, rolesGroups, []).run({
-        templateDir: '',
         defaultBranch: async () => branch,
         protectedBranches: async () => [branch],
         allBranches: async () => [branch],

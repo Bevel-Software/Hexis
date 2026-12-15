@@ -39,9 +39,9 @@ async function fixture() {
   for (const name of ['main', 'alice/a']) await repository.addWorktree(primaryBranch(name), old(name));
   const run = () => newKbStartupRunner({
     gitRunner, repository, kbRepoUrl: () => upstream, workspacesRoot,
-    kbDirName: 'knowledge-base', templateDir: path.join(root, 'template'),
+    kbDirName: 'knowledge-base',
     defaultBranch: () => primaryBranch('main'), protectedBranches: () => [primaryBranch('main')],
-    steps: [], buildSeedTree: async () => [],
+    steps: [],
   }).runAll();
   return { repository, old, qualified, run };
 }
