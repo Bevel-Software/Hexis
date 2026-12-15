@@ -25,16 +25,16 @@ compose file, take the release's.
 Database migrations run automatically while the app boots — no manual
 steps, but the first start after an upgrade can take a little longer.
 
-### Upgrade from 0.46 (next release)
+### The start no longer maintains a repository (next release)
 
-Upgrade to 0.46 and start it once before you take this release. Releases up
-to 0.46 reshaped an older repository at each start: `Groups/` became
-`Plugins/`, each plugin folder got its `plugin.json`, personal plugins moved
-to `Plugins/personal/`, and the guide copies an earlier release wrote were
-removed. This release no longer does any of that, so a repository that never
-ran 0.46 keeps its old layout and shows no plugins.
+You can upgrade from any earlier release. At its first start on this release
+a deployment's repository is brought to the current layout once, as earlier
+releases did at every start: `Groups/` becomes `Plugins/`, each plugin folder
+gets its `plugin.json`, and personal plugins move to `Plugins/personal/`.
+After that first start the layout is not checked again.
 
-The start no longer writes files into a repository:
+Apart from that one migration, the start no longer writes files into a
+repository:
 
 - No `.bevelignore`, `.gitignore` or `access.md` is added at its root. An
   empty repository gets one empty commit, so its default branch exists.

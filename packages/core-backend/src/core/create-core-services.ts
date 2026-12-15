@@ -72,6 +72,12 @@ import { GitDraftStore } from '../modules/workspace/draft-store.js';
 import { StoreLockingFilesystem } from '../modules/workspace/store-locking-filesystem.js';
 import { DefaultBranchLockingFilesystem } from '../modules/workspace/default-branch-locking-filesystem.js';
 import { RolesGroupsImportStep } from '../modules/workspace/startup/steps/roles-groups-import.step.js';
+import { GroupsToPluginsStep } from '../modules/workspace/startup/steps/groups-to-plugins.step.js';
+import { PluginDisplayNamesStep } from '../modules/workspace/startup/steps/plugin-display-names.step.js';
+import { PluginManifestsStep } from '../modules/workspace/startup/steps/plugin-manifests.step.js';
+import { PersonalPluginsLayoutStep } from '../modules/workspace/startup/steps/personal-plugins-layout.step.js';
+import { beforeFirstSpaces } from '../modules/workspace/startup/steps/before-first-spaces.js';
+import { isUuid } from '../modules/audit/audit.contract.js';
 import {
   DeploymentSettingsService,
   retireMergedBranchesOn,
@@ -1106,6 +1112,19 @@ async function buildCoreServices(
     // yet gets its roles and groups, from the files an older release kept
     // them in or, when it is new, the Admin role for `ADMIN_EMAIL`.
     new RolesGroupsImportStep(disk, rolesGroups, [config.adminEmail]),
+    // The one migration of a repository from before spaces: a deployment may
+    // come here from any earlier release, and its plugins may still be in the
+    // layout of that release. Brought forward once, before its first spaces
+    // are made from its folders, and never again.
+    ...[
+      new GroupsToPluginsStep(startupFs, kb),
+      new PluginManifestsStep(startupFs, kb),
+      // After the manifests: a folder that only just got its manifest already carries its display name.
+      new PluginDisplayNamesStep(startupFs, kb),
+      new PersonalPluginsLayoutStep(startupFs, kb, async (userId) =>
+        isUuid(userId) ? ((await authService.getUserById(userId))?.email ?? null) : null,
+      ),
+    ].map((step) => beforeFirstSpaces(step, () => settings.resolve('firstSpacesSeeded') === 'true')),
     ...(ports.kbStartupSteps ?? []),
   ];
   const kbStartupRunner = new KbStartupRunner({
