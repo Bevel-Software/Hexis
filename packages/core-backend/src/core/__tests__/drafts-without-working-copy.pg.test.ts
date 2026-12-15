@@ -363,11 +363,9 @@ describe.skipIf(!PG_ADMIN_URL)('a draft whose saves are held, on a whole server'
     expect(await fs.readdir(path.join(p.workspacesRoot, workspaceIdForBranch(refOf(target)))).catch(() => [])).toEqual([]);
   }, PG_TEST_TIMEOUT);
 
-  // Production: after the merge, VersionControlService.retireMergedSourceBranch (version-control.service.ts:5185) opens the
-  // TARGET with getOrCreateForBranch, which throws for a draft ("… is a draft: it has no working copy on disk"); the warning
-  // "could not retire the merged source branch of change request #N (non-fatal)" is logged and the source stays on the host.
-  // pullMergeTarget (:4721) fails the same way, logged and harmless (a draft is read from the repository).
-  it.fails('retires the source branch of a change request merged into a draft, as into a default branch', async () => {
+  // retireMergedSourceBranch deletes the source in the repository's default branch's working copy when the
+  // target is a draft, which has none (fixed in 5a55c8104).
+  it('retires the source branch of a change request merged into a draft, as into a default branch', async () => {
     const target = await draftOf('admin/cr-retire-target');
     const source = await draftOf('admin/cr-retire-source');
     await share(target);

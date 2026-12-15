@@ -23,7 +23,7 @@ import { registerVersionControlTools } from '../version-control.tools.js';
 /**
  * The agent's history tools (list_file_changes, read_file_at, compare_file,
  * branch_status) on a draft with no checkout: every answer is the one they
- * give once the draft is checked out, and none makes the checkout. Real git,
+ * give the same every time, and none makes a checkout (a draft has none). Real git,
  * the real tools over HTTP, the real access check. The shared repository
  * points its `HEAD` at `main` and still holds an OLD local head of the draft
  * (as an earlier checkout leaves one), so an answer read from either is caught.
@@ -223,9 +223,10 @@ describe('the history tools on a draft with no checkout', () => {
     expect(fromStore.statusAgainstMain.body).toMatchObject({ base: 'main' });
     expect((fromStore.statusAgainstMain.body as { changedPaths: string[] }).changedPaths.sort()).toEqual(['New.md', 'Notes.md', 'Page.md']);
 
-    // The same draft checked out: every answer the same.
+    // A draft has no working copy: opening its workspace makes none, and
+    // every answer stays the one read from the published tip.
     await ws.getOrCreateForBranch(DRAFT);
-    expect(await exists(checkoutDir())).toBe(true);
+    expect(await exists(checkoutDir())).toBe(false);
     expect(fromStore).toEqual(await everyRead(base, draftShas));
   }, 180_000);
 });
