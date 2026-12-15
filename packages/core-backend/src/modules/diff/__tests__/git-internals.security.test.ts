@@ -1,7 +1,7 @@
 import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
@@ -18,7 +18,7 @@ import { WorkspaceMutex } from '../../kb-fs/index.js';
 import type { IAccessControl } from '../../access/index.js';
 import type { AuthService } from '../../auth/index.js';
 import { createDiffRoutes } from '../diff.routes.js';
-import { DiffService } from '../diff.service.js';
+import { DiffService, type DraftReviewRows } from '../diff.service.js';
 
 /**
  * Security regression, the diff module's share of it: the repository's
@@ -124,7 +124,7 @@ describe('review routes refuse the git folder', () => {
       commitChanges: vi.fn(async () => null),
     };
     const service = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: BRANCH, protectedBranches: [BRANCH] } }), realDisk());
-    const diffService = new DiffService(service, new WorkspaceMutex(), root, join(root, 'backups'), KB, realDisk());
+    const diffService = new DiffService(service, new WorkspaceMutex(), KB);
     const app = express();
     app.use(express.json());
     app.use('/api', (req, _res, next) => {
@@ -143,6 +143,8 @@ describe('review routes refuse the git folder', () => {
         versionControl as unknown as IVersionControlService,
         allowAll,
         KB,
+        // Nothing reaches a writer: the guard refuses first.
+        vi.fn(async () => null),
       ),
     );
     server = await new Promise<Server>((resolve) => {
@@ -186,11 +188,40 @@ describe('review routes refuse the git folder', () => {
 });
 
 describe('DiffService refuses the git folder on its own', () => {
+  // As on a draft, the one place the review reads files: a ledger, and the
+  // draft's files read from the real folder (links and all), so a path the
+  // rule let through WOULD be read. Nothing is pending on a default branch,
+  // so there the service reads no path at all.
   let diffService: DiffService;
+  let reads: string[];
 
   beforeEach(() => {
-    const service = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: BRANCH, protectedBranches: [BRANCH] } }), realDisk());
-    diffService = new DiffService(service, new WorkspaceMutex(), root, join(root, 'backups'), KB, realDisk());
+    reads = [];
+    const ledger: DraftReviewRows = {
+      rows: async () => new Map(),
+      before: async () => undefined,
+      bytesOf: async () => Buffer.alloc(0),
+      confirm: async () => {},
+      clock: async () => ({ at: new Date().toISOString() }),
+      clear: async () => {},
+    };
+    const repoDir = join(workspaceDir, KB);
+    const workspaces = {
+      readPlaceOf: async () => ({
+        repoDir,
+        gitDir: repoDir,
+        store: {
+          files: {
+            readBytes: async (abs: string) => {
+              reads.push(abs);
+              return readFile(abs);
+            },
+          },
+        },
+      }),
+    } as unknown as ConstructorParameters<typeof DiffService>[0];
+    diffService = new DiffService(workspaces, new WorkspaceMutex(), KB);
+    diffService.reviewDraftsWith(ledger);
   });
 
   afterEach(async () => {
@@ -200,9 +231,6 @@ describe('DiffService refuses the git folder on its own', () => {
   const ops: Array<[string, (p: string) => Promise<unknown>]> = [
     ['fileDiff', (p) => diffService.fileDiff(WS, p)],
     ['acceptOne', (p) => diffService.acceptOne(WS, p)],
-    ['rejectOne', (p) => diffService.rejectOne(WS, p)],
-    ['syncFromDisk', (p) => diffService.syncFromDisk(WS, p)],
-    ['markUserDeleted', (p) => diffService.markUserDeleted(WS, p)],
     ['revertPlan', (p) => diffService.revertPlan(WS, [p])],
   ];
 
@@ -210,31 +238,17 @@ describe('DiffService refuses the git folder on its own', () => {
     it.each(Object.entries(FILE_FORMS))(`${name} — %s form`, async (_form, raw) => {
       const p = resolved(raw);
       await expect(run(p)).rejects.toBeInstanceOf(GitInternalsError);
+      expect(reads).toEqual([]);
     });
   }
 
-  it('a refused fileDiff on a fresh workspace seeds nothing — the refusal comes before the ledger', async () => {
-    await expect(diffService.fileDiff(WS, `${KB}/.git/config`)).rejects.toMatchObject({ status: 403 });
-    // Through a link as well: the resolved form is judged before the seed too.
+  it('refuses a path through a link made after the start, before anything is read', async () => {
     await symlink('.git', join(workspaceDir, KB, 'gitlink-diff'));
     await expect(diffService.fileDiff(WS, `${KB}/gitlink-diff/config`)).rejects.toMatchObject({ status: 403 });
-    await expect(stat(join(root, 'backups'))).rejects.toMatchObject({ code: 'ENOENT' });
-  });
-
-  it('a legacy git entry in the backup ledger is not listed, and its content never comes back', async () => {
-    // A ledger seeded before the rule existed: the backup side holds the git
-    // folder. Listing must not pair it with the workspace path and read it out.
-    const backupKb = join(root, 'backups', WS, KB);
-    await mkdir(join(backupKb, '.GIT'), { recursive: true });
-    await writeFile(join(backupKb, '.GIT', 'config'), '[credential]\n\thelper = store\n');
-    await mkdir(join(backupKb, 'Notes'), { recursive: true });
-    await writeFile(join(backupKb, 'Notes', 'a.md'), '# A\nhelper\n');
-
-    const session = await diffService.currentSession(WS);
-    expect(JSON.stringify(session ?? {})).not.toMatch(/\.GIT|credential/);
+    expect(reads).toEqual([]);
   });
 
   it('an ordinary file still diffs', async () => {
-    await expect(diffService.fileDiff(WS, `${KB}/Notes/a.md`)).resolves.toMatchObject({ path: `${KB}/Notes/a.md` });
+    await expect(diffService.fileDiff(WS, `${KB}/Notes/a.md`)).resolves.toMatchObject({ path: `${KB}/Notes/a.md`, kind: 'modified' });
   });
 });

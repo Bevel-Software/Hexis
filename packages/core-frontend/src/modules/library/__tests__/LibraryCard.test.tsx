@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import { LibraryCard, type LibraryCardProps } from '../components/LibraryCard';
 import { NAME_MIN_WIDTH } from '../components/NameWithBadges';
-import { displayFirstName } from '../utils/personal-plugin';
+import { displayFirstName } from '../utils/display-first-name';
 
 /**
  * What a card says when it has nothing to report, and what it says when it has.

@@ -137,8 +137,9 @@ describe('the skills of a draft with no checkout', () => {
     expect(byName.triage).toMatchObject({ unmerged: true });
     expect(JSON.stringify(fromStore.notes)).toContain('step two');
 
+    // A draft has no working copy: opening it makes none, and the answers are the same.
     await ws.getOrCreateForBranch(DRAFT);
-    expect(await exists(checkoutDir())).toBe(true);
+    expect(await exists(checkoutDir())).toBe(false);
     expect(fromStore).toEqual(await skillsOf(skills));
   }, 120_000);
 
@@ -171,8 +172,9 @@ describe('the skills of a draft with no checkout', () => {
     expect(JSON.stringify(fromStore.file)).toContain('notes of v2');
     expect(fromStore.none).toMatchObject({ ok: false, error: 'version_not_found' });
 
+    // A draft has no working copy: opening it makes none, and the answers are the same.
     await ws.getOrCreateForBranch(DRAFT);
-    expect(await exists(checkoutDir())).toBe(true);
+    expect(await exists(checkoutDir())).toBe(false);
     expect(fromStore).toEqual(await earlier());
   }, 120_000);
 

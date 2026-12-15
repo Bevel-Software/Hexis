@@ -12,13 +12,10 @@ import { unlinkSkill } from '../services/plugins.api';
 import { LibraryCard } from './LibraryCard';
 
 /**
- * The furniture a plugin page is made of, shared by the two pages that are one.
- *
- * `PluginPage` (a folder in the KB) and `PersonalPluginPage` (the items in no
- * folder at all) are different QUERIES over the same catalog, and the user
- * asked for the second to look like the first. Shared components rather than a
- * copy: a plugin page is a promise about layout, and two implementations of one
- * promise drift the first time either is touched.
+ * The furniture a plugin page is made of: `PluginPage` and the pages that
+ * share its layout. Shared components rather than a copy: a plugin page is a
+ * promise about layout, and two implementations of one promise drift the
+ * first time either is touched.
  */
 
 /**
@@ -161,9 +158,8 @@ export function CardGrid({
    * that plugin is by LINK wears the Linked pill, naming on hover the folder
    * the item actually lives in.
    *
-   * Absent on every surface that is not one plugin's page: your own space has
-   * no manifest to link from, and a gallery card belongs to as many plugins as
-   * it belongs to — there is no "this plugin" for it to be linked from.
+   * Absent on every surface that is not one plugin's page: a gallery card
+   * belongs to as many plugins as it belongs to — there is no "this plugin" for it to be linked from.
    */
   linkedIn?: string;
   /**

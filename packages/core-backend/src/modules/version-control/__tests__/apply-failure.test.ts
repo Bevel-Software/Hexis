@@ -895,7 +895,7 @@ describe('GET change requests — the refusal reason reaches only viewers who ca
       '/api',
       createVersionControlRoutes(
         versionControl as unknown as IVersionControlService,
-        { getOrCreateForUser: vi.fn(async () => ({ id: 'ws-bo' })) } as unknown as WorkspaceService,
+        { getOrCreateForUser: vi.fn(async () => ({ id: 'ws-bo' })), landingBranch: () => 'main' } as unknown as WorkspaceService,
         { getUserById: vi.fn(async () => BO) } as unknown as AuthService,
         { emit: () => {} } as unknown as VersionControlEventBus,
         { canReadBatch } as unknown as IAccessControl,

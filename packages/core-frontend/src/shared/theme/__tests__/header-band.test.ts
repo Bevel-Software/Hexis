@@ -47,7 +47,6 @@ const HEADER_ROWS = [
   'modules/workspace/components/KbPageHeader.tsx',
   'modules/library/components/LibraryPage.tsx',
   'modules/library/components/PluginPage.tsx',
-  'modules/library/components/PersonalPluginPage.tsx',
   'modules/library/components/LockedPluginView.tsx',
   'modules/library/components/SpacePage.tsx',
   'modules/library/components/skill-page/SkillPage.tsx',

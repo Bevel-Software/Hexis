@@ -573,13 +573,6 @@ describe('PluginProvisionService.deletePlugin', () => {
     expect(h.deleteFile).not.toHaveBeenCalled();
   });
 
-  it('never deletes a personal folder through the plugin door', async () => {
-    await h.svc.ensurePersonalPlugin(USER);
-    const folder = 'personal/ali-u1-abcd'; // <plugins root>/personal/<email part>-<id>
-    await expect(h.svc.deletePlugin(USER, folder)).rejects.toMatchObject({ status: 404 });
-    await expect(fs.stat(path.join(h.dir, KB, 'Plugins', folder))).resolves.toBeDefined();
-  });
-
   it('a refused delete leaves the content intact, and the retry goes through', async () => {
     await h.svc.createPlugin(USER, 'GTM');
     await fs.mkdir(path.join(h.dir, KB, 'Plugins/GTM/outreach'), { recursive: true });
@@ -595,64 +588,6 @@ describe('PluginProvisionService.deletePlugin', () => {
     // And the retry goes through.
     await expect(h.svc.deletePlugin(USER, 'GTM')).resolves.toBeUndefined();
     await expect(fs.stat(path.join(h.dir, KB, 'Plugins/GTM'))).rejects.toThrow();
-  });
-});
-
-describe('PluginProvisionService.ensurePersonalPlugin', () => {
-  it('creates the private personal folder once, then reports it as existing', async () => {
-    const h = await makeHarness();
-    const folder = 'personal/ali-u1-abcd'; // <plugins root>/personal/<email part>-<id>
-
-    const first = await h.svc.ensurePersonalPlugin(USER);
-    expect(first).toEqual({
-      folder: `Plugins/${folder}`,
-      path: `Plugins/${folder}`,
-      skillsDir: `Plugins/${folder}/skills`,
-      // The identifier a personal plugin has always had: the path moved, the identity did not.
-      name: personalPluginFolderName(USER.id),
-      displayName: personalPluginFolderName(USER.id),
-      created: true,
-    });
-    // Private: read is denied to everyone, so the knowledge base's own
-    // `read: everyone` above it cannot open it, and the owner alone is
-    // named. Nobody else holds anything there, an Admin included.
-    expect(await h.rulesAt(`Plugins/${folder}`)).toEqual([
-      'deny read everyone',
-      'owner ali@example.com',
-      'read ali@example.com',
-      'write ali@example.com',
-    ]);
-    expect(await h.may(STRANGER, 'Plugins')).toMatchObject({ read: true });
-    for (const at of [`Plugins/${folder}`, `Plugins/${folder}/skills/x/SKILL.md`]) {
-      expect(await h.may(USER.email, at)).toEqual({ read: true, write: true, owner: true });
-      expect(await h.may(ADMIN, at)).toEqual({ read: false, write: false, owner: false });
-      expect(await h.may(STRANGER, at)).toEqual({ read: false, write: false, owner: false });
-    }
-    expect((await h.access.ownFolderRules(WS, `Plugins/${folder}`)).isPrivate).toBe(true);
-
-    const second = await h.svc.ensurePersonalPlugin(USER);
-    expect(second).toMatchObject({ folder: `Plugins/${folder}`, path: `Plugins/${folder}`, created: false });
-    // Idempotent for real: one provision, its plugin.json.
-    expect(h.writeFile).toHaveBeenCalledTimes(1);
-    // A personal folder is a plugin too — its id is slugged from the folder,
-    // which is where a doubled separator would have produced an invalid name.
-    const manifest = JSON.parse(
-      await fs.readFile(path.join(h.dir, KB, 'Plugins', folder, 'plugin.json'), 'utf-8'),
-    );
-    expect(manifest.name).toMatch(/^(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/);
-  });
-
-  it('two concurrent ensures both succeed — one creates, the other reports existing', async () => {
-    const h = await makeHarness();
-    const folder = 'personal/ali-u1-abcd'; // <plugins root>/personal/<email part>-<id>
-    const [a, b] = await Promise.all([
-      h.svc.ensurePersonalPlugin(USER),
-      h.svc.ensurePersonalPlugin(USER),
-    ]);
-    expect([a.created, b.created].sort()).toEqual([false, true]);
-    expect(a.folder).toBe(`Plugins/${folder}`);
-    expect(b.folder).toBe(`Plugins/${folder}`);
-    expect(h.writeFile).toHaveBeenCalledTimes(1);
   });
 });
 

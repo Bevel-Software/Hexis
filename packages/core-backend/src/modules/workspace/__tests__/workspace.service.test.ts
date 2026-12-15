@@ -10,7 +10,6 @@ import path from 'node:path';
 import os from 'node:os';
 import { ArchiveRefusedError, WorkspaceService, type ArchiveEntryJudge, type ArchiveLanding } from '../workspace.service.js';
 import { PathHeldError } from '../../kb-fs/index.js';
-import type { IDiffService } from '../../diff/index.js';
 import { AccessDeniedError } from '../../access-model/index.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import { GitStoreObjects } from '../index.js';
@@ -626,35 +625,6 @@ describe('WorkspaceService.withPathTurn', () => {
     expect(await fs.readFile(path.join(workspaceDir, rel), 'utf-8')).toBe(
       a.status === 'fulfilled' ? 'From A.' : 'From B.',
     );
-  });
-
-  it('updates the diff baseline inside the turn, in the order the mutations landed', async () => {
-    const rel = 'knowledge-base/notes.md';
-    await fs.writeFile(path.join(workspaceDir, rel), 'Old.', 'utf-8');
-    const absolute = path.join(workspaceDir, rel);
-    const onDisk = async () => fs.readFile(absolute, 'utf-8').catch(() => null);
-    // Each baseline update records what the file held when it ran. The
-    // property under test is that an update runs INSIDE its mutation's turn —
-    // after that mutation's disk effect and before the next mutation's — so
-    // the sequence of updates is the sequence of disk states.
-    const calls: Array<{ call: string; disk: string | null }> = [];
-    svc.setDiffService({
-      markUserDeleted: async () => {
-        calls.push({ call: 'deleted', disk: await onDisk() });
-      },
-      syncFromDisk: async () => {
-        calls.push({ call: 'synced', disk: await onDisk() });
-      },
-    } as never);
-    // A delete and a write launched together. Which takes the turn first is
-    // not promised (each resolves the workspace before acquiring), so the
-    // assertions hold for either order: every update saw its own mutation's
-    // effect, and the last update matches what is left on disk.
-    await Promise.all([svc.deleteFile(workspaceId, rel), svc.writeFile(workspaceId, rel, 'New.')]);
-    expect(calls.map((c) => c.call).sort()).toEqual(['deleted', 'synced']);
-    expect(calls.find((c) => c.call === 'deleted')?.disk).toBeNull();
-    expect(calls.find((c) => c.call === 'synced')?.disk).toBe('New.');
-    expect(await onDisk()).toBe(calls[1].disk);
   });
 
   it('a throwing turn does not wedge the ones queued behind it', async () => {
@@ -1630,14 +1600,12 @@ describe('WorkspaceService.unzipFile — per-entry write guard', () => {
     expect(landed).toBe(false);
   });
 
-  it('a commit whose push needs resolution has landed: its directory entries are created and its files synced before the error goes on', async () => {
+  it('a commit whose push needs resolution has landed: its directory entries are created before the error goes on', async () => {
     const { default: AdmZip } = await import('adm-zip');
     const zip = new AdmZip();
     zip.addFile('folder/', Buffer.alloc(0)); // bare directory entry
     zip.addFile('page.md', Buffer.from('ok'));
     await fs.writeFile(path.join(repoDir, 'shared-later.zip'), zip.toBuffer());
-    const synced: string[] = [];
-    svc.setDiffService({ syncFromDisk: async (_ws: string, p: string) => void synced.push(p) } as unknown as IDiffService);
     const pending = new PushNeedsAgentResolutionError(primaryBranch('target-company-state'), 'knowledge-base/out/page.md', 'rejected', 'retry later', 'refused');
     const landing: ArchiveLanding = {
       writeFiles: async (writes) => {
@@ -1652,7 +1620,7 @@ describe('WorkspaceService.unzipFile — per-entry write guard', () => {
     await expect(svc.unzipFile(workspaceId, 'shared-later.zip', 'out', judgeOf(), landing)).rejects.toBe(pending);
 
     expect((await fs.stat(path.join(repoDir, 'out', 'folder'))).isDirectory()).toBe(true);
-    expect(synced).toEqual(['knowledge-base/out/page.md']);
+    expect(await fs.readFile(path.join(repoDir, 'out', 'page.md'), 'utf8')).toBe('ok');
   });
 
   it('answers a landing refused by a held lock with the 409 naming the path and the holder', async () => {

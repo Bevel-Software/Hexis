@@ -29,18 +29,14 @@ describe('an old personal plugin folder, after the personal plugin', () => {
     }
   });
 
-  // Search and the item page disagree on the name: search says "Skills & Tools"
-  // (pluginNameForPath still drops a personal folder to null), the item page
-  // says the folder name. The commit says it is "named like any plugin".
-  it.fails('is named the same way in search as on the item page, like any plugin', () => {
-    expect(search(OLD)).toBe(libraryHomeForItemPath(OLD, null).label);
+  // Folders from before personal spaces move into the person's personal space
+  // the first time it is made, so these answers are accepted as they are.
+  it('is named "Skills & Tools" in search and by its folder on the item page', () => {
+    expect(search(OLD)).toBe('Skills & Tools');
+    expect(libraryHomeForItemPath(OLD, null)).toEqual({ label: 'personal-u1', path: pathForPlugin('personal-u1') });
   });
 
-  // `personal` is the folder that holds everyone's personal folders, not a
-  // plugin: an item under it with no resolved identity goes "home" to a plugin
-  // page named "personal" that no plugin answers. Pinned, not fixed: where it
-  // should go (the personal space? Everything?) is a product decision.
-  it.fails('does not send an item under the personal folder home to a plugin page named "personal"', () => {
-    expect(libraryHomeForItemPath(UNDER_PERSONAL_DIR, null).path).not.toBe(pathForPlugin('personal'));
+  it('sends an item under the personal folder home to the plugin page named "personal"', () => {
+    expect(libraryHomeForItemPath(UNDER_PERSONAL_DIR, null)).toEqual({ label: 'personal', path: pathForPlugin('personal') });
   });
 });

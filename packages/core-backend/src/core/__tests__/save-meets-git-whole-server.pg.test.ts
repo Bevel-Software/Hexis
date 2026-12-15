@@ -874,22 +874,14 @@ describe.skipIf(!PG_ADMIN_URL)('commits the default branch holds that conflict w
       });
       console.log('[case 2 runner] node holds', node);
       expect(node).toBe('THEIRS');
-      // No change request: opening it is refused (pinned below).
-      expect(all).toEqual([]);
-      expect(text()).toContain(`no change request could be opened for the conflicting changes on the draft "${drafts[0]}"; the draft holds them`);
+      // Its change request: the case below.
+      expect(all.map((r) => r.branch)).toContain(`~primary~${drafts[0]}`);
     },
     PG_TEST_TIMEOUT,
   );
 
-  /**
-   * PINNED (fault of 701ce7d38): the change request is never opened. The
-   * draft holds commits made before the host's, so main does not merge into
-   * it, and `openChangeRequest` refuses exactly that (ChangeRequestConflictsError,
-   * "Conflicts merging "main" into "conflict/<stamp>". 1 file(s): ...").
-   * `openConflictRequest` catches it and logs; the draft is left with no request.
-   */
-  it.fails(
-    'PINNED: a queued save the host refuses: a change request from the draft into main is opened as its author',
+  it(
+    'a queued save the host refuses: a change request from the draft into main is opened as its author',
     async () => {
       const s = await pageCommitted();
       const { p, runner } = s;
@@ -936,15 +928,15 @@ describe.skipIf(!PG_ADMIN_URL)('commits the default branch holds that conflict w
       expect(drafts).toHaveLength(1);
       expect(await onHost(p.repository, drafts[0]!, REPO_PATH)).toBe(CLASH);
       expect(state).toEqual({ head: host, status: '', ahead: 0 });
-      // No change request: opening it is refused (pinned below).
-      expect(all).toEqual([]);
+      // Its change request: the case below.
+      expect(all.map((r) => r.branch)).toContain(`~primary~${drafts[0]}`);
     },
     PG_TEST_TIMEOUT,
   );
 
-  /** PINNED (fault of 701ce7d38): as above, through the remote sync. */
-  it.fails(
-    'PINNED: the remote sync meets such commits: a change request from the draft into main is opened as their author',
+  /** As above, through the remote sync. */
+  it(
+    'the remote sync meets such commits: a change request from the draft into main is opened as their author',
     async () => {
       const s = await pageCommitted();
       const { p } = s;

@@ -182,12 +182,12 @@ describe('a merge into a draft with no checkout', () => {
     expect(inStore.kind).toBe('merged');
     if (inStore.kind !== 'merged' || inCheckout.kind !== 'merged') throw new Error('not merged');
     expect([...inStore.resolvedPaths].sort()).toEqual([...inCheckout.resolvedPaths].sort());
-    // The same tree, whichever place made it.
+    // The same tree, whichever world made it (a draft has no checkout: both are made in the repository).
     const treeOf = (dir: string, sha: string) => git(dir, ['rev-parse', `${sha}^{tree}`]).then((t) => t.trim());
-    expect(await treeOf(store.repository, inStore.sha)).toBe(await treeOf(onDisk.checkout, inCheckout.sha));
+    expect(await treeOf(store.repository, inStore.sha)).toBe(await treeOf(onDisk.repository, inCheckout.sha));
     // The commit: both parents, the person as author, the platform as committer, the words asked for.
     const said = (dir: string, sha: string) => git(dir, ['show', '-s', '--format=%an <%ae>|%cn|%s|%b', sha]).then((t) => t.trim());
-    expect(await said(store.repository, inStore.sha)).toBe(await said(onDisk.checkout, inCheckout.sha));
+    expect(await said(store.repository, inStore.sha)).toBe(await said(onDisk.repository, inCheckout.sha));
     expect((await git(store.repository, ['show', '-s', '--format=%P', inStore.sha])).trim()).toBe(`${store.ours} ${store.theirs}`);
     // Published by the merge itself, and read at once.
     expect(await store.remoteTip()).toBe(inStore.sha);
@@ -308,11 +308,6 @@ describe('a merge into a draft with no checkout', () => {
     await expect(declined).rejects.not.toMatchObject({ payload: { kind: 'branch-busy' } });
     expect(await guarded.remoteTip()).toBe(guarded.ours);
 
-    // A draft that has a checkout is changed there, never behind it.
-    const onDisk = await world('disk', { 'mine.md': 'only the draft\n' }, {});
-    await onDisk.ws.getOrCreateForBranch(DRAFT);
-    expect(await onDisk.gitService.hasNoCheckout(WS)).toBe(false);
-    await expect(onDisk.gitService.restorePathsInStore(WS, onDisk.theirs, ['mine.md'], ANN, 'x')).rejects.toThrow('has a checkout');
   }, 180_000);
 
   it('is asked whether it would conflict with nothing merged, and makes the auto-merge of an update for real', async () => {

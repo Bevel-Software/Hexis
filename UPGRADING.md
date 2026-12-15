@@ -25,6 +25,23 @@ compose file, take the release's.
 Database migrations run automatically while the app boots — no manual
 steps, but the first start after an upgrade can take a little longer.
 
+### No repository is the default one (next release)
+
+A deployment set up before spaces has one repository that everything used
+to fall back on. It is now a repository like any other.
+
+- **One repository:** nothing changes. An agent call that names `main` and
+  no file still runs on that repository.
+- **Several repositories:** an agent call that names a branch but neither a
+  file nor a space (listing or creating a branch, opening a change request)
+  no longer lands in the oldest repository. It must name its `space`.
+- **Personal folders:** `POST /api/plugins/personal` and
+  `POST /api/knowledge/personal` are removed. A person's own pages, skills
+  and tools are in their personal spaces.
+- **Old versions:** earlier versions and deleted files of spaces kept in the
+  database are removed after 365 days. Set `VERSION_RETENTION_DAYS` to
+  change that; `0` keeps them for ever.
+
 ### The start no longer maintains a repository (next release)
 
 You can upgrade from any earlier release. At its first start on this release

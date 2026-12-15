@@ -760,10 +760,13 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect(ok(await p.admin.tool('file_stat', { branch: 'main', path: `${top}/Docs` }))).toMatchObject({ name: 'Docs', type: 'directory' });
     }, PG_TEST_TIMEOUT);
 
-    it('list_files names them, grep searches the text only of what a node keeps, and edit_file refuses them', async () => {
+    it('list_files names them, grep searches the extracted text of the document and never the picture, and edit_file refuses them', async () => {
       expect(names(await p.admin.tool('list_files', { branch: 'main', path: `${top}/Docs` }))).toEqual(['dot.png', 'memo.docx']);
-      const grepped = ok(await p.admin.tool('grep', { branch: 'main', path: `${top}/Docs`, pattern: 'memo' }));
-      expect(grepped.matches).toEqual([]);
+      // A search on a default branch looks inside documents (a598a8957), as read_file shows them.
+      const grepped = ok(await p.admin.tool('grep', { branch: 'main', path: `${top}/Docs`, pattern: 'memo' })) as { matches: Array<{ path: string; text: string }> };
+      expect(grepped.matches.length).toBeGreaterThan(0);
+      for (const match of grepped.matches) expect(match.path, JSON.stringify(match)).toMatch(/memo\.docx$/);
+      expect(grepped.matches.map((match) => match.text).join('\n')).toContain(MEMO);
       const edit = await p.admin.tool('edit_file', { branch: 'main', path: `${top}/Docs/memo.docx`, old_string: 'memo', new_string: 'note' });
       expect(edit.status).toBe(400);
       expect(edit.body).toMatchObject({ kind: 'binary_not_writable' });

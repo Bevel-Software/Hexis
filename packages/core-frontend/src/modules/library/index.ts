@@ -26,5 +26,5 @@ export { useLibrary } from './state/library-data';
 export { usePluginsRevision } from './state/plugins-revision';
 export { useLibraryToast } from './state/toast.context';
 export { COPY_FAILED_TOAST, copyToClipboard } from './utils/clipboard';
-export { displayFirstName } from './utils/personal-plugin';
+export { displayFirstName } from './utils/display-first-name';
 export { pluginLabel, pluginNameForPath } from './utils/plugin-summary';

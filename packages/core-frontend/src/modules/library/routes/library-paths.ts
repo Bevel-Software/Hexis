@@ -246,15 +246,15 @@ function decodeSegment(raw: string): string {
  * true the day items got pages of their own to be opened from — a skill
  * opened from its plugin page went "back" to a page the reader had never
  * been on. The honest destination is derivable from the path alone: the
- * plugin page for a grouped item, the personal page for a personal one, and
- * the root — Everything — for a shared skill that lives in neither.
+ * plugin page for a grouped item, and the root — Everything — for a shared
+ * skill that lives in none.
  */
 export function libraryHomeForItemPath(
   repoRelativePath: string,
   /**
    * The plugin's IDENTITY, resolved by the caller through the catalog. Both
    * `undefined` (not resolved) and `null` (resolved to no plugin) fall back
-   * to the folder — a personal shelf is decided by the folder before either.
+   * to the folder, an old personal folder named like any other.
    */
   pluginName?: string | null,
   /** The label for that identity; identity by default. */

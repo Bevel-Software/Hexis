@@ -128,7 +128,6 @@ async function makeHarness(opts: HarnessOpts = {}) {
   });
   const provision = {
     createPlugin: vi.fn(async () => ({ folder: 'GTM', created: true })),
-    ensurePersonalPlugin: vi.fn(async () => ({ folder: 'personal-u-1', created: false })),
     deletePlugin: vi.fn(async () => undefined),
   };
   app.use('/api', createPluginCreationRoutes(provision as never, async (req) => callerOf(req)));
@@ -173,11 +172,9 @@ describe('/api/plugins routes', () => {
       ['GET', '/plugins/gtm/join-requests'],
       ['POST', '/plugins/gtm/join-requests/request-1/approve'],
       ['DELETE', '/plugins/gtm'],
-      ['POST', '/plugins/personal'],
     ] as const) {
       expect((await h.call(null, method, url)).status, `${method} ${url}`).toBe(401);
     }
-    expect(h.provision.ensurePersonalPlugin).not.toHaveBeenCalled();
   });
 
   it('POST /plugins hands the service the name and the space or folder of one to make it in', async () => {
@@ -191,21 +188,6 @@ describe('/api/plugins routes', () => {
     expect((await h.call(ALI, 'POST', '/plugins', { name: 'Sales' })).status).toBe(400);
     expect((await h.call(ALI, 'POST', '/plugins', { name: 'Sales', in: 7 })).status).toBe(400);
     expect(h.provision.createPlugin).toHaveBeenCalledTimes(2);
-  });
-
-  it("POST /plugins/personal ensures the caller's own space and returns it, and keeps the service's own status", async () => {
-    const h = await makeHarness();
-    server = h.server;
-    const res = await h.call(ALI, 'POST', '/plugins/personal');
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ folder: 'personal-u-1', created: false });
-    expect(h.provision.ensurePersonalPlugin).toHaveBeenCalledWith(expect.objectContaining({ email: ALI }));
-
-    // A 503 for incomplete discovery can be tried again, which a 500 would not say.
-    h.provision.ensurePersonalPlugin.mockRejectedValueOnce(new PluginProvisionError('Plugin discovery is incomplete', 503));
-    const refused = await h.call(ALI, 'POST', '/plugins/personal');
-    expect(refused.status).toBe(503);
-    expect(await refused.json()).toEqual({ error: 'Plugin discovery is incomplete' });
   });
 
   it('lists the plugins a member reads, sorted, with the counts of what each holds', async () => {

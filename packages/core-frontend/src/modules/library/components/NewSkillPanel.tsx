@@ -110,8 +110,8 @@ export function NewSkillPanel({
       // Settled, and said so BEFORE handing back: the panel owns the whole
       // lifecycle it advertises. Leaving the success case to the host works
       // only while every host remembers to clear the flag in `onCreated` — a
-      // host that merely closes its dialog there (as `PersonalAddDialog` does
-      // with `onCreated={onClose}`) would stay busy forever.
+      // host that merely closes its dialog there (with `onCreated={onClose}`)
+      // would stay busy forever.
       onBusyChange?.(false);
       onCreated();
       if (created.direct) {

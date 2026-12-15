@@ -255,10 +255,9 @@ function renderSeam() {
   );
 }
 
-// Drawn under a router: the header reads the address for Copy path (D31).
+// The header reads the address for Copy path (D31): the router is the one every render here gets.
 function PageHeader() {
   return (
-    <MemoryRouter>
     <KbPageHeader
       path="Knowledge/Onboarding.md"
       kbDirName={null}
@@ -282,7 +281,6 @@ function PageHeader() {
       onShare={() => {}}
       onCopyLink={async () => true}
     />
-    </MemoryRouter>
   );
 }
 

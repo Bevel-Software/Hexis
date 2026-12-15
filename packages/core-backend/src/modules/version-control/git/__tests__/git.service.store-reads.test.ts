@@ -125,8 +125,9 @@ describe('a file\'s history on a draft with no checkout', () => {
     expect(fromStore.offBranch).toEqual({ err: 'VersionNotOnBranchError' });
     expect(fromStore.held).toEqual(expect.any(Number));
 
+    // A draft has no working copy: opening it makes none, and the answers are the same.
     await ws.getOrCreateForBranch(DRAFT);
-    expect(await exists(checkoutDir())).toBe(true);
+    expect(await exists(checkoutDir())).toBe(false);
     expect(fromStore).toEqual(await history());
   }, 120_000);
 });
@@ -180,8 +181,9 @@ describe('branch status and branch list of a draft with no checkout', () => {
     expect(fromStore.counts).toEqual({ ahead: 0, behind: 0 });
     expect(fromStore.branches.map((b) => b.name)).toEqual(expect.arrayContaining([primaryBranch('main'), DRAFT, primaryBranch('bob/other'), primaryBranch('zed/last')]));
 
+    // A draft has no working copy: opening it makes none, and the answers are the same.
     await ws.getOrCreateForBranch(DRAFT);
-    expect(await exists(checkoutDir())).toBe(true);
+    expect(await exists(checkoutDir())).toBe(false);
     expect(fromStore).toEqual(await answers());
   }, 120_000);
 });
@@ -225,8 +227,9 @@ describe('the history of a binary file on a draft with no checkout', () => {
     expect(fromStore.removed).toBeNull();
     expect(fromStore.removedBefore?.hex).toBe(v2.toString('hex'));
 
+    // A draft has no working copy: opening it makes none, and the answers are the same.
     await ws.getOrCreateForBranch(DRAFT);
-    expect(await exists(checkoutDir())).toBe(true);
+    expect(await exists(checkoutDir())).toBe(false);
     expect(fromStore).toEqual(await bytesOf());
   }, 120_000);
 });

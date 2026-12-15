@@ -385,9 +385,9 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       await p.ok('POST', '/workflow/change-requests', { sourceBranch: primaryBranch(draft), targetBranch: primaryBranch('main'), title: 'Review' });
       expect(await p.checkedOut(draft)).toBe(false);
       expect(await pending()).toEqual([`added ${KB}/KnowledgeBase/Kept.md`]);
-      // Whatever does make the draft's checkout (here, asked for outright): what was left to review still is, and nothing else became so.
+      // Opening the draft outright makes no checkout (a draft has none): what was left to review still is, and nothing else became so.
       await p.core.workspaceService.getOrCreateForBranch(primaryBranch(draft));
-      expect(await p.checkedOut(draft)).toBe(true);
+      expect(await p.checkedOut(draft)).toBe(false);
       expect(await pending()).toEqual([`added ${KB}/KnowledgeBase/Kept.md`]);
     },
     PG_TEST_TIMEOUT,
