@@ -169,9 +169,9 @@ describe.skipIf(!PG_ADMIN_URL)('a deployment from before spaces: a call naming m
       expect([200, 409]).toContain(withSpace.status);
       // list_branches with no space lists every repository's; with one, that repository's.
       expect(JSON.stringify(ok(await p.admin.tool('list_branches', { space: 'Team Notes' })))).toContain('admin/team-cr');
-      // The answers as they are (reported for rewording: neither names `space`).
-      expect(refusals.create_branch).toBe('404 {"kind":"branch-not-found","branch":"main","error":"There is no branch named main."}');
-      expect(refusals.branch_status).toBe('404 {"kind":"branch-not-found","branch":"main","error":"There is no branch named main."}');
+      // A plain name says what to name (cc34d39db).
+      expect(refusals.create_branch).toBe(`404 ${JSON.stringify({ kind: 'branch-not-found', branch: 'main', error: 'There is no branch named main. A branch belongs to the repository of a space: when several spaces could hold it, name the space (`space`) or a file in it.' })}`);
+      expect(refusals.branch_status).toBe(`404 ${JSON.stringify({ kind: 'branch-not-found', branch: 'main', error: 'There is no branch named main. A branch belongs to the repository of a space: when several spaces could hold it, name the space (`space`) or a file in it.' })}`);
       // open_change_request needs no space: its source draft names the repository.
       expect(refusals.open_change_request.startsWith('200 ')).toBe(true);
     }, PG_TEST_TIMEOUT);

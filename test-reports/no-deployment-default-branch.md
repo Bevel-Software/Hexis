@@ -1,5 +1,15 @@
 # Test report: no deployment default branch (61efda926)
 
+## Callers that can now get branch '' (sweep of getOrCreateForBranch / getWorkspacePath / workspaceIdForBranch)
+Each '' source added by 61efda926, and where it leads:
+1. Tool handler `defaultBranch: () => ''`. Fixed on the head (`kb.landingBranch`); `branch-declaration` covers it.
+2. `ToolManualService.scanDisk` default `''` opened `getOrCreateForBranch('')`, so the released catalogue was empty. Fixed on the head (the released scan opens no workspace). Covered by `no-deployment-default-branch.pg.test.ts` (list_tool_setup with no branch, `main` and a draft; GET /tools; GET /tools/:slug; both kinds of deployment) and by tools-over-nodes, personal-space-catalogue and plugins-on-nodes.
+3. `ReleasedPlaces.of` for a path in no space gives `{ wsId: '', branch: '' }`:
+   - `ask`/`judge` (skills, plugins, secrets-vault, access requests) catch the failure and answer closed. Seen from outside: nothing.
+   - Embed `placeOf`: a token for a page in no space reads and saves on workspace ''. A page in no space cannot be opened (see 4), so this cannot be reached from a tool.
+4. `open_page` `branchOf` gives '' for a path in no space and for a database space. For a path in no space it answers 400 branch-required ("`branch` is required: pass the branch (draft) you are working on."); before: 404 space-not-found. **Pinned with it.fails** (`no-deployment-default-branch.pg.test.ts`).
+5. Every other caller uses `landingBranch` (`create-core-server.ts:808`, `kb-context.ts:159` `defaultWorkspaceId`, `workspace.service.ts:1868`). That is '' only on a deployment with no repository at all, as before 61efda926. Nothing new.
+
 Branch `test/no-deployment-default-branch`, from `61efda926`, merged with `feat/spaces-and-nodes` at `7b4d2d09a`.
 
 ## 1. Typecheck of the tests
@@ -38,7 +48,7 @@ Part 2 after the merges:
   - On a deployment from before spaces and on a new one: a released `.tool` is listed by `list_tool_setup` with no branch, with `main`, and on a draft. A tool only on the draft is under `onBranchOnly`. `GET /api/tools` lists it and `GET /api/tools/:slug` answers it. (`/tools/:slug/manual` serves inline manuals only, so an http `.tool` is a 404 there by design.)
   - The root lists the spaces on `main`. With no branch, `list_files` of the root answers 400 `branch-required` on both kinds of deployment.
   - One repository: `list_branches`, `create_branch` from `main`, `branch_status main` and `open_change_request` into `main` work with no space.
-  - Several repositories: `create_branch` and `branch_status` naming `main` with no space answer 404 `{"kind":"branch-not-found","branch":"main","error":"There is no branch named main."}`. Unclear: it does not say that `space` is needed. With `space` both work. `open_change_request` needs no space, because its source draft places it.
+  - Several repositories: `create_branch` and `branch_status` naming `main` with no space answer 404 branch-not-found with the new sentence that names `space`. With `space` both work. `open_change_request` needs no space, because its source draft places it.
   - `read_file { branch: '~primary~main' }` of a path in a space kept by Hexis reads that repository's default.
 - Sweep of `getOrCreateForBranch`, `getWorkspacePath` and `workspaceIdForBranch` fed '':
   - The new '' sources are the handler default (fixed on the head), `scanDisk` (fixed on the head), `ReleasedPlaces.of`, and open_page (pinned above).
@@ -46,5 +56,6 @@ Part 2 after the merges:
   - The rest use `landingBranch` (`create-core-server.ts:808`, `kb-context.ts:159`, `workspace.service.ts:1868`). That is '' only with no repository at all, as before.
 
 ## 4. Where `primary` is still special, seen from outside
-- The `create_branch` description lists the protected names as git names joined by " / ". It now lists every repository's default, so two repositories on `main` read "`main` / `main`" (`version-control.tools.ts:47`).
-- With several repositories, a call naming `main` and no `space` answers 404 "There is no branch named main.". It does not say that `space` is needed (reword wanted).
+- Both items are answered on the head (`cc34d39db`). `protectedInline` lists each name once. A plain name that is not found now reads: "There is no branch named main. A branch belongs to the repository of a space: when several spaces could hold it, name the space (`space`) or a file in it."
+- Tests updated to the new sentence: `no-deployment-default-branch.pg`, `skills.service`, `branch-skills.tools`, `workspace.routes.branch-errors`, `workspace.service.unknown-branch`.
+- Nothing else found.
