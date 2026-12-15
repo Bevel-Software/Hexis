@@ -20,7 +20,6 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { render as renderBare, screen, type RenderOptions } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
