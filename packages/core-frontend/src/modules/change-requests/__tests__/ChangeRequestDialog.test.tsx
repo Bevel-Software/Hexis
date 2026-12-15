@@ -748,6 +748,8 @@ describe('ChangeRequestDialog: the apply gate and the per-file verbs', () => {
     expect(within(preview).getByText('SKILL.md', { selector: 'code' })).toBeInTheDocument();
     expect(within(preview).getByText('A note', { selector: 'em' })).toBeInTheDocument();
     expect(within(preview).getByText('The note', { selector: 'span' })).toBeInTheDocument();
+    // The footnote section's heading is for screen readers only, in the row too.
+    expect(within(preview).getByText('Footnotes')).toHaveClass('sr-only');
     expect(preview).toHaveTextContent('Diagram');
 
     const readMore = () => within(quote).queryByRole('button', { name: 'Read more' });

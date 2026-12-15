@@ -19,9 +19,10 @@ const components: Components = {
   img: ({ alt }) => <>{alt}</>,
 };
 
-// The id is kept: a footnote reference in the one-line view points at it.
-function InlineBlock({ id, children }: ComponentProps<'span'>) {
-  return <span id={id}>{children}{' '}</span>;
+// The id and class are kept: a footnote reference in the one-line view
+// points at the id, and the footnote heading stays screen-reader only.
+function InlineBlock({ id, className, children }: ComponentProps<'span'>) {
+  return <span id={id} className={className}>{children}{' '}</span>;
 }
 
 // The one-line preview renders every block element inline, so an essay shows
