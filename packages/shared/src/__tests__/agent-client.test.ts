@@ -110,13 +110,17 @@ describe('parseClientInfo (the initialize message)', () => {
     expect(parseClientInfo({ name: 'x'.repeat(MAX_CLIENT_PART_LENGTH + 1) })).toBeNull();
   });
 
-  it('refuses a version that is present but not usable', () => {
-    expect(parseClientInfo({ name: 'cursor', version: '' })).toBeNull();
-    expect(parseClientInfo({ name: 'cursor', version: '1\n4' })).toBeNull();
-    expect(parseClientInfo({ name: 'cursor', version: 'v'.repeat(MAX_CLIENT_PART_LENGTH + 1) })).toBeNull();
-    // The header builder refuses a whitespace-only version and would send the
-    // bare name; the parser refuses the whole handshake value the same way.
-    expect(parseClientInfo({ name: 'cursor', version: '   ' })).toBeNull();
+  it('keeps the name and drops a version that is present but not usable', () => {
+    // The header builder keeps the bare name when a version is unusable — a
+    // name alone names the harness better than nothing — so the parser reads
+    // the handshake with the same rule and keeps the name with no version.
+    expect(parseClientInfo({ name: 'cursor', version: '' })).toEqual({ name: 'cursor', version: null });
+    expect(parseClientInfo({ name: 'cursor', version: '1\n4' })).toEqual({ name: 'cursor', version: null });
+    expect(parseClientInfo({ name: 'cursor', version: 'v'.repeat(MAX_CLIENT_PART_LENGTH + 1) })).toEqual({
+      name: 'cursor',
+      version: null,
+    });
+    expect(parseClientInfo({ name: 'cursor', version: '   ' })).toEqual({ name: 'cursor', version: null });
   });
 });
 
@@ -207,6 +211,9 @@ describe('agentDisplayName', () => {
   it("names the local proxy's own upstream client as a local proxy of unknown harness", () => {
     expect(agentDisplayName('utcp-mcp-client')).toBe('Local proxy · harness unknown');
     expect(agentDisplayName('utcp-mcp-client-1a2b3c')).toBe('Local proxy · harness unknown');
+    // The legacy name is `utcp-mcp-client-<session key>`; an unrelated name
+    // that merely starts with the prefix is nobody's proxy.
+    expect(agentDisplayName('utcp-mcp-clientish')).toBe('Utcp Mcp Clientish');
   });
 
   it('title-cases an unknown name, and has no name for a blank one', () => {
