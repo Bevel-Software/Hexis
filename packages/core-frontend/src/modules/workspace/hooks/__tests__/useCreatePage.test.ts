@@ -181,9 +181,18 @@ describe('useCreatePage: the Knowledge space a page is made in', () => {
       state.urlBranch = null;
     });
 
-    it('is the first repository\'s knowledge folder while a first-repository Knowledge space shows it', () => {
-      state.spaces = [spaceFixture({ id: 'sp-kb', name: 'KnowledgeBase', folder: 'KnowledgeBase' })];
-      expect(root()).toBe('kb/KnowledgeBase');
+    // No first repository is special any more (1965e8ef5): the page goes in the first Knowledge
+    // space of the repository the workspace on screen is a branch of.
+    it('is the first Knowledge space of the repository the workspace is on', () => {
+      state.workspaceBranch = '~primary~alice/draft';
+      state.spaces = [
+        spaceFixture({ id: 'sp-sales', name: 'Sales', folder: '', source: 'hexis', repositoryKey: 'sales', defaultBranch: '~sales~main' }),
+        spaceFixture({ id: 'sp-docs', name: 'Docs', folder: 'Docs', defaultBranch: '~primary~main' }),
+        spaceFixture({ id: 'sp-kb', name: 'KnowledgeBase', folder: 'KnowledgeBase', defaultBranch: '~primary~main' }),
+      ];
+      expect(root()).toBe('kb/Docs');
+      state.workspaceBranch = '~sales~bob/draft';
+      expect(root()).toBe('kb');
     });
 
     it('is nowhere on a deployment with no space, and with only spaces of other repositories or folders', () => {
