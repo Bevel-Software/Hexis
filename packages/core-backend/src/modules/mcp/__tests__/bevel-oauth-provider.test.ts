@@ -504,7 +504,7 @@ describe('BevelOAuthProvider', () => {
       undefined, undefined, /* prunes — before the transaction */
       [{ metadata: {} }] /* the client's row, locked first in the transaction: not removed */,
       [retired] /* retired again, on the rotation it was judged at */,
-      [] /* still nothing in use, asked again with the row held */,
+      [{ lastUsedAt: null, rotatedAt: null, revokedAt: null }] /* the pairs issued since, locked: still none in use */,
       [{ id: 't-lost-1' }, { id: 't-lost-2' }] /* the unused pairs, revoked */,
       undefined /* token insert */,
       [] /* first-use claim, after the commit */,
@@ -520,6 +520,12 @@ describe('BevelOAuthProvider', () => {
       // Only pairs of this client and person, issued since, never sent and never refreshed.
       const revoke = captured.where.map(render).find((w) => /"oauth_tokens"."last_used_at" is null and "oauth_tokens"."rotated_at" is null/.test(w.sql));
       expect(revoke?.sql).toMatch(/"oauth_tokens"."client_id" = .* and "oauth_tokens"."user_id" = .* and "oauth_tokens"."id" <> .* and "oauth_tokens"."created_at" >= /);
+      // The second look locks EVERY pair issued since, used or not, before the
+      // revoke: a first-use stamp on one of them then lands before the look
+      // (and is seen) or waits for this commit. It cannot slip in between.
+      expect(captured.lockModes).toContain('update');
+      const locked = captured.where.map(render).find((w) => /"oauth_tokens"."created_at" >= /.test(w.sql) && !/is null|is not null/.test(w.sql));
+      expect(locked?.sql).toMatch(/"oauth_tokens"."client_id" = .* and "oauth_tokens"."user_id" = .* and "oauth_tokens"."id" <> /);
       expect(info).toHaveBeenCalledWith(
         expect.stringMatching(/refresh honoured 1800 s after its rotation: nothing issued since was used, so it is taken as a client that lost the answer; 2 unused pair\(s\) revoked/),
         expect.anything(),
@@ -539,7 +545,7 @@ describe('BevelOAuthProvider', () => {
       undefined, undefined, /* prunes */
       [{ metadata: {} }] /* the client's lock */,
       [retired] /* retired again */,
-      [{ id: 'successor' }] /* a successor was refreshed meanwhile */,
+      [{ lastUsedAt: null, rotatedAt: null, revokedAt: null }, { lastUsedAt: null, rotatedAt: new Date(), revokedAt: null }] /* the pairs issued since, locked: one was refreshed meanwhile */,
     ]);
     try {
       await expect(provider.exchangeRefreshToken(CLIENT, 'bevel-mcp_r_old')).rejects.toBeInstanceOf(InvalidGrantError);

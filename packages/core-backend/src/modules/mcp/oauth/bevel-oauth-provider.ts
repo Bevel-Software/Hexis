@@ -416,7 +416,7 @@ export class BevelOAuthProvider implements OAuthServerProvider {
         if (row) {
           // Asked again with the row held: a refresh of a successor that
           // landed since the first answer must not be revoked under its client.
-          if (await this.successorInUse(seen, tx)) {
+          if (await this.successorInUseLocked(tx, seen)) {
             return this.refuseRefresh('a pair issued since the rotation came into use during this request', 'Invalid or revoked refresh token', seen);
           }
           recovered = await this.revokeUnusedSince(tx, seen, now);
@@ -530,9 +530,8 @@ export class BevelOAuthProvider implements OAuthServerProvider {
    */
   private async successorInUse(
     retired: { id: string; clientId: string; userId: string; rotatedAt: Date | null },
-    on: Tx | Database = this.deps.db,
   ): Promise<boolean> {
-    const [used] = await on
+    const [used] = await this.deps.db
       .select({ id: oauthTokens.id })
       .from(oauthTokens)
       .where(
@@ -543,6 +542,25 @@ export class BevelOAuthProvider implements OAuthServerProvider {
       )
       .limit(1);
     return Boolean(used);
+  }
+
+  /**
+   * `successorInUse`, asked inside the recovery with every pair issued since
+   * locked, used or not. A first use is stamped outside the client's lock, so
+   * without the row locks it could land between this look and the revoke.
+   * With them, a stamp either committed before the look, and is seen, or
+   * waits for this commit.
+   */
+  private async successorInUseLocked(
+    tx: Tx,
+    retired: { id: string; clientId: string; userId: string; rotatedAt: Date | null },
+  ): Promise<boolean> {
+    const issued = await tx
+      .select({ lastUsedAt: oauthTokens.lastUsedAt, rotatedAt: oauthTokens.rotatedAt, revokedAt: oauthTokens.revokedAt })
+      .from(oauthTokens)
+      .where(this.issuedSince(retired))
+      .for('update');
+    return issued.some((pair) => pair.lastUsedAt !== null || pair.rotatedAt !== null || pair.revokedAt !== null);
   }
 
   /** Revoke the pairs the client was issued since `retired` was rotated and never used. Returns how many. */
