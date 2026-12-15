@@ -1571,13 +1571,18 @@ export class VersionControlService implements IVersionControlService {
     return this.git.logForFile(workspaceId, path, limit);
   }
 
-  compareFile(
+  async compareFile(
     workspaceId: string,
     path: string,
     fromBranch: string,
     toBranch: string,
     authorize: (sides: { from: string[]; to: string[] }) => Promise<void>,
   ): Promise<{ diff: string; from: string; to: string }> {
+    // The diff is of commits. What was written to either side and is not
+    // committed yet is committed first, as before a merge: a file that is
+    // only a save on a draft would otherwise compare as unchanged.
+    await this.settleWrites(fromBranch);
+    if (toBranch !== fromBranch) await this.settleWrites(toBranch);
     return this.git.diffFileBetweenBranches(workspaceId, path, fromBranch, toBranch, authorize);
   }
 
