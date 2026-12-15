@@ -113,7 +113,7 @@ function Gallery({ filter, onLib }: { filter: LibraryFilter; onLib: (lib: Librar
   useEffect(() => onLib(lib));
   if (lib.loading || lib.pluginsLoading) return <p>Loading…</p>;
   const cards = filterLibraryItems(lib.items, filter, '', lib.teams);
-  const entries = pluginEntriesFor(lib.items, lib.pluginSummaries, filter, lib.teams, '', 'Yours');
+  const entries = pluginEntriesFor(lib.items, lib.pluginSummaries, filter, lib.teams, '');
   return (
     <>
       <PluginRows entries={entries} />
@@ -321,10 +321,10 @@ describe('Owned by me', () => {
     expect(screen.queryByRole('button', { name: /^Ops/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^GTM/ })).toBeInTheDocument();
 
-    const plugins = pluginEntriesFor(lib.items, lib.pluginSummaries, { kind: 'owned' }, lib.teams, '', 'Yours');
-    // Two owned cards, the own space and GTM.
-    expect(ownedLensOf(lib.items, lib.pluginSummaries, lib.teams, 'Yours').count).toBe(2 + plugins.length);
-    expect(plugins.map((p) => p.name)).toEqual([null, 'gtm']);
+    const plugins = pluginEntriesFor(lib.items, lib.pluginSummaries, { kind: 'owned' }, lib.teams, '');
+    // Two owned cards and GTM; no personal row.
+    expect(ownedLensOf(lib.items, lib.pluginSummaries, lib.teams).count).toBe(2 + plugins.length);
+    expect(plugins.map((p) => p.name)).toEqual(['gtm']);
   });
 });
 
@@ -349,9 +349,9 @@ describe('ownedLensOf', () => {
       item({ id: 'c', name: 'c', owned: false, canWrite: true, status: { state: 'warn', text: 'Needs setup' } }),
       item({ kind: 'integration', id: 't', name: 't', owned: false, canWrite: true, status: { state: 'warn', text: 'Needs setup' } }),
     ];
-    const lens = ownedLensOf(items, [plugin({ isOwner: false })], [], 'Yours');
+    const lens = ownedLensOf(items, [plugin({ isOwner: false })], []);
     expect(filterLibraryItems(items, { kind: 'owned' }, '').map((i) => i.id)).toEqual(['a', 'b']);
-    // a + b, plus the own space row; the managed-not-owned plugin is out.
-    expect(lens).toEqual({ count: 3, attention: 1 });
+    // a + b; no personal row, and the managed-not-owned plugin is out.
+    expect(lens).toEqual({ count: 2, attention: 1 });
   });
 });

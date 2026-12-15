@@ -213,12 +213,9 @@ describe('filterLibraryItems (sidebar selection + search)', () => {
     ]);
   });
 
-  it('narrows to owned, and to the ungrouped bucket', () => {
+  it('narrows to owned', () => {
     expect(filterLibraryItems(items, { kind: 'owned' }, '').map((i) => i.name)).toEqual([
       'Weekly newsletter',
-      'GitHub',
-    ]);
-    expect(filterLibraryItems(items, { kind: 'ungrouped' }, '').map((i) => i.name)).toEqual([
       'GitHub',
     ]);
   });
@@ -300,7 +297,6 @@ describe('emptyMessageFor', () => {
 
   it('leaves the other views on the general wording', () => {
     expect(emptyMessageFor({ kind: 'all' }, '')).toBe('Nothing here matches yet.');
-    expect(emptyMessageFor({ kind: 'ungrouped' }, '')).toBe('Nothing here matches yet.');
   });
 });
 

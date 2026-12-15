@@ -69,7 +69,6 @@ vi.mock('../../change-requests/components/ChangeRequestDialog', () => ({
 import { LibraryProvider, attentionOf, type LibraryItem } from '../state/library-data';
 import { LibraryToastProvider } from '../state/toast';
 import { PluginPage } from '../components/PluginPage';
-import { PersonalPluginPage } from '../components/PersonalPluginPage';
 
 const workspace = {
   workspaceId: 'target-company-state',
@@ -162,21 +161,6 @@ function opsTree() {
 
 function renderOps() {
   return render(opsTree());
-}
-
-/** Your own space — the page for the items that belong to no plugin at all. */
-function renderYours() {
-  return render(
-    <MemoryRouter initialEntries={['/skills-and-tools/yours']}>
-      <AdminContext.Provider value={nonAdmin}>
-        <WorkspaceContext.Provider value={workspace}>
-          <LibraryToastProvider>
-            <LibraryProvider>{withAuth(<PersonalPluginPage />)}</LibraryProvider>
-          </LibraryToastProvider>
-        </WorkspaceContext.Provider>
-      </AdminContext.Provider>
-    </MemoryRouter>,
-  );
 }
 
 const href = () => screen.getByLabelText('href').textContent;
@@ -320,25 +304,6 @@ describe('a tool proposed on an open change request', () => {
 
     const card = await screen.findByTestId('library-card-integration-weather');
     expect(card).toHaveTextContent('In review');
-  });
-
-  /**
-   * A proposal in NO plugin folder lands on your own space — and its card says
-   * "waiting on you" just as it does anywhere else. A card that names the
-   * reader as the reviewer and then does nothing when clicked is the one
-   * arrangement that cannot be right, so this page opens the request too.
-   */
-  it('opens its change request from your own space as well', async () => {
-    dataMock.useLibraryData.mockReturnValue({
-      ...emptyCatalog,
-      pendingTools: [pendingTool({ path: 'Plugins/weather.tool', plugin: null })],
-    });
-    renderYours();
-
-    const card = await screen.findByTestId('library-card-integration-weather');
-    expect(card).toHaveTextContent('From Ali Raza: waiting on you');
-    fireEvent.click(card);
-    expect(await screen.findByRole('dialog', { name: 'Change request 7' })).toBeInTheDocument();
   });
 
   /**

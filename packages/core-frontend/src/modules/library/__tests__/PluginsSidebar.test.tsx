@@ -60,14 +60,14 @@ describe('PluginsSidebar', () => {
   });
 
   it("lists the groups in the server's order and nothing else — your own space is not a group", () => {
-    renderSidebar({ filter: { kind: 'ungrouped' } });
+    renderSidebar({ filter: { kind: 'all' } });
     const panel = screen.getByRole('tabpanel', { name: 'Groups' });
     expect(within(panel).getAllByRole('button').map((b) => b.textContent)).toEqual([
       'Engineering4',
       'GTM2',
       'Product',
     ]);
-    // The own-space page lights no row: it is reached from Everything, not from here.
+    // Everything lights no group row.
     expect(within(panel).queryByRole('button', { current: true })).toBeNull();
   });
 

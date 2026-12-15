@@ -22,7 +22,6 @@ describe('libraryFilterForPath ↔ pathForLibraryFilter', () => {
     const filters: LibraryFilter[] = [
       { kind: 'all' },
       { kind: 'owned' },
-      { kind: 'ungrouped' },
       { kind: 'team', group: 'Sales & Ops' },
       { kind: 'group', plugin: 'gtm' },
     ];
