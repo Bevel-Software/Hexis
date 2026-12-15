@@ -266,10 +266,12 @@ describe.skipIf(!PG_ADMIN_URL)('every file is in a space, through the whole serv
       expect(paths(res)).toEqual([`${KB}/${HAND_BOOK}/needle.md`, `${KB}/${ritasSpace}/mine.md`]);
     }, PG_TEST_TIMEOUT);
 
-    it('on a draft: from the spaces as their default branches hold them; the draft\'s own change is found by naming its space', async () => {
+    // Since e65f0045b the root search on a draft searches the draft's repository as the draft holds it.
+    it('on a draft: the spaces of its repository as the draft holds them, the other repository\'s as its default branch does; the draft\'s change is found with or without its space', async () => {
       ok(await p.admin.tool('write_file', { branch: draft, path: `${KB}/KnowledgeBase/draft-only.md`, content: 'zebra of the draft\n' }));
       const root = await p.admin.tool('grep', { branch: draft, pattern: 'zebra' });
-      expect(paths(root)).not.toContain(`${KB}/KnowledgeBase/draft-only.md`);
+      expect(paths(root).filter((f) => f === `${KB}/KnowledgeBase/draft-only.md`)).toHaveLength(1);
+      expect(paths(root)).toContain(`${KB}/${HAND_BOOK}/needle.md`);
       expect(paths(root)).toContain(`${KB}/KnowledgeBase/needle.md`);
       const named = await p.admin.tool('grep', { branch: draft, pattern: 'zebra', path: `${KB}/KnowledgeBase` });
       expect(paths(named)).toContain(`${KB}/KnowledgeBase/draft-only.md`);

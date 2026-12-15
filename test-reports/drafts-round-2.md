@@ -28,3 +28,23 @@ credential in this container).
   answer 409 `branch-busy` with the exact sentence; nothing moved; once the entry is requeued the same merge and
   update succeed and hold the write, committed once. A waiting entry behind a live runner is not refused: covered by
   the two "at once" tests in the same file (runner held, the merge waits, answers 200 `merged`).
+
+## Part B: 466b24d65 and e65f0045b
+
+- B1 (`466b24d65`): pin 4 of round 1 unpinned, both tests (tool with plain names and references, and the app route).
+  Doing so showed the route answering 404 "There is no branch named main." for a plain `from=main`: fixed in
+  `66526ceff` (see production fixes).
+- B2 (`e65f0045b`): **Linux check: a search on a draft WITH a path finds the committed file, the saved file and the
+  untouched one (not the deleted one), and a file named directly; it passes here.** Round 1's pin 5 is unpinned.
+  New suite `core/grep-on-draft.pg.test.ts` (two repositories: the first, and "Hand Book" kept by Hexis): with no
+  path, by plain draft name and by reference: the saved file, the committed file, and the untouched file of the
+  draft's repository, each once; the deleted file not found; Hand Book's files from its default branch;
+  `max_results` 1 and 3 cut across the two kinds, with `truncated: true`; a member does not see a space she may not
+  read, nor a denied file, and does see her personal space.
+  `every-file-in-a-space.pg` "on a draft: …" asserted the old behaviour (the draft's change not found at the root);
+  rewritten to the new one.
+
+| Suite | Passed | Pinned | Failed |
+|---|---|---|---|
+| core/grep-on-draft.pg (new) | 6 | 1 | 0 |
+| core/every-file-in-a-space.pg | 16 | 0 | 0 |
