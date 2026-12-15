@@ -109,6 +109,51 @@ folder in place of copying the template.
 
 Pins in the new suite: 4 tests (A3 kept; A6 in both repository spaces; B "tool, plain names" kept).
 
+## Part C: grep on a default branch looks inside documents (a598a8957)
+
+Merged `origin/feat/spaces-and-nodes` at `b68eaad99` into this branch first (merge `380730825`). The harness
+conflicts (`personal-platform.ts`, `spaces-whole-server.pg.test.ts`, `existing-deployment.ts`) were resolved with the
+version from `test/start-writes-nothing`. After the merge, `move-links-on-nodes.pg.test.ts` still has 35 passed (4 of
+them pinned).
+
+New suite: `packages/core-backend/src/core/__tests__/grep-documents-on-nodes.pg.test.ts`. It runs in a folder space of
+the first repository and in a space kept by Hexis. Documents are landed through the upload route on the default
+branch.
+
+| Suite | Passed | Pinned (`it.fails`) | Failed |
+|---|---|---|---|
+| `grep-documents-on-nodes.pg.test.ts` (new) | 10 | 4 (2 tests in 2 spaces) | 0 |
+
+Confirmed in both spaces:
+- C1: a word inside a `.docx`, a `.pdf`, a `.pptx` and an `.xlsx` is found by the file, by its folder, by the space and
+  with no path. Lines and texts equal what `read_file` shows. The marker lines (`[page 1]`, `[slide 1]`, `[slide 2]`,
+  `[sheet: Budget]`) are found at the lines `read_file` shows. A draft made from the same commit answers the same
+  matches and markers. The PDF fixture has the high-byte comment line real PDFs carry; pin 5 covers one without it.
+- C2: 25 documents never read. The first search answers 20 matches, `truncated: false` and the note "5 documents were
+  not searched: their text is not extracted yet, and one search extracts at most 20. Run the search again to cover
+  them." The second answers 25 matches and no `note`.
+- C3: 21 documents never read, one of them denied to the caller. The caller gets 20 matches, no `note`, and the denied
+  file is named nowhere: it is neither searched nor counted.
+- C4/C5: a damaged `.docx` and `.pdf` (binary bytes), an image, and a `.bin` holding the word: no match from any of
+  them and no error. The good `.docx` and a `.txt` in the same folder are still found.
+- C6: a personal space refuses documents, so it has none to search. Not tested.
+- C7: `max_results: 3` reached inside one document answers 3 matches and `truncated: true`.
+
+Pins (each in both spaces):
+
+4. `C1 eml: …`. An email file is text, so its node keeps the raw message. `read_file` on a default branch shows it
+   raw (`Subject: About zanzibar` at line 3; lines end in `\r`). A draft's `read_file` shows the extraction
+   (`[subject] About zanzibar` at line 4, after the `[extracted text of …]` header). Grep on the default branch searches
+   the extraction, as a draft does, so grep and `read_file` disagree on the default branch only. Source: the
+   single-path read over nodes answers `node.content` whenever the node keeps text (`database-space-tools.ts`), whereas
+   a draft's `read_file` routes a document to its reader. a598a8957 did not change this.
+5. `C4b a document whose bytes are text …`. (1) A PDF of ASCII bytes only is kept as text in its node. `read_file` on
+   the default branch shows `BT /F1 12 Tf 72 720 Td (ascii zebu) Tj ET` at line 14, while grep answers `ascii zebu` at
+   line 3: same cause as pin 4. (2) A damaged `.docx` whose bytes are valid UTF-8 (`PK\u0003\u0004 not a zip, zebu
+   inside`) is matched as raw text at line 1. `grepInto` searches the node text when `documentText` answers null, and
+   `documentText` answers null both for a file that is not a document and for a document it cannot read
+   (`workspace.tools.ts`: `.catch(() => ({ kind: 'no-text' }))`). A damaged document of binary bytes is fine (C4).
+
 ## Could not run
 
 - Pushing with plain `git push`: no credential in the container. Pushed with the knowledge-base `git_push` tool,
