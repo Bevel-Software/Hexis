@@ -90,6 +90,7 @@ export {
   safeDecode,
   stripJunkBeforeKbDir,
   fileHasAddress,
+  fileIsKnowledge,
   findNode,
   kbNodeUrlOfFile,
   useAddressedFile,

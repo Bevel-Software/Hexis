@@ -15,7 +15,7 @@ import { displayFileName, fileNameTooltip, isAccessRulesFile } from '../utils/di
 import { useGit } from '../../git';
 import { LayoutContext } from '../../layout';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { fileHasAddress, useAddressedFile, useCanonicalFileUrl, useFileNav } from '../routing/kb-routes';
+import { fileIsKnowledge, useAddressedFile, useCanonicalFileUrl, useFileNav } from '../routing/kb-routes';
 import { SPACE_APP_ROOT, addressInSpace, defaultBranchNear, isDefaultBranchOfItsRepository, isReachable, spacesOfApp, useSpaceLocation, useSpaces } from '../../spaces';
 import { NewSpaceDialog } from '../../spaces/components/NewSpaceDialog';
 import { PullNeededBanner } from '../../git/components/PullNeededBanner';
@@ -1132,8 +1132,8 @@ export function FileViewer() {
         fileTree,
         kbDirName,
         SUGGESTION_LIMIT,
-        // A page with no address cannot be opened: it is not suggested.
-        (path) => fileHasAddress(currentBranch, path),
+        // A page of a Knowledge space: a file with no address cannot be opened, and is not suggested.
+        (path) => fileIsKnowledge(currentBranch, path),
       ),
     [fileTree, kbDirName, currentBranch],
   );

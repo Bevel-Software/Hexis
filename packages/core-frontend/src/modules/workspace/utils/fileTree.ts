@@ -1,5 +1,4 @@
 import {
-  KNOWLEDGE_BASE_DIR,
   currentKbLayout,
   reservedRootDirNames,
   type FileTreeEntry,
@@ -109,55 +108,54 @@ const isAccessRulesFile = (entry: FileTreeEntry): boolean => isAccessRulesPath(e
  * the top of the knowledge tree, breadth-first, so the opening suggestion is a
  * section heading rather than the fifth file inside the first folder.
  *
- * Scoped to exactly what the explorer browses under "Knowledge" — see
- * `knowledgeFiles` for what that scope is and why.
+ * Scoped to the Knowledge app's own files — see `knowledgeFiles` for what
+ * that scope is and why.
  *
  * Fewer than `limit` — including none at all — is a legitimate answer for a
  * knowledge base that is still empty; the caller says so rather than padding.
  *
- * `canOpen` says whether the caller can open a page: one it cannot (a file
- * in no space has no address) is not offered, and does not count to `limit`.
+ * `isKnowledge` says whether a file is a page of the Knowledge app: one that
+ * is not (a file of a Skills & Tools space, or in no space) is not offered,
+ * and does not count to `limit`.
  */
 export function suggestedPages(
   tree: FileTreeEntry | null,
   kbDirName: string | null,
   limit: number,
-  canOpen: (path: string) => boolean = () => true,
+  isKnowledge: (path: string) => boolean,
 ): FileTreeEntry[] {
   return walkKnowledge(
     tree,
     kbDirName,
-    (entry) => READABLE_PAGE.test(entry.name) && canOpen(entry.relativePath),
+    (entry) => READABLE_PAGE.test(entry.name) && isKnowledge(entry.relativePath),
     limit,
   );
 }
 
 /**
- * Every file the explorer browses under "Knowledge", breadth-first — what the
+ * Every file of the Knowledge app in the checkout, breadth-first — what the
  * toolbar's search palette finds pages by name in. Not only documents: a
  * spreadsheet or a PDF has a row in the explorer, and a search that could not
- * find what the tree beside it shows would read as a broken search. The same
- * exclusions as `suggestedPages` apply, because they are about what the
- * explorer is FOR rather than about file types.
+ * find what the tree beside it shows would read as a broken search.
  *
- * Scoped to the CHECKOUT: `KnowledgeBase/` plus any content folder beside it
- * inside `<kbDirName>/`. `Plugins/` is the Skills & Tools app's storage and is
- * not a browsing destination here, and the loose files at the checkout root
- * (`access.md`, `.bevelignore`) are how the deployment is configured, not
- * something to read. A clone that predates the split has no named roots at
- * all, so its whole checkout is the knowledge — including the loose files at
- * its root, which in that layout are pages rather than configuration. A
- * workspace with no checkout in it has nothing to offer.
+ * `isKnowledge` decides, by the space a file lies in. A folder's name says
+ * nothing: a space with its own repository may hold a folder called `Skills`
+ * or `Plugins`, and its pages are pages. A workspace with no checkout in it
+ * has nothing to offer.
  */
-export function knowledgeFiles(tree: FileTreeEntry | null, kbDirName: string | null): FileTreeEntry[] {
-  return walkKnowledge(tree, kbDirName, () => true, Infinity);
+export function knowledgeFiles(
+  tree: FileTreeEntry | null,
+  kbDirName: string | null,
+  isKnowledge: (path: string) => boolean,
+): FileTreeEntry[] {
+  return walkKnowledge(tree, kbDirName, (entry) => isKnowledge(entry.relativePath), Infinity);
 }
 
 /**
- * The walk both of the above share: breadth-first from the knowledge roots,
- * stopping once `limit` files have been accepted. Dot-prefixed entries,
- * `access.md` files and folders named after a reserved root are skipped at
- * every depth before `accept` is asked.
+ * The walk both of the above share: breadth-first from the top of the
+ * checkout, stopping once `limit` files have been accepted. Dot-prefixed
+ * entries and `access.md` files are skipped at every depth before `accept`
+ * is asked.
  */
 function walkKnowledge(
   tree: FileTreeEntry | null,
@@ -166,15 +164,7 @@ function walkKnowledge(
   limit: number,
 ): FileTreeEntry[] {
   const kbRoot = checkoutRoot(tree, kbDirName);
-  const split = kbRoot?.children?.some((c) => c.type === 'directory' && KB_ROOT_DIRS.has(c.name));
-  const roots = !kbRoot
-    ? []
-    : split
-      ? [
-          ...(kbRoot.children ?? []).filter((c) => c.type === 'directory' && c.name === KNOWLEDGE_BASE_DIR),
-          ...(kbRoot.children ?? []).filter((c) => c.type === 'directory' && !KB_ROOT_DIRS.has(c.name)),
-        ]
-      : [kbRoot];
+  const roots = kbRoot ? [kbRoot] : [];
 
   const pages: FileTreeEntry[] = [];
   let level = roots;
@@ -189,11 +179,7 @@ function walkKnowledge(
       if (entry.name.startsWith('.')) continue;
       if (entry.type === 'file') {
         if (!isAccessRulesFile(entry) && accept(entry)) pages.push(entry);
-      } else if (level === roots || !KB_ROOT_DIRS.has(entry.name)) {
-        // Below the roots, the reserved SET decides — not two names: a folder
-        // named after any reserved root, at any depth, is the same kind of
-        // thing the root selection above keeps out. The roots themselves are
-        // the selection's own answer (Knowledge is a reserved name too).
+      } else {
         next.push(...(entry.children ?? []));
       }
     }

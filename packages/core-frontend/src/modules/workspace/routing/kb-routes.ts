@@ -226,6 +226,17 @@ export function fileHasAddress(branch: string | null, workspacePath: string): bo
 }
 
 /**
+ * Whether a file is a page of the Knowledge app: it lies in a Knowledge
+ * space. What a search for pages and the suggested pages offer. A folder's
+ * name says nothing: a space is of one app, whatever its folders are called.
+ * While nothing can be said, every file is offered, as {@link fileHasAddress} does.
+ */
+export function fileIsKnowledge(branch: string | null, workspacePath: string): boolean {
+  if (branch === null || currentSpaceAddresses().spaces.length === 0) return true;
+  return kbFileUrl(branch, workspacePath)?.startsWith(`${KNOWLEDGE_HOME}/`) ?? false;
+}
+
+/**
  * The canonical address of a file whose id is known: the id address in the
  * file's own space (`/<app>/<Space>/<id>`), with the draft when `branch` is
  * one. Null for a file in no space, and for an id that cannot be a segment.

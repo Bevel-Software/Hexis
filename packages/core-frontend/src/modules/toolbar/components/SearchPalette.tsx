@@ -13,7 +13,7 @@ import { useNavigate } from 'react-router-dom';
 import { ChevronRight, FileText, Puzzle, Search, Sparkles, Wrench } from 'lucide-react';
 import { MenuPanel, useDismissableMenu, useLatestRef } from '../../../shared/components';
 import { cn } from '../../../lib/utils';
-import { useWorkspace, useMergedWorkspaceTree, useFileNav, fileHasAddress, knowledgeFiles } from '../../workspace';
+import { useWorkspace, useMergedWorkspaceTree, useFileNav, fileIsKnowledge, knowledgeFiles } from '../../workspace';
 import { listSkills, listPlugins } from '../../library';
 import { addressInSpace, findFilesInSpaces, inSameRepository, personalSpaceAddress, useSpaces, type FoundFile } from '../../spaces';
 import { listToolSecrets } from '../../secrets-vault';
@@ -346,8 +346,9 @@ function SearchPanel({
   const pages = useMemo(
     () =>
       pageResults(
-        // A file with no address cannot be opened: it is not a result.
-        knowledgeFiles(tree, kbDirName).filter((file) => fileHasAddress(branch, file.relativePath)),
+        // The pages of the Knowledge spaces of the repository on screen. A
+        // file with no address cannot be opened, and is not a result.
+        knowledgeFiles(tree, kbDirName, (path) => fileIsKnowledge(branch, path)),
         kbDirName,
         suggestionOnlyPaths,
       ),
