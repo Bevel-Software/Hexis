@@ -1,5 +1,6 @@
 import { primaryBranch } from '../../../../__tests__/branch-refs';
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { configureOtherRepositoryDefaults } from '@bevel-software/platform-shared';
 import { render, screen, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route, useLocation, useNavigationType } from 'react-router-dom';
@@ -160,7 +161,9 @@ import { AppRegistryContext, makeRegistry, type FileRendererDef } from '../../..
 import { Dialog } from '../../../../shared/components';
 import type { FileRendererProps } from '../renderers';
 import { configureSpaces, firstSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
-import { SpacesContext, type SpacesState } from '../../../spaces';
+import { SpacesContext, anyDefaultBranch, type ReachableSpace, type SpacesState } from '../../../spaces';
+
+const stableReload = async (): Promise<void> => {};
 
 let injectPendingFromTest: ((value?: string) => void) | null = null;
 
@@ -252,6 +255,7 @@ function ViewerHarness({
   routeSearch,
   renderers,
   spacesState,
+  addressSpaces,
 }: {
   initialContent?: string;
   /** What git reports about itself; the history views need `'ready'`. */
@@ -299,6 +303,8 @@ function ViewerHarness({
   renderers?: FileRendererDef[];
   /** The spaces as the provider says them; with none given, no provider (the list not known). */
   spacesState?: Partial<SpacesState>;
+  /** The spaces addresses and default branches are read from; by default the first spaces, read on the URL's branch. */
+  addressSpaces?: ReachableSpace[];
 }) {
   branch = branch && !branch.startsWith('~') ? primaryBranch(branch) : branch;
   // A reference, as the workspace state gives it: a default is read from the spaces of its repository.
@@ -373,7 +379,8 @@ function ViewerHarness({
       setOpenFileContent(content);
       setSavedContent(content);
     },
-    reloadTabFromDisk: async () => {},
+    // Stable, as the workspace state's is: a callback that depends on it is not rebuilt by every render.
+    reloadTabFromDisk: stableReload,
     setPendingContent: (content: string) => {
       setPendingFileContent(content);
     },
@@ -413,7 +420,7 @@ function ViewerHarness({
   // offering to navigate. The space is read on `urlBranch` here, so the
   // address says no draft and its query is only what a test puts there.
   const urlBranch = routeBranch ?? branch ?? 'alice/draft';
-  configureSpaces(spacesReadOn(urlBranch));
+  configureSpaces(addressSpaces ?? spacesReadOn(urlBranch));
   const spaceRoot = '/knowledge/KnowledgeBase';
   const inSpace = (path: string) =>
     path.startsWith(`${IN_KNOWLEDGE_SPACE}/`)
@@ -2644,5 +2651,103 @@ describe('FileViewer full screen: Escape from inside a page', () => {
 
     await user.click(screen.getByRole('button', { name: 'Exit full screen' }));
     expect(document.querySelector('[aria-modal="true"]')).toBeNull();
+  });
+});
+
+/**
+ * Two repositories: A holds the first spaces, B a space of its own. A file
+ * of B's space is proposed into B, from B's default branch; nothing reads
+ * A's, which is only the first in the list.
+ */
+describe('FileViewer: a file of a space in another repository', () => {
+  const reader = { id: 'u9', email: 'reader@example.com', name: 'Rae Reader' };
+  const A_MAIN = '~alpha~main';
+  const B_MAIN = '~beta~trunk';
+  // The harness's address is `/knowledge/KnowledgeBase`: here that is B's space, listed after A's.
+  const twoRepositories = (): ReachableSpace[] => [
+    spaceFixture({ id: 'sp-a', name: 'Alpha', repositoryKey: 'alpha', defaultBranch: A_MAIN }),
+    spaceFixture({ id: 'sp-b', name: 'KnowledgeBase', repositoryKey: 'beta', defaultBranch: B_MAIN }),
+  ];
+
+  // What the spaces provider does once the list is read: B's default is protected like A's.
+  beforeEach(() => configureOtherRepositoryDefaults([A_MAIN, B_MAIN]));
+
+  function denyWrite() {
+    accessMock.result = { canWrite: false, canOwner: false, eligible: { roles: ['Admin'], users: [] }, owners: EMPTY_ELIGIBLE };
+  }
+
+  afterEach(() => {
+    configureOtherRepositoryDefaults([]);
+    accessMock.result = { canWrite: true, canOwner: false, eligible: { roles: ['Admin'], users: [] }, owners: EMPTY_ELIGIBLE };
+    proposeMock.mockClear();
+    myCrsMock.mockReset().mockResolvedValue([]);
+    readBranchMock.mockReset().mockResolvedValue('');
+  });
+
+  it("proposes into B's default branch, and seeds from B's suggestions branch", async () => {
+    denyWrite();
+    myCrsMock.mockResolvedValue([{ number: 4, state: 'open', branch: '~beta~suggestions/reader-u9/knowledge' }]);
+    readBranchMock.mockResolvedValue('proposed in B');
+    const user = userEvent.setup();
+    render(
+      <ViewerHarness
+        initialContent="official"
+        filePath="knowledge-base/KnowledgeBase/Foo.md"
+        branch={B_MAIN}
+        workspaceBranch={B_MAIN}
+        addressSpaces={twoRepositories()}
+        authUser={reader}
+        captureTyped
+      />,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Propose changes' }));
+    expect(await screen.findByRole('textbox')).toHaveValue('proposed in B');
+    expect(readBranchMock).toHaveBeenCalledWith('~beta~suggestions/reader-u9/knowledge', 'KnowledgeBase/Foo.md');
+    await user.type(screen.getByRole('textbox'), '!');
+    await user.click(screen.getByRole('button', { name: 'Send proposal' }));
+    await waitFor(() => expect(proposeMock).toHaveBeenCalledWith(expect.objectContaining({ homeBranch: B_MAIN })));
+    expect(JSON.stringify([...readBranchMock.mock.calls, ...proposeMock.mock.calls])).not.toContain('~alpha~');
+  });
+
+  it('proposes into the repository the workspace is on NOW, after it moved from A to B on the same path', async () => {
+    denyWrite();
+    const user = userEvent.setup();
+    const props = { initialContent: 'official', filePath: 'knowledge-base/KnowledgeBase/Foo.md', addressSpaces: twoRepositories(), authUser: reader, captureTyped: true };
+    // First drawn while the workspace is still on A (mid-switch: the address already names B's space).
+    const { rerender } = render(<ViewerHarness {...props} branch={A_MAIN} workspaceBranch={A_MAIN} />);
+    await screen.findByText('official');
+    rerender(<ViewerHarness {...props} branch={B_MAIN} workspaceBranch={B_MAIN} />);
+    await user.click(await screen.findByRole('button', { name: 'Propose changes' }));
+    await user.type(await screen.findByRole('textbox'), '!');
+    await user.click(screen.getByRole('button', { name: 'Send proposal' }));
+    await waitFor(() => expect(proposeMock).toHaveBeenCalled());
+    expect(proposeMock).toHaveBeenCalledWith(expect.objectContaining({ homeBranch: B_MAIN }));
+  });
+});
+
+describe('FileViewer: a deployment with no space', () => {
+  afterEach(() => {
+    starterPacksMock.fetchStarterPacks.mockReset().mockResolvedValue({ offered: false, chosen: null, packs: [], chosenPack: null });
+  });
+
+  it('has no default branch at all, and offers the starter question', async () => {
+    starterPacksMock.fetchStarterPacks.mockResolvedValue({
+      offered: true,
+      chosen: null,
+      packs: [{ id: 'sales', name: 'Sales', description: 'What you sell.', order: 1 }],
+      chosenPack: null,
+    });
+    render(
+      <ViewerHarness
+        filePath={null}
+        authUser={{ id: 'u-admin', email: 'ada@example.com', name: 'Ada' }}
+        workspaceBranch=""
+        addressSpaces={[]}
+        spacesState={{ spaces: [], known: true, mayManage: true }}
+      />,
+    );
+    expect(anyDefaultBranch()).toBe('');
+    expect(await screen.findByRole('heading', { name: 'What does your team do?' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sales' })).toBeInTheDocument();
   });
 });
