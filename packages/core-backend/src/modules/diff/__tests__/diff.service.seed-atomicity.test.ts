@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import fs from 'node:fs/promises';
@@ -50,14 +51,14 @@ async function mkTmpRoot(prefix: string): Promise<string> {
 async function setup(): Promise<Fixture> {
   const workspacesRoot = await mkTmpRoot('bevel-seed-ws-');
   const backupsRoot = await mkTmpRoot('bevel-seed-backup-');
-  const workspaceId = workspaceIdForBranch(TEST_BRANCH);
+  const workspaceId = workspaceIdForBranch(primaryBranch(TEST_BRANCH));
   const workspaceDir = path.join(workspacesRoot, workspaceId);
   const repoDir = path.join(workspaceDir, 'knowledge-base');
   await fs.mkdir(path.join(repoDir, '.git'), { recursive: true });
   const workspaceService = newWorkspaceService(
     workspacesRoot,
     'https://github.com/Bevel-Software/knowledge-base.git',
-    testKbContext(),
+    testKbContext({ branchModel: { defaultBranch: TEST_BRANCH, protectedBranches: [TEST_BRANCH] } }),
     new NodeFs(),
   );
   const mutex = new WorkspaceMutex();

@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import fs from 'node:fs/promises';
@@ -35,7 +36,7 @@ interface Fixture {
 async function setup(): Promise<Fixture> {
   const workspacesRoot = await mkTmpRoot('bevel-diff-ws-');
   const backupsRoot = await mkTmpRoot('bevel-diff-backup-');
-  const workspaceId = workspaceIdForBranch(TEST_BRANCH);
+  const workspaceId = workspaceIdForBranch(primaryBranch(TEST_BRANCH));
   const workspaceDir = path.join(workspacesRoot, workspaceId);
   const repoDir = path.join(workspaceDir, 'knowledge-base');
   // Inner `.git` dir is the marker `resolveWorkspaceDir` looks for.
@@ -43,7 +44,7 @@ async function setup(): Promise<Fixture> {
   const workspaceService = newWorkspaceService(
     workspacesRoot,
     'https://github.com/Bevel-Software/knowledge-base.git',
-    testKbContext(),
+    testKbContext({ branchModel: { defaultBranch: TEST_BRANCH, protectedBranches: [TEST_BRANCH] } }),
     new NodeFs(),
   );
   const mutex = new WorkspaceMutex();

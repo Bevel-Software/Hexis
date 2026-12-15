@@ -31,7 +31,8 @@ import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
  */
 
 const KB = 'knowledge-base';
-const WORKSPACE_ID = 'target-company-state';
+// The default branch, by its reference: only it has a working copy.
+const WORKSPACE_ID = encodeURIComponent('~primary~target-company-state');
 
 const stubCreatorAccess: ICreatorAccess = { grantForCreate: async () => {} };
 

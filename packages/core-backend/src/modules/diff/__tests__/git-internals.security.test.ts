@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
@@ -36,7 +37,7 @@ import { DiffService } from '../diff.service.js';
 
 const KB = 'knowledge-base';
 const BRANCH = 'main';
-const WS = workspaceIdForBranch(BRANCH);
+const WS = workspaceIdForBranch(primaryBranch(BRANCH));
 const USER = { id: 'user-1', email: 'alice@example.com', name: 'Alice' };
 
 /** Every spelling of a path INSIDE the git folder (see `gitFolderFileSpellings`). */
@@ -122,7 +123,7 @@ describe('review routes refuse the git folder', () => {
       releaseLockUntouched: vi.fn(async () => undefined),
       commitChanges: vi.fn(async () => null),
     };
-    const service = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB }), realDisk());
+    const service = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: BRANCH, protectedBranches: [BRANCH] } }), realDisk());
     const diffService = new DiffService(service, new WorkspaceMutex(), root, join(root, 'backups'), KB, realDisk());
     const app = express();
     app.use(express.json());
@@ -188,7 +189,7 @@ describe('DiffService refuses the git folder on its own', () => {
   let diffService: DiffService;
 
   beforeEach(() => {
-    const service = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB }), realDisk());
+    const service = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: BRANCH, protectedBranches: [BRANCH] } }), realDisk());
     diffService = new DiffService(service, new WorkspaceMutex(), root, join(root, 'backups'), KB, realDisk());
   });
 

@@ -8,6 +8,7 @@ import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import type { ITreeWalker, TreeWalkOptions, WalkListener, WalkResult } from '../../../shared/fs.contract.js';
 import { WorkspaceService, type ReadTreeFilter } from '../workspace.service.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 
 /**
@@ -62,7 +63,7 @@ describe('WorkspaceService — listings of part of the tree', () => {
 
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-ws-under-'));
-    workspaceId = workspaceIdForBranch('target-company-state');
+    workspaceId = workspaceIdForBranch(primaryBranch('target-company-state'));
     workspaceDir = path.join(root, workspaceId);
     await fs.mkdir(path.join(workspaceDir, KB, '.git'), { recursive: true });
     await mkFile(workspaceDir, `${KB}/top.md`);

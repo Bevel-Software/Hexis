@@ -16,6 +16,7 @@ import type { ICreatorAccess } from '../../access-model/creator.js';
 import { createWorkspaceRoutes } from '../workspace.routes.js';
 import { WorkspaceService } from '../workspace.service.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 
 /**
@@ -52,11 +53,11 @@ interface Harness {
 
 async function makeHarness(): Promise<Harness> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'folders-never-vanish-'));
-  const workspaceId = workspaceIdForBranch('feature-folders');
+  const workspaceId = workspaceIdForBranch(primaryBranch('main'));
   const workspaceDir = path.join(root, workspaceId);
   // The inner `.git` lets the service accept the workspace without cloning.
   await fs.mkdir(path.join(workspaceDir, KB, '.git'), { recursive: true });
-  const workspaceService = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB }), new NodeFs());
+  const workspaceService = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } }), new NodeFs());
   await workspaceService.getWorkspacePath(workspaceId);
 
   const releaseLock = vi.fn<(...args: unknown[]) => Promise<never>>(async () => undefined as never);
@@ -86,7 +87,7 @@ async function makeHarness(): Promise<Harness> {
       versionControlService,
       { emit } as unknown as VersionControlEventBus,
       allowAll,
-      testKbContext({ kbDirName: KB }),
+      testKbContext({ kbDirName: KB, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } }),
       stubCreatorAccess,
       { isAdmin: async () => false } as unknown as IAdminAccessService,
       new NodeFs(),
@@ -332,10 +333,10 @@ describe('WorkspaceService.writeFolderPlaceholder', () => {
 
   async function service() {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'folder-placeholder-'));
-    const workspaceId = workspaceIdForBranch('placeholders');
+    const workspaceId = workspaceIdForBranch(primaryBranch('main'));
     const kbDir = path.join(root, workspaceId, KB);
     await fs.mkdir(path.join(kbDir, '.git'), { recursive: true });
-    return { svc: newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB }), new NodeFs()), workspaceId, kbDir };
+    return { svc: newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } }), new NodeFs()), workspaceId, kbDir };
   }
 
   it('writes into an empty folder, and leaves a full or a vanished one alone', async () => {
@@ -376,9 +377,9 @@ describe('WorkspaceService.withFolderTurn', () => {
 
   it('serializes a folder with the folders inside it, and never folders side by side', async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'folder-turn-'));
-    const workspaceId = workspaceIdForBranch('turns');
+    const workspaceId = workspaceIdForBranch(primaryBranch('main'));
     await fs.mkdir(path.join(root, workspaceId, KB, '.git'), { recursive: true });
-    const svc = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB }), new NodeFs());
+    const svc = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } }), new NodeFs());
 
     const events: string[] = [];
     let open!: () => void;
