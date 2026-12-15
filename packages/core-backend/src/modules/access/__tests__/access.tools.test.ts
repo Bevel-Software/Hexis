@@ -11,6 +11,9 @@ import type { ToolContext } from '../../tool-helpers/index.js';
 import { ToolDescriptionNotes } from '../../workspace/index.js';
 import { createAccessTools } from '../index.js';
 import { KB, SPACE_ID, routesWorld, rulesFile, type RoutesWorld, type RoutesWorldSeed } from './access-routes-world.js';
+import { fixedSpaceDirectory } from '../../../__tests__/released-places.js';
+import type { SpaceView } from '../../spaces/index.js';
+import { PRIMARY_REPOSITORY_KEY } from '../../../shared/workspace-id.js';
 
 /**
  * `get_access` and `set_access` through their tool routes, over the real
@@ -55,6 +58,17 @@ type Answer = {
   kind?: string;
 };
 
+/** A space over each top folder of the fixture, in the first repository. */
+const SPACES: SpaceView[] = ['Sales', 'Secret', 'Home'].map((folder) => ({
+  id: `space-${folder}`,
+  app: 'knowledge',
+  name: folder,
+  kind: 'space',
+  repositoryKey: PRIMARY_REPOSITORY_KEY,
+  folder,
+  formerNames: [],
+}));
+
 interface ToolWorld {
   world: RoutesWorld;
   call(as: string, tool: 'get_access' | 'set_access', body: Record<string, unknown>): Promise<{ status: number; body: Answer }>;
@@ -94,7 +108,11 @@ async function toolWorld(seed: RoutesWorldSeed = {}): Promise<ToolWorld> {
     { recoveryBotEmail: 'recovery-bot@bevel.local', hooks: new VersionControlHooks(), notes: new ToolDescriptionNotes() },
     new RoutineWritePolicyService(),
     {} as never,
-    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    // As the composition root: a path names its space, and the space directory gives it its repository's
+    // default branch (since 61efda926 the handler no longer turns the plain default name into one).
+    fixedSpaceDirectory(kb, SPACES),
+    undefined,
     createAccessTools({
       accessControl: world.access,
       mutation: world.mutation,
