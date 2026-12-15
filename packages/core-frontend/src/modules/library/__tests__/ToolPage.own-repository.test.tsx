@@ -150,13 +150,14 @@ describe('ToolPage in a space of its own repository', () => {
     expect(screen.getByRole('button', { name: '‹ Everything' })).toBeInTheDocument();
   });
 
-  // FAULT. Rendered: "‹ Everything", to `/skills-and-tools`. The plugins list
+  // Was a FAULT (fixed in "fix: name a tool's plugin from the plugins list first").
+  // Rendered: "‹ Everything", to `/skills-and-tools`. The plugins list
   // says `gtm` holds `Team Tools/gtm`, but `pluginNameForPath`
   // (utils/plugin-summary.ts:22) asks `pluginOfPath` first, which answers
   // null for any path not under a top `Plugins/`, and returns null before
   // the catalogue is consulted. A person who opened the tool off the GTM
   // plugin page is sent back to the Library root instead.
-  it.fails("goes back to its plugin's page, as the plugins list names it", async () => {
+  it("goes back to its plugin's page, as the plugins list names it", async () => {
     plugins.summaries = [GTM];
     renderPage('Team Tools/gtm/heyreach.tool');
     await screen.findByRole('heading', { name: 'heyreach', level: 1 });
