@@ -9,7 +9,7 @@ import path from 'node:path';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import { FloatingReads, GitDraftStore, GitStoreObjects, type DraftSaveRecord } from '../index.js';
-import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import { newWorkspaceService, oneDefaultBranch } from '../../../__tests__/workspace-service.js';
 import type { WorkspaceService } from '../workspace.service.js';
 
 /**
@@ -19,7 +19,7 @@ import type { WorkspaceService } from '../workspace.service.js';
  */
 
 const execFileAsync = promisify(execFile);
-const KB = { kbDirName: 'knowledge-base', defaultBranch: primaryBranch('main') };
+const KB = { kbDirName: 'knowledge-base', ...oneDefaultBranch(primaryBranch('main')) };
 const DRAFT = primaryBranch('ann/draft');
 const WS = encodeURIComponent(DRAFT);
 

@@ -614,8 +614,10 @@ describe('workspace file primitives', () => {
     const root = (await (await post(`${base}/api/agent/tools/list_files`, {})).json()) as { entries: { name: string }[] };
     // The workspace root holds the checkout and nothing else now.
     expect(root.entries.map((e) => e.name)).toEqual([KB_DIR]);
+    // The checkout's root is the root of the spaces: its listing is the
+    // spaces (none are wired here), never a repository's files.
     const list = (await (await post(`${base}/api/agent/tools/list_files`, { path: KB_DIR })).json()) as { entries: { name: string }[] };
-    expect(list.entries.map((e) => e.name)).toContain('a.md');
+    expect(list.entries).toEqual([]);
     expect(await (await post(`${base}/api/agent/tools/file_stat`, { path: `${KB_DIR}/a.md` })).json()).toMatchObject({ type: 'file' });
   });
 
@@ -1049,12 +1051,10 @@ describe('read-permission gating', () => {
       expect(body, path).toBe(await read.text());
       expect(body, path).toContain(`You don't have permission to read \\"${path}\\"`);
     }
-    // The folder above the denied one still lists, and names the denied
-    // folder (it is an entry of a folder the caller may read).
-    const above = (await (await post(`${denied}/api/agent/tools/list_files`, { path: KB_DIR })).json()) as {
-      entries: { name: string }[];
-    };
-    expect(above.entries.map((e) => e.name)).toContain('Vault');
+    // The root above the denied folder still lists: its listing is the
+    // spaces (none are wired here), not the repository's folders.
+    const above = await post(`${denied}/api/agent/tools/list_files`, { path: KB_DIR });
+    expect(above.status).toBe(200);
 
     // A caller the folder admits lists it as before.
     const admitted = await start('read', denyReads(new Set()));

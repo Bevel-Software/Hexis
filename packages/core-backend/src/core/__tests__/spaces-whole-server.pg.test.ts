@@ -647,7 +647,7 @@ describe.skipIf(!PG_ADMIN_URL)('branches of a space kept in a repository of its 
       expect((await p.tool('write_file', { branch: name, path: page, content: WELCOME.replace('Welcome', 'Welcome, edited'), mode: 'overwrite' })).status).toBe(200);
       expect((await p.tool('open_change_request', { sourceBranch: name, targetBranch: 'main', space: 'Team Handbook', title: 'Edit' })).status).toBe(200);
       expect((await p.tool('create_branch', { branch: 'main', name: 'admin/handbook-edit' })).status).toBe(409);
-      const kbDraft = await p.tool('create_branch', { branch: 'main', name: 'admin/kb-edit' });
+      const kbDraft = await p.tool('create_branch', { branch: 'main', name: 'admin/kb-edit', space: 'KnowledgeBase' });
       expect(kbDraft.status, JSON.stringify(kbDraft.body)).toBe(200);
       const crossed = await p.tool('branch_status', { branch: (kbDraft.body.branch as { name: string }).name, space: 'Team Handbook' });
       expect(crossed.status, JSON.stringify(crossed.body)).toBeGreaterThanOrEqual(400);

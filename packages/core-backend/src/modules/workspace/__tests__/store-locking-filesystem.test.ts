@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { IVersionControlService } from '@bevel-software/platform-shared';
 import { realDisk } from '../../../__tests__/real-disk.js';
-import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import { newWorkspaceService, oneDefaultBranch } from '../../../__tests__/workspace-service.js';
 import { NodeGitRunner, DraftBundler } from '../../version-control/index.js';
 import { GitDraftStore, GitStoreObjects, StoreLockingFilesystem, type DraftSaveRecord, type WorkspaceService } from '../index.js';
 
@@ -21,7 +21,7 @@ import { GitDraftStore, GitStoreObjects, StoreLockingFilesystem, type DraftSaveR
  */
 
 const execFileAsync = promisify(execFile);
-const KB = { kbDirName: 'knowledge-base', defaultBranch: primaryBranch('main') };
+const KB = { kbDirName: 'knowledge-base', ...oneDefaultBranch(primaryBranch('main')) };
 const DRAFT = primaryBranch('ann/draft');
 const WS = encodeURIComponent(DRAFT);
 const ANN = { id: 'u-ann', email: 'ann@x.io', name: 'Ann', role: 'member' };

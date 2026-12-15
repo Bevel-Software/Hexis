@@ -80,7 +80,7 @@ describe.skipIf(!PG_ADMIN_URL)('every file is in a space, through the whole serv
     expect(own.status, JSON.stringify(own.body)).toBeLessThan(300);
     ritasSpace = (own.body.space as { name: string }).name;
     ok(await rita.tool('write_file', { branch: 'main', path: `${KB}/${ritasSpace}/mine.md`, content: 'zebra of my own\n' }));
-    const branch = await p.admin.tool('create_branch', { branch: 'main', name: 'admin/every-file' });
+    const branch = await p.admin.tool('create_branch', { branch: 'main', name: 'admin/every-file', space: 'KnowledgeBase' });
     draft = (ok(branch).branch as { name: string }).name;
   }, PG_TEST_TIMEOUT);
 
