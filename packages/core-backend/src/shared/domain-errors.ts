@@ -228,7 +228,7 @@ export class PullRebaseConflictError extends VersionControlDomainError {
     const list = conflictedPaths.join(', ');
     super(
       `Updating "${branch}" from origin hit conflicts in ${conflictedPaths.length} file(s): ${list}. ` +
-        `Automatic background recovery has been queued.`,
+        `Open the files on "${branch}" in Hexis, keep what you want, and save.`,
       409,
       {
         kind: 'pull-rebase-conflict',
