@@ -152,17 +152,20 @@ describe.skipIf(!PG_ADMIN_URL)('grep on a draft, with two repositories', () => {
     expect(over.matches as unknown[]).toHaveLength(all);
   }, PG_TEST_TIMEOUT);
 
-  // Production: a search of a draft's space is answered by the git-side handler, which says truncated when it
-  // reached the cap, not when more was left (workspace.tools.ts:3208, `truncated: out.length >= max`); the root
-  // search on a draft adds the same (database-space-tools.ts:364, `|| matches.length >= max`). On the default
-  // branch (nodes) the same cap answers false. Answered: `truncated: true` with all 5 matches, and with a path,
-  // all 3 of the draft's KnowledgeBase with max_results 3.
-  it.fails('max_results equal to the number of matches on a draft: all of them, and truncated is false (as on the default branch)', async () => {
-    const exact = ok(await p.admin.tool('grep', { branch: draft, pattern: 'zebra', max_results: 5 }));
-    expect(exact.matches as unknown[]).toHaveLength(5);
+  // Was pinned with the root search below: a search of a draft's space said truncated when it reached the cap,
+  // not when more was left. Fixed in 5c0eecd0d.
+  it('max_results equal to the number of matches in a space of a draft: all of them, and truncated is false (as on the default branch)', async () => {
     const inSpace = ok(await p.admin.tool('grep', { branch: draft, pattern: 'zebra', path: `${KB}/KnowledgeBase`, max_results: 3 }));
     expect(inSpace.matches as unknown[]).toHaveLength(3);
-    expect([exact.truncated, inSpace.truncated]).toEqual([false, false]);
+    expect(inSpace.truncated).toBe(false);
+  }, PG_TEST_TIMEOUT);
+
+  // ACCEPTED (lead, after 5c0eecd0d): a ROOT search on a draft that reaches the cap still says truncated
+  // (database-space-tools.ts, `|| matches.length >= max`), where the default branch says false. Kept pinned.
+  it.fails('max_results equal to the number of matches on a draft, from the root: all of them, and truncated is false (as on the default branch)', async () => {
+    const exact = ok(await p.admin.tool('grep', { branch: draft, pattern: 'zebra', max_results: 5 }));
+    expect(exact.matches as unknown[]).toHaveLength(5);
+    expect(exact.truncated).toBe(false);
   }, PG_TEST_TIMEOUT);
 
   it('max_results equal to the number of matches on the default branch: truncated is false', async () => {
