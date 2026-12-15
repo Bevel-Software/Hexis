@@ -34,7 +34,6 @@ import { setFrontmatterField } from '@bevel-software/platform-shared';
 import type { ITreeWalker } from '../../shared/fs.contract.js';
 import { extractFrontmatterId } from '../../shared/frontmatter-id.js';
 import { NEW_KNOWLEDGE_BASE_SECTION_ID } from '../agent-guide/index.js';
-import { BevelIgnoreStack } from '../kb-fs/index.js';
 
 /**
  * The starter guide at the top of the knowledge folder
@@ -107,10 +106,9 @@ export type MayRead = (relPaths: string[]) => Promise<ReadonlyMap<string, boolea
  * THE knowledge-base walk does the walking ({@link ITreeWalker.walkKb}, see
  * `shared/fs.contract.ts`), the way the explorer's does: dot-entries never
  * shown, a link or a socket never entered nor counted as a file, and
- * `.bevelignore` honoured — the repository root's rules and every folder's on
- * the way down — so what the explorer hides this check does not see either,
- * and a knowledge folder those rules hide is not greeted. A folder that
- * cannot be listed is the answer: not new, since it cannot say.
+ * `.bevelignore` honoured — the folder's own rules and every folder's on the
+ * way down — so what the explorer hides this check does not see either. A
+ * folder that cannot be listed is the answer: not new, since it cannot say.
  *
  * With `mayRead`, the answer is the CALLER'S: a file they may not read is not
  * theirs to know of, so it does not make the folder old for them. Every
@@ -138,11 +136,8 @@ export async function knowledgeFolderIsNew(
     return pages.some((p) => verdicts.get(p) === true);
   };
   try {
-    // The rules in force above the knowledge folder — the repository root's
-    // file — which a walk starting below it would not see on its own.
-    const above = await BevelIgnoreStack.empty().extendedWith(repoRoot);
+    // The knowledge folder is a space: ignore rules start at its root, which the walk layers itself.
     const dir = join(repoRoot, knowledgeDir);
-    if (above.isIgnored(dir, true)) return false;
     await disk.walkKb(
       dir,
       [
@@ -178,7 +173,7 @@ export async function knowledgeFolderIsNew(
           },
         },
       ],
-      { ignore: above, until: () => established, unreadable: 'throw' },
+      { ignore: true, until: () => established, unreadable: 'throw' },
     );
   } catch {
     return false;

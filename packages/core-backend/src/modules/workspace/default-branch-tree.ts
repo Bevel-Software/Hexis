@@ -178,7 +178,9 @@ export class DefaultBranchTree implements ITreeWalker, IFsProbe {
   }
 
   walk(root: string, options: TreeWalkOptions, listeners: readonly WalkListener[]): Promise<WalkResult> {
-    return walkTree(this, BevelIgnoreStack.empty((file) => this.readTextFile(file)), root, options, listeners);
+    // Ignore rules start at a space's root: a `.bevelignore` above the spaces is in no space, and is not read.
+    const rules = BevelIgnoreStack.empty((file) => (this.spaceAt(file) ? this.readTextFile(file) : Promise.reject(absent(file))));
+    return walkTree(this, rules, root, options, listeners);
   }
 
   walkKb(root: string, listeners: readonly WalkListener[], options: Omit<TreeWalkOptions, 'skip'> = {}): Promise<WalkResult> {

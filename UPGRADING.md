@@ -60,6 +60,17 @@ connection are on the admin's **Deployment** page.
 If you copied a compose file from an earlier release, take this release's:
 it still passes the variables above through, which the first start needs.
 
+### Ignore rules start at a space's root (next release)
+
+A `.bevelignore` applies from the folder it is in, down. The first one that
+counts is at the root of a space. A `.bevelignore` above the spaces, such as
+the one earlier releases kept at the root of the repository, is no longer
+read, written or repaired; it stays in the repository as it is.
+
+If you added rules of your own to the root file, copy them into a
+`.bevelignore` at the root of each space they should hide files in. A space
+that is the whole repository keeps its root file as before.
+
 ### A draft has no working copy on disk (next release)
 
 A draft is read from the repository, and a change to it is saved in the

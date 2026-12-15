@@ -14,7 +14,7 @@ import {
   entryExistsMessage,
   type ExistingEntryKind,
 } from '@bevel-software/platform-shared';
-import { isAbsence, type IFsProbe, type IgnoreRules, type ITreeWalker, type TreeWalkOptions } from '../../shared/fs.contract.js';
+import { IGNORE_FILENAME, isAbsence, type IFsProbe, type IgnoreRules, type ITreeWalker, type TreeWalkOptions } from '../../shared/fs.contract.js';
 import { BevelIgnoreStack, PathHeldError, WorkspaceMutex, assertRepoRootNameFree, normalizeWorkspacePath, assertValidBranchName, normalizeRepositoryAddress, readRefSha, sameRepository } from '../kb-fs/index.js';
 import type { IKeyedLock, ISignal, JobDeclaration } from '../../contracts/state/index.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
@@ -1115,7 +1115,8 @@ export class WorkspaceService implements IWorkspaceService {
     if (!draft && (this.branchDirs.has(branch) || (await besideDisk.exists(repoDir)))) return null;
     this.storeTrees.set(branch, read);
     const saved = await this.withSavesOf(workspaceId, branch, read);
-    return { workspaceDir, view: new StoreWorkspaceView(saved.tree, besideDisk, saved.savesKey, commit) };
+    const inSpace = (repositoryPath: string): boolean => !this.inSpace || this.inSpace(workspaceId, repositoryPath);
+    return { workspaceDir, view: new StoreWorkspaceView(saved.tree, besideDisk, saved.savesKey, commit, inSpace) };
   }
 
   /**
@@ -2469,7 +2470,12 @@ export class WorkspaceService implements IWorkspaceService {
     // The rules above the entry, and whether one of them hides it or a folder
     // on the way to it.
     const parent = inRepo.includes('/') ? inRepo.slice(0, inRepo.lastIndexOf('/')) : '';
-    const above = await ignoreRulesAbove(repoRoot, stat.isDirectory() ? inRepo : parent, view ? (file) => view.readTextFile(file) : undefined);
+    const above = await ignoreRulesAbove(
+      repoRoot,
+      stat.isDirectory() ? inRepo : parent,
+      (repositoryPath) => !this.inSpace || this.inSpace(workspaceId, repositoryPath),
+      view ? (file) => view.readTextFile(file) : undefined,
+    );
     if (!above) return null;
     if (stat.isFile()) {
       const rules = await above.extendedWith(path.dirname(absolutePath));
@@ -2888,6 +2894,7 @@ export class WorkspaceService implements IWorkspaceService {
     const rules = await ignoreRulesAbove(
       path.join(workspaceDir, this.kbDirName),
       inRepo,
+      (repositoryPath) => !this.inSpace || this.inSpace(workspaceId, repositoryPath),
       view ? (file) => view.readTextFile(file) : undefined,
     );
     if (!rules) return { kind: 'folder', files };
@@ -4506,20 +4513,24 @@ export class WorkspaceService implements IWorkspaceService {
 
 /**
  * The `.bevelignore` rules in force ABOVE the folder `inRepo` (repository-
- * relative, `''` for the root) — the root's file and every ancestor's, not
- * the folder's own, which a walk from the folder layers itself — or null when
- * one of those rules hides the folder or an ancestor, as the explorer's walk
- * from the root would never enter it.
+ * relative, `''` for the root) — every ancestor's from its space's root
+ * down, not the folder's own, which a walk from the folder layers itself —
+ * or null when one of those rules hides the folder or an ancestor, as the
+ * explorer's walk would never enter it. Ignore rules start at a space's
+ * root: a `.bevelignore` in no space (`inSpace`) is not read.
  */
 async function ignoreRulesAbove(
   repoRoot: string,
   inRepo: string,
+  inSpace: (repositoryPath: string) => boolean,
   read?: (file: string) => Promise<string>,
 ): Promise<IgnoreRules | null> {
   let rules: IgnoreRules = read ? BevelIgnoreStack.empty(read) : BevelIgnoreStack.empty();
   let dir = repoRoot;
+  let rel = '';
   for (const segment of inRepo.split('/').filter(Boolean)) {
-    rules = await rules.extendedWith(dir);
+    if (inSpace(rel === '' ? IGNORE_FILENAME : `${rel}/${IGNORE_FILENAME}`)) rules = await rules.extendedWith(dir);
+    rel = rel === '' ? segment : `${rel}/${segment}`;
     dir = path.join(dir, segment);
     if (rules.isIgnored(dir, true)) return null;
   }

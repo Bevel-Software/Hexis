@@ -37,6 +37,11 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
      * reading (`FloatingReads`). Null when the tree's commit is the branch's.
      */
     readonly tip: string | null = null,
+    /**
+     * Whether a repository path is in a space. Ignore rules start at a
+     * space's root: a `.bevelignore` in no space is not read. Absent: every path is.
+     */
+    private readonly inSpace: ((repositoryPath: string) => boolean) | null = null,
   ) {
     this.workspaceDir = path.dirname(tree.root);
     this.repoName = path.basename(tree.root);
@@ -160,7 +165,14 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
   walk(root: string, options: TreeWalkOptions, listeners: readonly WalkListener[]): Promise<WalkResult> {
     // Folder by folder through this view, so a walk from the workspace folder
     // goes down into the repository's folders and the disk's alike.
-    return walkTree(this, BevelIgnoreStack.empty((file) => this.readTextFile(file)), root, options, listeners);
+    const rules = BevelIgnoreStack.empty((file) => {
+      const inRepo = path.relative(this.tree.root, file).split(path.sep).join('/');
+      if (this.inSpace && !inRepo.startsWith('..') && !this.inSpace(inRepo)) {
+        return Promise.reject(Object.assign(new Error(`ENOENT: no such file or directory, open '${file}'`), { code: 'ENOENT' }));
+      }
+      return this.readTextFile(file);
+    });
+    return walkTree(this, rules, root, options, listeners);
   }
 
   walkKb(root: string, listeners: readonly WalkListener[], options: Omit<TreeWalkOptions, 'skip'> = {}): Promise<WalkResult> {
