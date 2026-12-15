@@ -67,7 +67,9 @@ export function createGitHubFacadeRoutes(deps: GitHubFacadeRoutesDeps): express.
 
   router.get('/login/oauth/authorize', async (req, res) => {
     try {
-      res.redirect(302, await facade.authorizeRedirect(req.query as Record<string, unknown>));
+      const redirectTo = await facade.authorizeRedirect(req.query as Record<string, unknown>);
+      res.setHeader('Cache-Control', 'no-store, no-transform');
+      res.redirect(302, redirectTo);
     } catch (err) {
       if (err instanceof GitHubFacadeRequestError) refused(req, 'authorize', err);
       answerError(res, err);
@@ -232,6 +234,9 @@ function negotiated(
 ): void {
   const accept = req.headers.accept ?? '';
   const wantsForm = accept.includes('application/x-www-form-urlencoded') && !accept.includes('json');
+  // The answer carries the connection token, or the refusal that stands in
+  // for it: no cache may keep it, and no intermediary may transform it.
+  res.setHeader('Cache-Control', 'no-store, no-transform');
   res.status(status);
   if (wantsForm) {
     res.type('application/x-www-form-urlencoded').send(new URLSearchParams(payload).toString());

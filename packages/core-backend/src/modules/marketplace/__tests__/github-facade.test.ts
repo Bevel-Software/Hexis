@@ -7,6 +7,7 @@ import net from 'node:net';
 import { randomBytes } from 'node:crypto';
 import express from 'express';
 import type { AuthUser } from '@bevel-software/platform-shared';
+import { compressApiJson } from '../../../core/response-compression.js';
 
 import { MarketplaceRepoService, type MarketplaceCompiler } from '../marketplace-repo.service.js';
 import { NodeGitRunner } from '../../version-control/index.js';
@@ -138,6 +139,7 @@ async function replica(shared: {
   } as unknown as BevelOAuthProvider;
   app.use(
     '/api',
+    compressApiJson,
     session,
     express.json(),
     createOAuthConsentRoutes({
@@ -203,6 +205,7 @@ describe('the GitHub facade', () => {
       { redirect: 'manual' },
     );
     expect(authorize.status).toBe(302);
+    expect(authorize.headers.get('cache-control')).toBe('no-store, no-transform');
     const location = new URL(authorize.headers.get('location')!);
     expect(location.origin + location.pathname).toBe(`${FRONTEND}/connect`);
     const signed = location.searchParams.get('oauth')!;
@@ -218,6 +221,7 @@ describe('the GitHub facade', () => {
       body: JSON.stringify({ state: signed }),
     });
     expect(complete.status).toBe(200);
+    expect(complete.headers.get('cache-control')).toBe('no-store, no-transform');
     const redirectTo = new URL(((await complete.json()) as { redirectTo: string }).redirectTo);
     expect(redirectTo.origin + redirectTo.pathname).toBe(CALLBACK);
     expect(redirectTo.searchParams.get('state')).toBe(state);
@@ -239,6 +243,7 @@ describe('the GitHub facade', () => {
     // The exchange lands on the OTHER replica.
     const token = await exchange(b.base, { client_id: creds.clientId, client_secret: creds.clientSecret, code });
     expect(token.status).toBe(200);
+    expect(token.headers.get('cache-control')).toBe('no-store, no-transform');
     const body = (await token.json()) as { access_token: string; token_type: string; scope: string };
     expect(body.token_type).toBe('bearer');
     expect(body.access_token.startsWith(GITHUB_LINK_KEY_PREFIX)).toBe(true);
@@ -565,10 +570,15 @@ describe('the GitHub facade', () => {
   it('hands an admin the registration fields uncached, and a rotation on one replica is what the other checks', async () => {
     const forbidden = await fetch(`${a.base}/api/admin/github-facade`, { headers: { 'x-test-user': 'bob' } });
     expect(forbidden.status).toBe(403);
-    const shown = await fetch(`${a.base}/api/admin/github-facade`, { headers: { 'x-test-user': 'alice' } });
+    const shown = await fetch(`${a.base}/api/admin/github-facade`, {
+      headers: { 'x-test-user': 'alice', 'accept-encoding': 'gzip' },
+    });
     expect(shown.status).toBe(200);
-    expect(shown.headers.get('cache-control')).toBe('no-store');
-    const before = (await shown.json()) as Record<string, string>;
+    expect(shown.headers.get('cache-control')).toBe('no-store, no-transform');
+    expect(shown.headers.has('content-encoding')).toBe(false);
+    const raw = await shown.text();
+    expect(Buffer.byteLength(raw)).toBeGreaterThan(1024);
+    const before = JSON.parse(raw) as Record<string, string>;
     expect(before.host).toBe('kb.acme.com');
     expect(before.marketplaceUrl).toBe('https://kb.acme.com/git/marketplace.git');
     expect(before.clientId).toMatch(/^Iv1\.[0-9a-f]{16}$/);
@@ -577,7 +587,7 @@ describe('the GitHub facade', () => {
 
     // Rotate on replica B…
     const rotated = await fetch(`${b.base}/api/admin/github-facade/rotate`, { method: 'POST', headers: { 'x-test-user': 'alice' } });
-    expect(rotated.headers.get('cache-control')).toBe('no-store');
+    expect(rotated.headers.get('cache-control')).toBe('no-store, no-transform');
     const after = (await rotated.json()) as Record<string, string>;
     for (const field of ['appId', 'clientId', 'clientSecret', 'webhookSecret', 'privateKeyPem']) {
       expect(after[field]).not.toBe(before[field]);

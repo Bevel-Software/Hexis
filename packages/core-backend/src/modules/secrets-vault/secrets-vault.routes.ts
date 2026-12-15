@@ -319,7 +319,8 @@ export function createSecretsVaultRoutes(deps: SecretsVaultRoutesDeps): express.
         redirectUriFor(deps.publicBackendUrl),
         state,
       );
-      res.json({ url });
+      // The signed state sits in the URL: no cache may keep or transform it.
+      res.set('Cache-Control', 'no-store, no-transform').json({ url });
     } catch (err) {
       mapError(err, res, 'oauth start');
     }
@@ -743,7 +744,7 @@ export function createSecretsVaultRoutes(deps: SecretsVaultRoutesDeps): express.
             ref,
             returnTo: isSafeReturnPath(returnTo) ? returnTo : '/connect',
           });
-          return void res.json({ url });
+          return void res.set('Cache-Control', 'no-store, no-transform').json({ url });
         }
       }
       const provider = declared ? declaredProvider(declared) : undefined;
@@ -782,7 +783,8 @@ export function createSecretsVaultRoutes(deps: SecretsVaultRoutesDeps): express.
       });
       const consentUrl = new URL(url);
       consentUrl.searchParams.set('state', state);
-      res.json({ url: consentUrl.toString() });
+      // The signed state sits in the URL, as it does on the standalone start.
+      res.set('Cache-Control', 'no-store, no-transform').json({ url: consentUrl.toString() });
     } catch (err) {
       mapError(err, res, 'tool oauth start');
     }

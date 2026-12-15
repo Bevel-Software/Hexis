@@ -535,7 +535,9 @@ describe('registering a deployment its own GitHub App', () => {
 
   it('hands the browser the manifest and where to post it, for a person or an organisation', async () => {
     const { go, stateOf, jar } = deployment();
-    const personal = (await (await go('/api/setup/github-app/manifest', { method: 'POST', body: '{}' })).json()) as { action: string; manifest: unknown };
+    const personalResponse = await go('/api/setup/github-app/manifest', { method: 'POST', body: '{}' });
+    expect(personalResponse.headers.get('cache-control')).toBe('no-store, no-transform');
+    const personal = (await personalResponse.json()) as { action: string; manifest: unknown };
     expect(personal.action).toMatch(/^https:\/\/github\.com\/settings\/apps\/new\?state=/);
     expect(stateOf(personal.action)).toBe(decodeURIComponent(jar.get('hexis_github_state')!));
     const org = (await (await go('/api/setup/github-app/manifest', { method: 'POST', body: JSON.stringify({ organization: 'acme-inc' }) })).json()) as { action: string };
@@ -549,6 +551,7 @@ describe('registering a deployment its own GitHub App', () => {
     const { action } = (await (await go('/api/setup/github-app/manifest', { method: 'POST', body: '{}' })).json()) as { action: string };
     const back = await go(`/api/setup/github-app/registered?code=good-code&state=${encodeURIComponent(stateOf(action))}`);
     expect(back.status).toBe(302);
+    expect(back.headers.get('cache-control')).toBe('no-store, no-transform');
     expect(back.headers.get('location')).toMatch(/^https:\/\/github\.com\/apps\/hexis-acme\/installations\/new\?state=/);
     expect(connection.credentials()).toMatchObject({ appId: '4242', slug: 'hexis-acme', clientId: 'Iv1.abc' });
     expect(connection.registeredBy()).toBe('setup');
@@ -608,6 +611,7 @@ describe('installing the app, and whose installation it is', () => {
 
   async function sentToInstall(d: ReturnType<typeof deployment>) {
     const out = await d.go('/api/setup/github-app/install', { method: 'POST', body: '{}' });
+    expect(out.headers.get('cache-control')).toBe('no-store, no-transform');
     const { url } = (await out.json()) as { url: string };
     expect(url).toMatch(/^https:\/\/github\.com\/apps\/hexis-acme\/installations\/new\?state=/);
     return d.stateOf(url);
@@ -778,6 +782,7 @@ describe('the repositories an installation reaches', () => {
 describe('reading again what may be connected', () => {
   async function sentTo(d: ReturnType<typeof deployment>, path: string) {
     const out = await d.go(path, { method: 'POST', body: '{}' });
+    expect(out.headers.get('cache-control')).toBe('no-store, no-transform');
     const { url } = (await out.json()) as { url: string };
     return { url, state: d.stateOf(url) };
   }

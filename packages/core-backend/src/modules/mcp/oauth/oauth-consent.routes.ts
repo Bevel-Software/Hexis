@@ -128,6 +128,9 @@ export function createOAuthConsentRoutes(deps: OAuthConsentRoutesDeps): express.
       const { redirectTo } = st.gh && deps.facade
         ? await deps.facade.completeConsent(userId, st)
         : await deps.provider.issueAuthCode(userId, st, bot?.id ?? null);
+      // The redirect carries the one-time code: no cache may keep it, and no
+      // intermediary may transform it.
+      res.setHeader('Cache-Control', 'no-store, no-transform');
       res.json({ redirectTo });
     } catch (err) {
       // Message only — the raw error object can carry sensitive context

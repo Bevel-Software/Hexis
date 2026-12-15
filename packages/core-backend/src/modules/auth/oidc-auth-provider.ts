@@ -201,6 +201,7 @@ export class OidcAuthProvider implements AuthProviderPlugin {
         const state = randomBytes(16).toString('hex');
         const verifier = randomBytes(32).toString('base64url');
         const challenge = createHash('sha256').update(verifier).digest('base64url');
+        res.setHeader('Cache-Control', 'no-store, no-transform');
         res.cookie(OAUTH_STATE_COOKIE, `${state}.${verifier}`, {
           httpOnly: true,
           sameSite: 'lax',
@@ -330,6 +331,7 @@ export class OidcAuthProvider implements AuthProviderPlugin {
         } catch (error) {
           log.error('OIDC sign-in record failed:', { err: error });
         }
+        res.setHeader('Cache-Control', 'no-store, no-transform');
         setAuthCookie(res, token, cookieSecure);
         res.redirect(`${publicFrontendUrl}/auth/oidc/callback#token=${encodeURIComponent(token)}`);
       } catch (error) {

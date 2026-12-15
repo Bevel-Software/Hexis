@@ -66,7 +66,7 @@ export function createGitHubFacadeAdminRoutes(deps: GitHubFacadeAdminRoutesDeps)
   const send = async (res: express.Response, body: () => Promise<unknown>) => {
     try {
       const payload = await body();
-      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Cache-Control', 'no-store, no-transform');
       res.json(payload);
     } catch (err) {
       if (err instanceof GitHubFacadeUnavailableError) {

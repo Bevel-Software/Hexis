@@ -1,6 +1,5 @@
 import express from 'express';
 import cors from 'cors';
-import path from 'node:path';
 import { createHmac } from 'node:crypto';
 import type { Router, RequestHandler } from 'express';
 import { createAuthRoutes } from '../modules/auth/auth.routes.js';
@@ -35,6 +34,8 @@ import {
   createToolHintsRoutes,
 } from '../modules/tool-registry/read-only-hints.js';
 import { createCatalogRevisionRoutes } from './catalog-revision.js';
+import { compressApiJson } from './response-compression.js';
+import { serveFrontend } from './serve-frontend.js';
 import {
   createToolManualsAgentRoutes,
   createToolManualsBrowserRoutes,
@@ -693,6 +694,10 @@ export async function createCoreServer(
 
   ext.postTools?.(app, core);
 
+  // Mounted after the routers the MCP transport, the agent tools and the
+  // credential exchanges register: their answers leave before this runs.
+  app.use('/api', compressApiJson);
+
   // The plugin creation doors — `POST /api/plugins`, `POST /api/plugins/personal`
   // — take an agent's connection key as well as a session, because the
   // `create_plugin` and `my_plugin` tools describe these very endpoints.
@@ -1042,29 +1047,7 @@ export async function createCoreServer(
 
   ext.authed?.(app, core);
 
-  // In production, serve the frontend static build
-  if (opts.staticDir) {
-    const frontendDist = opts.staticDir;
-    app.use(express.static(frontendDist));
-    app.get('{*path}', (req, res) => {
-      // Non-SPA namespaces must NOT resolve to index.html. In particular, an
-      // OAuth well-known metadata URL the mcpAuthRouter doesn't serve (a variant
-      // the client probes, e.g. the root protected-resource or a path-suffixed
-      // authorization-server doc) would otherwise return `200 + HTML`, which an
-      // MCP client parses as JSON → "expected object, received undefined" and
-      // the whole connection fails. A clean 404 lets discovery fall through to
-      // the variant we do serve. Same reasoning for stray `/api/*` gets.
-      if (
-        req.path.startsWith('/.well-known/') ||
-        req.path.startsWith('/api/') ||
-        req.path.startsWith('/login/oauth/')
-      ) {
-        res.status(404).json({ error: 'Not found' });
-        return;
-      }
-      res.sendFile(path.join(frontendDist, 'index.html'));
-    });
-  }
+  if (opts.staticDir) serveFrontend(app, opts.staticDir);
 
   return app;
 }

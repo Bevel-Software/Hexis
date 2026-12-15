@@ -187,6 +187,7 @@ describe('the connector mint', () => {
       { 'x-embed-secret': 'shh' },
     );
     expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store, no-transform');
     expect(await res.json()).toMatchObject({ token: TOKEN });
     expect(service.mintToken).toHaveBeenCalledWith({
       accountId: 'acc-1',
@@ -255,13 +256,13 @@ describe('the data routes', () => {
     expect((await res.json()).error).toContain('Bob');
   });
 
-  /** Protected text and a token-bearing link: nothing may keep the answer. */
-  it('forbids caching the loaded page, as it does the raw bytes', async () => {
+  /** Protected text and a token-bearing link: nothing may keep or change the answer. */
+  it('forbids caching and transforming the loaded page and its token-bearing URL', async () => {
     const client = await serve(stubService());
     const load = await client.get(`/api/embed/load?token=${TOKEN}`);
-    expect(load.headers.get('cache-control')).toBe('no-store, private');
+    expect(load.headers.get('cache-control')).toBe('no-store, no-transform');
     const refused = await client.get('/api/embed/load?token=wrong');
-    expect(refused.headers.get('cache-control')).toBe('no-store, private');
+    expect(refused.headers.get('cache-control')).toBe('no-store, no-transform');
   });
 
   it('refuses a save with no content', async () => {
@@ -414,7 +415,7 @@ describe('a viewer who may not read the embedded page, through the routes', () =
     const client = await serve(service as never);
     const res = await client.get(`/api/embed/load?token=${encodeURIComponent(token)}`);
     expect(res.status).toBe(200);
-    expect(res.headers.get('cache-control')).toBe('no-store, private');
+    expect(res.headers.get('cache-control')).toBe('no-store, no-transform');
     expect(await res.json()).toEqual({
       linked: opts.linked,
       canRead: false,

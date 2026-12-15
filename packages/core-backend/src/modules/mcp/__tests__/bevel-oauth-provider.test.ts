@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { InvalidGrantError, InvalidScopeError, InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import type { OAuthClientInformationFull } from '@modelcontextprotocol/sdk/shared/auth.js';
+import type { Response } from 'express';
 import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { BevelOAuthProvider, agentKeyFor } from '../oauth/bevel-oauth-provider.js';
@@ -144,7 +145,8 @@ describe('BevelOAuthProvider', () => {
   it('authorize signs the request into state and redirects to /connect', async () => {
     const { provider } = makeProvider();
     const redirect = vi.fn();
-    const res: any = { redirect };
+    const setHeader = vi.fn();
+    const res = { redirect, setHeader } as unknown as Response;
 
     await provider.authorize(
       CLIENT,
@@ -157,6 +159,7 @@ describe('BevelOAuthProvider', () => {
       res,
     );
 
+    expect(setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store, no-transform');
     expect(redirect).toHaveBeenCalledWith(302, expect.stringContaining(`${FRONTEND}/connect?oauth=`));
     const url = new URL(redirect.mock.calls[0][1]);
     const st = verifyAuthRequest(STATE_SECRET, url.searchParams.get('oauth') ?? '');

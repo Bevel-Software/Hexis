@@ -4,6 +4,7 @@ import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEventsRoutes, VersionControlEventBus, type IEventDelivery } from '../index.js';
 import { MemorySignalHub } from '../../../__tests__/memory-signal-hub.js';
+import { compressApiJson } from '../../../core/response-compression.js';
 import { MemorySharedState } from '../../../state-memory/index.js';
 import type { ISharedState } from '../../../contracts/state/index.js';
 
@@ -85,7 +86,7 @@ function deployment(before: (method: string, n: number) => void | Promise<void> 
       req.userEmail = `${req.userId}@example.com`;
       next();
     };
-    app.use('/api', createEventsRoutes(bus, auth, pass, { signal, shared }));
+    app.use('/api', compressApiJson, createEventsRoutes(bus, auth, pass, { signal, shared }));
     const server = app.listen(0);
     servers.push(server);
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -99,12 +100,12 @@ function openStream(base: string, session: string, user: string, lastEventId?: s
   const frames: Frame[] = [];
   let ended = false;
   let buffered = '';
-  const opened = new Promise<void>((resolve, reject) => {
+  const opened = new Promise<http.IncomingHttpHeaders>((resolve, reject) => {
     const req = http.get(
       `${base}/api/events?session=${encodeURIComponent(session)}`,
-      { headers: { 'x-user': user, ...(lastEventId ? { 'last-event-id': lastEventId } : {}) } },
+      { headers: { 'x-user': user, 'accept-encoding': 'gzip', ...(lastEventId ? { 'last-event-id': lastEventId } : {}) } },
       (res) => {
-        resolve();
+        resolve(res.headers);
         res.setEncoding('utf8');
         res.on('data', (chunk: string) => {
           buffered += chunk;
@@ -172,15 +173,18 @@ describe('the event stream, with several server-workers', () => {
     expect(stream.frames[0]!.data).toMatchObject({ kind: 'fs-tree-changed', workspaceId: 'w1' });
   });
 
-  it('an event raised on one worker is written to the stream another worker holds', async () => {
+  it('streams events without compression even when the client accepts gzip', async () => {
     const { a, b } = deployment();
     const stream = openStream(a.base, 's1', 'alice');
-    await stream.opened;
+    const headers = await stream.opened;
+    expect(headers['content-type']).toBe('text/event-stream');
+    expect(headers['content-encoding']).toBeUndefined();
     await until(() => a.bus.size() === 1, 'the stream was never registered');
     expect((await focus(a.base, 's1', 'alice', 'w1')).status).toBe(200);
 
     b.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w1', branch: 'draft' });
     await until(() => stream.frames.length > 0, 'an event raised on the other worker never reached the stream');
+    expect(stream.ended()).toBe(false);
     expect(stream.frames[0]!.data).toMatchObject({ kind: 'fs-tree-changed', workspaceId: 'w1' });
     // Numbered by the worker that WROTE it: the id a browser sends back is this worker's.
     expect(stream.frames[0]!.id.startsWith(`${a.bus.mark}:`)).toBe(true);
