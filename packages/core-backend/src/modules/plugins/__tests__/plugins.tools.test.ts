@@ -263,25 +263,6 @@ describe('the creation endpoints behind the key-or-session gate', () => {
     expect(createPlugin).toHaveBeenLastCalledWith(expect.objectContaining({ id: ALICE.id }), 'Ops', 'Plugins');
   });
 
-  it("my_plugin's endpoint ensures the caller's own personal plugin for a key holder", async () => {
-    const base = await start();
-    const res = await post(base, '/api/plugins/personal', {}, 'bevel_alice');
-    expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ path: 'Plugins/personal-user-alice', skillsDir: 'Plugins/personal-user-alice/skills' });
-    expect(ensurePersonalPlugin).toHaveBeenCalledWith(expect.objectContaining({ id: ALICE.id }));
-  });
-
-  it("the app's personal folder route still ensures the caller's own folder for a key holder and a session", async () => {
-    const base = await start();
-    for (const bearer of ['bevel_alice', 'session-alice']) {
-      const res = await post(base, '/api/knowledge/personal', {}, bearer);
-      expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ path: 'KnowledgeBase/personal/alice-user-alice', created: true });
-      expect(ensurePersonalKnowledgeFolder).toHaveBeenLastCalledWith(expect.objectContaining({ id: ALICE.id }));
-    }
-    expect((await post(base, '/api/knowledge/personal', {}, 'bevel_nobody')).status).toBe(401);
-  });
-
   it("my_knowledge_folder's endpoint answers the caller's personal space, made on the first call only", async () => {
     myKnowledgeFolderDef(); // declares the tool's arguments, as registration does
     const made = new Set<string>();
@@ -332,14 +313,6 @@ describe('the creation endpoints behind the key-or-session gate', () => {
     expect(strayBody.kind).toBe('arguments-do-not-match');
     expect(strayBody.error.split('\n').pop()).toBe('Call: KNOWLEDGE_BASE.my_plugin({})');
     expect(personalSpace).not.toHaveBeenCalled();
-  });
-
-  it("the app's personal plugin route is unchanged and still ensures the plugin in the repository", async () => {
-    const base = await start(undefined, vi.fn());
-    const res = await post(base, '/api/plugins/personal', {}, 'session-alice');
-    expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ path: 'Plugins/personal-user-alice' });
-    expect(ensurePersonalPlugin).toHaveBeenCalledWith(expect.objectContaining({ id: ALICE.id }));
   });
 
   it('mounts neither personal-space endpoint when the server gives no personal space', async () => {
@@ -400,7 +373,8 @@ describe('the creation endpoints behind the key-or-session gate', () => {
         platformTools: ['my_plugin'],
       })),
     };
-    const base = await start({ bots, userOf: async () => null });
+    const personalSpace = vi.fn(async () => ({ name: 'Plugin maker', created: true }));
+    const base = await start({ bots, userOf: async () => null }, personalSpace);
     const refused = await post(base, '/api/plugins', { name: 'GTM' }, 'bevel_alice_agent');
     expect(refused.status).toBe(403);
     expect(await refused.json()).toEqual({
@@ -409,9 +383,9 @@ describe('the creation endpoints behind the key-or-session gate', () => {
     });
     expect(createPlugin).not.toHaveBeenCalled();
 
-    // The tool it is offered is served — as the BOT: its personal plugin, not Alice's.
-    expect((await post(base, '/api/plugins/personal', {}, 'bevel_alice_agent')).status).toBe(200);
-    expect(ensurePersonalPlugin).toHaveBeenCalledWith(expect.objectContaining({ id: PLUGIN_MAKER.id }));
+    // The tool it is offered is served — as the BOT: its personal space, not Alice's.
+    expect((await post(base, '/api/plugins/personal-space', {}, 'bevel_alice_agent')).status).toBe(200);
+    expect(personalSpace).toHaveBeenCalledWith(expect.objectContaining({ id: PLUGIN_MAKER.id }), 'skills');
     expect(bots.resolveConnection).toHaveBeenCalledWith({ id: ALICE.id, email: ALICE.email }, { botUserId: PLUGIN_MAKER.id, agentPath: null });
     // A key made as Myself and a session are untouched.
     expect((await post(base, '/api/plugins', { name: 'Ops', in: 'Plugins' }, 'bevel_alice')).status).toBe(201);
@@ -419,8 +393,9 @@ describe('the creation endpoints behind the key-or-session gate', () => {
   });
 
   it('a key made as a bot with no bots mechanism wired loads nothing, never the person', async () => {
-    const base = await start();
-    expect((await post(base, '/api/plugins/personal', {}, 'bevel_alice_agent')).status).toBe(403);
-    expect(ensurePersonalPlugin).not.toHaveBeenCalled();
+    const personalSpace = vi.fn(async () => ({ name: 'x', created: true }));
+    const base = await start(undefined, personalSpace);
+    expect((await post(base, '/api/plugins/personal-space', {}, 'bevel_alice_agent')).status).toBe(403);
+    expect(personalSpace).not.toHaveBeenCalled();
   });
 });
