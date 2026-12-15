@@ -4800,6 +4800,12 @@ export function registerWorkspaceTools(
           notifyRead: (p) => notifyAgentRead(agentAccessGate, ctx, group.branch, p),
           readFile: (p) => ctx.workspaceService.readFileBinary(workspaceId, p),
           contentTypeOf: downloadContentType,
+          // A zip's entries start at the space, as the answered paths do:
+          // put back at the root, each file lands where it came from.
+          entryNameOf: (rel) => {
+            const passed = group.outward(`${kbDirName}/${rel}`);
+            return toKbRelative(passed, kbDirName) ?? rel;
+          },
         });
         // Each answer names paths as the caller would pass them.
         refused.push(...built.refused.map((r) => ({ ...r, path: group.outward(r.path) })));
