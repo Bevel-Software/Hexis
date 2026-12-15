@@ -1,5 +1,33 @@
 # Upgrade proof: 0.46 -> feat/spaces-and-nodes
 
+**Rerun in one command** (from a clean container, at the repository root):
+
+```
+test-reports/upgrade-from-0.46/run-all.sh
+```
+
+- **Needs:** git, node 22, pnpm 10, curl, openssl and a running docker daemon. It pulls `postgres:16`, clones `v0.46.0` and the branch, and builds both.
+- **How long:** 5 min 13 s here, with a warm pnpm store and the postgres image already pulled. A cold container also pays for two `pnpm install`s and the image pull; that was not timed.
+- **What it does:** parts 1 to 5 below, unattended.
+  - Seeds 0.46, records 0.46 baselines (what bob lists, catalogues, marketplaces), stops it cleanly and snapshots.
+  - Starts the new server twice with the overlap probe and runs every check.
+- **Results:** `$WORK/results.md`, one PASS/FAIL/NOTE line per check, with the call's answer on a FAIL. Logs are in `$WORK/logs/`. The exit code is the number of FAILs.
+- **Options:**
+  - `NEW_DIR=<checkout>` tests a local checkout, which is built in place; this is how to test a change to how the start prepares repositories.
+  - `NEW_REF=<branch|sha>` sets what to clone.
+  - `WORK` (default `/tmp/hexis-upgrade-proof`), `PORT` (3101), `PG_PORT` (55433).
+  - `KEEP=1` leaves the server and postgres running.
+- **Secrets:** passwords and keys are generated into `$WORK/env` and never printed.
+- **Files:**
+  - `run-all.sh`: orchestration.
+  - `seed.mjs`: 0.46 content and baselines.
+  - `check.mjs`: the checks.
+  - `lib.mjs`: REST + MCP client.
+  - `pg-overlap-probe.cjs`: test-only preload that logs two queries sent on one busy pg connection.
+- **Replaced helpers:** the round 1 and 2 helpers (`hx.mjs`, `reset.sh`, `run.sh`, `check-content.mjs`, `marketplace-clone.sh`) were replaced by these files and are in the git history.
+
+## Round 1
+
 - Old: tag `v0.46.0` (c071a5fd5). The tag `@bevel-software/platform-shared@0.46.0` does not exist on the remote; `v0.46.0` is the 0.46 release tag.
 - New: `feat/spaces-and-nodes` at 2dbd47c85.
 - One `postgres:16` container; `GIT_MODE=managed`; one `WORKSPACES_ROOT`, one `BACKUPS_ROOT`; folders set on the setup API to `KnowledgeBase` / `Skills` / `Plugins`.
@@ -145,3 +173,45 @@ Fetched with a connection key from `POST /api/mcp/external-api-keys`, through `g
 | `GET /api/workspace/~primary~main/files`, `/kb-files`, `/file?path=…Overview.md`, `/workflow/branches`, `GET /api/auth/me` | 200 for both. Bob's `kb-files` has no Secret or personal file |
 
 Scripts added: `pg-overlap-probe.cjs`, `marketplace-clone.sh`.
+
+---
+
+# Round 3: head bf3b12e5c, with `run-all.sh`
+
+Run as `NEW_REF=bf3b12e5c test-reports/upgrade-from-0.46/run-all.sh` from scratch. It finished with **1 FAIL**. The full table is in `upgrade-from-0.46/results-bf3b12e5c.md`.
+
+## 1. Overlapping queries — PASS
+- **1st start:** the probe logged 0 overlaps, and 0 `Calling client.query() when the client is already executing a query` warnings.
+- **2nd start:** the same.
+- **No DeprecationWarning of any kind** in either log. The probe now reads pg's internal `_activeQuery`/`_queryQueue`; its first version read the public getters and caused two harmless pg deprecations of its own.
+- **Control run:** the same script against 4c06e8c03 (before the fix) FAILs both starts. Its first overlap is the `select … from "nodes" where kind = $1 and space_id is null and path is null and deleted_at is null` pair, plus the `deployment_settings` query, as in round 2. So the probe does catch it.
+
+## 2. Items 3 to 6 on the head
+- **Bob's listing — FAIL, unchanged from round 2.** The call is `list_files {branch:"main",path:"KnowledgeBase/personal"}` as bob.
+  - On 0.46 it answers `entries: []`.
+  - On the head it answers `["admin-<id>"]`.
+  - Only this call shows the name. The app tree `GET /api/workspace/~primary~main/files` does not show `admin-<id>` (PASS), and `list_files`/`file_stat` on the folder itself refuse bob.
+- **Marketplace (admin):** PASS. Before `my_plugin` it equals 0.46: 9 SKILL.md, i.e. forecast, my-notes and release-notes under `skills/`, `plugins/hexis-all/` and their plugins. After `my_plugin` it still has my-notes and the shared skills, both through the zipball route and `git clone /git/marketplace.git`.
+- **Marketplace (bob):** PASS. 0 SKILL.md before and after the move, the same as on 0.46, and nothing mentions `my-notes` or `my_personal_tool`.
+- **Bob's catalogues:** PASS. `list_skills` and `list_tool_setup` show nothing of admin's, and `GET /api/tools/my_personal_tool/manual` gives 404.
+- **App endpoints:** PASS for admin and bob, all 200: `/api/config`, `/api/spaces`, `/api/auth/me`, the bootstrap `/api/workspace` and `?branch=~primary~main`, then `files`, `kb-files`, `workflow/branches` and `file` on `~primary~main`. `?branch=main` answers 404 `branch-not-found`, now with a longer message about placing the branch (recorded as NOTE).
+
+## Everything else on the head
+| Check | Result |
+|---|---|
+| Spaces | PASS |
+| Page bodies | PASS: only the id block was added |
+| PNG | PASS |
+| Skills | PASS |
+| Tools (incl. the personal tool after the move, and a `.tool` written after the upgrade) | PASS |
+| Access rule | PASS |
+| Draft keeps its edits and merges | PASS |
+| Open change request | PASS: still open, then merged |
+| Merged change request | PASS: still merged |
+| Links | PASS |
+| History | PASS |
+| Personal spaces | PASS |
+| 2nd start | PASS: no new commit |
+| New page, move with links, draft, change request | PASS |
+| Start commits | NOTE: 14 by Bevel Workflow (this seed has one more page commit than round 1) |
+| Warn lines | NOTE: only the `gitMode` line, at both starts |
