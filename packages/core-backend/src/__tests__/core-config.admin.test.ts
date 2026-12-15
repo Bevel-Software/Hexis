@@ -76,6 +76,26 @@ describe('CoreConfig — the deployment owner', () => {
     expect(config.adminEmail).toBe('root@example.com');
   });
 
+  it.each([
+    [undefined, true, false],
+    ['true', true, false],
+    [' Hidden ', true, true],
+    ['false', false, false],
+    // Only `false` turns password login off; anything unrecognised is shown.
+    ['yes-please', true, false],
+  ])('reads LOGIN_PASSWORD=%s', (value, enabled, hidden) => {
+    if (value === undefined) delete process.env.LOGIN_PASSWORD;
+    else process.env.LOGIN_PASSWORD = value;
+    const config = new CoreConfig();
+    expect([config.loginPasswordEnabled, config.loginPasswordHidden]).toEqual([enabled, hidden]);
+  });
+
+  it('still requires ADMIN_PASSWORD when the password form is only hidden', () => {
+    delete process.env.ADMIN_PASSWORD;
+    process.env.LOGIN_PASSWORD = 'hidden';
+    expect(() => new CoreConfig()).toThrow(/ADMIN_PASSWORD is required/);
+  });
+
   it('normalizes the owner address, since it is matched against sign-in emails', () => {
     process.env.ADMIN_EMAIL = '  Root@Example.COM  ';
     expect(new CoreConfig().adminEmail).toBe('root@example.com');

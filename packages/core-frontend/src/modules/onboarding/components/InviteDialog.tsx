@@ -4,7 +4,7 @@ import { MIN_PASSWORD_LENGTH } from '@bevel-software/platform-shared';
 import { Badge, Banner, Button, Dialog, TextField, type BadgeTone } from '../../../shared/components';
 import { SlotBoundary } from '../../../shared/components/SlotBoundary';
 import { useAppRegistry } from '../../../core/registry';
-import { useAuth, useSignInMethods, createAccount, listAccounts } from '../../auth';
+import { useAuth, useSignInMethods, createAccount, listAccounts, passwordFormUrl } from '../../auth';
 import type { LoginProviders } from '../../auth';
 import { addMember, fetchRoles } from '../../admin';
 import { copyToClipboard } from '../../library';
@@ -583,13 +583,16 @@ function InvitedBody({
   passwordGiven: boolean;
 }) {
   const { user } = useAuth();
-  const origin = window.location.origin;
   const idp = either(methods?.sso.map((p) => p.label) ?? []);
   // Who was given the starting password in this send: the reminder names
   // them when it was not everyone invited, since a person who kept their own
   // password cannot use it.
   const gotIt = outcomes.filter(gotPassword).length;
   const passwordSet = gotIt > 0;
+  // Someone given a password needs the form, so where the deployment hides it
+  // the address they are sent is the one that shows it.
+  const signInUrl =
+    passwordSet && methods?.passwordHidden ? passwordFormUrl(window.location.origin) : window.location.origin;
   // The deployment emailed EVERY invited person the invite itself (the
   // cloud's mail, say): the admin has nothing to send but a password. One
   // person it did not reach — an existing account that only got a
@@ -599,7 +602,7 @@ function InvitedBody({
   // one whatever its label says), so the two agree on who was invited.
   const sso = (methods?.sso.length ?? 0) > 0;
   const allEmailed = invited > 0 && outcomes.filter((o) => isInvited(o, sso)).every(wasEmailed);
-  const message = inviteMessage(origin, { idp, passwordSet, passwordSignIn: Boolean(methods?.password) });
+  const message = inviteMessage(signInUrl, { idp, passwordSet, passwordSignIn: Boolean(methods?.password) });
 
   return (
     <div className="flex flex-col gap-4 py-1">
@@ -651,7 +654,7 @@ function InvitedBody({
                 : 'It isn’t in the message below, so the message is safe to post in a shared channel.'}
             </Banner>
           )}
-          <CopyRow label="Where they sign in" text={origin} copyLabel="Copy link" mono />
+          <CopyRow label="Where they sign in" text={signInUrl} copyLabel="Copy link" mono />
           {!allEmailed && <CopyRow label="Or send this message" text={message} copyLabel="Copy message" />}
         </>
       )}

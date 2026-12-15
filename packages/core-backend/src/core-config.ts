@@ -107,6 +107,8 @@ export interface TenantConfig {
   readonly starterPacksDir: string;
   readonly updateCheckEnabled: boolean;
   readonly loginPasswordEnabled: boolean;
+  /** Absent means shown. See {@link CoreConfig.loginPasswordHidden}. */
+  readonly loginPasswordHidden?: boolean;
   readonly allowedEmailDomains: string[];
   readonly secretsEncKey: string;
   readonly internalTokenSecret: string;
@@ -321,6 +323,12 @@ export class CoreConfig implements TenantConfig, ProcessConfig {
    */
   readonly loginPasswordEnabled: boolean;
   /**
+   * `LOGIN_PASSWORD=hidden`: password login stays accepted, but the login
+   * screen leads with single sign-on and shows the form only on request
+   * (`?signin=password`). Never true while password login is off.
+   */
+  readonly loginPasswordHidden: boolean;
+  /**
    * Optional allow-list of email domains for SSO — part of the OIDC
    * configuration, and only meaningful alongside it.
    *
@@ -463,8 +471,9 @@ export class CoreConfig implements TenantConfig, ProcessConfig {
     }
     // Parsed here rather than beside the other toggles below: whether the
     // bootstrap PASSWORD is required depends on it.
-    this.loginPasswordEnabled =
-      (process.env.LOGIN_PASSWORD ?? 'true').trim().toLowerCase() !== 'false';
+    const loginPassword = (process.env.LOGIN_PASSWORD ?? 'true').trim().toLowerCase();
+    this.loginPasswordEnabled = loginPassword !== 'false';
+    this.loginPasswordHidden = loginPassword === 'hidden';
     this.adminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
     this.adminPassword = process.env.ADMIN_PASSWORD || '';
     if (!this.adminEmail) {

@@ -25,6 +25,11 @@ describe('fetchLoginProvidersStrict', () => {
     await expect(fetchLoginProvidersStrict()).resolves.toEqual({ password: false, sso });
   });
 
+  it('reads a hidden password form', async () => {
+    answer({ password: true, passwordHidden: true, sso: [] });
+    await expect(fetchLoginProvidersStrict()).resolves.toEqual({ password: true, passwordHidden: true, sso: [] });
+  });
+
   it('rejects a non-OK answer', async () => {
     answer({}, 503);
     await expect(fetchLoginProvidersStrict()).rejects.toThrow();

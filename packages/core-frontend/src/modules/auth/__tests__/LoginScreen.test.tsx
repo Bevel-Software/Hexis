@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import userEvent from '@testing-library/user-event';
@@ -128,7 +128,7 @@ describe('LoginScreen', () => {
       ],
     });
     renderScreen();
-    expect(screen.getByLabelText(/Email/)).toBeInTheDocument();
+    expect(await screen.findByLabelText(/Email/)).toBeInTheDocument();
     expect(screen.getByLabelText(/^Password$/)).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Sign in with Okta' })).toBeInTheDocument();
@@ -158,9 +158,64 @@ describe('LoginScreen', () => {
   it('submits email + password through the auth context', async () => {
     vi.mocked(fetchLoginProviders).mockResolvedValue({ password: true, sso: [] });
     renderScreen();
-    await userEvent.type(screen.getByLabelText(/Email/), 'alice@example.com');
+    await userEvent.type(await screen.findByLabelText(/Email/), 'alice@example.com');
     await userEvent.type(screen.getByLabelText(/^Password$/), 'alices-password');
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(login).toHaveBeenCalledWith('alice@example.com', 'alices-password');
+  });
+});
+
+describe('LoginScreen — a hidden password form', () => {
+  const okta = { key: 'oidc', label: 'Sign in with Okta', startPath: '/api/auth/oidc/login' };
+
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('leaves only the provider button', async () => {
+    vi.mocked(fetchLoginProviders).mockResolvedValue({ password: true, passwordHidden: true, sso: [okta] });
+    renderScreen();
+    expect(await screen.findByRole('button', { name: 'Sign in with Okta' })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Email/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument();
+    expect(screen.queryByText('or')).not.toBeInTheDocument();
+  });
+
+  it('does not flash the form before the probe answers', () => {
+    vi.mocked(fetchLoginProviders).mockReturnValue(new Promise(() => {}));
+    renderScreen();
+    expect(screen.queryByLabelText(/Email/)).not.toBeInTheDocument();
+  });
+
+  it('shows the form beside the provider button at ?signin=password, on any page', async () => {
+    window.history.replaceState(null, '', '/workspace/main/Notes.md?signin=password');
+    vi.mocked(fetchLoginProviders).mockResolvedValue({ password: true, passwordHidden: true, sso: [okta] });
+    renderScreen();
+    expect(await screen.findByRole('button', { name: 'Sign in with Okta' })).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/Email/), 'root@example.com');
+    await userEvent.type(screen.getByLabelText(/^Password$/), 'sup3r-secret');
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(login).toHaveBeenCalledWith('root@example.com', 'sup3r-secret');
+  });
+
+  it('shows the form at ?signin=password without waiting for a probe that hangs', () => {
+    window.history.replaceState(null, '', '/?signin=password');
+    vi.mocked(fetchLoginProviders).mockReturnValue(new Promise(() => {}));
+    renderScreen();
+    expect(screen.getByLabelText(/Email/)).toBeInTheDocument();
+  });
+
+  it('shows the form when no single sign-on is offered, so nobody is locked out', async () => {
+    vi.mocked(fetchLoginProviders).mockResolvedValue({ password: true, passwordHidden: true, sso: [] });
+    renderScreen();
+    expect(await screen.findByLabelText(/Email/)).toBeInTheDocument();
+  });
+
+  it('ignores ?signin=password where password sign-in is off', async () => {
+    window.history.replaceState(null, '', '/?signin=password');
+    vi.mocked(fetchLoginProviders).mockResolvedValue({ password: false, sso: [okta] });
+    renderScreen();
+    await screen.findByRole('button', { name: 'Sign in with Okta' });
+    expect(screen.queryByLabelText(/Email/)).not.toBeInTheDocument();
   });
 });

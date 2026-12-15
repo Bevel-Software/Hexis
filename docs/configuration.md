@@ -34,7 +34,7 @@ are entered in the app and nowhere else; see the *retired* rows below.
 | `OIDC_ISSUER_URL` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | setup screen | Generic OIDC SSO; the login method appears once all three are set |
 | `OIDC_SCOPES` / `OIDC_PROVIDER_LABEL` | setup screen | Scopes requested from the issuer (default `openid profile email`) and the name of the SSO button on the login screen |
 | `ALLOWED_EMAIL_DOMAINS` | setup screen; needed with multi-tenant SSO | Signup allow-list for SSO auto-provisioning |
-| `LOGIN_PASSWORD` | no | `false` hides password login and rejects the endpoint |
+| `LOGIN_PASSWORD` | no | `true` (default) shows password login. `hidden` keeps it working but shows its form only at `?signin=password`. `false` hides it and rejects the endpoint |
 | `PORT` | no | Backend port (default 3001) |
 | `KB_DIR_NAME` | no | Directory name of the KB clone inside each workspace |
 | `KB_SYNC_SECRET` | setup screen | Bearer secret a git host's webhook or a pipeline presents to `POST /api/sync` so pushes made outside Hexis show up at once — see [git-sync.md](git-sync.md) |
@@ -82,6 +82,11 @@ read until it restarts.
 
 - **SSO-only deployments**: set `LOGIN_PASSWORD=false` and drop
   `ADMIN_PASSWORD`. The password endpoint is then rejected, not merely hidden.
+- **SSO first, with an emergency way in**: set `LOGIN_PASSWORD=hidden` and keep
+  `ADMIN_PASSWORD`. The login screen shows only the SSO buttons. If the issuer
+  is down, open `/?signin=password` to get the password form. This tidies the
+  screen and is not a security boundary: the password endpoint stays open. With
+  no SSO provider configured the form shows anyway, so nobody is locked out.
 - **Multi-tenant issuers** (Google, Entra `common`): set
   `ALLOWED_EMAIL_DOMAINS`. SSO auto-provisions accounts, and that list is the
   **only** signup boundary. Without it, anyone with an account at the issuer
