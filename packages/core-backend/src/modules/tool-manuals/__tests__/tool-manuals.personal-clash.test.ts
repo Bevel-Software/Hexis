@@ -7,7 +7,6 @@ import { promisify } from 'node:util';
 import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import type { ToolManualService } from '../index.js';
 import type { ToolManualHistorySource } from '../tool-manuals.contract.js';
-import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { realToolManualService } from '../../../__tests__/tool-manuals.js';
 import { realGitService, realVersionControlHooks } from '../../../__tests__/real-version-control.js';
@@ -30,7 +29,8 @@ import type { IAccessControl } from '../../access/index.js';
 
 const execFileAsync = promisify(execFile);
 const KB_DIR = 'knowledge-base';
-const wsId = workspaceIdForBranch(DEFAULT_BRANCH);
+// The workspace of the default branch, as the context names it: the released catalogue dates a clash there (8013ad667).
+const wsId = testKbContext({ kbDirName: KB_DIR }).defaultWorkspaceId();
 
 const AAA = 'Plugins/personal-aaa/software.bevel.hexis/tools/qa_zen.tool';
 const ZZZ = 'Plugins/personal-zzz/software.bevel.hexis/tools/qa_zen.tool';

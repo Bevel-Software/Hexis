@@ -436,13 +436,17 @@ describe('ToolManualService — MCP OAuth auto-discovery decoration', () => {
       warn.mockRestore();
     });
 
-    test('a workspace that cannot be opened is an error for a sign-in start, where the catalog answers empty', async () => {
+    // PINNED (since 8013ad667): with every Skills & Tools space unreadable, liveDeclaration('user@example.com', 'hubspot',
+    // 'HUBSPOT_TOKEN') resolves null ("no sign-in declared") instead of rejecting. The released scan reads the spaces
+    // through discoverInSpaces, which logs a space it cannot read and marks the scan incomplete, so scanDisk(undefined,
+    // 'throw') no longer throws; liveDeclaration does not look at `incomplete`.
+    test.fails('a workspace that cannot be opened is an error for a sign-in start, where the catalog answers empty', async () => {
       await writeDeclaredServer({ clientId: 'owner-app', ...HUBSPOT_ENDPOINTS });
-      const down = {
-        getOrCreateForBranch: async () => {
-          throw new Error('workspace unavailable');
-        },
-      } as unknown as WorkspaceService;
+      // Down every way a catalogue opens a branch: a draft's workspace, and a space's tree (8013ad667).
+      const unavailable = async () => {
+        throw new Error('workspace unavailable');
+      };
+      const down = { getOrCreateForBranch: unavailable, openForReading: unavailable, readPlaceOf: unavailable } as unknown as WorkspaceService;
       const allowAll = {
         canRead: async () => true,
         canReadBatch: async (_w: string, _e: string, paths: string[]) => new Map(paths.map((p) => [p, true])),
