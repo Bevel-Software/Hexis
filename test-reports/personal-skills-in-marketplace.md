@@ -16,5 +16,18 @@ Tests: `packages/core-backend/src/modules/plugins/__tests__/personal-skills-in-m
 - Observation (pre-existing, not this commit): `SpaceFiles.write` gives each Markdown file an `id` that is unique across the whole database, and `PersonalSkills` names the skill by that id. So a second person's `deploy/SKILL.md` ships as `deploy2`: a skill's name depends on other people's files.
 - Note: the freshness digest hashes `''` for a non-text file, so changing only a binary file does not trigger a recompile. Since such files no longer ship, this is harmless.
 
-## Part 2: through the real server
-Not done yet.
+## Part 2: bringing back a removed file (56e89d2e6), on aca6cf32d (merged into this branch)
+Tests: `packages/core-backend/src/modules/space-files/__tests__/space-files-bring-back.pg.test.ts`. It mounts `createSpaceFilesRoutes` on Express and uses the real `SpaceFiles` and node stores over Postgres 16. 9/9 pass. With the space-files, marketplace and part-1 suites the total is 122/122. `tsc --noEmit` is clean.
+- Delete then restore: same node id and frontmatter id, same text; every earlier version is kept, and the removal adds one `deleted: true` version. The file leaves the list, and a second restore gives 404. PASS
+- Restoring a file into a folder that was removed with it: the parent folders get nodes again and show in `GET /files`. The sibling file stays listed and restores next to it. PASS
+- A folder removal lists each file, not the folders (an empty subfolder made with `makeFolder` is not listed). PASS
+- Two removed files that had one path are listed last removed first. After the older one is back, the newer one is refused 409 `space-path-taken`, and the restored file is untouched. PASS
+- A path taken by a new file, or by a new folder: 409 `space-path-taken`, and what is there is left alone. A parent path now held by a file: refused with a 4xx, not a 500. PASS
+- Editing a restored file through `PUT /file` works, and no version number is used twice. PASS
+- Another person, an admin, and a caller with no user: 404 on list and restore, and nothing is restored. Another space's node id through one's own space: 404 `space-file-not-found`, and the other file stays removed. A removed folder node cannot be brought back (null). PASS
+- A space kept in a repository: 400 `space-kept-in-repository`. PASS
+- After a retention sweep inside the window the file is still listed. After a sweep 366 days later it is gone from the list, and restore gives 404. PASS
+- No production fault found in this part.
+
+## Part 3: through the real server (my_plugin, write_file, fetch the marketplace)
+Not done.
