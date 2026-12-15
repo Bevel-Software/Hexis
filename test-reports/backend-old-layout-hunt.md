@@ -36,9 +36,9 @@ One commit, `fix: the old layout's reserved top folders are only the first repos
 ## Notes (not old-layout faults)
 
 1. `request_file_download` right after `apply_file_upload` answers `refused: [{reason: "not found"}]` for the file just uploaded. It is offered a moment later, so it is timing, not layout. The test waits for it.
+2. The embed propose answers 409 "Conflicts merging main into suggestions/…" when the page was written to `main` but not yet committed when the propose ran. The test waits for the commit.
 3. `src/modules/workspace/__tests__/md-links-rooted.test.ts` "an image root link in the space form is followed too" fails at head `8e7dc4f5d` without any change of mine.
 4. Flaky once in 4 runs: `open_change_request` answered `git fetch failed … cannot lock ref 'refs/remotes/origin/main': is at … but expected …` (two fetches of one repository at once).
-2. The embed propose answers 409 "Conflicts merging main into suggestions/…" when the page was written to `main` but not yet committed when the propose ran. The test waits for the commit.
 
 ## Grep suspects cleared (proved by the passing tests above)
 
