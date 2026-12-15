@@ -302,6 +302,13 @@
       "when": 1797281393064,
       "tag": "0042_repository_username",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797293076861,
+      "tag": "0043_drop_pending_commits",
+      "breakpoints": true
     }
   ]
 }

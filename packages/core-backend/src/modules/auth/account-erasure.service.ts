@@ -18,7 +18,6 @@ import {
   fileLocks,
   oauthAuthCodes,
   oauthTokens,
-  pendingCommits,
   accessRequests,
   prFileApprovals,
   prMergeLog,
@@ -252,13 +251,6 @@ export class AccountErasureService implements IAccountErasureService {
         .update(changeRequests)
         .set({ applyFailedByName: target.erasedName, applyFailedByEmailBidx: erasedBidx })
         .where(eq(changeRequests.applyFailedByEmailBidx, emailBidx));
-      // Queued-but-uncommitted saves: the eventual git commit is authored with
-      // the placeholder instead of the erased identity. The file content still
-      // lands — erasing an account must not lose other people's KB state.
-      await tx
-        .update(pendingCommits)
-        .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })
-        .where(eq(pendingCommits.authorEmailBidx, emailBidx));
       // The person behind a bot's actions (`modules/bots`): named beside the
       // bot on its queued saves, its saves of a draft held in the database,
       // the requests it opened and the merges it made, and erased there as
@@ -270,7 +262,7 @@ export class AccountErasureService implements IAccountErasureService {
         .update(changeQueue)
         .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })
         .where(eq(changeQueue.authorEmailBidx, emailBidx));
-      for (const table of [pendingCommits, changeQueue, changeRequests, prMergeLog] as const) {
+      for (const table of [changeQueue, changeRequests, prMergeLog] as const) {
         await tx
           .update(table)
           .set({ madeByEmail: target.erasedEmail, madeByEmailBidx: erasedBidx, madeByName: target.erasedName })
@@ -343,10 +335,10 @@ export class AccountErasureService implements IAccountErasureService {
     // rewrite or is refused; for those this is the belt, as for the
     // approvals above. A queued save, and a draft's save held in the
     // database, do neither: the bytes are already written, so the save is
-    // never refused (`PendingCommitsService.enqueue`), and this pass is what
+    // never refused, and this pass is what
     // takes a row recorded while the erasure ran. Same statement, same
     // guard, same reason.
-    for (const table of [changeRequests, prFileApprovals, pendingCommits, changeQueue, prMergeLog] as const) {
+    for (const table of [changeRequests, prFileApprovals, changeQueue, prMergeLog] as const) {
       await this.db
         .update(table)
         .set({ madeByEmail: target.erasedEmail, madeByEmailBidx: erasedBidx, madeByName: target.erasedName })

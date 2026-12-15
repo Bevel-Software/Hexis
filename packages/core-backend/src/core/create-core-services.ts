@@ -104,7 +104,6 @@ import {
   commitsHeldAcrossWorkers,
   holdCommitWorkerLease,
   holdable,
-  withStartupTask,
   type LeaseLoopHandle,
   type LeasedWorker,
 } from './lifecycle.js';
@@ -213,11 +212,6 @@ import { StarterPackService } from '../modules/onboarding/starter-pack.service.j
 import { VersionControlService } from '../modules/version-control/version-control.service.js';
 import { VersionControlHooks } from '../modules/version-control/version-control-hooks.js';
 import { ChangeRequestHooks, type IChangeRequestHooks } from '../modules/version-control/change-request-hooks.js';
-import { PendingCommitsService } from '../modules/version-control/pending-commits.service.js';
-import {
-  PendingCommitsWorker,
-  consoleSystemNoticeSink,
-} from '../modules/version-control/pending-commits.worker.js';
 import { ensureRecoveryBotUser } from '../modules/version-control/recovery-bot.js';
 import { AdminAccessService } from '../modules/admin/admin-access.service.js';
 import {
@@ -264,7 +258,7 @@ import { createInProcessToolCaller, createToolHandlerFactory } from '../modules/
 import { TokenCrypto } from '../shared/token-crypto.js';
 import { UpdateCheckService } from '../modules/update-check/update-check.service.js';
 import { resolveAppVersion } from '../version.js';
-import { noopRecoveryAgent, type CorePorts } from './core-ports.js';
+import type { CorePorts } from './core-ports.js';
 import { registerCatalogCacheInvalidation } from './catalog-cache-invalidation.js';
 import { createCatalogRevisionReader, type CatalogRevisionReader } from './catalog-revision.js';
 import { createWorkerState, type WorkerState } from './worker-state.js';
@@ -490,9 +484,9 @@ export interface CoreServices {
   };
   eventBus: VersionControlEventBus;
   fileChangeNotifier: FileChangeNotifier;
-  pendingCommitsService: PendingCommitsService;
-  pendingCommitsWorker: PendingCommitsWorker;
   recoveryBot: AuthUser;
+  /** The one change queue: what was written and is not in git yet. */
+  changeQueue: DbChangeQueue;
   adminAccess: AdminAccessService;
   /**
    * The deployment's roles and groups: reading them, and changing them in
@@ -710,9 +704,7 @@ async function buildCoreServices(
     await assertSearchPath(db, config.dbSchema);
   }
   // Migrations must run BEFORE any service that reads or writes a managed
-  // table. `PendingCommitsService.startupReconcile` (called later in this
-  // function) hits `pending_commits` — on a fresh DB, deferring migrations to
-  // after createServices would 42P01 the boot.
+  // table: on a fresh DB, deferring them to after createServices would 42P01 the boot.
   //
   // DIVERGENCE vs bevel-platform's copy of this file (Phase C reconciliation):
   // upstream still calls the legacy single-folder `runMigrations(db)`; this
@@ -1028,17 +1020,6 @@ async function buildCoreServices(
    * it is only ever called long after this function has returned them.
    */
   const releaseWorkOnSetAsideCopy = async (workspaceId: string): Promise<void> => {
-    const held = await pendingCommitsService.markNeedsAttentionInWorkspace(
-      workspaceId,
-      'The knowledge-base repository was replaced while this commit was still queued, so it was never ' +
-        'written. The bytes are kept here: the working copy it was meant for belongs to the previous repository.',
-    );
-    if (held > 0) {
-      logger('kb-startup').warn(
-        `${held} queued commit(s) for the working copy "${workspaceId}" need attention: the repository was ` +
-          'replaced before they landed, so they were not written to the new one.',
-      );
-    }
     await fileLockService.releaseAllOnBranch(branchForWorkspaceId(workspaceId));
   };
   const workspaceService = new WorkspaceService(
@@ -1190,6 +1171,7 @@ async function buildCoreServices(
     // A draft's working copy from an earlier release, folded into the
     // repository at the start, leaves the workspace service's cache.
     onDraftWorkingCopyRemoved: (workspaceId) => workspaceService.forgetClone(workspaceId),
+    changesWaitFor: async (workspaceId) => (await new DbChangeQueue(db).pendingCount(workspaceId)) > 0,
     kbDirName,
     templateDir: config.kbTemplateDir,
     defaultBranch: () => kb.defaultBranch,
@@ -1512,20 +1494,11 @@ async function buildCoreServices(
   // PLAN.md for the migration story. Today it delegates straight through;
   // implementations migrate into the version-control module over later steps.
   const fileLockService = new FileLockService(db, { locks: state.locks });
-  // Background commit queue. The `VersionControlService.releaseLock` path
-  // enqueues a row here instead of running commitFile + push inline; the
-  // worker drains the queue out of band so a git hiccup can't block the
-  // user-visible save path. See `lock-decoupling-plan.md`.
-  const pendingCommitsService = new PendingCommitsService(db);
   // Let the git status path tell an expected dirty tree from a genuinely
-  // orphaned one before it warns loudly. Two innocent explanations: queued
-  // saves still draining through the worker, and a lock currently HELD —
-  // deletes and saves mutate the disk while the lock is held but only queue
-  // their commit at release, so a status poll landing inside that window sees
-  // dirt with an empty queue (observed on multi-folder deletes).
-  gitService.setPendingCommitsProbe(async (workspaceId) =>
-    (await pendingCommitsService.hasAnyForWorkspace(workspaceId)) ||
-    (await fileLockService.hasAnyActive(workspaceId)),
+  // orphaned one before it warns loudly: the change queue's runner is
+  // committing an entry there, or a lock is held on a file of it.
+  gitService.setExpectedDirtProbe(
+    async (workspaceId) => (await new DbChangeQueue(db).pendingCount(workspaceId)) > 0 || (await fileLockService.hasAnyActive(workspaceId)),
   );
   // In-process event bus: every VersionControlService mutation method that
   // succeeds emits a typed event; the SSE route fans it to connected
@@ -1561,7 +1534,6 @@ async function buildCoreServices(
     workspaceService,
     accessControl,
     fileLockService,
-    pendingCommitsService,
     kb,
     changeGate,
     eventBus,
@@ -2070,6 +2042,8 @@ async function buildCoreServices(
   // A merge into a default branch answers once the nodes hold it: what still
   // waits in the queue is committed first (a read of git into the nodes is
   // left out while anything waits), then the branch is read.
+  // A merge out of a default branch takes what git holds of it: what waits in its queue is committed first.
+  versionControlService.setQueueDrain((defaultBranch) => changeRunner.drain(workspaceIdForBranch(defaultBranch)));
   versionControlService.setNodesTake(async (defaultBranch) => {
     await changeRunner.drain(workspaceIdForBranch(defaultBranch));
     const key = repositoryKeyOfBranch(defaultBranch);
@@ -3019,58 +2993,6 @@ async function buildCoreServices(
   // is safe to call on every boot.
   const recoveryBot = await ensureRecoveryBotUser(db);
 
-  // Background commit worker. Drains `pending_commits` rows that the
-  // refactored `releaseLock` enqueues. On terminal failure (transient
-  // retry budget AND recovery-agent budget exhausted) the worker emits
-  // a `'system'` feedback notice that admins triage out of band.
-  //
-  // The queue's recovery — rows a dead process left `running` go back to
-  // `pending`, and working-tree dirt that pre-dates the queue is enqueued —
-  // runs under the commit-worker lease, right before the worker starts (see
-  // `withStartupTask` below). At boot, before the lease, it would reset rows
-  // the outgoing process of a redeploy is still committing.
-  //
-  // Then every save escalated to a person is checked once: one whose bytes the
-  // shared repository already holds is cleared before any merge is asked for
-  // (`clearEscalatedCommits` never throws; what it cannot check it keeps).
-  const reconcileQueue = async () => {
-    try {
-      await pendingCommitsService.startupReconcile(
-        workspaceService.knownWorkspaces(),
-        { scan: (ws) => workspaceService.scanOrphanedPaths(ws.id) },
-        { email: recoveryBot.email, name: recoveryBot.name },
-      );
-    } finally {
-      await versionControlService.clearEscalatedCommits();
-    }
-  };
-  const pendingCommitsWorker = new PendingCommitsWorker({
-    service: pendingCommitsService,
-    // The service IS the driver — passed directly rather than wrapped in a
-    // forwarding lambda. A lambda that names its parameters silently drops any
-    // the interface later adds (TypeScript accepts a shorter parameter list),
-    // and that is not hypothetical: the wrapper here took four arguments and
-    // swallowed the `opts` carrying `skipValidation`, so the burst-validation
-    // skip was a no-op in production while every unit test — which stubs this
-    // port — passed. No wrapper, no gap to fall through.
-    versionControl: versionControlService,
-    // Both escalation sinks come through CorePorts: the recovery agent and the
-    // notice sink are enterprise-owned (background-agent factory / feedback
-    // dashboard); core defaults skip recovery and log to stderr.
-    recoveryAgent: ports.recoveryAgent ?? noopRecoveryAgent,
-    feedback: ports.systemNotice ?? consoleSystemNoticeSink,
-    workspaces: {
-      knownWorkspaces: () => workspaceService.knownWorkspaces(),
-      // And every workspace the queue names, whichever server-worker queued
-      // the row: this one may never have opened that branch.
-      queuedWorkspaces: () => pendingCommitsService.workspacesWithPendingRows(),
-    },
-    recoveryBot: {
-      id: recoveryBot.id,
-      email: recoveryBot.email,
-      name: recoveryBot.name,
-    },
-  });
   // Holdable: a move to another repository stops the worker for as long as
   // working copies are being set aside and cloned again, without giving up
   // the lease (see `holdable` in `core/lifecycle.ts`).
@@ -3226,9 +3148,7 @@ async function buildCoreServices(
     },
   };
   const bundling = draftMirrorOf ? alongside(draftBundleWorker, new DraftMirrorWorker(everyMirror, mirrorEvery!)) : draftBundleWorker;
-  const leased = holdable(
-    alongside(withStartupTask(pendingCommitsWorker, reconcileQueue), bundling),
-  );
+  const leased = holdable(bundling);
   // Held on EVERY server-worker, not this one alone: the worker asked to
   // move the repository is usually not the one draining the queue, so it
   // takes the commit-worker lease over first (see `commitsHeldAcrossWorkers`).
@@ -3411,9 +3331,8 @@ async function buildCoreServices(
     spaces,
     eventBus,
     fileChangeNotifier,
-    pendingCommitsService,
-    pendingCommitsWorker,
     recoveryBot,
+    changeQueue,
     adminAccess,
     rolesGroups,
     nodeKinds,

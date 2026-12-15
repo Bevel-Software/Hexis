@@ -77,6 +77,23 @@ again. Until it succeeds the draft shows without those changes.
 
 `KB_REMOVE_DRAFT_CHECKOUTS` is no longer read. Remove it from your `.env`.
 
+### One queue of changes (next release)
+
+Every change is written to the database and then committed to git from one
+queue. The separate queue of commits that earlier releases kept for saves
+(`pending_commits`) is removed.
+
+- A file an earlier release had saved and not committed yet is committed at
+  the first start, by the platform, with the message "Keep the changes saved
+  before the upgrade".
+- `merge_branch` and `update_branch` no longer answer `pending-commits`.
+  What waits on a branch is committed before the merge.
+- `/api/ready` reports the new queue under `commitQueue`: how long the oldest
+  change of a default branch has waited for its commit.
+- Nothing retries a save in the background or hands it to an agent any more.
+  A change that cannot be committed stays in the queue, is tried again every
+  minute, and is named in the log.
+
 ### The description for agents moves out of the repository (next release)
 
 What an admin tells every connected agent about the deployment was kept in

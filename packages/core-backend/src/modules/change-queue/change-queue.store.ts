@@ -181,6 +181,27 @@ export class DbChangeQueue implements IChangeQueue {
     return rows.map((row) => row.workspaceId);
   }
 
+  /**
+   * When the oldest entry not committed yet was queued, or null when nothing
+   * waits: how far behind git is. Of `workspaceIds` only, when given (a
+   * draft's saves wait for their bundle by design; a default branch's do not).
+   */
+  async oldestWaitingAt(workspaceIds?: readonly string[]): Promise<Date | null> {
+    if (workspaceIds?.length === 0) return null;
+    const [row] = await this.db
+      .select({ createdAt: changeQueue.createdAt })
+      .from(changeQueue)
+      .where(
+        and(
+          inArray(changeQueue.status, ['waiting', 'applying', 'failed']),
+          workspaceIds === undefined ? undefined : inArray(changeQueue.workspaceId, workspaceIds.map(queueKey)),
+        ),
+      )
+      .orderBy(asc(changeQueue.createdAt))
+      .limit(1);
+    return row?.createdAt ?? null;
+  }
+
   async pendingCount(workspaceId?: string): Promise<number> {
     const [row] = await this.db
       .select({ count: sql<number>`count(*)::int` })

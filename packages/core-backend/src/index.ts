@@ -27,7 +27,7 @@ export {
   type ToolSurfaceCtx,
 } from './core/create-core-server.js';
 export type { AppRole } from './modules/access/index.js';
-export { noopRecoveryAgent, type BotDirectoryCollaborators, type CorePorts } from './core/core-ports.js';
+export type { BotDirectoryCollaborators, CorePorts } from './core/core-ports.js';
 // Logging: the contract, the slot a shell installs its sink into, and the
 // tagged-logger lookup every module logs through. See shared/logging.ts.
 export { setLogger, logger, createConsoleLogger } from './shared/logging.js';
@@ -125,10 +125,6 @@ export type {
 // overlay that reads them or changes one.
 export type { IRolesGroups, RolesGroupsDraft, RolesGroupsSnapshot, Role, Group } from './modules/roles-groups/index.js';
 export type { ISessionSink } from './modules/workspace/session-sink.js';
-export type {
-  ISystemNoticeSink,
-  RecoveryAgentRunner,
-} from './modules/version-control/pending-commits.worker.js';
 export type { ILlmUsageMeter } from './modules/tool-auth/llm-usage-meter.js';
 export type { AuthProviderPlugin } from './modules/auth/auth.routes.js';
 export type { IErasureParticipant } from './modules/auth/account-erasure.service.js';

@@ -1,6 +1,6 @@
 import { and, eq, inArray, like, or, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../database/index.js';
-import { changeQueue, changeRequests, pendingCommits } from '../database/index.js';
+import { changeQueue, changeRequests } from '../database/index.js';
 import { branchRefFor, isRepositoryKey, partsOfBranchRef } from '../../shared/workspace-id.js';
 
 /** The work on a repository's branches that is not in its default branch yet, as the database knows it. */
@@ -34,7 +34,7 @@ export class DbRepositoryWork implements IRepositoryWork {
     if (!isRepositoryKey(repositoryKey)) throw new Error(`"${repositoryKey}" is not the key of a repository`);
     // A key holds lowercase letters, digits and hyphens only: nothing a LIKE pattern reads as a wildcard.
     const ofIt = `${branchRefFor(repositoryKey, '')}%`;
-    const [requests, drafts, [waiting]] = await Promise.all([
+    const [requests, drafts] = await Promise.all([
       this.db
         .select({ number: changeRequests.number })
         .from(changeRequests)
@@ -45,7 +45,6 @@ export class DbRepositoryWork implements IRepositoryWork {
         .from(changeQueue)
         .where(and(like(changeQueue.workspaceId, ofIt), eq(changeQueue.kind, 'save'), inArray(changeQueue.status, ['waiting', 'failed', 'conflict', 'applying'])))
         .groupBy(changeQueue.branch),
-      this.db.select({ count: sql<number>`count(*)::int` }).from(pendingCommits).where(like(pendingCommits.workspaceId, ofIt)),
     ]);
     // The default branch's entries are changes still being committed, not a draft's saves.
     const defaultBranch = this.defaultBranchOf(repositoryKey);
@@ -54,7 +53,7 @@ export class DbRepositoryWork implements IRepositoryWork {
     return {
       changeRequests: requests.map((request) => request.number).sort((a, b) => a - b),
       draftsWithSaves: drafts.filter((draft) => draft.branch !== defaultBranch).map((draft) => partsOfBranchRef(draft.branch).branch).sort(),
-      waitingSaves: (waiting?.count ?? 0) + onDefault,
+      waitingSaves: onDefault,
     };
   }
 }

@@ -55,7 +55,7 @@ async function activateWithCore(descriptor: TenantDescriptor): Promise<TenantGra
 }
 
 async function queuedCommits(graph: TenantGraph): Promise<boolean> {
-  return (await graph.core.pendingCommitsService.oldestQueuedAt()) !== null;
+  return (await graph.core.changeQueue.oldestWaitingAt()) !== null;
 }
 
 /**

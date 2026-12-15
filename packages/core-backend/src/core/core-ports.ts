@@ -1,8 +1,4 @@
 import type { ISessionSink } from '../modules/workspace/session-sink.js';
-import type {
-  ISystemNoticeSink,
-  RecoveryAgentRunner,
-} from '../modules/version-control/pending-commits.worker.js';
 import type { ILlmUsageMeter } from '../modules/tool-auth/llm-usage-meter.js';
 import type { AuthProviderPlugin } from '../modules/auth/auth.routes.js';
 import type { IErasureParticipant } from '../modules/auth/account-erasure.service.js';
@@ -48,8 +44,7 @@ export interface BotDirectoryCollaborators {
  *
  * Two consumption patterns exist, and they matter for wiring order:
  *
- * - CONSTRUCTION-TIME ports (`recoveryAgent`, `systemNotice`,
- *   `erasureParticipants`): dereferenced while core services are being
+ * - CONSTRUCTION-TIME ports (`erasureParticipants`): dereferenced while core services are being
  *   constructed. Enterprise implementations of these need core services that
  *   don't exist yet at that point (the background-agent factory, the thread
  *   service, …), so the enterprise root passes FORWARDING DELEGATORS / a
@@ -82,19 +77,6 @@ export interface CorePorts {
    * thread so the same id works end to end with `ask`.
    */
   sessionSink?: ISessionSink;
-  /**
-   * Recovery-agent dispatcher for the pending-commits worker. The worker
-   * requires one, so the core default is {@link noopRecoveryAgent} — a run
-   * that just returns, meaning the row stays pending until the recovery
-   * budget is exhausted and the worker escalates via `systemNotice`.
-   */
-  recoveryAgent?: RecoveryAgentRunner;
-  /**
-   * Where the pending-commits worker escalates terminal failures. Core
-   * default: {@link consoleSystemNoticeSink} (stderr, no dashboard).
-   * Enterprise passes its feedback service.
-   */
-  systemNotice?: ISystemNoticeSink;
   /**
    * Per-connection-key LLM usage metering shown on the connection-key
    * management routes. Core default: {@link unmeteredLlmUsage} (no proxy,
@@ -207,14 +189,3 @@ export interface CorePorts {
   managedSignIns?: ManagedSignInPort;
 }
 
-/**
- * Core default recovery agent: does nothing. The worker's retry ladder still
- * works — a stuck row burns its recovery budget on these no-op runs and then
- * escalates to the `systemNotice` sink, which is exactly the "no recovery
- * agent available" behavior a core-only deployment wants.
- */
-export const noopRecoveryAgent: RecoveryAgentRunner = {
-  async run(): Promise<void> {
-    // Intentionally empty — see doc comment.
-  },
-};

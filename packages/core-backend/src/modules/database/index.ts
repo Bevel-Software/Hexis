@@ -14,6 +14,6 @@ export type { Database } from './connection.js';
 export type DbExecutor = Pick<Database, 'select' | 'selectDistinct' | 'insert' | 'update' | 'delete' | 'execute' | 'transaction'>;
 export { deploymentSettings } from './core-schema.js';
 export { pgErrorCode } from './pg-error.js';
-export { agentConnections, agentEvents, atlassianAccountLinks, changeRequests, draftReviewBaselines, externalApiKeys, fileLocks, githubFacadeCodes, githubFacadeIdentity, oauthAuthCodes, oauthClients, oauthTokens, pendingCommits, prFileApprovals, prMergeLog, secrets, users } from './schema.js';
+export { agentConnections, agentEvents, atlassianAccountLinks, changeRequests, draftReviewBaselines, externalApiKeys, fileLocks, githubFacadeCodes, githubFacadeIdentity, oauthAuthCodes, oauthClients, oauthTokens, prFileApprovals, prMergeLog, secrets, users } from './schema.js';
 export { changeRequestMirrors } from './schema.js';
 export { accessChanges, accessGrants, accessRequests, changeQueue, changeQueueItems, edges, nodeVersions, nodes, principalMembers, principals, repositories, spaces } from './schema.js';

@@ -203,6 +203,8 @@ export interface KbStartupRunnerOptions {
   storeObjects?: (repositoryDir: string) => StoreObjects;
   /** A draft's working copy from an earlier release went (`foldInDraftWorkingCopies`): the workspace service forgets it. */
   onDraftWorkingCopyRemoved?: (workspaceId: string) => void;
+  /** Whether the change queue holds an entry not committed yet for a default branch's workspace: its working copy is the runner's then. */
+  changesWaitFor?: (workspaceId: string) => Promise<boolean>;
 }
 
 const UNFINISHED_CLONE_QUIET_MS = 60_000;
@@ -891,7 +893,8 @@ export class KbStartupRunner {
    *    would ever have held them.
    * Only a worktree of this repository is touched (a full clone, a broken
    * worktree or anything else at the path is left for the paths that know
-   * it), and never a default branch's. One that cannot be folded in (the
+   * it). A default branch keeps its working copy; what it holds beyond its
+   * commits is committed and pushed the same way. One that cannot be folded in (the
    * remote refused the push, or could not be reached) stays on disk and is
    * tried again at the next start: its draft is read from the repository
    * meanwhile, without what only the working copy holds.
@@ -909,9 +912,25 @@ export class KbStartupRunner {
       } catch {
         continue;
       }
-      if (protectedSet.has(branch) || repositoryKeyOfBranch(branch) !== this.repository.key) continue;
+      if (repositoryKeyOfBranch(branch) !== this.repository.key) continue;
       const checkout = path.join(this.opts.workspacesRoot, entry.name, this.opts.kbDirName);
       if ((await workingCopyShape(checkout)) !== 'worktree') continue;
+      if (protectedSet.has(branch)) {
+        // A default branch keeps its working copy. Files an earlier release
+        // saved into it and never committed (its commit queue is gone) are
+        // committed and pushed here, so the nodes read them from git. Not
+        // while the change queue holds an entry for it: the runner is then
+        // in the middle of writing that entry's files, and commits them itself.
+        try {
+          if (!(await this.opts.changesWaitFor?.(entry.name))) await this.foldIn(branch, checkout);
+        } catch (err) {
+          startupLog.warn(
+            `what the working copy of "${gitBranchOf(branch)}" holds beyond its commits could not be committed and pushed; the next start tries again: ` +
+              this.redact(err instanceof Error ? err.message : String(err)),
+          );
+        }
+        continue;
+      }
       try {
         await this.foldIn(branch, checkout);
         await this.repository.removeWorktree(checkout, branch);

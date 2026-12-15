@@ -507,10 +507,10 @@ export class GitService implements IGitService {
    * this one in the composition root; `null` (e.g. in tests) keeps the old
    * always-warn behavior.
    */
-  private pendingCommitsProbe: ((workspaceId: string) => Promise<boolean>) | null = null;
+  private expectedDirtProbe: ((workspaceId: string) => Promise<boolean>) | null = null;
 
-  setPendingCommitsProbe(probe: (workspaceId: string) => Promise<boolean>): void {
-    this.pendingCommitsProbe = probe;
+  setExpectedDirtProbe(probe: (workspaceId: string) => Promise<boolean>): void {
+    this.expectedDirtProbe = probe;
   }
 
   /**
@@ -5195,9 +5195,9 @@ export class GitService implements IGitService {
     const porcelain = await this.git(cwd, ['status', '--porcelain=v1']);
     if (porcelain.stdout.trim().length > 0) {
       let queueExplainsIt = false;
-      if (this.pendingCommitsProbe) {
+      if (this.expectedDirtProbe) {
         try {
-          queueExplainsIt = await this.pendingCommitsProbe(workspaceId);
+          queueExplainsIt = await this.expectedDirtProbe(workspaceId);
         } catch {
           // Probe failure (DB blip) must not break status — fall through to
           // the loud warning, which is the safe-side default.

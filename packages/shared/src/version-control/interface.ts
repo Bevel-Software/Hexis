@@ -147,7 +147,7 @@ export interface IVersionControlService {
    * pull-conflict error AND queues a background recovery run attributed to
    * `user` when provided (falls back to the recovery bot).
    */
-  updateFromRemote(workspaceId: string, user?: AuthUser): Promise<void>;
+  updateFromRemote(workspaceId: string): Promise<void>;
   /**
    * The remote-sync step for ONE branch's clone, driven by a git host's
    * webhook or a pipeline rather than by a person's save. Pulls with the same
@@ -217,20 +217,12 @@ export interface IVersionControlService {
    * concurrent save whose commit is still queued, and an unscoped commit
    * would sweep them in under this caller's author/summary. Omitted → the
    * whole dirty set (legacy behavior for flows that own the workspace).
-   *
-   * `push: 'queued'` (with `onlyPaths`): the commit is made before this
-   * answers, and its push is left to the commit queue, as a single file's
-   * save is. A push the host refuses is then told by the sync banner, not by
-   * this call. One exception: when the queue cannot take the push (its
-   * database is away), the push is made before this answers after all, and a
-   * refusal is this call's, as without the option.
    */
   commitChanges(
     workspaceId: string,
     user: AuthUser,
     summary: string,
     onlyPaths?: string[],
-    opts?: { push?: 'queued' },
   ): Promise<Change | null>;
   /** Per-file history. Newest first; clamps to ≤ 100 entries. */
   listChangesForFile(workspaceId: string, path: string, limit?: number): Promise<Change[]>;
@@ -376,19 +368,8 @@ export interface IVersionControlService {
   /**
    * Release a held lock. The "I'm done editing this file" terminal signal.
    *
-   * **Does not commit or push synchronously.** This method enqueues a row in
-   * `pending_commits` and drops the lock, then returns `void`. The background
-   * `PendingCommitsWorker` claims the row, synthesises the commit subject
-   * (callers do *not* supply one — the worker derives a default from the path
-   * and any worker-side metadata), runs `commitFile` against whatever bytes
-   * are on disk, and pushes the result. Decoupling the user-visible lock
-   * release from git means a transient push failure no longer wedges the
-   * editor, and a process crash mid-commit becomes resumable instead of
-   * leaving an orphan on disk. See `lock-decoupling-plan.md` for the full
-   * design.
-   *
-   * The autosave-checkpoint timer and explicit `commitChange` calls land
-   * commits directly (no queue); `releaseLock` is queue-only.
+   * It asks for no commit: what was written under the lock is on the change
+   * queue already, and is committed from there.
    */
   releaseLock(
     workspaceId: string,
@@ -710,10 +691,8 @@ export interface IVersionControlService {
    *
    * Conflicts write nothing and come back as `conflicts-need-resolution`.
    *
-   * Writes are committed asynchronously, so before merging this waits — up to
-   * 20 seconds, holding no lock — for `sourceBranch` to have no queued commit.
-   * Still queued after that, or a queued commit escalated to a person, comes
-   * back as `pending-commits` with nothing merged. A target that already held
+   * Writes are committed after they are answered, so before merging, what
+   * waits on `sourceBranch` is committed first. A target that already held
    * everything on the source comes back as `nothing-to-merge` with its tip;
    * `merged` means a merge commit was made.
    */
@@ -736,8 +715,6 @@ export interface IVersionControlService {
    *   - refused (`VersionControlDomainError`, `kind: 'branch-busy'`, 409) while the
    *     workspace holds edits not committed yet: a merge over them could lose
    *     them.
-   *   - `pending-commits` when writes on either branch are still being
-   *     committed (waited for, up to 20 seconds); nothing merged.
    *   - `merged` means the merge commit is PUBLISHED: the push runs inside the
    *     merge's own reservation, through the cooperative recovery every
    *     version-control push takes — a push the host rejects because the branch

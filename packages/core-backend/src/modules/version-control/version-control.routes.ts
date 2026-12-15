@@ -359,12 +359,10 @@ export function createVersionControlRoutes(
   });
 
   router.post('/workspace/:id/workflow/update-from-remote', async (req, res) => {
-    // The user is threaded through so a pull-conflict recovery row is
-    // attributed to whoever triggered the sync (see updateFromRemote).
     const user = await requireUser(req, res);
     if (!user) return;
     try {
-      await versionControl.updateFromRemote(req.params.id, user);
+      await versionControl.updateFromRemote(req.params.id);
       res.json({ status: 'updated' });
     } catch (err) {
       const { status, body } = toHttpError(err);

@@ -290,7 +290,8 @@ export async function createCoreServer(
   // in-flight request. See `core/readiness.ts`.
   const readiness = createReadiness({
     db: core.db,
-    oldestQueuedAt: () => core.pendingCommitsService.oldestQueuedAt(),
+    // Default branches only: a draft's saves wait for their bundle by design.
+    oldestQueuedAt: () => core.changeQueue.oldestWaitingAt(core.kb.defaultBranches().map(workspaceIdForBranch)),
     drains: () => core.commitWorker.held,
     // Whichever of the two layers reached the remote most recently: the
     // workspace layer's fetches once the deployment is open, the startup

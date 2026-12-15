@@ -125,8 +125,6 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
         user,
         kbDirName: deps.kbDirName,
         creatorAccess: deps.creatorAccess,
-        // A batch answers once committed here, as a single file's write does; the commit queue pushes it.
-        queueBatchPush: true,
       };
       const fs =
         auth.scope === 'write'
