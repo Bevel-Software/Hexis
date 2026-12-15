@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, act, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { KbPageHeader, type KbPageHeaderProps } from '../KbPageHeader';
 import { PAGE_HEADER_TESTID } from '../../../../shared/theme/header';
 import { expectTitleKeepsItsInk } from '../../../../__tests__/title-ink-room';
@@ -31,7 +32,7 @@ function renderHeader(overrides: Partial<KbPageHeaderProps> = {}) {
     onCopyLink: vi.fn(async () => true),
     ...overrides,
   };
-  return { props, ...render(<KbPageHeader {...props} />) };
+  return { props, ...render(<KbPageHeader {...props} />, { wrapper: MemoryRouter }) };
 }
 
 describe('KbPageHeader', () => {
