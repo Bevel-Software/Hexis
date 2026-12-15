@@ -513,11 +513,10 @@ describe('PersonalSpacePage name dialog', () => {
     expect(address()).toBe('/personal/knowledge/docs');
   });
 
-  // Pinned: the field asks for focus (autoFocus), but the shared Dialog then
-  // moves focus to its first focusable control, the header's Close cross. So a
-  // name typed straight after opening goes nowhere, and Enter presses Close:
-  // the dialog shuts with nothing done. Passes once the field keeps the focus.
-  it.fails('takes a name typed and Enter pressed straight after it opens', async () => {
+  // The field asks for focus (autoFocus) and the shared Dialog leaves it
+  // there: its first focusable control is the header's Close cross, and Enter
+  // on that would shut the dialog with nothing done.
+  it('takes a name typed and Enter pressed straight after it opens', async () => {
     const user = userEvent.setup();
     const server = await openFolder();
     await user.click(screen.getByRole('button', { name: 'New folder' }));

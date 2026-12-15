@@ -130,7 +130,11 @@ export function Dialog({
     const firstFocusable = panel?.querySelector<HTMLElement>(
       'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
     );
-    (firstFocusable ?? panel)?.focus?.();
+    // A field that asked for the focus (`autoFocus`) already has it when this
+    // runs, and keeps it: the first control is the header's Close, and Enter
+    // there would shut a dialog the person was typing a name into.
+    const alreadyInside = panel !== null && document.activeElement !== panel && panel.contains(document.activeElement);
+    if (!alreadyInside) (firstFocusable ?? panel)?.focus?.();
 
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
