@@ -86,6 +86,9 @@ describe('rewriteMdLinks with rooted (D31)', () => {
   // Pin: the web app takes `<kb folder>/…` without a leading slash as rooted
   // (kb-routes `resolveKbHref`), the link engine as relative; on a draft such
   // a link in the space form is not seen by the move and goes stale.
+  // Still open after ecdb4d1a5: `resolveMdLink` resolves the bare form against
+  // the page folder (`knowledge-base/Pages/knowledge-base/Sales/Old/Plan.md`; the
+  // junk repair cuts only at a LATER kb segment), so `rooted.read` does not know it.
   it.fails('PIN: a link written `knowledge-base/Sales/…` (no leading slash) is followed on a draft', () => {
     expect(run('[p](knowledge-base/Sales/Old/Plan.md)', true)).not.toBe('[p](knowledge-base/Sales/Old/Plan.md)');
   });

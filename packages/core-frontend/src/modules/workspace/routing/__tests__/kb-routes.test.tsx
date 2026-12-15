@@ -350,6 +350,7 @@ describe('resolveKbHref', () => {
       branch: null,
       path: 'knowledge-base/x.md',
       hash: '',
+      rooted: true,
     });
   });
 
@@ -359,12 +360,14 @@ describe('resolveKbHref', () => {
       branch: null,
       path: 'knowledge-base/KnowledgeBase/NodeTypes/Process.md',
       hash: '#goal',
+      rooted: false,
     });
     expect(resolveKbHref('./assets/shot.png', opts)).toEqual({
       kind: 'workspace',
       branch: null,
       path: 'knowledge-base/KnowledgeBase/Sub/assets/shot.png',
       hash: '',
+      rooted: false,
     });
   });
 
@@ -431,6 +434,7 @@ describe('resolveKbHref', () => {
       branch: null,
       path: 'Skills/deploy/assets/knowledge-base/shot.png',
       hash: '',
+      rooted: false,
     });
     // The SAME destination with the repair on: everything before the later
     // `knowledge-base` segment is dropped and the picture 404s. Right for a
@@ -440,6 +444,7 @@ describe('resolveKbHref', () => {
       branch: null,
       path: 'knowledge-base/shot.png',
       hash: '',
+      rooted: false,
     });
   });
 
@@ -450,6 +455,7 @@ describe('resolveKbHref', () => {
       branch: null,
       path: 'assets/knowledge-base/shot.png',
       hash: '',
+      rooted: true,
     });
   });
 });

@@ -17,6 +17,7 @@
  * rule the browser would get is the rule this test gets.
  */
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { render as renderBare, screen, type RenderOptions } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -255,8 +256,10 @@ function renderSeam() {
   );
 }
 
+// Drawn under a router: the header reads the address for Copy path (D31).
 function PageHeader() {
   return (
+    <MemoryRouter>
     <KbPageHeader
       path="Knowledge/Onboarding.md"
       kbDirName={null}
@@ -280,6 +283,7 @@ function PageHeader() {
       onShare={() => {}}
       onCopyLink={async () => true}
     />
+    </MemoryRouter>
   );
 }
 
