@@ -2,7 +2,16 @@
 
 Branch `test/ci-green-2`, cut from `feat/spaces-and-nodes` at 32e1287b3.
 
-## 1. Failing CI job (read first)
+## 0. Where CI stands (read first)
+
+**First run of PR #655 whose `test` job gets past core-frontend: Test #4671 (run 49544744550), on 8b161ccfe**, at 12:54Z.
+- mcp-core: 25 files, 502 tests, all passed. hexis-mcp: 30 files, 348 tests, all passed. core-frontend: **310 files, 4667 tests, all passed.**
+- **core-backend: failed. 59 of 607 files failed: 359 failed, 9750 passed, 40 skipped (10149).** apps/server was not reached.
+- 8b161ccfe had my branch only up to the core-frontend fixes, so most of those 359 are the core-backend failures fixed on this branch since then (sections 2 and 4). The rest are new on the head: see section 6.
+- The runs that follow (#4672–#4675: 2dbd47c85, ea43297b0, 2e88a86a3, 7b4d2d09a) were still in progress when I read this.
+- Runs #4669 and #4670 (61efda926, 9fab44e8b) still stopped in core-frontend, on HeaderAlignment (12) and header-band (3), which I fixed in e1004bb43.
+
+## 1. Failing CI job (first look)
 
 Last completed run: Test #49531600439 on 4c15a73d9 (runs on 26396f25d and 32e1287b3 were still in progress when I read this).
 Jobs: lint passed, hexis-mcp (Node 22) passed, hexis-mcp (Node 24) passed, **test failed** at step `pnpm -r --reporter-hide-prefix run test`.
