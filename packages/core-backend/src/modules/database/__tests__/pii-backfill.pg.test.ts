@@ -4,7 +4,7 @@ import pg from 'pg';
 import { eq, inArray, sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { closeDb, createDb, type Database } from '../connection.js';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runCoreMigrations, runEnterpriseMigrations, runPiiBackfill, type PiiBackfillSpec, type PiiBlindIndex } from '../migrate.js';
@@ -735,4 +735,60 @@ describe.skipIf(!ADMIN_URL)('personal data, on a real Postgres', () => {
       TIMEOUT,
     );
   });
+});
+
+/**
+ * A database from before sealing, as the release before 0016 left it, with
+ * rows waiting in `pending_commits` (one of them given up on). One start
+ * takes it to the current schema: the rest of the history (0043 drops the
+ * table), then the backfill, whose list no longer names the table.
+ */
+describe.skipIf(!ADMIN_URL)('personal data, on a database from before sealing that still has pending_commits rows', () => {
+  afterEach(async () => {
+    await Promise.all(open.splice(0).map((db) => closeDb(db)));
+    await Promise.all(plain.splice(0).map((pool) => pool.end()));
+  });
+  afterAll(async () => {
+    await dropScratchDatabases();
+    for (const folder of folders) rmSync(folder, { recursive: true, force: true });
+  }, TIMEOUT);
+
+  /** The core history before migration number `beforeIdx`: an older release's database. */
+  function historyBefore(beforeIdx: number): string {
+    const dir = mkdtempSync(path.join(tmpdir(), 'core-history-'));
+    folders.push(dir);
+    const journal = JSON.parse(readFileSync(path.join(coreMigrationsDir(), 'meta', '_journal.json'), 'utf8')) as { entries: Array<{ idx: number; tag: string }> };
+    const entries = journal.entries.filter((e) => e.idx < beforeIdx);
+    mkdirSync(path.join(dir, 'meta'));
+    writeFileSync(path.join(dir, 'meta', '_journal.json'), JSON.stringify({ ...journal, entries }));
+    for (const e of entries) writeFileSync(path.join(dir, `${e.tag}.sql`), readFileSync(path.join(coreMigrationsDir(), `${e.tag}.sql`)));
+    return dir;
+  }
+
+  it(
+    'applies the rest of the history and the backfill in one start, drops the table, and a second start writes nothing',
+    async () => {
+      const url = await scratchDatabase();
+      const db = handle(url);
+      const q = stored(url);
+      await migrate(db, { migrationsFolder: historyBefore(16), migrationsTable: '__drizzle_migrations_core' });
+      await q(`insert into users (email, name) values ('Ada@Example.com', 'Ada')`);
+      await q(`insert into pending_commits (workspace_id, branch, path, author_email, author_name)
+        values ('main', 'main', 'a.md', 'ada@example.com', 'Ada')`);
+      await q(`insert into pending_commits (workspace_id, branch, path, author_email, author_name, status, last_error)
+        values ('main', 'main', 'b.md', 'ada@example.com', 'Ada', 'needs_attention', 'push rejected for Ada')`);
+      expect(await q(`select count(*)::int as n from pending_commits`)).toEqual([{ n: 2 }]);
+
+      await runCoreMigrations(db, coreMigrationsDir());
+
+      expect(await q(`select to_regclass('pending_commits') as t`)).toEqual([{ t: null }]);
+      const [ada] = await q(`select * from users`);
+      expect(sealed(ada!.email) && sealed(ada!.name)).toBe(true);
+      expect(ada!.email_bidx).toBe(keys.index('ada@example.com'));
+      const before = await everything(q);
+      await runCoreMigrations(handle(url), coreMigrationsDir());
+      expect(await everything(q)).toBe(before);
+    },
+    TIMEOUT,
+  );
 });
