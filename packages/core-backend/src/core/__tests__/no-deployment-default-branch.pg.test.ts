@@ -121,6 +121,24 @@ describe.skipIf(!PG_ADMIN_URL)('a deployment from before spaces: a call naming m
     expect(cr.status, JSON.stringify(cr.body)).toBe(200);
   }, PG_TEST_TIMEOUT);
 
+  it('open_page of a page in a space answers the default branch of its repository', async () => {
+    const got = await p.admin.tool('open_page', { path: `${KB}/KnowledgeBase/Guide.md` });
+    expect(got.status, JSON.stringify(got.body)).toBe(200);
+    expect(got.body.branch).toBe('main');
+  }, PG_TEST_TIMEOUT);
+
+  // PIN: open_page takes no `branch`, yet a path in no space (the first
+  // repository's roles.yaml) answers 400 branch-required "\`branch\` is
+  // required: pass the branch (draft) you are working on." `branchOf` gives
+  // '' and read_file's own check refuses it. Before 61efda926 it answered
+  // read_file's 404 space-not-found, which read_file still answers on main.
+  it.fails('PIN: open_page of a path in no space answers space-not-found, as read_file does', async () => {
+    const read = await p.admin.tool('read_file', { branch: 'main', path: `${KB}/roles.yaml` });
+    expect(read.body.kind).toBe('space-not-found');
+    const opened = await p.admin.tool('open_page', { path: `${KB}/roles.yaml` });
+    expect(opened.body.kind).toBe('space-not-found');
+  }, PG_TEST_TIMEOUT);
+
   describe('with SEVERAL repositories (a space kept by Hexis added)', () => {
     const refusals: Record<string, string> = {};
 
