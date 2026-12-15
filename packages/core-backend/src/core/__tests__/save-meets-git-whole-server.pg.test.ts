@@ -761,3 +761,271 @@ describe.skipIf(!PG_ADMIN_URL)('a save that cannot be merged with git becomes a 
     PG_TEST_TIMEOUT,
   );
 });
+
+/**
+ * 701ce7d38, case 2: commits the default branch's working copy holds that
+ * conflict with the host's. They are pushed as the draft `conflict/<stamp>`,
+ * the working copy goes back to the host's commit, and a change request is
+ * opened as the newest commit's author. Real git: the host is the bare
+ * repository; "elsewhere" is a second clone of it, as another person's push.
+ */
+describe.skipIf(!PG_ADMIN_URL)('commits the default branch holds that conflict with the host\'s', () => {
+  type Request = { number: number; title: string; branch: string; base: string; state: string; author: unknown };
+  const requests = async (p: Platform): Promise<Request[]> => {
+    const res = await p.call('GET', '/workflow/change-requests?fresh=1');
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return (Array.isArray(res.body) ? res.body : []) as Request[];
+  };
+  const conflictDrafts = async (p: Platform): Promise<string[]> =>
+    (await run('git', ['for-each-ref', '--format=%(refname)', 'refs/heads/conflict'], { cwd: p.repository })).stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((r) => r.slice('refs/heads/'.length));
+  const hostHead = async (p: Platform) => (await run('git', ['rev-parse', 'main'], { cwd: p.repository })).stdout.trim();
+  /** A commit pushed to the host from another clone of it. */
+  const pushFromElsewhere = async (p: Platform, files: Record<string, string>) => {
+    const dir = await mkdtemp(join(tmpdir(), 'elsewhere-'));
+    stops.push(() => rm(dir, { recursive: true, force: true }));
+    await run('git', ['clone', '-q', p.repository, dir]);
+    for (const [file, text] of Object.entries(files)) {
+      await mkdir(dirname(join(dir, file)), { recursive: true });
+      await writeFile(join(dir, file), text);
+      await run('git', ['add', '--', file], { cwd: dir });
+    }
+    await run('git', ['-c', 'user.name=Gina', '-c', 'user.email=gina@example.com', 'commit', '-qm', 'Changed elsewhere'], { cwd: dir });
+    await run('git', ['push', '-q', 'origin', 'HEAD:main'], { cwd: dir });
+  };
+  /** A commit in the server's working copy that is not pushed: what a refused push leaves behind. */
+  const commitUnpushed = async (s: Awaited<ReturnType<typeof pageCommitted>>, text: string, by = { name: 'admin', email: 'admin@example.com' }) => {
+    await writeFile(join(s.work, REPO_PATH), text);
+    await s.git('add', '--', REPO_PATH);
+    await s.git('-c', `user.name=${by.name}`, '-c', `user.email=${by.email}`, 'commit', '-qm', 'Saved in Hexis');
+  };
+  /** The state of the working copy against the host. */
+  const copyState = async (s: Awaited<ReturnType<typeof pageCommitted>>) => {
+    await s.git('fetch', '-q', 'origin');
+    return {
+      head: await s.git('rev-parse', 'HEAD'),
+      status: await s.git('status', '--porcelain'),
+      ahead: Number(await s.git('rev-list', '--count', 'origin/main..HEAD')),
+    };
+  };
+  const syncEvents = (p: Platform) => {
+    const seen: string[] = [];
+    p.core.eventBus.onEmit((e) => {
+      if (e.kind === 'git-sync-failed' || e.kind === 'git-sync-ok') seen.push(e.kind);
+    }, 'every-worker');
+    return seen;
+  };
+  const logged = () => {
+    const lines: string[] = [];
+    for (const level of ['warn', 'log', 'error'] as const) {
+      const original = console[level];
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+        lines.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a, (_k, v: unknown) => (v instanceof Error ? v.message : v)))).join(' '));
+        original(...args);
+      });
+    }
+    return () => lines.join('\n');
+  };
+  const sync = async (p: Platform) => {
+    const res = await p.call('POST', '/sync/main');
+    return res;
+  };
+
+  it(
+    'a queued save the host refuses: the branch goes back to the host and the save is on a draft (its change request: see the pin below)',
+    async () => {
+      const s = await pageCommitted();
+      const { p, runner } = s;
+      const events = syncEvents(p);
+      const text = logged();
+
+      runner.hold();
+      ok(await p.tool('write_file', { branch: 'main', path: TOOL_PATH, content: CLASH, mode: 'overwrite' }));
+      await eventually('the runner held at the save', async () => runner.waiting() > 0);
+      await pushFromElsewhere(p, { [REPO_PATH]: THEIRS });
+      const host = await hostHead(p);
+      runner.go();
+
+      await eventually('an empty queue', async () => (await unsettled(p)) === 0, 30_000);
+      const drafts = await eventually('the draft on the host', async () => {
+        const found = await conflictDrafts(p);
+        return found.length > 0 ? found : null;
+      }, 20_000).catch(() => [] as string[]);
+      const state = await copyState(s);
+      const all = await requests(p);
+      console.log('[case 2 runner]', JSON.stringify({ drafts, state, host, requests: all.map((r) => ({ n: r.number, branch: r.branch, base: r.base, state: r.state, author: r.author })), events }));
+      console.log('[case 2 runner] log', text().split('\n').filter((l) => /conflict|change request|draft|set aside/i.test(l)).join('\n').slice(0, 3000));
+
+      expect(drafts).toHaveLength(1);
+      expect(drafts[0]).toMatch(/^conflict\/\d{14}$/);
+      expect(await onHost(p.repository, drafts[0]!, REPO_PATH)).toBe(CLASH);
+      expect(state).toEqual({ head: host, status: '', ahead: 0 });
+      expect(await onHost(p.repository, 'main', REPO_PATH)).toBe(THEIRS);
+      expect(events).not.toContain('git-sync-failed');
+      // A later save on main commits and pushes.
+      ok(await p.tool('write_file', { branch: 'main', path: `${KB}/KnowledgeBase/SMG/later.md`, content: '---\nid: smg-later\n---\nlater\n' }));
+      await eventually('the later save on the host', async () => (await p.committed(p.repository, 'KnowledgeBase/SMG/later.md')) === '---\nid: smg-later\n---\nlater\n', 20_000);
+      // What the nodes hold of the file afterwards.
+      const node = await eventually('the node', async () => ((await s.node()) === THEIRS ? 'THEIRS' : null), 20_000).catch(async () => {
+        const got = await s.node();
+        return got === CLASH ? 'CLASH (the save, not the host)' : JSON.stringify(got);
+      });
+      console.log('[case 2 runner] node holds', node);
+      expect(node).toBe('THEIRS');
+      // No change request: opening it is refused (pinned below).
+      expect(all).toEqual([]);
+      expect(text()).toContain(`no change request could be opened for the conflicting changes on the draft "${drafts[0]}"; the draft holds them`);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  /**
+   * PINNED (fault of 701ce7d38): the change request is never opened. The
+   * draft holds commits made before the host's, so main does not merge into
+   * it, and `openChangeRequest` refuses exactly that (ChangeRequestConflictsError,
+   * "Conflicts merging "main" into "conflict/<stamp>". 1 file(s): ...").
+   * `openConflictRequest` catches it and logs; the draft is left with no request.
+   */
+  it.fails(
+    'PINNED: a queued save the host refuses: a change request from the draft into main is opened as its author',
+    async () => {
+      const s = await pageCommitted();
+      const { p, runner } = s;
+      runner.hold();
+      ok(await p.tool('write_file', { branch: 'main', path: TOOL_PATH, content: CLASH, mode: 'overwrite' }));
+      await eventually('the runner held at the save', async () => runner.waiting() > 0);
+      await pushFromElsewhere(p, { [REPO_PATH]: THEIRS });
+      runner.go();
+      await eventually('an empty queue', async () => (await unsettled(p)) === 0, 30_000);
+      const [draft] = await eventually('the draft on the host', async () => {
+        const found = await conflictDrafts(p);
+        return found.length > 0 ? found : null;
+      }, 20_000);
+      const opened = (await requests(p)).find((r) => r.branch === `~primary~${draft}`);
+      expect(opened, 'a change request from the draft').toBeDefined();
+      expect(opened).toMatchObject({ state: 'open', base: '~primary~main', title: 'Changes that could not be merged into main' });
+      expect(opened!.author).toMatchObject({ name: 'admin' });
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'the remote sync meets such commits: it answers as a normal pull, with no conflict and no sync-failed event',
+    async () => {
+      const s = await pageCommitted();
+      const { p } = s;
+      const events = syncEvents(p);
+      const text = logged();
+      await commitUnpushed(s, CLASH);
+      await pushFromElsewhere(p, { [REPO_PATH]: THEIRS });
+      const host = await hostHead(p);
+
+      const synced = await sync(p);
+      const drafts = await conflictDrafts(p);
+      const state = await copyState(s);
+      const all = await requests(p);
+      console.log('[case 2 sync]', JSON.stringify({ status: synced.status, body: synced.body, drafts, state, host, requests: all.map((r) => ({ n: r.number, branch: r.branch, state: r.state, author: r.author })), events }));
+      console.log('[case 2 sync] log', text().split('\n').filter((l) => /conflict|change request|draft/i.test(l)).join('\n').slice(0, 3000));
+
+      expect(synced.status).toBe(200);
+      const result = (synced.body.results as Array<{ branch: string; outcome: string }>).find((r) => r.branch === '~primary~main' || r.branch === 'main');
+      expect(['updated', 'up-to-date']).toContain(result?.outcome);
+      expect(events).not.toContain('git-sync-failed');
+      expect(drafts).toHaveLength(1);
+      expect(await onHost(p.repository, drafts[0]!, REPO_PATH)).toBe(CLASH);
+      expect(state).toEqual({ head: host, status: '', ahead: 0 });
+      // No change request: opening it is refused (pinned below).
+      expect(all).toEqual([]);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  /** PINNED (fault of 701ce7d38): as above, through the remote sync. */
+  it.fails(
+    'PINNED: the remote sync meets such commits: a change request from the draft into main is opened as their author',
+    async () => {
+      const s = await pageCommitted();
+      const { p } = s;
+      await commitUnpushed(s, CLASH);
+      await pushFromElsewhere(p, { [REPO_PATH]: THEIRS });
+      await sync(p);
+      const [draft] = await conflictDrafts(p);
+      const opened = (await requests(p)).find((r) => r.branch === `~primary~${draft}`);
+      expect(opened, 'a change request from the draft').toBeDefined();
+      expect(opened).toMatchObject({ state: 'open', base: '~primary~main' });
+      expect(opened!.author).toMatchObject({ name: 'admin' });
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'their author is no account: the draft is made, no change request, and the log names the draft',
+    async () => {
+      const s = await pageCommitted();
+      const { p } = s;
+      const text = logged();
+      await commitUnpushed(s, CLASH, { name: 'Stranger', email: 'stranger@example.com' });
+      await pushFromElsewhere(p, { [REPO_PATH]: THEIRS });
+      const host = await hostHead(p);
+
+      const synced = await sync(p);
+      expect(synced.status, JSON.stringify(synced.body)).toBe(200);
+      const drafts = await conflictDrafts(p);
+      expect(drafts).toHaveLength(1);
+      expect(await onHost(p.repository, drafts[0]!, REPO_PATH)).toBe(CLASH);
+      expect(await copyState(s)).toEqual({ head: host, status: '', ahead: 0 });
+      expect(await requests(p)).toEqual([]);
+      expect(text()).toContain(`They are on the draft "${drafts[0]}" (their author, Stranger, is no account, so no change request was opened)`);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'the host refuses the draft\'s push: nothing is reset, and the conflict is reported as before',
+    async () => {
+      const s = await pageCommitted();
+      const { p } = s;
+      const events = syncEvents(p);
+      const hook = join(p.repository, 'hooks', 'pre-receive');
+      await writeFile(hook, '#!/bin/sh\nwhile read old new ref; do case "$ref" in refs/heads/conflict/*) echo "no conflict branches here" >&2; exit 1;; esac; done\nexit 0\n', { mode: 0o755 });
+      await commitUnpushed(s, CLASH);
+      const local = await s.git('rev-parse', 'HEAD');
+      await pushFromElsewhere(p, { [REPO_PATH]: THEIRS });
+
+      const synced = await sync(p);
+      expect(synced.status, JSON.stringify(synced.body)).toBe(409);
+      const result = (synced.body.results as Array<{ branch: string; outcome: string; conflictedPaths?: string[] }>).find((r) => r.branch === '~primary~main' || r.branch === 'main');
+      expect(result).toMatchObject({ outcome: 'conflict', conflictedPaths: [REPO_PATH] });
+      expect(events).toContain('git-sync-failed');
+      expect(await conflictDrafts(p)).toEqual([]);
+      expect(await requests(p)).toEqual([]);
+      const state = await copyState(s);
+      expect(state).toEqual({ head: local, status: '', ahead: 1 });
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'a conflict with nothing local (an edit in the working copy the pull cannot put back): nothing is made, and the conflict is reported as before',
+    async () => {
+      const s = await pageCommitted();
+      const { p } = s;
+      const events = syncEvents(p);
+      // An edit that is not committed: the pull's autostash cannot put it back on the host's commit.
+      await writeFile(join(s.work, REPO_PATH), CLASH);
+      await pushFromElsewhere(p, { [REPO_PATH]: THEIRS });
+
+      const synced = await sync(p);
+      expect(synced.status, JSON.stringify(synced.body)).toBe(409);
+      const result = (synced.body.results as Array<{ branch: string; outcome: string }>).find((r) => r.branch === '~primary~main' || r.branch === 'main');
+      console.log('[case 2 nothing local]', JSON.stringify({ result, events, stash: await s.git('stash', 'list') }));
+      expect(await conflictDrafts(p)).toEqual([]);
+      expect(await requests(p)).toEqual([]);
+      expect(result?.outcome).toBe('conflict');
+      expect(events).toContain('git-sync-failed');
+    },
+    PG_TEST_TIMEOUT,
+  );
+});
