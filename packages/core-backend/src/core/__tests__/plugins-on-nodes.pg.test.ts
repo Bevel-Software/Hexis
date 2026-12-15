@@ -186,10 +186,7 @@ describe.skipIf(!PG_ADMIN_URL)('plugins, tools and personal folders on the nodes
   });
 
   describe('MCP servers and tools', () => {
-    // PINNED (fault of 61efda926): the released tool catalogue is empty. ToolManualService.scanDisk() now defaults its branch to '' and
-    // first calls workspaceService.getOrCreateForBranch(''), which throws on the empty name; the catalogue path answers that as an
-    // empty scan, so no .tool of any Skills & Tools space is listed (GET /tools answers {"tools":[],"invalid":[]}).
-    it.fails('an MCP server edit writes mcp.json and plugin.json as one change and one commit', async () => {
+    it('an MCP server edit writes mcp.json and plugin.json as one change and one commit', async () => {
       const edited = await change(() =>
         p.admin.call('PUT', '/tools/vendor/server', {
           transport: 'streamable-http',
@@ -208,10 +205,7 @@ describe.skipIf(!PG_ADMIN_URL)('plugins, tools and personal folders on the nodes
       expect(await status()).toBe('');
     }, PG_TEST_TIMEOUT);
 
-    // PINNED (fault of 61efda926): the released tool catalogue is empty. ToolManualService.scanDisk() now defaults its branch to '' and
-    // first calls workspaceService.getOrCreateForBranch(''), which throws on the empty name; the catalogue path answers that as an
-    // empty scan, so no .tool of any Skills & Tools space is listed (GET /tools answers {"tools":[],"invalid":[]}).
-    it.fails('a server removed with DELETE /tools/:slug leaves its sibling, as one change and one commit', async () => {
+    it('a server removed with DELETE /tools/:slug leaves its sibling, as one change and one commit', async () => {
       const removed = await change(() => p.admin.call('DELETE', '/tools/vendor'));
       expect(removed.answer.status, JSON.stringify(removed.answer.body)).toBeLessThan(300);
       expect((await p.admin.call('GET', '/tools/vendor/server')).status).toBe(404);
@@ -223,10 +217,7 @@ describe.skipIf(!PG_ADMIN_URL)('plugins, tools and personal folders on the nodes
       expect(await status()).toBe('');
     }, PG_TEST_TIMEOUT);
 
-    // PINNED (fault of 61efda926): the released tool catalogue is empty. ToolManualService.scanDisk() now defaults its branch to '' and
-    // first calls workspaceService.getOrCreateForBranch(''), which throws on the empty name; the catalogue path answers that as an
-    // empty scan, so no .tool of any Skills & Tools space is listed (GET /tools answers {"tools":[],"invalid":[]}).
-    it.fails('a .tool file removed with DELETE /tools/:slug is gone at once, one removal and one commit, nothing parked', async () => {
+    it('a .tool file removed with DELETE /tools/:slug is gone at once, one removal and one commit, nothing parked', async () => {
       const removed = await change(() => p.admin.call('DELETE', '/tools/weather'));
       expect(removed.answer.status, JSON.stringify(removed.answer.body)).toBeLessThan(300);
       expect(JSON.stringify(ok(await p.admin.call('GET', '/tools')))).not.toContain('"weather"');

@@ -13,14 +13,14 @@ import { FixtureAccessControlService as AccessControlService } from '../../../__
 import { AccessMutationService } from '../../access/access-mutation.service.js';
 import { SkillService } from '../../skills/skills.service.js';
 import { ToolManualService } from '../../tool-manuals/tool-manuals.service.js';
-import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { PRIMARY_REPOSITORY_KEY, workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { PluginIndexService } from '../plugins.service.js';
 import { PluginLinkIndex } from '../plugin-links.js';
 import { PluginLinksService } from '../plugin-links.service.js';
 import { KbPluginSource } from '../discovery/kb-plugin-source.js';
 import { MarketplaceCompilerService } from '../compile/marketplace-compiler.service.js';
 import { NodeGitRunner } from '../../version-control/git/node-git-runner.js';
-import { withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
+import { firstRepositorySpaces, withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 
 /**
  * A customer's repository, read as-is: lowercase `skills/` and `plugins/`
@@ -105,18 +105,25 @@ describe('bundle dialect, end to end', () => {
     const disk = new NodeFs();
     const source = new KbPluginSource(disk, kb);
     access = new AccessControlService(workspaceService, KB_DIR, disk, [], new NodeGitRunner(), kb);
-    skills = withSpaces(new SkillService(workspaceService, access, kb, disk), kb);
-    tools = withSpaces(new ToolManualService(workspaceService, access, kb, disk, source), kb);
-    links = withSpaces(new PluginLinkIndex(workspaceService, skills, access, kb, source), kb);
-    index = withSpaces(new PluginIndexService(workspaceService, access, skills, tools, kb, source, Date.now, links), kb);
+    // The spaces a deployment from before spaces starts with: one per top folder, the registry's too.
+    const spaces = [
+      ...firstRepositorySpaces(kb.layout),
+      { id: 'space-configs', app: 'knowledge' as const, name: 'configs', kind: 'space' as const, repositoryKey: PRIMARY_REPOSITORY_KEY, folder: 'configs', formerNames: [] },
+    ];
+    skills = withSpaces(new SkillService(workspaceService, access, kb, disk), kb, spaces);
+    tools = withSpaces(new ToolManualService(workspaceService, access, kb, disk, source), kb, spaces);
+    links = withSpaces(new PluginLinkIndex(workspaceService, skills, access, kb, source), kb, spaces);
+    index = withSpaces(new PluginIndexService(workspaceService, access, skills, tools, kb, source, Date.now, links), kb, spaces);
     // The tree is not a git checkout; the compile stamps what it cannot read as unknown.
     compiler = withSpaces(
       new MarketplaceCompilerService(workspaceService, access, skills, links, kb, { name: 'acme', owner: 'Acme' }, source, disk, async () => null),
       kb,
+      spaces,
     );
     linkService = withSpaces(
       new PluginLinksService(workspaceService, access, new AccessMutationService({ accessControl: access, rules: access.fixture.live, spaces: () => access.fixture.theSpaces(), principals: access.rolesGroups }), skills, links, kb),
       kb,
+      spaces,
     );
   });
   afterEach(async () => {

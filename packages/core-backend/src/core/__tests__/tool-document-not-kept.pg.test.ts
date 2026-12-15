@@ -161,10 +161,7 @@ describe.skipIf(!PG_ADMIN_URL)('the extraction of a document a tool fetched is n
     await dropScratchDatabases();
   }, PG_TEST_TIMEOUT);
 
-  // PINNED (fault of 61efda926): the released tool catalogue is empty. ToolManualService.scanDisk() now defaults its branch to '' and
-  // first calls workspaceService.getOrCreateForBranch(''), which throws on the empty name; the catalogue path answers that as an
-  // empty scan, so no .tool of any Skills & Tools space is listed (GET /tools answers {"tools":[],"invalid":[]}).
-  it.fails(
+  it(
     'reads the file as text, whole and in parts, and writes nothing of it to the extraction cache',
     async () => {
       const { client, extracts, fetched } = platform;
