@@ -63,4 +63,4 @@ Diff: `git diff 4b93ef6 e78280b` in the managed repository (17 files, +60 −41)
 UPGRADING.md says "You can upgrade from any earlier release"; the newest assumed version anywhere is 0.46 (lock files, personal plugins under `Plugins/personal/`). 0.46 is not older than anything it assumes.
 
 ## Not tested
-Bob is not an admin, so whether bob sees `admin-<id>` as a folder name under `KnowledgeBase/personal` (he does on the new server) was not compared with 0.46.
+On the new server bob (not an admin) sees the folder name `admin-<id>` under `KnowledgeBase/personal` but cannot read in it; whether 0.46 showed that name too was not checked. Also not checked: whether `list_tool_setup` is empty on a fresh deployment of this branch.
