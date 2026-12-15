@@ -88,7 +88,7 @@ describe.skipIf(!PG_ADMIN_URL)('grep on a draft, with two repositories', () => {
     ritasSpace = (own.body.space as { name: string }).name;
     ok(await rita.tool('write_file', { branch: 'main', path: `${KB}/${ritasSpace}/mine.md`, content: 'zebra of my own\n' }));
 
-    draft = (ok(await p.admin.tool('create_branch', { branch: 'main', name: DRAFT_NAME })).branch as { name: string }).name;
+    draft = (ok(await p.admin.tool('create_branch', { branch: 'main', name: DRAFT_NAME, space: 'KnowledgeBase' })).branch as { name: string }).name;
     // Committed on the draft: a new file and a deletion, shared (bundled) at once.
     ok(await p.admin.tool('write_file', { branch: draft, path: COMMITTED, content: 'zebra committed on the draft\n' }));
     ok(await p.admin.tool('delete_file', { branch: draft, path: GONE }));

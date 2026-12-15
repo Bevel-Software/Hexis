@@ -105,10 +105,10 @@ async function startPlatform(opts: { mirror?: boolean; spaces?: boolean } = {}) 
   const core = await createCoreServices(config, { mirrorSharedBindings: false });
   stops.push(() => stopCore(core));
   const app = await createCoreServer(core, {}, { boot: false });
-  if (opts.spaces) {
-    await core.workspaceService.getOrCreateForBranch(core.kb.landingBranch);
-    await core.spaces.start();
-  }
+  // What the boot (skipped here) does first: the first repository is cloned,
+  // so a plain branch name finds its repository.
+  await core.workspaceService.getOrCreateForBranch(core.kb.landingBranch);
+  if (opts.spaces) await core.spaces.start();
   server.on('request', app);
 
   const login = await fetch(`${baseUrl}/api/auth/login`, {

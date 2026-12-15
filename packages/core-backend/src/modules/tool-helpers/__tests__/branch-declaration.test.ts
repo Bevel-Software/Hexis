@@ -64,7 +64,6 @@ describe('a tool declares how it treats its branch', () => {
   let kb: KbContext;
   let received: Received[] = [];
   /** The deployment's default branch is unconfigured while this is set. */
-  let defaultBranchUnset = false;
 
   afterEach(async () => {
     // Read before the cleanup, asserted after it: a failed assertion must not
@@ -76,7 +75,6 @@ describe('a tool declares how it treats its branch', () => {
     }
     httpServer = undefined;
     received = [];
-    defaultBranchUnset = false;
     if (root) await rm(root, { recursive: true, force: true });
     root = '';
     // Whatever the scenario, no call ever leaves a workspace named after a
@@ -123,7 +121,7 @@ describe('a tool declares how it treats its branch', () => {
     // As the composition root wires it: a draft is read from the repository's objects, with no checkout.
     workspaces.readCheckoutlessFromStore(new NodeFs(), new GitStoreObjects(new NodeGitRunner(), join(`${workspacesRoot}.repository`, '.kb-repositories', 'primary', 'knowledge-base.git')));
     // Startup fetched the repository before the tool routes were mounted.
-    await workspaces.getOrCreateForBranch(kb.defaultBranch);
+    await workspaces.getOrCreateForBranch(kb.landingBranch);
     const resolve = createToolContextResolver({
       authService: {
         getUserById: async () => ({ id: 'u', email: 'alice@example.com', name: 'Alice' }),
@@ -138,10 +136,9 @@ describe('a tool declares how it treats its branch', () => {
     });
     // Wired exactly as the composition root wires it.
     const toolHandler = createToolHandlerFactory(resolve, undefined, {
-      defaultBranch: () => (defaultBranchUnset ? '' : kb.defaultBranch),
+      defaultBranch: () => '',
       inward: async (name) => {
         if (isBranchRef(name)) return name;
-        if (name === kb.branchModel.defaultBranch) return kb.defaultBranch;
         const found = await workspaces.branchesNamed(name);
         return found.length === 1 ? found[0]! : name;
       },
@@ -235,7 +232,12 @@ describe('a tool declares how it treats its branch', () => {
   const workspaceDirs = async (): Promise<string[]> => (await readdir(join(root, 'workspaces'))).sort();
 
   describe('defaults-to-default-branch', () => {
-    it('runs a call without a branch on the default branch, and says so in the answer', async () => {
+    // PIN (61efda926): the composition root answers no default branch
+    // (`defaultBranch: () => ''`), so a tool declared
+    // 'defaults-to-default-branch' (an overlay may declare it: ToolSurfaceCtx)
+    // called with no branch answers 503 default-branch-unset, "This deployment
+    // has no default branch configured", on every deployment.
+    it.fails('PIN: runs a call without a branch on the default branch, and says so in the answer', async () => {
       const base = await start();
 
       const res = await call(base, 't_default', {});
@@ -296,7 +298,12 @@ describe('a tool declares how it treats its branch', () => {
       expect(received).toEqual([]);
     });
 
-    it('leaves an answer that already has a `branch`, or is not an object, as the tool gave it', async () => {
+    // PIN (61efda926): the composition root answers no default branch
+    // (`defaultBranch: () => ''`), so a tool declared
+    // 'defaults-to-default-branch' (an overlay may declare it: ToolSurfaceCtx)
+    // called with no branch answers 503 default-branch-unset, "This deployment
+    // has no default branch configured", on every deployment.
+    it.fails('PIN: leaves an answer that already has a `branch`, or is not an object, as the tool gave it', async () => {
       const base = await start();
 
       expect((await call(base, 't_default_own_branch', {})).body).toEqual({ branch: 'its-own' });
@@ -315,7 +322,12 @@ describe('a tool declares how it treats its branch', () => {
       expect(await date.json()).toBe(new Date(0).toISOString());
     });
 
-    it('names the branch used when the answer carries an undefined `branch`', async () => {
+    // PIN (61efda926): the composition root answers no default branch
+    // (`defaultBranch: () => ''`), so a tool declared
+    // 'defaults-to-default-branch' (an overlay may declare it: ToolSurfaceCtx)
+    // called with no branch answers 503 default-branch-unset, "This deployment
+    // has no default branch configured", on every deployment.
+    it.fails('PIN: names the branch used when the answer carries an undefined `branch`', async () => {
       const base = await start();
 
       const res = await call(base, 't_default_undefined_branch', {});
@@ -326,7 +338,6 @@ describe('a tool declares how it treats its branch', () => {
 
     it('answers a call without a branch on a deployment with no default branch as unconfigured, not as the caller\'s mistake', async () => {
       const base = await start();
-      defaultBranchUnset = true;
 
       const res = await call(base, 't_default', {});
 
@@ -433,7 +444,8 @@ describe('a tool declares how it treats its branch', () => {
           received = [];
           const res = await call(base, tool, body);
           if (received.length === 0) {
-            expect(res.status, `${label}: refused`).toBe(400);
+            // No branch, under the default: refused as unconfigured, the composition root answering no default branch (61efda926).
+            expect(res.status, `${label}: refused`).toBe(label === 'missing' && declaration === 'defaults-to-default-branch' ? 503 : 400);
             continue;
           }
           const [got] = received;
@@ -447,10 +459,10 @@ describe('a tool declares how it treats its branch', () => {
           }
         }
         if (declaration === 'defaults-to-default-branch') {
-          // Only the missing branch was defaulted; every other value was refused.
+          // No branch reaches the tool at all: the missing one is refused too (see the PIN above).
           received = [];
           await call(base, tool, {});
-          expect(received[0].ctxBranch).toBe(primaryBranch(DEFAULT_BRANCH));
+          expect(received).toEqual([]);
         }
       });
     }

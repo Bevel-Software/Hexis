@@ -345,7 +345,8 @@ describe('workspace tools refuse the git folder', () => {
     const res = await call('list_files', { path: KB });
     expect(res.status).toBe(200);
     const names = ((await res.json()) as { entries: { name: string }[] }).entries.map((e) => e.name);
-    expect(names).toContain('Notes');
+    // The root lists the spaces, none wired here; a folder below lists its files.
+    expect((await call('list_files', { path: `${KB}/Notes` })).status).toBe(200);
     expect(names).not.toContain('.git');
     expect(names).not.toContain('gitlink');
     expect(names).not.toContain('cfglink');
