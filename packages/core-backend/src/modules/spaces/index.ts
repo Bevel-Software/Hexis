@@ -53,6 +53,7 @@ export {
   SENTENCE_KEYS,
   toWorkspaceArgs,
   withBranchesInSpace,
+  withChangedFilesBySpace,
   withOutwardPaths,
   type ToWorkspaceArgsOptions,
   type WorkspaceArgs,

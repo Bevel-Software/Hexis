@@ -9,7 +9,7 @@ import { assertAgentWriteAllowed, notifyAgentRead, SESSION_ID_INPUT, type AgentA
 import { readablePaths, assertReadableOnBranch, workspaceInRepositoryOf } from '../read-on-branch.js';
 import type { KbContext } from '../../../shared/kb-context.js';
 import { branchForWorkspaceId, gitBranchOf, isBranchRef, repositoryKeyOfBranch, siblingBranchRef, workspaceIdForBranch } from '../../../shared/workspace-id.js';
-import { ANSWERED_PATH_KEYS, toWorkspaceArgs, withBranchesInSpace, withOutwardPaths, type ISpaceDirectory } from '../../spaces/index.js';
+import { ANSWERED_PATH_KEYS, toWorkspaceArgs, withBranchesInSpace, withChangedFilesBySpace, withOutwardPaths, type ISpaceDirectory } from '../../spaces/index.js';
 import { assertInsideRepo, normalizePathArgs } from '../../kb-fs/index.js';
 import {
   CHANGE_REQUEST_INCLUDES,
@@ -25,7 +25,7 @@ import { VersionControlDomainError } from '../../../shared/domain-errors.js';
  * root, with no repository folder in front. Never `from` or `to`, which a
  * history answer uses for branches and commits.
  */
-const HISTORY_PATH_KEYS: ReadonlySet<string> = new Set(['path', 'paths', 'previousPath', 'changedPaths', 'uncommittedPaths']);
+const HISTORY_PATH_KEYS: ReadonlySet<string> = new Set(['path', 'paths', 'previousPath', 'changedPaths', 'uncommittedPaths', 'unownedPaths']);
 /** The other answer keys that name a workspace path, always with the repository folder in front. Apart from the above, so no path is turned twice. */
 const OTHER_PATH_KEYS: ReadonlySet<string> = new Set([...ANSWERED_PATH_KEYS].filter((k) => !HISTORY_PATH_KEYS.has(k)));
 
@@ -285,7 +285,12 @@ export function registerVersionControlTools(
           });
           // Always turned, also when no input path changed: a call that names
           // only a branch and its space still answers paths of that repository.
-          if (placed.branch === null) return answer;
+          if (placed.branch === null) {
+            // A change request names its branches as `sourceBranch` and
+            // `targetBranch`: its files are named by their space all the same.
+            const of = [placed.args.targetBranch, placed.args.sourceBranch].find((b): b is string => typeof b === 'string' && isBranchRef(b));
+            return of === undefined ? answer : withChangedFilesBySpace(spaces, of, answer, HISTORY_PATH_KEYS);
+          }
           // These tools answer paths with or without the repository folder in
           // front; either is turned back into the space path the caller passes.
           const outward = (p: string): string =>
@@ -1070,7 +1075,7 @@ export function registerVersionControlTools(
     outputs: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'The file, repository-relative.' },
+        path: { type: 'string', description: 'The file, by its space.' },
         changes: { type: 'array', items: commitSchema, description: 'Newest first.' },
       },
       required: ['path', 'changes'],
@@ -1109,7 +1114,7 @@ export function registerVersionControlTools(
     outputs: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'The file, repository-relative.' },
+        path: { type: 'string', description: 'The file, by its space.' },
         at: { type: 'string', description: 'What was asked for.' },
         kind: { type: 'string', enum: ['commit', 'branch'] },
         sha: { type: 'string', description: 'The commit the content was read at.' },
@@ -1163,7 +1168,7 @@ export function registerVersionControlTools(
     outputs: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'The file, repository-relative.' },
+        path: { type: 'string', description: 'The file, by its space.' },
         diff: { type: 'string', description: 'A unified diff; empty when the two sides are identical.' },
       },
       required: ['path', 'diff'],

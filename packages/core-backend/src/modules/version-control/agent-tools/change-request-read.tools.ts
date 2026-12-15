@@ -10,7 +10,7 @@ import { ToolError, type ToolContext, type ToolHandler, toolDef } from '../../to
 import type { ToolHandlerFactory } from '../../tool-helpers/index.js';
 import type { KbContext } from '../../../shared/kb-context.js';
 import type { IAccessControl } from '../../access/index.js';
-import { withBranchesInSpace, type ISpaceDirectory } from '../../spaces/index.js';
+import { withBranchesInSpace, withChangedFilesBySpace, type ISpaceDirectory } from '../../spaces/index.js';
 import { readablePaths as readablePathsIn, workspaceInRepositoryOf } from '../read-on-branch.js';
 import {
   PER_PAGE_DEFAULT,
@@ -95,6 +95,9 @@ import {
  * does not resolve — an access tree that will not load at `origin/<base>`, or a
  * clone that does not have the merge commit yet.
  */
+/** The keys under which these tools answer a changed file: a file's own, a move's old one, and the files a review names. */
+const CHANGED_PATH_KEYS: ReadonlySet<string> = new Set(['path', 'previousPath', 'files']);
+
 export function registerChangeRequestReadTools(
   registry: IToolRegistry,
   router: Router,
@@ -102,9 +105,17 @@ export function registerChangeRequestReadTools(
   toolHandler: ToolHandlerFactory,
   accessControl: Pick<IAccessControl, 'canReadBatch'>,
   kb: Pick<KbContext, 'defaultWorkspaceId'>,
-  /** The spaces: where the branches a listing filters by are. Absent: taken as they come. */
-  spaces?: Pick<ISpaceDirectory, 'resolve'>,
+  /** The spaces: where the branches a listing filters by are, and how a changed file is named. Absent: taken as they come. */
+  spaces?: Pick<ISpaceDirectory, 'resolve' | 'spacePathOf'>,
 ): void {
+  /**
+   * An answer with its files named as the caller would pass them to a file
+   * tool: by their space. A request holds paths of its repository, and in a
+   * space that is the whole of its repository such a path names no space.
+   * A path no space holds is left as it is.
+   */
+  const bySpace = <T,>(targetBranch: string, answer: T, alsoNamed: readonly string[] = []): T =>
+    spaces ? withChangedFilesBySpace(spaces, targetBranch, answer, CHANGED_PATH_KEYS, alsoNamed) : answer;
   /**
    * Mount one read tool. Every one of them is keyed by a change-request number
    * (or by nothing at all), never by a draft, so none declares the injected
@@ -319,11 +330,14 @@ export function registerChangeRequestReadTools(
         const mine = isAuthor(cr, ctx.user.email);
         if (!maySeeChangeRequest({ readableFiles: readableCount, isAuthor: mine })) continue;
         visible.push(
-          toCrSummary(cr, {
-            readable: readableCount,
-            // One per withheld FILE, whatever its move names it.
-            withheld: files.length - readableCount,
-          }),
+          bySpace(
+            cr.base,
+            toCrSummary(cr, {
+              readable: readableCount,
+              // One per withheld FILE, whatever its move names it.
+              withheld: files.length - readableCount,
+            }),
+          ),
         );
       }
       // Paged AFTER the filter, so a page's length says nothing about what was
@@ -386,7 +400,7 @@ export function registerChangeRequestReadTools(
       const { detail, readableFiles, withheldFilePaths, withheldFileCount, viewerIsAuthor } = scoped;
       // Unwrapped, as `open_change_request` answers since #349: `url` is the
       // first field of the answer itself, so a truncation cannot take it.
-      return toCrDetail(
+      return bySpace(detail.base, toCrDetail(
         detail,
         { readable: readableFiles.length, withheld: withheldFileCount },
         visibleBlockers(detail.mergeBlockedReasons, withheldFilePaths),
@@ -397,7 +411,7 @@ export function registerChangeRequestReadTools(
           // approval keyed on a withheld file must not answer for it.
           detail.approvals.filter((a) => scoped.mayShow(a.path)),
         ),
-      );
+      ), readableFiles.flatMap(pathsOf));
     },
   });
 
@@ -434,7 +448,7 @@ export function registerChangeRequestReadTools(
           items: {
             type: 'object',
             properties: {
-              path: { type: 'string', description: 'Repository-relative path.' },
+              path: { type: 'string', description: 'The file, by its space.' },
               previousPath: { type: 'string', description: 'Where a `moved` file came from.' },
               change: { type: 'string', enum: ['added', 'changed', 'deleted', 'moved'], description: 'What happened to it.' },
               additions: { type: 'integer' },
@@ -485,11 +499,11 @@ export function registerChangeRequestReadTools(
       const scoped = await scopedDetail(ctx, number, { patches });
       const approvals = approvalsByPath(scoped.detail);
       const { items, ...paging } = pageOf(scoped.readableFiles, perPage, page);
-      return {
+      return bySpace(scoped.detail.base, {
         files: items.map((f) => toCrFile(f, approvals.get(f.path), { patches, open: scoped.detail.state === 'open' })),
         withheldFiles: scoped.withheldFileCount,
         ...paging,
-      };
+      });
     },
   });
 
@@ -546,7 +560,7 @@ export function registerChangeRequestReadTools(
       // `mayShow` keeps a withheld move out of the files a review names.
       const { reviews, withheldReviews } = toCrReviews(scoped.detail.approvals, scoped.mayShow);
       const { items, ...paging } = pageOf(reviews, perPage, page);
-      return { reviews: items, withheldReviews, ...paging };
+      return bySpace(scoped.detail.base, { reviews: items, withheldReviews, ...paging });
     },
   });
 }

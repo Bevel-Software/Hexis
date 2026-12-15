@@ -262,3 +262,43 @@ export function withOutwardPaths<T>(value: T, pathKeys: ReadonlySet<string>, out
   };
   return walk(value, null) as T;
 }
+
+/** The key under which a change request says, in sentences, what its merge waits for. */
+const MERGE_REASON_KEYS: ReadonlySet<string> = new Set(['mergeBlockedReasons']);
+
+/**
+ * A change request's answer with its files named as the caller would pass
+ * them to a file tool: by their space. A request holds paths of its
+ * repository, and in a space that is the whole of its repository such a
+ * path names no space. `branch` is any branch of the request's repository;
+ * `pathKeys` are the keys the answer names a file under. The sentences that
+ * say what the merge waits for name the same files, and are turned too:
+ * for the files the answer names, and for `alsoNamed` when it lists none.
+ * A path no space holds is left as it is.
+ */
+export function withChangedFilesBySpace<T>(
+  directory: Pick<ISpaceDirectory, 'spacePathOf'>,
+  branch: string,
+  answer: T,
+  pathKeys: ReadonlySet<string>,
+  alsoNamed: readonly string[] = [],
+): T {
+  const { repositoryKey } = partsOfBranchRef(branch);
+  const outward = (path: string): string => directory.spacePathOf(repositoryKey, path) ?? path;
+  const named = new Set<string>(alsoNamed);
+  withOutwardPaths(answer, pathKeys, (path) => {
+    named.add(path);
+    return path;
+  });
+  const turned = withOutwardPaths(answer, pathKeys, outward);
+  if (named.size === 0) return turned;
+  // Whole paths only, longest first: a file's path may end another's.
+  const whole = new RegExp(
+    [...named]
+      .sort((a, b) => b.length - a.length)
+      .map((path) => `(?<![\\w/.-])${escaped(path)}(?![\\w/-])`)
+      .join('|'),
+    'g',
+  );
+  return withOutwardPaths(turned, MERGE_REASON_KEYS, (text) => text.replace(whole, outward));
+}
