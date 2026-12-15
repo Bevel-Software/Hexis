@@ -78,8 +78,8 @@ export function pageResults(
 /**
  * Where a skill or tool lives, as the Library names it: its plugin's display
  * name (the inline membership a skill carries, else the plugin whose folder
- * holds the path), the personal plugin for a personal shelf, and the shared
- * `Skills/` root by its own name.
+ * holds the path), the shared `Skills/` root by its own name, else
+ * "Skills & Tools".
  */
 function itemLocation(
   path: string,

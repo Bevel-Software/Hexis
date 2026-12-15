@@ -1492,7 +1492,7 @@ export function registerWorkspaceTools(
     const rels = wsPaths.map(relOf);
     const verdicts = await defaultBranchWriteVerdicts(
       // The default branch of the repository the read branch is in: where its change would land.
-      { accessControl, defaultWorkspaceId: () => workspaceIdForBranch(kb.defaultBranchOf(branch) || kb.defaultBranch) },
+      { accessControl, defaultWorkspaceId: () => workspaceIdForBranch(kb.defaultBranchOf(branch) || kb.landingBranch) },
       ctx,
       rels.filter((r): r is string => r !== null),
     );
@@ -2291,7 +2291,7 @@ export function registerWorkspaceTools(
           if (spec.fileTool !== false) await assertToolPathsNotGitInternals(args, ctx);
           // The normaliser admits a tmp ref in exactly the inputs
           // `TMP_REF_INPUTS` names and refuses it in every other one first.
-          const named = normalizePathArgs(spec.everyBranch ? { ...args, branch: kb.defaultBranch } : args, kbDirName, {
+          const named = normalizePathArgs(spec.everyBranch ? { ...args, branch: kb.defaultBranchName } : args, kbDirName, {
             tool: spec.name,
             tmpRefInputs: TMP_REF_INPUTS[spec.name],
           });
@@ -2364,7 +2364,7 @@ export function registerWorkspaceTools(
             // The root is no place of any repository, and its listing is the
             // spaces. On a deployment with no repository from before spaces
             // there is no branch to run the handler on: the answer starts empty.
-            const rootWithNoRepository = spec.name === 'list_files' && named.path === kbDirName && !kb.defaultBranch;
+            const rootWithNoRepository = spec.name === 'list_files' && named.path === kbDirName;
             const result = rootWithNoRepository
               ? { path: kbDirName, entries: [] }
               : await Promise.resolve(spec.handler(normalized, ctx)).catch((err: unknown) => {
@@ -2476,7 +2476,7 @@ export function registerWorkspaceTools(
       // Read here, not at registration: the setup save applies a branch model
       // to the running graph, and the name in effect is the one to give.
       // With no repository from before spaces, the name alone: it means the default branch of whichever space a path is in.
-      const defaultBranch = kb.defaultBranch || kb.defaultBranchName;
+      const defaultBranch = kb.defaultBranchName;
       // What the connection was made as, read off the scope the tool handler
       // already resolved from the token: no lookup, no clone.
       const agent = ctx.connectionScope?.toWire()?.agent;

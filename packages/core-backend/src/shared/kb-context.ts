@@ -74,15 +74,6 @@ export class KbContext {
   }
 
   /**
-   * The default branch of the repository the settings describe, as a branch
-   * reference: the branch users land on and the default propose target; `''`
-   * until configured. The settings themselves hold git names.
-   */
-  get defaultBranch(): string {
-    return this.defaultBranchOfRepository(PRIMARY_REPOSITORY_KEY);
-  }
-
-  /**
    * The plain name people and agents mean by "the default branch": a path
    * read or written on it is read or written on the default branch of the
    * repository its space is in, whatever that one is called. The name of the
@@ -104,7 +95,7 @@ export class KbContext {
 
   /** The protected branch of the repository the settings describe, as a branch reference; empty until configured. */
   get protectedBranches(): ReadonlySet<string> {
-    return new Set(this.defaultBranch ? [this.defaultBranch] : []);
+    return new Set(this.defaultBranches());
   }
 
   /**
@@ -144,7 +135,7 @@ export class KbContext {
       .filter((key) => key !== PRIMARY_REPOSITORY_KEY)
       .sort()
       .map((key) => this.defaultBranchOfRepository(key));
-    return [this.defaultBranch, ...others].filter((ref) => ref !== '');
+    return [this.defaultBranchOfRepository(PRIMARY_REPOSITORY_KEY), ...others].filter((ref) => ref !== '');
   }
 
   /**
@@ -165,7 +156,7 @@ export class KbContext {
 
   /** The workspace id of the default branch's clone — the released catalog's home. */
   defaultWorkspaceId(): string {
-    return workspaceIdForBranch(this.defaultBranch);
+    return workspaceIdForBranch(this.landingBranch);
   }
 
   /** The layout in effect: the three roots and the guide's file name, every name trimmed. */

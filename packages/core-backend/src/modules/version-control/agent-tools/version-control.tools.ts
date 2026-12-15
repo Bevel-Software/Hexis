@@ -181,7 +181,7 @@ export function registerVersionControlTools(
   toolAuth: RequestHandler,
   toolHandler: ToolHandlerFactory,
   /** The clone folder at the workspace root (`save_file` refuses a path outside it) and the branch model. */
-  kb: Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'defaultWorkspaceId' | 'protectedBranches' | 'defaultBranches' | 'defaultBranchOf' | 'isProtectedBranch'>,
+  kb: Pick<KbContext, 'kbDirName' | 'defaultBranchName' | 'defaultWorkspaceId' | 'protectedBranches' | 'defaultBranches' | 'defaultBranchOf' | 'isProtectedBranch'>,
   /**
    * Whether the caller may see change request `number` — `get_change_request`'s
    * own gate (`changeRequestScope(...).maySee`). `delete_branch` neither names
@@ -311,11 +311,11 @@ export function registerVersionControlTools(
     return own ? workspaceIdForBranch(own) : kb.defaultWorkspaceId();
   };
 
-  /** The branches of every repository the deployment has, the first repository's first. */
+  /** The branches of every repository the deployment has. None when it has no repository. */
   const branchesOfEveryRepository = async (ctx: ToolContext) => {
-    const listed = await ctx.versionControlService.listBranches(await repoGlobalWorkspaceId(ctx));
-    for (const other of kb.defaultBranches().filter((ref) => ref !== kb.defaultBranch)) {
-      listed.push(...(await ctx.versionControlService.listBranches(await repoGlobalWorkspaceId(ctx, other))));
+    const listed: Awaited<ReturnType<ToolContext['versionControlService']['listBranches']>> = [];
+    for (const ofRepository of kb.defaultBranches()) {
+      listed.push(...(await ctx.versionControlService.listBranches(await repoGlobalWorkspaceId(ctx, ofRepository))));
     }
     return listed;
   };
@@ -340,7 +340,7 @@ export function registerVersionControlTools(
     handler: async (args, ctx: ToolContext) => {
       if (typeof args.space !== 'string' || !spaces) return { branches: await branchesOfEveryRepository(ctx) };
       // The space's repository: its default branch names it.
-      const { branch } = withBranchesInSpace(spaces, { space: args.space, branch: kb.defaultBranch }) as { branch: string };
+      const { branch } = withBranchesInSpace(spaces, { space: args.space, branch: kb.defaultBranchName }) as { branch: string };
       return { branches: await ctx.versionControlService.listBranches(await repoGlobalWorkspaceId(ctx, branch)) };
     },
   });
@@ -540,7 +540,7 @@ export function registerVersionControlTools(
       type: 'object',
       properties: {
         sourceBranch: { type: 'string', minLength: 1, description: 'The draft branch carrying the changes.' },
-        targetBranch: { type: 'string', minLength: 1, description: `The branch to apply to (e.g. '${gitBranchOf(kb.defaultBranch)}').` },
+        targetBranch: { type: 'string', minLength: 1, description: `The branch to apply to (e.g. '${kb.defaultBranchName}').` },
         title: { type: 'string', minLength: 1, maxLength: 256, description: 'Short imperative title (≤256 chars).' },
         description: { type: 'string', maxLength: 64_000, description: 'Optional markdown body shown verbatim to reviewers (≤64,000 chars).' },
         include: {
@@ -1186,15 +1186,8 @@ export function registerVersionControlTools(
       }
       // A branch named plainly is one of the repository the file is in: the
       // one the workspace is a branch of, however `branch` itself was named.
-      // The default branch's plain name reaches here as the deployment's
-      // default (the tool handler turns `from` inward): in another
-      // repository it means that repository's default, as for `branch`.
       const within = branchForWorkspaceId(workspaceId);
-      const inRepository = (name: string): string => {
-        if (!isBranchRef(within)) return name;
-        if (name === kb.defaultBranch && repositoryKeyOfBranch(name) !== repositoryKeyOfBranch(within)) return kb.defaultBranchOf(within) || name;
-        return isBranchRef(name) ? name : siblingBranchRef(within, name);
-      };
+      const inRepository = (name: string): string => (isBranchRef(name) || !isBranchRef(within) ? name : siblingBranchRef(within, name));
       const from = inRepository(args.from);
       const to = inRepository(args.to);
       const compared = await ctx.versionControlService.compareFile(workspaceId, path, from, to, async (sides) => {

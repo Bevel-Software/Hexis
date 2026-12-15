@@ -61,7 +61,7 @@ export function registerToolManualsTools(
     accessControl: IAccessControl;
     variableStatus: VariableStatusPort;
     /** Which branch tools are served from, and its clone. */
-    kb: Pick<KbContext, 'defaultBranch' | 'defaultBranchOf' | 'defaultWorkspaceId'>;
+    kb: Pick<KbContext, 'defaultBranchName' | 'defaultBranchOf' | 'defaultWorkspaceId'>;
     /** Where each tool's file is kept and judged. */
     places: Pick<CataloguePlaces, 'ask'>;
     /** The plugins, so a local tool names the plugin the local server fetches (by id) to run it. */
@@ -389,7 +389,7 @@ export function registerToolManualsTools(
       const notes: string[] = [];
       if (onBranchOnly.length > 0) {
         // The names an agent passes back: git's own, of the draft's repository.
-        const released = gitBranchOf(deps.kb.defaultBranchOf(branch!) || deps.kb.defaultBranch);
+        const released = gitBranchOf(deps.kb.defaultBranchOf(branch!)) || deps.kb.defaultBranchName;
         notes.push(
           `${onBranchOnly.map((p) => `\`${p.name}\``).join(', ')} ${onBranchOnly.length === 1 ? 'is' : 'are'} declared on ` +
             `\`${gitBranchOf(branch!)}\` only. Tools are served from \`${released}\`, so ${onBranchOnly.length === 1 ? 'it stays' : 'they stay'} ` +

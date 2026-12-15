@@ -39,12 +39,13 @@ export interface SkillsSpace {
 
 export class ReleasedPlaces {
   constructor(
-    private readonly kb: Pick<KbContext, 'defaultBranch' | 'defaultBranchOfRepository'>,
+    private readonly kb: Pick<KbContext, 'defaultBranchOfRepository'>,
     private readonly directory: Pick<ISpaceDirectory, 'spaces' | 'resolve' | 'byId'>,
   ) {}
 
   of(path: string): ReleasedPlace {
-    const branch = this.kb.defaultBranch;
+    // No branch named: the default branch of whichever repository the path's space is in.
+    const branch = '';
     try {
       const address = this.directory.resolve(branch, path);
       if (address.space !== null && address.repositoryKey === null) {

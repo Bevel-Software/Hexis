@@ -1,4 +1,4 @@
-import { PRIMARY_REPOSITORY_KEY, branchRefFor, gitBranchOf, partsOfBranchRef } from '../../shared/workspace-id.js';
+import { branchRefFor, partsOfBranchRef } from '../../shared/workspace-id.js';
 import { SpaceRefusedError } from './space-names.js';
 import type { SpaceApp, SpaceKind } from './spaces.contract.js';
 
@@ -38,8 +38,6 @@ export interface SpaceView {
 
 /** What a default branch is, per repository: the part of the knowledge-base context the resolver reads. */
 export interface DefaultBranches {
-  /** The default branch of the repository a deployment had before spaces, as a reference: the name people mean by "the default branch". `''` on a deployment with no such repository. */
-  readonly defaultBranch: string;
   /** The plain name people mean by "the default branch", whatever repositories the deployment has. */
   readonly defaultBranchName?: string;
   /** The default branch of the repository with this key, as a branch reference; `''` when unknown. */
@@ -84,11 +82,12 @@ function spaceNamed(spaces: readonly SpaceView[], name: string): { space: SpaceV
 export function branchInRepository(branch: string, repositoryKey: string, defaults: DefaultBranches): string {
   const given = partsOfBranchRef(branch);
   if (given.repositoryKey === repositoryKey) return branch;
-  // What people call the default branch: the name it has in the repository
-  // the deployment had before spaces, or, with no such repository, the name
-  // a repository Hexis keeps gives it.
-  const name = defaults.defaultBranch ? gitBranchOf(defaults.defaultBranch) : (defaults.defaultBranchName ?? '');
-  const meansDefault = branch === defaults.defaultBranch || (given.repositoryKey === '' && name !== '' && branch === name);
+  // "The default branch" is one thing to a person, in every space: no branch
+  // named at all, its plain name, or the default branch of any repository.
+  const name = defaults.defaultBranchName ?? '';
+  const meansDefault =
+    branch === '' ||
+    (given.repositoryKey === '' ? name !== '' && branch === name : defaults.defaultBranchOfRepository(given.repositoryKey) === branch);
   if (meansDefault) {
     const own = defaults.defaultBranchOfRepository(repositoryKey);
     if (own) return own;
@@ -128,10 +127,9 @@ export function resolveSpacePath(
   }
   if (!found) {
     // The root, where the spaces are listed, whichever branch the call names.
-    // It is no place of any repository; a call that lists it runs where a
-    // deployment's oldest repository is, and its answer is the spaces
-    // (`spacesAtRoot` in the workspace tools).
-    return { space: null, repositoryKey: PRIMARY_REPOSITORY_KEY, branch: defaults.defaultBranch, path: '', viaFormerName: false };
+    // It is no place of any repository, so it has no branch; its answer is
+    // the spaces (`spacesAtRoot` in the workspace tools).
+    return { space: null, repositoryKey: '', branch: '', path: '', viaFormerName: false };
   }
 
   const { space, viaFormerName } = found;

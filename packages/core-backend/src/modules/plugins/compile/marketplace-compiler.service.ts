@@ -165,7 +165,9 @@ export class MarketplaceCompilerService {
           const mine = ownSkillOf(folder);
           if (!mine) return sharedFiles.walk(folder, skip);
           const below = mine.rest === '' ? '' : `${mine.rest}/`;
-          const all = ['SKILL.md', ...mine.skill.files.map((file) => file.slice(mine.skill.summary.path.length + 1))];
+          // Only files kept as text: a file that is not text has its bytes in no node to read, and listing it would fail the whole compile.
+          const bundled = mine.skill.files.map((file) => file.slice(mine.skill.summary.path.length + 1)).filter((rel) => mine.skill.read(rel) !== null);
+          const all = ['SKILL.md', ...bundled];
           return all.filter((rel) => rel.startsWith(below)).map((rel) => rel.slice(below.length)).filter((rel) => !skip(rel.slice(rel.lastIndexOf('/') + 1)));
         },
         read: async (file) => {

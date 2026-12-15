@@ -652,7 +652,7 @@ export async function createCoreServer(
       core.manualAuthMiddleware,
       core.readAgentPreamble,
       () => core.kb.layout,
-      () => core.kb.defaultBranch,
+      () => core.kb.defaultBranchName,
     ),
   );
   // The fingerprint of the caller's released catalog. The local `hexis-mcp`
@@ -800,7 +800,7 @@ export async function createCoreServer(
       // Of the repository the branch is in; with none on disk, its default branch's.
       anyWorkspaceId: async (ofBranch) =>
         (await core.workspaceService.findAnyWorkspaceId(ofBranch)) ??
-        workspaceIdForBranch(core.kb.defaultBranchOf(ofBranch) || core.kb.defaultBranch),
+        workspaceIdForBranch(core.kb.defaultBranchOf(ofBranch) || core.kb.landingBranch),
     },
   }));
   app.use('/api', createEventsRoutes(core.eventBus, core.authMiddleware, eventDelivery, core.state));
