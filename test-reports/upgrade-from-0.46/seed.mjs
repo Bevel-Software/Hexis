@@ -32,6 +32,10 @@ await write('KnowledgeBase/Engineering/Overview.md', '# Engineering overview\n\n
 await write('KnowledgeBase/Engineering/History.md', '# History\n\nversion 1\n');
 await write('KnowledgeBase/Secret/Plan.md', '# Secret plan\n\nCodename: BLUEFIN.\n');
 await write('KnowledgeBase/Secret/access.md', '---\nowner:\n  - role/Admin\n---\nread:\n  - deny Bob Tester <bob@example.test>\n  - everyone\n');
+// A folder bob may not read that holds one file he may read (the file's own rule names him)
+await write('KnowledgeBase/Restricted/access.md', '---\nowner:\n  - role/Admin\n---\nread:\n  - deny Bob Tester <bob@example.test>\n  - everyone\n');
+await write('KnowledgeBase/Restricted/Hidden.md', '# Hidden\n\nNot for bob.\n');
+await write('KnowledgeBase/Restricted/Inner/ForBob.md', '---\nread:\n  - Bob Tester <bob@example.test>\n---\n# For bob\n\nBob may read this page.\n');
 await write('.bevelignore', '# test ignore\n*.tmp\nscratch/\n');
 await write('Skills/Engineering/release-notes/SKILL.md', '---\nname: release-notes\ndescription: Write release notes for a demo release.\n---\n\n# Release notes\n\n1. Read the Runbook.\n2. List the changes.\n');
 must('create_plugin Weather', await tool('admin', 'create_plugin', { name: 'Weather' }));
@@ -82,6 +86,10 @@ console.log('ok  history has', M.history.commits.length, 'commits; draft saves c
 // 0.46 baselines
 const names = (r) => (r.json?.entries ?? []).map((e) => e.name);
 M.baseline046.bobListsPersonal = { call: 'list_files {branch:"main",path:"KnowledgeBase/personal"} as bob', entries: names(await tool('bob', 'list_files', { branch: 'main', path: 'KnowledgeBase/personal' })) };
+M.baseline046.bobListsKnowledgeBase = names(await tool('bob', 'list_files', { branch: 'main', path: 'KnowledgeBase' }));
+M.baseline046.bobListsRestricted = (await tool('bob', 'list_files', { branch: 'main', path: 'KnowledgeBase/Restricted' })).text.slice(0, 300);
+M.baseline046.bobReadsForBob = (await tool('bob', 'read_file', { branch: 'main', path: 'KnowledgeBase/Restricted/Inner/ForBob.md' })).ok;
+M.baseline046.bobReadsHidden = (await tool('bob', 'read_file', { branch: 'main', path: 'KnowledgeBase/Restricted/Hidden.md' })).ok;
 M.baseline046.bobReadsSecret = (await tool('bob', 'read_file', { branch: 'main', path: 'KnowledgeBase/Secret/Plan.md' })).ok;
 M.baseline046.skills = ((await tool('admin', 'list_skills', {})).json?.skills ?? []).map((s) => s.name).sort();
 M.baseline046.tools = ((await tool('admin', 'list_tool_setup', {})).json?.tools ?? []).map((t) => t.slug).sort();
