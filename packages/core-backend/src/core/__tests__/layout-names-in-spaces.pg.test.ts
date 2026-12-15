@@ -140,4 +140,21 @@ describe.skipIf(!PG_ADMIN_URL)('a new deployment: the old layout\'s names are a 
       expect(teams.find((t) => t.name === 'Everyone')?.plugins).toContain(plugin);
     }, PG_TEST_TIMEOUT);
   });
+
+  // FAULT (agent text). On a new deployment (spaces Docs, Plugins, Field Tools; no KnowledgeBase, no Skills):
+  // get_agent_guide {} answers a guide whose path example is `knowledge-base/KnowledgeBase/Overview.md` (start-here.md:19,30),
+  // whose sections are titled "Skills (`Skills/<scope>/…/<skill>/SKILL.md`, or `Plugins/<Plugin>/skills/<skill>/SKILL.md`)"
+  // and "Tool Manuals (`Plugins/<Plugin>/software.bevel.hexis/tools/*.tool`)" (skills.md:1, tool-manuals.md:1,
+  // directory-structure.md:37,45, where-a-new-file-goes.md:21); GET /api/agent/instructions says "A platform folder (the
+  // root, or a reserved one like `KnowledgeBase/`)" (shared-file-rules.ts:195). The templates are filled from kb.layout on
+  // every deployment. An agent that follows the example reads a space that does not exist.
+  it.fails('the agent guide and instructions name no folder of the old layout', async () => {
+    const guide = JSON.stringify(ok(await p.admin.tool('get_agent_guide', {}), 'get_agent_guide'));
+    const instructions = JSON.stringify(ok(await p.admin.withKey('GET', '/agent/instructions'), 'instructions'));
+    for (const [what, text] of [['guide', guide], ['instructions', instructions]] as const) {
+      expect(text, what).not.toContain('KnowledgeBase/');
+      expect(text, what).not.toContain('Skills/<scope>');
+      expect(text, what).not.toContain('Plugins/<Plugin>');
+    }
+  }, PG_TEST_TIMEOUT);
 });
