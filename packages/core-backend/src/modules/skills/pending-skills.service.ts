@@ -70,10 +70,10 @@ export class PendingSkillsService implements IPendingSkillService {
         listedAs: this.listedAs ?? undefined,
       },
       userEmail,
-      (p) => isSkillDoc(p, layout) && !released.has(folderOf(p)),
+      (p) => isSkillDoc(p) && !released.has(folderOf(p)),
     );
 
-    const out: PendingSkill[] = proposed.map(({ cr, listed, content, isAuthor }) => {
+    const out: PendingSkill[] = proposed.filter(({ cr, listed }) => !isOldPluginFolderDoc(listed, layout, this.kb.reservedRootsOf(cr.base))).map(({ cr, listed, content, isAuthor }) => {
       const folder = folderOf(listed);
       const fm = parseSkillFrontmatter(content);
       const folderName = folder.split('/').pop() ?? folder;
@@ -97,22 +97,22 @@ export class PendingSkillsService implements IPendingSkillService {
   }
 }
 
-/**
- * Is this touched path a skill's own SKILL.md?
- *
- * `Plugins/<plugin>/<skill>/SKILL.md` is the shallowest shape, hence four
- * segments; deeper ones are skills nested in a category subfolder, which the
- * catalog already supports. `Plugins/<plugin>/SKILL.md` is NOT a skill — a plugin
- * folder is not itself one.
- */
-function isSkillDoc(listedPath: string, layout: KbLayout): boolean {
+/** Is this touched path a skill's own SKILL.md, in a Skills & Tools space (`<Space>/…/<skill>/SKILL.md`)? */
+function isSkillDoc(listedPath: string): boolean {
   const segments = listedPath.split('/');
-  if (segments[segments.length - 1] !== SKILL_DOC) return false;
-  // In the plugins folder of a deployment from before spaces, the folder
-  // directly below is a plugin, which is no skill itself.
-  if (segments[0] === layout.pluginsDir) return segments.length >= 4;
-  // In any other Skills & Tools space a skill may sit directly below its top: `<Space>/<skill>/SKILL.md`.
-  return segments.length >= 3;
+  // In a Skills & Tools space a skill may sit directly below its top: `<Space>/<skill>/SKILL.md`.
+  return segments[segments.length - 1] === SKILL_DOC && segments.length >= 3;
+}
+
+/**
+ * `Plugins/<plugin>/SKILL.md` in the plugins folder of the repository from
+ * before spaces (`reservedRoots`, that repository's reserved top folders):
+ * the folder directly below is a plugin, which is no skill itself. A space of
+ * any other repository may be called `Plugins` and keep a skill at its top.
+ */
+function isOldPluginFolderDoc(listedPath: string, layout: KbLayout, reservedRoots: ReadonlySet<string>): boolean {
+  const segments = listedPath.split('/');
+  return segments[0] === layout.pluginsDir && reservedRoots.has(layout.pluginsDir) && segments.length < 4;
 }
 
 /** The skill folder holding a SKILL.md. */

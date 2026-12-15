@@ -240,12 +240,12 @@ describe.skipIf(!PG_ADMIN_URL)('a new deployment: every feature in spaces of the
     expect((await rita.tool('write_file', { branch: 'main', path: `${D}/Open/r.md`, content: 'r\n' })).status).toBe(403);
   }, PG_TEST_TIMEOUT);
 
-  // FAULT. The app's file tree, GET /workspace/~docs~main/files, lists a top folder of the Knowledge space named
+  // Was a FAULT, fixed in the commit before this one. The app's file tree, GET /workspace/~docs~main/files, lists a top folder of the Knowledge space named
   // `Skills` to Rita although a rule denies it to her. Answer: an entry `knowledge-base/Skills` in the tree. Its reason:
   // workspace.routes.ts buildTreeReadFilter forces every name of reservedRootDirNames(kb.layout) (KnowledgeBase,
   // Skills, Plugins, Data, Agents, Workflows) visible at the repository root, and in a space of its own repository that
   // root is the space's own top, holding the person's own folders.
-  it.fails('the app tree hides a denied folder of the Knowledge space whatever it is called', async () => {
+  it('the app tree hides a denied folder of the Knowledge space whatever it is called', async () => {
     ok(await p.admin.tool('write_file', { branch: 'main', path: `${D}/Skills/hidden.md`, content: 'not for Rita\n' }));
     await eventually('Rita reads Docs', async () => (await p.admin.tool('set_access', { path: D, action: 'grant', verb: 'read', principal: `${RITA.name} <${RITA.email}>` })).status === 200);
     await eventually('Skills denied to Rita', async () => (await p.admin.tool('set_access', { path: `${D}/Skills`, action: 'deny', verb: 'read', principal: `${RITA.name} <${RITA.email}>` })).status === 200);
@@ -258,12 +258,12 @@ describe.skipIf(!PG_ADMIN_URL)('a new deployment: every feature in spaces of the
     expect(tree).not.toContain('Skills');
   }, PG_TEST_TIMEOUT);
 
-  // FAULT. DELETE /workspace/~docs~main/file?path=knowledge-base/Plugins (the app's delete of a folder `Plugins` the
+  // Was a FAULT, fixed in the commit before this one. DELETE /workspace/~docs~main/file?path=knowledge-base/Plugins (the app's delete of a folder `Plugins` the
   // person made at the top of their Knowledge space) answers 409 {"error":"Plugins/ is a platform folder and cannot be
   // moved or deleted."}; a folder `Plain` beside it is deleted (200). workspace.routes.ts checks
   // isPlatformFolder(folderRel, kb.layout) on the path in the space's own repository, whose top is the space, not the
   // old repository's root. The agent tool delete_folder on the same folder is allowed.
-  it.fails('the app deletes a folder called Plugins at the top of a Knowledge space of its own repository', async () => {
+  it('the app deletes a folder called Plugins at the top of a Knowledge space of its own repository', async () => {
     ok(await p.admin.tool('write_file', { branch: 'main', path: `${D}/Plugins/note.md`, content: 'my own folder\n' }));
     ok(await p.admin.tool('write_file', { branch: 'main', path: `${D}/Plain/note.md`, content: 'my own folder\n' }));
     // Both folders committed, so on the checkout's disk: the route judges a folder it finds there.

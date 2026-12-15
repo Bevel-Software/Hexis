@@ -115,6 +115,15 @@ describe('PendingSkillsService', () => {
     ]);
   });
 
+  test('takes no SKILL.md directly in a plugin folder of the old Plugins folder of the first repository as a skill', async () => {
+    const pending = await harness({
+      crs: [cr({ touchedNodePaths: ['Plugins/Engineering/SKILL.md'] })],
+      writers: { 'Plugins/Engineering/SKILL.md': [ADMIN] },
+      branchFiles: { 'agent/weekly-newsletter:Plugins/Engineering/SKILL.md': SKILL_MD },
+    }).listPendingSkills(AUTHOR);
+    expect(pending).toEqual([]);
+  });
+
   test('surfaces a proposal into the first repository read from its clone at the git name, as git reads it', async () => {
     const pending = await harness({
       crs: [cr()],
