@@ -97,7 +97,10 @@ describe.skipIf(!PG_ADMIN_URL).each([
   const nodeAt = (path: string) => p.core.spaces.files.at(s.id, path);
   const textOf = async (path: string) => (await nodeAt(path))?.content ?? null;
   const committed = (path: string) => git(s.remote, 'show', `main:${s.prefix}${path}`).then((out) => out, () => null);
-  const commitCount = async (ref = 'main') => Number((await git(s.remote, 'rev-list', '--count', ref)).trim());
+  // The access mirror commits on its own time ('Update access.md from the access settings', after a grant), so one
+  // can land between a count and the change it measures: counted are the other commits only.
+  const commitCount = async (ref = 'main') =>
+    Number((await git(s.remote, 'rev-list', '--count', '--invert-grep', '--grep=^Update access.md from the access settings$', ref)).trim());
   const queueEntries = async (): Promise<number> => {
     const res = (await p.core.db.execute(
       sql`select count(*)::int as n from change_queue q where q.workspace_id = ${s.workspaceId} and exists (select 1 from change_queue_items i where i.queue_id = q.id and i.path not like ${'%access.md'})`,
@@ -445,13 +448,10 @@ describe.skipIf(!PG_ADMIN_URL).each([
       await seed({ 'B/old.txt': 'old line\n', 'B/gone.txt': 'gone line\n' });
     }, PG_TEST_TIMEOUT);
 
-    // Pinned in a space kept by Hexis: a draft there is named plainly (create_branch answers `admin/x`), and
-    // a plain `main` beside it is not found ("unknown branch: main", git.service.ts resolveBranchRef): the tool
-    // maps plain names to the repository only when `branch` is a reference (version-control.tools.ts
-    // compare_file `inRepository`). With references it answers; the route answers both.
+    // Every way of asking answers, in both kinds of space: a plain `main` beside a draft named plainly is
+    // settled in the draft's repository (9f56f9f8a).
     for (const how of Object.keys(ask) as How[]) {
-      const pinned = label.startsWith('kept') && how === 'tool, plain names';
-      (pinned ? it.fails : it)(`${how}: a new file, an edit and a delete saved on a draft show at once`, async () => {
+      it(`${how}: a new file, an edit and a delete saved on a draft show at once`, async () => {
         for (const [what, rel, change, expected] of changes) {
           const draft = await draftOf(`cmp-${how.replace(/\W+/g, '-')}-${rel.replace(/\W/g, '')}`);
           ok(await change(draft), `${what} on the draft`);

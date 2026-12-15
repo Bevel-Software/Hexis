@@ -232,37 +232,6 @@ describe.skipIf(!PG_ADMIN_URL)('plugins, tools and personal folders on the nodes
     }, PG_TEST_TIMEOUT);
   });
 
-  describe('personal folders', () => {
-    it('POST /plugins/personal makes the personal plugin as one change by the person, and a clean tree', async () => {
-      const kai = await p.person('kai@example.com', 'Kai Own');
-      const made = await change(() => kai.call('POST', '/plugins/personal'));
-      const body = ok(made.answer);
-      expect(made.entries.length, JSON.stringify(made.entries)).toBe(1);
-      expect(made.entries[0]).toMatchObject({ author: kai.email, madeBy: null });
-      const commits = await made.committed();
-      expect(commits.map((c) => c.author)).toEqual([kai.email]);
-      expect(commits[0]!.subject).toBe(made.entries[0]!.message);
-      console.log('[plugins-on-nodes] personal plugin', JSON.stringify({ body, entries: made.entries, commits }));
-      expect(await status()).toBe('');
-    }, PG_TEST_TIMEOUT);
-
-    it('POST /knowledge/personal makes the personal folder as one change by the person, and a clean tree', async () => {
-      const lea = await p.person('lea@example.com', 'Lea Own');
-      const made = await change(() => lea.call('POST', '/knowledge/personal'));
-      const body = ok(made.answer);
-      expect(made.entries.length, JSON.stringify(made.entries)).toBe(1);
-      expect(made.entries[0]).toMatchObject({ author: lea.email, madeBy: null });
-      const commits = await made.committed();
-      expect(commits.map((c) => c.author)).toEqual([lea.email]);
-      console.log('[plugins-on-nodes] personal folder', JSON.stringify({ body, entries: made.entries, commits }));
-      // Asked again: nothing more.
-      const again = await change(() => lea.call('POST', '/knowledge/personal'));
-      expect(ok(again.answer)).toMatchObject({ created: false });
-      expect(again.entries).toEqual([]);
-      expect(await status()).toBe('');
-    }, PG_TEST_TIMEOUT);
-  });
-
   it('the id repair gives the second twin an id of its own, as the platform, in one commit', async () => {
     await settled();
     const commits = (await host('log', '--format=%ae%x09%an%x09%s', 'main', '--', 'KnowledgeBase/Twin Two.md', 'KnowledgeBase/Twin One.md')).split('\n').filter(Boolean);

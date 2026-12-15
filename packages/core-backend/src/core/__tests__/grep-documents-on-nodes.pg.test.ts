@@ -230,9 +230,7 @@ describe.skipIf(!PG_ADMIN_URL).each([
     expect(sorted(markersOnDraft.matches)).toEqual(sorted(markers.matches));
   }, PG_TEST_TIMEOUT * 2);
 
-  // Pinned: an email file is text, so its node keeps the raw message, and read_file on a default branch shows it
-  // raw (`Subject: About zanzibar`, line 3) while grep searches the extraction (`[subject] About zanzibar`, line 4).
-  it.fails('C1 eml: grep finds the word by the file, folder, space and no path, at the lines and markers read_file shows, and as a draft answers', async () => {
+  it('C1 eml: grep finds the word by the file, folder, space and no path, at the lines and markers read_file shows, and as a draft answers', async () => {
     await land({ 'C1e/mail.eml': eml('About zanzibar', 'Body line with zanzibar too') });
     const draft = (ok(await p.admin.tool('create_branch', { branch: 'main', name: `admin/grep-eml-${tag}`, ...s.spaceArg }), 'create_branch').branch as { name: string }).name;
     const onMain = await lines(at('C1e/mail.eml'));
@@ -293,11 +291,7 @@ describe.skipIf(!PG_ADMIN_URL).each([
     }
   }, PG_TEST_TIMEOUT);
 
-  // Pinned: a document whose bytes happen to be valid UTF-8 (a PDF of ASCII only; a damaged docx of text) is kept
-  // as text in its node. read_file on the default branch then shows the raw bytes while grep searches the
-  // extraction, and a damaged one falls back to its raw text (database-space-tools.ts grepInto: `documentText`
-  // answers null for a document it cannot read, and the node text is searched in its place).
-  it.fails('C4b a document whose bytes are text: grep and read_file agree, and a damaged one is not searched as raw text', async () => {
+  it('C4b a document whose bytes are text: grep and read_file agree, and a damaged one is not searched as raw text', async () => {
     await land({ 'C4b/ascii.pdf': pdf('ascii zebu', false), 'C4b/broken.docx': Buffer.from('PK\u0003\u0004 not a zip, zebu inside') });
     const node = await p.core.spaces.files.at(s.id, 'C4b/ascii.pdf');
     console.info(`C4b ${tag} node of ascii.pdf keeps text: ${node?.content !== null}`);
