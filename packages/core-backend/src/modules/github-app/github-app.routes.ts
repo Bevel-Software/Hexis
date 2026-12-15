@@ -170,7 +170,8 @@ export function createGitHubAppRoutes(deps: GitHubAppRoutesDeps): express.Router
     const state = beginRoundTrip(res);
     const base = org ? `https://github.com/organizations/${org}/settings/apps/new` : 'https://github.com/settings/apps/new';
     // The browser posts the manifest to GitHub itself: a form, not a request of ours.
-    res.json({
+    // The action URL carries the round-trip state, so nothing may keep or change it.
+    res.set('Cache-Control', 'no-store, no-transform').json({
       action: `${base}?state=${encodeURIComponent(state)}`,
       manifest: githubAppManifest(deps.publicBackendUrl, deps.publicFrontendUrl),
     });
@@ -203,6 +204,7 @@ export function createGitHubAppRoutes(deps: GitHubAppRoutesDeps): express.Router
       );
       log.info(`GitHub App "${app.slug}" registered for this deployment`, { slug: app.slug, owner: app.owner });
       // Straight on to installing it: the same round trip, the same state.
+      res.setHeader('Cache-Control', 'no-store, no-transform');
       res.redirect(installUrl(app.slug, beginRoundTrip(res)));
     } catch (err) {
       log.error('the GitHub App could not be registered:', { detail: err instanceof Error ? err.message : String(err) });
@@ -222,7 +224,8 @@ export function createGitHubAppRoutes(deps: GitHubAppRoutesDeps): express.Router
       res.status(409).json({ error: 'This deployment has no GitHub App yet. Create it first.' });
       return;
     }
-    res.json({ url: installUrl(credentials.slug, beginRoundTrip(res)) });
+    // The install address carries the round-trip state, as the registration did.
+    res.set('Cache-Control', 'no-store, no-transform').json({ url: installUrl(credentials.slug, beginRoundTrip(res)) });
   });
 
   /**
@@ -245,7 +248,8 @@ export function createGitHubAppRoutes(deps: GitHubAppRoutesDeps): express.Router
       return;
     }
     const state = beginRoundTrip(res);
-    res.json({
+    // The sign-in address carries the round-trip state, as the install address did.
+    res.set('Cache-Control', 'no-store, no-transform').json({
       url: `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(credentials.clientId)}&state=${encodeURIComponent(state)}`,
     });
   });

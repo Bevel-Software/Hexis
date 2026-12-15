@@ -128,6 +128,7 @@ describe('OidcAuthProvider', () => {
     const base = await listen(makeProvider(idp.impl, authService));
 
     const start = await fetch(`${base}/api/auth/oidc/login`, { redirect: 'manual' });
+    expect(start.headers.get('cache-control')).toBe('no-store, no-transform');
     const state = new URL(start.headers.get('location')!).searchParams.get('state')!;
     const cookie = start.headers.get('set-cookie')!.split(';')[0];
 
@@ -136,6 +137,7 @@ describe('OidcAuthProvider', () => {
       { redirect: 'manual', headers: { cookie } },
     );
     expect(cb.status).toBe(302);
+    expect(cb.headers.get('cache-control')).toBe('no-store, no-transform');
     expect(cb.headers.get('location')).toBe(
       'http://localhost:5173/auth/oidc/callback#token=' +
         encodeURIComponent('jwt-for-carol@example.com'),

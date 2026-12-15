@@ -194,6 +194,7 @@ export class BevelOAuthProvider implements OAuthServerProvider {
     });
     const url = new URL('/connect', this.deps.publicFrontendUrl);
     url.searchParams.set('oauth', state);
+    res.setHeader('Cache-Control', 'no-store, no-transform');
     res.redirect(302, url.toString());
   }
 

@@ -1,7 +1,7 @@
 import express, { type Express, type Request } from 'express';
-import path from 'node:path';
 import { isIP } from 'node:net';
 import type { ProcessConfig } from '../core-config.js';
+import { serveFrontend } from '../core/serve-frontend.js';
 import { GIT_SHA } from '../version.js';
 import { logger } from '../shared/logging.js';
 import { TenantRuntime, type TenantRuntimeDeps } from './tenant-runtime.js';
@@ -209,24 +209,8 @@ export function createTenantHost(opts: TenantHostOptions): TenantHost {
     graph.app(req, res, next);
   });
 
-  // Whatever a tenant's app left unhandled: the SPA, with the same rule a
-  // single-tenant deployment applies to the namespaces that must never
-  // resolve to `index.html` (see `createCoreServer`).
-  if (opts.staticDir) {
-    const frontendDist = opts.staticDir;
-    app.use(express.static(frontendDist));
-    app.get('{*path}', (req, res) => {
-      if (
-        req.path.startsWith('/.well-known/') ||
-        req.path.startsWith('/api/') ||
-        req.path.startsWith('/login/oauth/')
-      ) {
-        res.status(404).json({ error: 'Not found' });
-        return;
-      }
-      res.sendFile(path.join(frontendDist, 'index.html'));
-    });
-  }
+  // The host serves the SPA after the tenant's app leaves a request unhandled.
+  if (opts.staticDir) serveFrontend(app, opts.staticDir);
 
   // Idle tenants are stopped on a timer, never on the request that would
   // have been their last: a graph whose last response closed `idleMs` ago,

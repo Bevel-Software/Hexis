@@ -165,6 +165,7 @@ describe('POST /api/secrets/tools/:slug/vars/:var/oauth/start on a managed sign-
     const { base, beginToolOAuthByKey } = await serve({ auth: { userId: 'u1', email: 'a@x.com' } });
     const res = await startSignIn(base, 'microsoft365', { returnTo: '/skills-and-tools/connect' });
     expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store, no-transform');
     expect(await res.json()).toEqual({ url: 'https://connect.bevel.test/go?state=abc' });
     expect(start).toHaveBeenCalledWith({
       userId: 'u1',

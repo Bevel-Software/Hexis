@@ -2,6 +2,7 @@ import type { Server as HttpServer } from 'node:http';
 import { createHmac } from 'node:crypto';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { compressApiJson } from '../../../core/response-compression.js';
 import { createSecretsVaultRoutes, createSecretsVaultPublicRoutes, SecretOAuthError } from '../index.js';
 // The one deliberate white-box reach: the open-redirect predicate is pinned as
 // a unit table as well as end-to-end (see below), and it is on no entry because
@@ -68,6 +69,9 @@ const accessControl = {
 
 const completeOAuth = vi.fn(async () => {});
 const secretsVault = {
+  getById: async () => ({ kind: 'oauth' }),
+  beginOAuth: async (_user: string, _id: string, _redirect: string, state: string) =>
+    `https://auth.example.com/authorize?state=${state}&scope=${'test-scope+'.repeat(100)}`,
   beginToolOAuthByKey: async () => ({ id: 'secret-1', url: 'https://auth.example.com/authorize?client_id=client-1' }),
   completeOAuth,
 } as unknown as Parameters<typeof createSecretsVaultRoutes>[0]['secretsVault'];
@@ -98,7 +102,7 @@ async function baseUrl(): Promise<string> {
     req.userEmail = USER;
     next();
   });
-  app.use('/api', createSecretsVaultRoutes(deps));
+  app.use('/api', compressApiJson, createSecretsVaultRoutes(deps));
   httpServer = await new Promise<HttpServer>((resolve) => {
     const s = app.listen(0, () => resolve(s));
   });
@@ -115,6 +119,7 @@ async function startAndReadState(base: string, body?: unknown): Promise<Record<s
       : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   });
   expect(res.status).toBe(200);
+  expect(res.headers.get('cache-control')).toBe('no-store, no-transform');
   const { url } = (await res.json()) as { url: string };
   const state = new URL(url).searchParams.get('state')!;
   expect(state).toBeTruthy();
@@ -149,6 +154,17 @@ afterEach(async () => {
   completeOAuth.mockClear();
   completeOAuth.mockImplementation(async () => {});
   vi.restoreAllMocks();
+});
+
+it('does not compress the signed OAuth start URL', async () => {
+  const base = await baseUrl();
+  const res = await fetch(`${base}/api/secrets/secret-1/oauth/start`, { headers: { 'accept-encoding': 'gzip' } });
+  expect(res.status).toBe(200);
+  expect(res.headers.get('cache-control')).toBe('no-store, no-transform');
+  expect(res.headers.has('content-encoding')).toBe(false);
+  const raw = await res.text();
+  expect(Buffer.byteLength(raw)).toBeGreaterThan(1024);
+  expect(new URL(JSON.parse(raw).url).searchParams.has('state')).toBe(true);
 });
 
 describe('isSafeReturnPath', () => {

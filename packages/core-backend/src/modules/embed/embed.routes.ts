@@ -109,6 +109,9 @@ export function createEmbedRoutes(embedService: IEmbedService): express.Router {
       return;
     }
     try {
+      // The answer carries the fresh embed token: no cache may keep it, and
+      // no intermediary may transform it.
+      res.setHeader('Cache-Control', 'no-store, no-transform');
       res.json(
         await embedService.mintToken({
           accountId: b.accountId,
@@ -128,8 +131,9 @@ export function createEmbedRoutes(embedService: IEmbedService): express.Router {
     const token = queryToken(req, res);
     if (token === null) return;
     // Protected text and a token-bearing link URL: as with `/raw`, nothing
-    // may keep the answer past the access it was computed under.
-    res.setHeader('Cache-Control', 'no-store, private');
+    // may keep the answer past the access it was computed under, and no
+    // intermediary may transform what it holds (no-transform).
+    res.setHeader('Cache-Control', 'no-store, no-transform');
     try {
       res.json(await embedService.loadFile(token));
     } catch (err) {
