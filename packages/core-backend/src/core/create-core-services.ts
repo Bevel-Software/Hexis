@@ -2227,13 +2227,14 @@ async function buildCoreServices(
   // so they are told here.
   skillService.setSpaces(releasedPlaces);
   // And a person's own skills, in their personal Skills & Tools space, which no repository holds.
-  skillService.setPersonal(
-    new PersonalSkills({
-      spaces: () => spaceDirectory.spaces(),
-      files: spaces.files,
-      userIdOf: async (email) => (await authService.getUserByEmail(email))?.id ?? null,
-    }),
-  );
+  const personalSkills = new PersonalSkills({
+    spaces: () => spaceDirectory.spaces(),
+    files: spaces.files,
+    userIdOf: async (email) => (await authService.getUserByEmail(email))?.id ?? null,
+  });
+  skillService.setPersonal(personalSkills);
+  // They reach the person's own installs too: their marketplace tree carries them.
+  marketplaceCompiler.setPersonal(personalSkills);
   toolManualService.setSpaces(releasedPlaces);
   // And the `.tool` files of the personal spaces, read into the same catalogue.
   toolManualService.setPersonal(new PersonalTools({ spaces: () => spaceDirectory.spaces(), files: spaces.files, versions: nodeVersions }));
