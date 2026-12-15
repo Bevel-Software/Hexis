@@ -103,7 +103,7 @@ describe.skipIf(!PG_ADMIN_URL)('a new deployment: the old layout\'s names are a 
       expect(ok(await rita.tool('get_skill', { name: skill }), 'get_skill')).toBeTruthy();
     }, PG_TEST_TIMEOUT);
 
-    // FAULT (in the space called Plugins only). GET /api/teams answers { teams: [{ name: 'Everyone', skills: [...],
+    // FAULT, ACCEPTED (lead, pinned-faults round), in the space called Plugins only. GET /api/teams answers { teams: [{ name: 'Everyone', skills: [...],
     // tools: [...] }] } without `budget-pl` and `fin_pl`, though Everyone reads them and GET /skills and /tools list them
     // to Rita; in `Field Tools` they are listed. teams.routes.ts:90-91 drops every path personalPluginFolderOf(path,
     // kb.layout) names, which reads `Plugins/personal-…` as the old Plugins folder's personal plugin.
@@ -129,7 +129,7 @@ describe.skipIf(!PG_ADMIN_URL)('a new deployment: the old layout\'s names are a 
       await eventually('Rita reads the manifest', async () => (await rita.tool('read_file', { branch: 'main', path: `${folder}/plugin.json` })).status === 200);
     }, PG_TEST_TIMEOUT);
 
-    // FAULT (in the space called Plugins only), the teams fault again: GET /api/plugins lists `team-pl` to Rita, GET
+    // FAULT, ACCEPTED (lead, pinned-faults round), in the space called Plugins only, the teams fault again: GET /api/plugins lists `team-pl` to Rita, GET
     // /api/teams answers Everyone with plugins ['team-ft'] only. teams.routes.ts:89 drops a plugin whose folders all pass
     // isPersonalPluginDir(folder, kb.layout), which reads `Plugins/personal-team` as the old Plugins folder's personal plugin.
     const pinned = tag === 'pl' ? it.fails : it;

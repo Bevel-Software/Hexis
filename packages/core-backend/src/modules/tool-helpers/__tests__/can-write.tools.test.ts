@@ -319,7 +319,7 @@ describe('get_skill carries canWrite for the whole skill', () => {
     }
   });
 
-  // Fault (minor, left by 11a159d75): the released files are read from the clone's working tree, so a bundled file deleted on disk but not committed drops out of canWrite.
+  // Fault, ACCEPTED as minor (lead, pinned-faults round), left by 11a159d75: the released files are read from the clone's working tree, so a bundled file deleted on disk but not committed drops out of canWrite.
   it.fails('judges the files as COMMITTED on the default branch: a bundled file deleted on disk but not committed still counts', async () => {
     const onMain = join(wsDir(MAIN), KB, 'Plugins/Shared/deck/reference.md');
     await rm(onMain);
