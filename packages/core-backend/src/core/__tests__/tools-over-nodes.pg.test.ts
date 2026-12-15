@@ -490,16 +490,76 @@ describe.skipIf(!PG_ADMIN_URL).each([
 
     it('list_files of a folder the caller may not read, above one they may, does not name what is in it', async () => {
       // Rita reads Acc/Folder and Acc/Solo.txt, but no rule gives her Acc.
-      const res = await rita.tool('list_files', { branch: 'main', path: `${top}/Acc` });
-      if (res.status === 200) {
-        // A folder is always named; a file only to who may read it.
-        expect(names(res)).not.toContain('hidden.txt');
-        expect(names(res).filter((n) => n.endsWith('.txt'))).toEqual(['Solo.txt']);
-      } else {
-        expect(res).toEqual(readRefusal(`${top}/Acc`));
-      }
+      // Since 0ca8a15e4/8e7dc4f5d: Acc holds files of hers, so it lists the way
+      // to them; Mixed holds nothing of hers and is not named.
+      const res = ok(await rita.tool('list_files', { branch: 'main', path: `${top}/Acc` }));
+      expect(withoutAccessFile(res).map((e) => e.name).sort()).toEqual(['Folder', 'Solo.txt']);
       expect(await nora.tool('list_files', { branch: 'main', path: top })).toEqual(readRefusal(top));
     }, PG_TEST_TIMEOUT);
+
+    describe('a folder closed to the caller in a listing (0ca8a15e4, 8e7dc4f5d)', () => {
+      /**
+       * Lst/Closed/x.txt: nobody but the admin. Lst/Path/Inner/mine.txt: Rita
+       * reads and writes it, and nothing else below Lst. Lst/Path/top.txt,
+       * Lst/Path/Other/y.txt and Lst/Path/Inner/other.txt are closed to her.
+       */
+      beforeAll(async () => {
+        for (const [path, content] of [
+          ['Lst/Closed/x.txt', 'x\n'],
+          ['Lst/Path/top.txt', 'top\n'],
+          ['Lst/Path/Other/y.txt', 'y\n'],
+          ['Lst/Path/Inner/mine.txt', 'mine\n'],
+          ['Lst/Path/Inner/other.txt', 'other\n'],
+        ]) {
+          ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/${path}`, content }));
+        }
+        await grant('Lst/Path/Inner/mine.txt', 'read', RITA);
+        await grant('Lst/Path/Inner/mine.txt', 'write', RITA);
+      }, PG_TEST_TIMEOUT);
+
+      const entries = (body: Record<string, unknown>) =>
+        withoutAccessFile(body)
+          .map((e) => {
+            const { name, type, canWrite } = e as { name: string; type: string; canWrite: boolean };
+            return { name, type, canWrite };
+          })
+          .sort((a, b) => a.name.localeCompare(b.name));
+
+      /** Every entry as listed, access.md included: what a rule writes is not hers to see either. */
+      const asListed = (body: Record<string, unknown>) =>
+        (body.entries as Array<{ name: string; type: string; canWrite: boolean }>).map(({ name, type, canWrite }) => ({ name, type, canWrite }));
+
+      it('a closed folder with nothing of hers below is not named, and listing it is refused', async () => {
+        const lst = ok(await rita.tool('list_files', { branch: 'main', path: `${top}/Lst` }));
+        expect(entries(lst).map((e) => e.name)).not.toContain('Closed');
+        expect(await rita.tool('list_files', { branch: 'main', path: `${top}/Lst/Closed` })).toEqual(readRefusal(`${top}/Lst/Closed`));
+        expect(await nora.tool('list_files', { branch: 'main', path: `${top}/Lst` })).toEqual(readRefusal(`${top}/Lst`));
+      }, PG_TEST_TIMEOUT);
+
+      it('a closed folder with a file of hers two levels down is named, and lists only the way to it', async () => {
+        expect(asListed(ok(await rita.tool('list_files', { branch: 'main', path: `${top}/Lst` })))).toEqual([{ name: 'Path', type: 'directory', canWrite: false }]);
+        expect(asListed(ok(await rita.tool('list_files', { branch: 'main', path: `${top}/Lst/Path` })))).toEqual([{ name: 'Inner', type: 'directory', canWrite: false }]);
+        expect(asListed(ok(await rita.tool('list_files', { branch: 'main', path: `${top}/Lst/Path/Inner` })))).toEqual([{ name: 'mine.txt', type: 'file', canWrite: true }]);
+        expect(await rita.tool('list_files', { branch: 'main', path: `${top}/Lst/Path/Other` })).toEqual(readRefusal(`${top}/Lst/Path/Other`));
+        expect(ok(await rita.tool('read_file', { branch: 'main', path: `${top}/Lst/Path/Inner/mine.txt` }))).toMatchObject({ content: 'mine\n', canWrite: true });
+        for (const other of ['Lst/Path/Inner/other.txt', 'Lst/Path/top.txt', 'Lst/Path/Other/y.txt', 'Lst/Closed/x.txt']) {
+          expect(await rita.tool('read_file', { branch: 'main', path: `${top}/${other}` })).toEqual(readRefusal(`${top}/${other}`));
+        }
+      }, PG_TEST_TIMEOUT);
+
+      it('the admin still sees everything, each entry writable', async () => {
+        expect(entries(ok(await p.admin.tool('list_files', { branch: 'main', path: `${top}/Lst` })))).toEqual([
+          { name: 'Closed', type: 'directory', canWrite: true },
+          { name: 'Path', type: 'directory', canWrite: true },
+        ]);
+        expect(entries(ok(await p.admin.tool('list_files', { branch: 'main', path: `${top}/Lst/Path` })))).toEqual([
+          { name: 'Inner', type: 'directory', canWrite: true },
+          { name: 'Other', type: 'directory', canWrite: true },
+          { name: 'top.txt', type: 'file', canWrite: true },
+        ]);
+        expect(entries(ok(await p.admin.tool('list_files', { branch: 'main', path: `${top}/Lst/Path/Inner` }))).map((e) => e.name)).toEqual(['mine.txt', 'other.txt']);
+      }, PG_TEST_TIMEOUT);
+    });
 
     it('grep skips what the caller may not read, and names nothing of it', async () => {
       expect(await nora.tool('grep', { branch: 'main', path: `${top}/Acc/Folder`, pattern: 'needle' })).toEqual(readRefusal(`${top}/Acc/Folder`));
@@ -2008,6 +2068,25 @@ describe.skipIf(!PG_ADMIN_URL)('the file tools over nodes, in a personal space',
     expect(String(ok(await fay.tool('edit_file', { branch: 'main', path: `${top}/note.md`, old_string: 'Note', new_string: 'Memo' })).note)).toMatch(/applies at once/);
     expect(String(ok(await fay.tool('delete_file', { branch: 'main', path: `${top}/note.md` })).note)).toMatch(/applies at once/);
     expect(await nodeAt('note.md')).toBeNull();
+  }, PG_TEST_TIMEOUT);
+
+  it('a listing is unchanged: the owner sees every folder and file, another person finds nothing (0ca8a15e4, 8e7dc4f5d)', async () => {
+    for (const path of ['Deep/Inner/one.txt', 'Deep/Inner/two.txt', 'Deep/Other/three.txt']) {
+      ok(await fay.tool('write_file', { branch: 'main', path: `${top}/${path}`, content: 'x\n' }));
+    }
+    const listed = (body: Record<string, unknown>) => (body.entries as Array<{ name: string; type: string }>).map(({ name, type }) => ({ name, type }));
+    expect(listed(ok(await fay.tool('list_files', { branch: 'main', path: `${top}/Deep` })))).toEqual([
+      { name: 'Inner', type: 'directory' },
+      { name: 'Other', type: 'directory' },
+    ]);
+    expect(listed(ok(await fay.tool('list_files', { branch: 'main', path: `${top}/Deep/Inner` }))).map((e) => e.name)).toEqual(['one.txt', 'two.txt']);
+    const gil = await p.person('gil@example.com', 'Gil Guest');
+    for (const path of [top, `${top}/Deep`, `${top}/Deep/Inner`]) {
+      const res = await gil.tool('list_files', { branch: 'main', path });
+      expect(res.status, JSON.stringify(res.body)).toBe(404); // another's personal space is not there for him
+      expect(res.body).not.toHaveProperty('entries');
+      expect(JSON.stringify(res.body)).not.toMatch(/one\.txt|two\.txt|three\.txt/);
+    }
   }, PG_TEST_TIMEOUT);
 
   it('queues nothing for git', async () => {

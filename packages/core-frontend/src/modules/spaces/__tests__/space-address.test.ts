@@ -235,10 +235,64 @@ describe('a link from before spaces', () => {
       'main/knowledge-base/roles.yaml',
       // Another folder than the one that holds the repository.
       'main/elsewhere/KnowledgeBase/x.md',
-      // A space kept in another repository is not named after a folder of its branch.
-      '~team-handbook~main/knowledge-base/access.md',
     ]) {
       expect(addressOfOldLink(rest, '', '', KNOWN)).toBeNull();
     }
+  });
+});
+
+/**
+ * b34846519: an embedded page names the file a relative link leads to by a
+ * path from the root of its repository, `<branch>/<kb folder>/<path>`. When
+ * the first part names no space, the space that holds the path on that
+ * branch's repository opens.
+ */
+describe('a link from an embedded page (b34846519)', () => {
+  const WITH_FOLDERS: SpaceAddresses = {
+    ...KNOWN,
+    spaces: [
+      ...KNOWN.spaces,
+      space({ id: 'k3', name: 'Field Guide', repositoryKey: 'guides', defaultBranch: '~guides~main', folder: 'docs/field' }),
+      space({ id: 'k4', name: 'Sales Team', folder: 'Teams/Sales' }),
+    ],
+  };
+
+  it('a space named first, in any case, still wins, as before', () => {
+    expect(addressOfOldLink('main/knowledge-base/KNOWLEDGEBASE/Team/Plan.md', '?a=1', '#b', WITH_FOLDERS)).toBe('/knowledge/KnowledgeBase/Team/Plan.md?a=1#b');
+  });
+
+  it.each([
+    ['a space that is its whole repository', '~team-handbook~main/knowledge-base/access.md', '/knowledge/Team%20Handbook/access.md'],
+    ['a deeper file of it, its names encoded', '~team-handbook~main/knowledge-base/My%20Notes/a%20b.md', '/knowledge/Team%20Handbook/My%20Notes/a%20b.md'],
+    ['a folder space of another repository', '~guides~main/knowledge-base/docs/field/a/b.md', '/knowledge/Field%20Guide/a/b.md'],
+    ['a folder space two levels down in the first repository', 'main/knowledge-base/Teams/Sales/Q1.md', '/knowledge/Sales%20Team/Q1.md'],
+  ])('on the default branch, opens %s at the path inside it', (_what, rest, to) => {
+    expect(addressOfOldLink(rest, '', '', WITH_FOLDERS)).toBe(to);
+    expect(addressOfOldLink(rest, '?fullscreen=1', '#goals', WITH_FOLDERS)).toBe(`${to}?fullscreen=1#goals`);
+  });
+
+  it.each([
+    ['a branch of no repository', '~nowhere~main/knowledge-base/access.md'],
+    ['a path in no space of the repository', '~guides~main/knowledge-base/docs/other.md'],
+    ['a path in no space of the first repository', 'main/knowledge-base/Teams/Ops/x.md'],
+    ['another folder than the kb folder', '~team-handbook~main/elsewhere/access.md'],
+  ])('is nothing for %s', (_what, rest) => {
+    expect(addressOfOldLink(rest, '?x=1', '#y', WITH_FOLDERS)).toBeNull();
+  });
+
+  it('the id form is still read as an id, not as a path', () => {
+    expect(idOfOldLink('~team-handbook~main/service-terms')).toBe('service-terms');
+    expect(addressOfOldLink('~team-handbook~main/service-terms', '', '', WITH_FOLDERS)).toBeNull();
+  });
+
+  // PIN: on a draft of the repository, the space's address already carries
+  // ?draft=…, and the link's own query is appended after it with a second '?':
+  // addressOfOldLink('~team-handbook~ali%2Ffix/knowledge-base/Guides/a.md', '?x=1', '#y')
+  //   === '/knowledge/Team%20Handbook/Guides/a.md?draft=ali%2Ffix?x=1#y'
+  // so x=1 is lost into the draft's name. One '?' is expected, whichever branch it opens.
+  it.fails('on a draft, the query is kept as a query of its own', () => {
+    const to = addressOfOldLink('~team-handbook~ali%2Ffix/knowledge-base/Guides/a.md', '?x=1', '#y', WITH_FOLDERS)!;
+    expect(to.split('?')).toHaveLength(2);
+    expect(new URLSearchParams(to.slice(to.indexOf('?'), to.indexOf('#'))).get('x')).toBe('1');
   });
 });
