@@ -12,7 +12,6 @@ const settings: TenantHostSettings = {
   nodeEnv: 'production',
   trustProxy: '1',
   workspacesRoot: path.resolve('/srv/hexis/workspaces'),
-  kbTemplateDir: '/srv/hexis/template',
   starterPacksDir: '/srv/hexis/starter-packs',
   gitTimeoutMs: 120_000,
   updateCheckEnabled: false,

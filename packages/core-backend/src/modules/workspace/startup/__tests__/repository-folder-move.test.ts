@@ -70,9 +70,9 @@ async function oldLayout(override?: string) {
   const run = () =>
     newKbStartupRunner({
       gitRunner, repository, formerRepositoryDir: former, kbRepoUrl: () => upstream, workspacesRoot,
-      kbDirName: KB, templateDir: path.join(root, 'template'),
+      kbDirName: KB,
       defaultBranch: () => primaryBranch('main'), protectedBranches: () => [primaryBranch('main')],
-      steps: [], buildSeedTree: async () => [],
+      steps: [],
     }).runAll();
   return { former, now, repository, run, gitRunner };
 }

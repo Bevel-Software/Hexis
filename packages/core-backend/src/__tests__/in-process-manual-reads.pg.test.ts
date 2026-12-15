@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
@@ -15,7 +15,6 @@ import {
   createCoreServices,
   createCoreServer,
   stopCore,
-  defaultKbTemplateDir,
   defaultStarterPacksDir,
   type CoreServices,
   type TenantConfig,
@@ -26,6 +25,7 @@ import { BearerRefusedError } from '../modules/tool-auth/index.js';
 import { externalApiKeys } from '../modules/database/index.js';
 import type { IBotDirectory } from '../modules/bots/index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from './pg-scratch.js';
+import { seedNewDeployment } from './existing-deployment.js';
 
 /**
  * The reads core services offer a deployment that builds an agent's client in
@@ -60,7 +60,7 @@ async function startPlatform(): Promise<Platform> {
   const root = await mkdtemp(join(tmpdir(), 'in-process-manuals-'));
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const repository = join(root, 'repository');
-  await cp(defaultKbTemplateDir(), repository, { recursive: true });
+  await seedNewDeployment(repository);
   await writeFile(join(repository, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
   const git = (args: string[]) => promisify(execFile)('git', args, { cwd: repository });
   await git(['init', '-q', '-b', 'main']);
@@ -85,7 +85,7 @@ async function startPlatform(): Promise<Platform> {
     jwtSecret: 'in-process-manuals-secret', adminEmail: 'admin@example.com', adminPassword: 'test-password',
     oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
     kbRepoUrl: repository, kbDirName: 'knowledge-base', gitUsername: '', gitToken: '',
-    kbTemplateDir: defaultKbTemplateDir(), starterPacksDir: defaultStarterPacksDir(),
+    starterPacksDir: defaultStarterPacksDir(),
     updateCheckEnabled: false, loginPasswordEnabled: true, allowedEmailDomains: [],
     secretsEncKey: randomBytes(32).toString('base64'), internalTokenSecret: 'in-process-manuals-internal',
     embedSharedSecret: '', trustProxy: '', gitTimeoutMs: 30_000,

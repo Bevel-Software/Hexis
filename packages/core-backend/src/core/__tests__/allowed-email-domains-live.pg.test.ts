@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
@@ -10,12 +10,12 @@ import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import {
   createCoreServer,
   createCoreServices,
-  defaultKbTemplateDir,
   defaultStarterPacksDir,
   stopCore,
   type TenantConfig,
 } from '../../index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, scratchDatabaseUrl } from '../../__tests__/pg-scratch.js';
+import { seedNewDeployment } from '../../__tests__/existing-deployment.js';
 
 /**
  * The SSO domain allow-list, saved on the Deployment page of the production
@@ -38,7 +38,7 @@ async function startPlatform() {
   const root = await mkdtemp(join(tmpdir(), 'allowed-domains-live-'));
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const repository = join(root, 'repository');
-  await cp(defaultKbTemplateDir(), repository, { recursive: true });
+  await seedNewDeployment(repository);
   await writeFile(join(repository, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
   const git = (args: string[]) => promisify(execFile)('git', args, { cwd: repository });
   await git(['init', '-q', '-b', 'main']);
@@ -62,7 +62,7 @@ async function startPlatform() {
     jwtSecret: 'allowed-domains-test-secret', adminEmail: 'admin@example.com', adminPassword: 'test-password',
     oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
     kbRepoUrl: repository, kbDirName: 'knowledge-base', gitUsername: '', gitToken: '',
-    kbTemplateDir: defaultKbTemplateDir(), starterPacksDir: defaultStarterPacksDir(),
+    starterPacksDir: defaultStarterPacksDir(),
     updateCheckEnabled: false, loginPasswordEnabled: true, allowedEmailDomains: [],
     secretsEncKey: randomBytes(32).toString('base64'), internalTokenSecret: 'allowed-domains-internal-secret',
     embedSharedSecret: EMBED_SECRET, trustProxy: '', gitTimeoutMs: 30_000,

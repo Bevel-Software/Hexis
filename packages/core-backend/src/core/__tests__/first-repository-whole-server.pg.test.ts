@@ -13,7 +13,6 @@ import {
   createCoreServer,
   stopCore,
   setLogger,
-  defaultKbTemplateDir,
   defaultStarterPacksDir,
   type TenantConfig,
 } from '../../index.js';
@@ -176,7 +175,7 @@ async function start(
     jwtSecret: 'first-repository-test-secret', adminEmail: 'admin@example.com', adminPassword: 'test-password',
     oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
     kbRepoUrl: '', kbDirName: KB, gitUsername: env.gitUsername ?? '', gitToken: env.gitToken ?? '',
-    kbTemplateDir: defaultKbTemplateDir(), starterPacksDir: defaultStarterPacksDir(),
+    starterPacksDir: defaultStarterPacksDir(),
     updateCheckEnabled: false, loginPasswordEnabled: true, allowedEmailDomains: [],
     secretsEncKey: d.secretsEncKey, internalTokenSecret: 'first-repository-internal-secret',
     embedSharedSecret: '', trustProxy: '', gitTimeoutMs: 30_000,

@@ -79,14 +79,9 @@ function makeRunner(
     kbRepoUrl: url,
     workspacesRoot,
     kbDirName: 'knowledge-base',
-    templateDir: path.join(root, 'template'),
     defaultBranch: () => primaryBranch(DEFAULT_BRANCH),
     protectedBranches: () => PROTECTED.map(primaryBranch),
     steps,
-    buildSeedTree: async (dir: string) => {
-      await fs.writeFile(path.join(dir, 'seeded.md'), 'from template', 'utf8');
-      return [];
-    },
   });
 }
 

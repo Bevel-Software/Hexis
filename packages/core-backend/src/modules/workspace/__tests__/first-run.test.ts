@@ -1,9 +1,8 @@
-import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
-import { defaultKbTemplateDir } from '../../../assets.js';
 import { agentGuideSections } from '../../agent-guide/index.js';
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import {
@@ -98,19 +97,26 @@ describe('knowledgeFolderIsNew', () => {
     expect(await isNew(new Map([['About us.md', '# About us\n']]))).toBe(false);
   });
 
-  it('sees what the explorer sees: a page a `.bevelignore` hides, in the folder or at the repository root, is not there', async () => {
+  it('sees what the explorer sees: a page a `.bevelignore` of the space hides is not there', async () => {
     await mkdir(join(dir, 'Drafts'), { recursive: true });
     await writeFile(join(dir, 'Drafts', 'Plan.md'), '# Plan\n');
     await writeFile(join(dir, '.bevelignore'), 'Drafts/\n');
     expect(await isNew()).toBe(true);
-    // The rules above the folder apply on the way down as well.
     await rm(join(dir, '.bevelignore'));
     expect(await isNew()).toBe(false);
-    await writeFile(join(repo, '.bevelignore'), 'Drafts/\n');
-    expect(await isNew()).toBe(true);
-    // A knowledge folder the root's rules hide is one the explorer never enters: not greeted.
+  });
+
+  it("reads no rule at the repository root: ignore rules start at the space's root", async () => {
+    await mkdir(join(dir, 'Drafts'), { recursive: true });
+    await writeFile(join(dir, 'Drafts', 'Plan.md'), '# Plan\n');
+    // A root rule that names a page of the space: the page still counts.
+    await writeFile(join(repo, '.bevelignore'), 'Drafts/\nPlan.md\n');
+    expect(await isNew()).toBe(false);
+    // A root rule that names the knowledge folder itself: still entered, still judged.
     await writeFile(join(repo, '.bevelignore'), `${KNOWLEDGE}/\n`);
     expect(await isNew()).toBe(false);
+    await rm(join(dir, 'Drafts'), { recursive: true });
+    expect(await isNew()).toBe(true);
   });
 
   it("answers for the caller when asked to: a page they may not read does not make the folder old for them", async () => {
@@ -196,14 +202,6 @@ describe('knowledgeFolderIsNew', () => {
 });
 
 describe('the firstRun note', () => {
-  // A new deployment starts with no space (D114): the template seeds no
-  // knowledge folder, and so no starter guide. The guide the check passes
-  // over is the one a deployment made before spaces was seeded with.
-  it('passes over the starter guide of an older deployment, which the template no longer seeds', async () => {
-    expect(STARTER_GUIDE_FILE).toBe('How to get started.md');
-    await expect(stat(join(defaultKbTemplateDir(), 'KnowledgeBase'))).rejects.toMatchObject({ code: 'ENOENT' });
-  });
-
   it('points at a section the guide has, which says what to do', async () => {
     const sections = await agentGuideSections(DEFAULT_KB_LAYOUT, undefined, { kbDirName: 'kb-checkout' });
     const section = sections.find((s) => s.id === FIRST_RUN_SECTION_ID);
