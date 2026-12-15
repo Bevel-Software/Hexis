@@ -16,6 +16,8 @@ import type { BevelOAuthProvider } from './oauth/bevel-oauth-provider.js';
 import '../tool-auth/index.js'; // req.externalApiKeyId augmentation
 import './mcp-auth.middleware.js'; // req.mcpCallerKind augmentation
 import { isPagePath, type IAgentLastCalls } from '../audit/index.js';
+import { CLIENT_HEADER, firstClientHeaderValue, parseClientHeader, parseUserAgentClient, type AgentClientValue } from '@bevel-software/platform-shared';
+import { SurfaceLogThrottle } from './surface-log-throttle.js';
 import type { IBots } from '../bots/index.js';
 import { describeConnectionChoices } from '../bots/index.js';
 import { NOT_A_BOT_CHOICE, connectAsAsked } from './oauth/oauth-consent.routes.js';
@@ -48,6 +50,60 @@ function jsonRpcError(res: Response, status: number, code: number, message: stri
 
 /** The header a page's calls carry: the page's knowledge-base path, URI-encoded. */
 export const PAGE_HEADER = 'x-bevel-page';
+
+/* The client header itself, and its value's shape, live in the shared package
+ * next to the parser — the same name and reading serve the REST middleware. */
+
+/**
+ * The invalid-header warning throttle: one line per principal per hour. The
+ * clock is read per call rather than captured once, so a test's fake clock
+ * moves it.
+ */
+const invalidClientHeaderThrottle = new SurfaceLogThrottle(60 * 60_000, () => Date.now());
+
+/**
+ * The client the request names, decoded, or null when it names none usable
+ * or the caller may not name one — with which of the two sources named it.
+ * In order:
+ *
+ *   1. A valid `X-Bevel-Client` header — what the local proxy sends.
+ *   2. A known harness User-Agent (`claude-code/`, `codex-mcp-client/`,
+ *      `opencode/` or exactly `Claude-User`), see parseUserAgentClient.
+ *      Only when the request carries no valid header.
+ *
+ * The source rides the result because the service reads an `initialize`'s
+ * clientInfo beside a User-Agent client (both are the harness's own report),
+ * but never beside a proxy header (there the initialize names the proxy's
+ * own upstream MCP client, not the harness). See `McpCaller.headerClient`.
+ *
+ * Only a caller with a principal of its own — a key, an OAuth token or an
+ * internal token that resolves to one — names the harness behind it. A
+ * session is the person signed in to the app; its calls belong to a page or
+ * to nobody, and its own browser is not an agent.
+ *
+ * An invalid header is IGNORED, not refused: the value is usage data, and a
+ * refusal would break a call for a cosmetic reason. The route says so on the
+ * log, at most once per principal per hour, through the existing log
+ * throttle (a dedicated instance so the surface line's cadence is untouched).
+ */
+function clientHeaderOf(req: Request): { client: AgentClientValue | null; source: 'header' | 'user-agent' } {
+  // A session is the person signed in to the app; no client of either kind.
+  if (req.mcpCallerKind === 'session') return { client: null, source: 'header' };
+  const raw = req.headers[CLIENT_HEADER];
+  if (raw !== undefined) {
+    const client = parseClientHeader(firstClientHeaderValue(raw));
+    if (client) return { client, source: 'header' };
+    const principalKey = req.externalApiKeyId ?? req.agentConnectionId ?? req.userId ?? 'unknown';
+    const { log: worthLogging } = invalidClientHeaderThrottle.decide(principalKey, { tools: 0, manuals: 0 });
+    if (worthLogging) {
+      log.warn('ignoring an invalid X-Bevel-Client header (usage data only):', { principal: principalKey });
+    }
+  }
+  // No header (or an unusable one): the request may still name a harness in
+  // its User-Agent. Measured, that is `undici` for Pi — which names none.
+  const fromUserAgent = parseUserAgentClient(req.headers['user-agent']);
+  return { client: fromUserAgent, source: 'user-agent' };
+}
 
 /**
  * The page a request names, decoded: null when it names none, an error
@@ -155,6 +211,7 @@ export function createMcpRoutes(
       });
     });
     try {
+      const withClient = clientHeaderOf(req);
       const built = await mcpService.createRequestServer(
         {
           userId: req.userId!,
@@ -178,6 +235,15 @@ export function createMcpRoutes(
           // The page whose script made the call, when the app relays one —
           // its calls are audited under the page (see pageOf).
           ...(named.page ? { page: named.page } : {}),
+          // The harness this request names, when the caller has a principal
+          // of its own: a valid X-Bevel-Client header, else a known-harness
+          // User-Agent (see clientHeaderOf), with the source that named it.
+          // An initialize only reports the principal's last client (see
+          // resolveClient). A request that names none records no client on
+          // its events.
+          ...(withClient.client
+            ? { headerClient: withClient.client, headerClientSource: withClient.source }
+            : {}),
         },
         req.body,
       );

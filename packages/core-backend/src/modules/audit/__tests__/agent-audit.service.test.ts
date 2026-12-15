@@ -5,7 +5,7 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 import { AgentAuditService, retentionDaysFrom } from '../agent-audit.service.js';
 import { AuditPrincipalNotFoundError, InvalidCursorError, pagePrincipalId, parsePagePrincipalId } from '../audit.contract.js';
 import type { Database } from '../../database/index.js';
-import { agentConnections, oauthTokens } from '../../database/index.js';
+import { agentConnections, externalApiKeys, oauthTokens } from '../../database/index.js';
 import type { IExternalApiKeyService } from '../../tool-auth/index.js';
 
 /**
@@ -125,6 +125,7 @@ describe('AgentAuditService.record', () => {
       name: 'search',
       outcome: 'ok',
       durationMs: 42,
+      client: null,
     });
     await flush();
     expect(captured.values[0]).toMatchObject({
@@ -147,9 +148,45 @@ describe('AgentAuditService.record', () => {
       name: 'rfi',
       outcome: 'ok',
       durationMs: null,
+      client: null,
     });
     await flush();
     expect(agent.captured.values[0]).toMatchObject({ keyId: null, connectionId: 'c-1', kind: 'skill' });
+  });
+
+  it('stores the client a call was made with, and nulls when there is none', async () => {
+    const { service, captured } = makeService([undefined /* insert */]);
+    service.record({
+      userId: ALICE.id,
+      principal: { kind: 'key', id: 'k-1' },
+      kind: 'tool',
+      manual: 'notion',
+      name: 'search',
+      outcome: 'ok',
+      durationMs: 42,
+      client: { name: 'claude-code', version: '2.1.3' },
+    });
+    await flush();
+    expect(captured.values[0]).toMatchObject({
+      clientName: 'claude-code',
+      clientVersion: '2.1.3',
+    });
+
+    // The request named no client (or the call came from a page): the two
+    // columns are null, never a made-up value.
+    const none = makeService([undefined]);
+    none.service.record({
+      userId: ALICE.id,
+      principal: { kind: 'agent', id: 'c-1' },
+      kind: 'capability',
+      manual: null,
+      name: 'ask',
+      outcome: 'ok',
+      durationMs: 1,
+      client: null,
+    });
+    await flush();
+    expect(none.captured.values[0]).toMatchObject({ clientName: null, clientVersion: null });
   });
 
   it('prunes past the retention window once per hour, not on every insert', async () => {
@@ -162,6 +199,7 @@ describe('AgentAuditService.record', () => {
       name: 'read_file',
       outcome: 'ok' as const,
       durationMs: 3,
+      client: null,
     };
     service.record(event);
     await flush();
@@ -181,6 +219,7 @@ describe('AgentAuditService.record', () => {
       name: 'read_file',
       outcome: 'ok',
       durationMs: 3,
+      client: null,
     });
     await flush();
     expect(counts.delete).toBe(0);
@@ -198,9 +237,86 @@ describe('AgentAuditService.record', () => {
         name: 'ask',
         outcome: 'ok',
         durationMs: 1,
+        client: null,
       }),
     ).not.toThrow();
     await flush();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});
+
+/**
+ * The last client a principal reported, stored on its row: written only when
+ * the value changed (a plain tool call must not pay an update). It is the
+ * principal summary's "last seen with" — never written into an event. Never
+ * on the caller's path, and never a throw — like the recording it sits beside.
+ */
+describe('AgentAuditService — the last reported client on a principal', () => {
+  it('stores the first client a key reports', async () => {
+    // One conditional UPDATE, no read first: the row itself decides. The
+    // key's row exists (the key is live, or the Audit log would not be
+    // asking about it) but has reported no client yet — both columns null —
+    // so both IS DISTINCT FROM comparisons hold and the write lands.
+    const { service, captured, counts } = makeService([undefined /* update */]);
+    service.noteLastClient({ kind: 'key', id: 'k-1' }, { name: 'claude-code', version: '2.1.3' });
+    await flush();
+    expect(counts.update).toBe(1);
+    expect(counts.select).toBe(0);
+    expect(captured.updateTargets).toEqual([externalApiKeys]);
+    expect(captured.set[0]).toEqual({ lastClientName: 'claude-code', lastClientVersion: '2.1.3' });
+    const where = render(captured.where[0]);
+    expect(where.params).toEqual(['k-1', 'claude-code', '2.1.3']);
+    expect(where.sql).toContain('"api_tokens"."id"');
+    expect(where.sql.match(/is distinct from/g)).toHaveLength(2);
+  });
+
+  it("stores an agent connection's client on the connection row", async () => {
+    const { service, captured, counts } = makeService([undefined /* update */]);
+    service.noteLastClient({ kind: 'agent', id: 'c-1' }, { name: 'cursor', version: null });
+    await flush();
+    expect(counts.update).toBe(1);
+    expect(captured.updateTargets).toEqual([agentConnections]);
+    expect(captured.set[0]).toEqual({ lastClientName: 'cursor', lastClientVersion: null });
+    expect(render(captured.where[0]).sql).toContain('"agent_connections"."id"');
+  });
+
+  it('lets the row refuse an unchanged client: the update matches only a principal whose stored client differs', async () => {
+    // The row decides, not a read here: a client equal to the stored one
+    // satisfies neither IS DISTINCT FROM, so the database writes nothing —
+    // and a plain tool call between two handshakes pays no write.
+    const { service, captured } = makeService([undefined /* update */]);
+    service.noteLastClient({ kind: 'key', id: 'k-1' }, { name: 'claude-code', version: '2.1.3' });
+    await flush();
+    const where = render(captured.where[0]);
+    expect(where.sql).toContain('"api_tokens"."last_client_name" is distinct from');
+    expect(where.sql).toContain('"api_tokens"."last_client_version" is distinct from');
+    expect(where.params).toContain('claude-code');
+  });
+
+  it('overwrites a changed client', async () => {
+    const { service, captured, counts } = makeService([undefined /* update */]);
+    service.noteLastClient({ kind: 'key', id: 'k-1' }, { name: 'pi', version: '0.52.0' });
+    await flush();
+    expect(counts.update).toBe(1);
+    expect(captured.set[0]).toEqual({ lastClientName: 'pi', lastClientVersion: '0.52.0' });
+  });
+
+  it('matches nothing for a principal that is gone: the update pins its row by id', async () => {
+    const { service, captured } = makeService([undefined /* update */]);
+    service.noteLastClient({ kind: 'key', id: 'k-gone' }, { name: 'pi', version: null });
+    await flush();
+    const where = render(captured.where[0]);
+    expect(where.params[0]).toBe('k-gone');
+    expect(where.sql).toContain('"api_tokens"."id"');
+  });
+
+  it('never throws, so a reporting failure cannot reach the call that reported', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const writeFails = makeService([Promise.reject(new Error('db down'))]);
+    expect(() => writeFails.service.noteLastClient({ kind: 'key', id: 'k-1' }, { name: 'pi', version: null })).not.toThrow();
+    await flush();
+    expect(writeFails.counts.update).toBe(1);
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });
@@ -252,6 +368,47 @@ describe('AgentAuditService.listPrincipals', () => {
     expect(rows.map((r) => r.user.email)).toEqual(['alice@example.com', 'bob@example.com']);
     expect((keyService.listForDeployment as any)).toHaveBeenCalled();
     expect((keyService.listForUser as any)).not.toHaveBeenCalled();
+  });
+
+  it('carries the last reported client of a key and of an agent connection, revoked or not, and none for a page', async () => {
+    const { service } = makeService(
+      [
+        // keysForUser reads the user row from the database first
+        [ALICE],
+        // connections joined with users — a revoked one among them
+        [
+          { connection: connection({ id: 'c-revoked', revokedAt: new Date(NOW - DAY), revokedBy: 'admin', lastClientName: 'pi', lastClientVersion: '0.52.0' }), user: ALICE },
+          { connection: connection({ id: 'c-1' }), user: ALICE },
+        ],
+        [],
+        // pages
+        [
+          {
+            userId: ALICE.id,
+            pagePath: 'Dashboards/Roadmap.html',
+            n: 1,
+            first: new Date(NOW - DAY),
+            last: new Date(NOW - DAY),
+            user: ALICE,
+          },
+        ],
+      ],
+      { listForUser: vi.fn(async () => [key({ lastClient: { name: 'claude-code', version: '2.1.3' } })]) },
+    );
+
+    const rows = await service.listPrincipals({ userId: ALICE.id });
+
+    expect(rows.find((r) => r.kind === 'key')).toMatchObject({
+      lastClient: { name: 'claude-code', version: '2.1.3' },
+    });
+    expect(rows.find((r) => r.id === 'c-revoked')).toMatchObject({
+      revokedBy: 'admin',
+      lastClient: { name: 'pi', version: '0.52.0' },
+    });
+    // A connection that reported nothing, and a page (which is not a client's
+    // principal): no client to show.
+    expect(rows.find((r) => r.id === 'c-1')?.lastClient ?? null).toBeNull();
+    expect(rows.find((r) => r.kind === 'page')).not.toHaveProperty('lastClient');
   });
 
   it('gives each key and agent the connectedAs of its own choice, judged in one look at the bots, in a mixed list', async () => {
@@ -402,6 +559,7 @@ describe('AgentAuditService — a page as a principal', () => {
       name: 'edit_file',
       outcome: 'refused',
       durationMs: null,
+      client: null,
     });
     await flush();
     expect(captured.values[0]).toMatchObject({
@@ -516,6 +674,23 @@ describe('AgentAuditService.listEvents', () => {
       );
     }
     expect(counts.select).toBe(0);
+  });
+
+  it('returns the client a row was recorded with, and null for a row recorded before this change', async () => {
+    const withClient = makeService([
+      [
+        {
+          ...eventRow(1),
+          clientName: 'codex-mcp-client',
+          clientVersion: '0.9.0',
+        },
+        eventRow(2), // an old row: the columns did not exist when it was written
+      ],
+      [{ total: 2 }],
+    ]);
+    const page = await withClient.service.listEvents({ kind: 'key', id: 'k-1' }, { limit: 10 });
+    expect(page.events[0].client).toEqual({ name: 'codex-mcp-client', version: '0.9.0' });
+    expect(page.events[1].client).toBeNull();
   });
 });
 

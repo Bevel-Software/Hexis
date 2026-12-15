@@ -1,12 +1,17 @@
 import type { ConnectedAs } from '../../agents';
 import { authFetch } from '../../../lib/api';
+import type { AgentClientValue } from '@bevel-software/platform-shared';
 
 /**
  * The Audit log's client: the agents and keys a person (or, for admins, the
  * deployment) has connected, what each of them called, and the revoke of
  * either. Types mirror the backend's `audit.contract.ts`; re-declared here
  * rather than shared, like the admin inbox's, because the feature is small.
+ * The one exception is the client value itself: the shared package owns it,
+ * because the proxy and the display map already share it there.
  */
+
+export type { AgentClientValue };
 
 /** `page`: an HTML page of the knowledge base whose script called tools as the person viewing it. */
 export type AuditPrincipalKind = 'key' | 'agent' | 'page';
@@ -32,11 +37,20 @@ export interface AuditPrincipal {
   user: { id: string; email: string; name: string };
   /** For a key or an agent: whom it connects as — you, a bot, or a bot it stopped acting as and why. Absent for a page. */
   connectedAs?: ConnectedAs;
+  /**
+   * For a key or an agent: the client (harness) it last reported, through an
+   * `initialize`, a valid `X-Bevel-Client` header or a known harness
+   * User-Agent. Null when it reported none. Absent for a page.
+   */
+  lastClient?: AgentClientValue | null;
 }
 
 export type AgentEventKind = 'capability' | 'tool' | 'skill';
 /** `denied`: the sign-in for the tool was missing. `refused`: the viewer denied a page's request to write. */
 export type AgentEventOutcome = 'ok' | 'error' | 'denied' | 'refused';
+
+/** The client (harness) a call was made with, as its own request reported it. */
+export type AgentEventClient = AgentClientValue;
 
 export interface AgentEvent {
   id: string;
@@ -47,6 +61,12 @@ export interface AgentEvent {
   outcome: AgentEventOutcome;
   /** Epoch ms. */
   at: number;
+  /**
+   * The harness (MCP client) the call was made with, as it reported itself.
+   * Null for calls recorded before this, for calls with no usable source,
+   * and for a page's calls.
+   */
+  client: AgentEventClient | null;
 }
 
 export interface AgentEventPage {

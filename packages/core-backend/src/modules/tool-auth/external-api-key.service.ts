@@ -359,5 +359,6 @@ function toSummary(row: typeof externalApiKeys.$inferSelect): ExternalApiKeySumm
     deletedAt: row.deletedAt ? row.deletedAt.getTime() : null,
     agentPath: row.agentPath ?? null,
     botUserId: row.botUserId ?? null,
+    lastClient: row.lastClientName ? { name: row.lastClientName, version: row.lastClientVersion ?? null } : null,
   };
 }

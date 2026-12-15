@@ -78,10 +78,19 @@ const BOB_LINK: AuditPrincipal = {
 };
 
 const EVENTS: AgentEvent[] = [
-  { id: 'e1', kind: 'capability', manual: null, name: 'grep', outcome: 'ok', at: NOW - 1000 },
-  { id: 'e2', kind: 'tool', manual: 'notion', name: 'notion-search', outcome: 'error', at: NOW - 2000 },
-  { id: 'e3', kind: 'skill', manual: 'Plugins/Sales/rfi', name: 'rfi', outcome: 'ok', at: NOW - 3000 },
-  { id: 'e4', kind: 'tool', manual: 'slack', name: 'post_message', outcome: 'denied', at: NOW - 4000 },
+  { id: 'e1', kind: 'capability', manual: null, name: 'grep', outcome: 'ok', at: NOW - 1000, client: null },
+  { id: 'e2', kind: 'tool', manual: 'notion', name: 'notion-search', outcome: 'error', at: NOW - 2000, client: null },
+  { id: 'e3', kind: 'skill', manual: 'Plugins/Sales/rfi', name: 'rfi', outcome: 'ok', at: NOW - 3000, client: null },
+  { id: 'e4', kind: 'tool', manual: 'slack', name: 'post_message', outcome: 'denied', at: NOW - 4000, client: null },
+];
+
+/** Each client label case: known name + version, nameless clientInfo, a prototype-key name, and no client at all. */
+const HARNESS_EVENTS: AgentEvent[] = [
+  { id: 'h1', kind: 'tool', manual: 'notion', name: 'notion-search', outcome: 'ok', at: NOW - 1000, client: { name: 'claude-code', version: '2.1.3' } },
+  { id: 'h2', kind: 'tool', manual: 'slack', name: 'post_message', outcome: 'ok', at: NOW - 2000, client: { name: 'codex-mcp-client', version: null } },
+  { id: 'h3', kind: 'capability', manual: null, name: 'grep', outcome: 'ok', at: NOW - 3000, client: { name: 'claude-code', version: '2.1.3' } },
+  { id: 'h5', kind: 'tool', manual: 'gitlab', name: 'list_projects', outcome: 'ok', at: NOW - 3500, client: { name: '__proto__', version: null } },
+  { id: 'h4', kind: 'tool', manual: 'jira', name: 'get_issue', outcome: 'ok', at: NOW - 4000, client: null },
 ];
 
 function renderPage(opts: { isAdmin?: boolean; me?: typeof ALICE } = {}) {
@@ -198,6 +207,58 @@ describe('AuditLogPage', () => {
     expect(rowOf('Old release script')).toHaveTextContent('Connected as release-helper · stopped: you may no longer edit this bot');
   });
 
+  it('shows the harness on each event row, with Unknown client where none was reported', async () => {
+    vi.mocked(listPrincipals).mockResolvedValue([ALICE_CLAUDE]);
+    vi.mocked(listEvents).mockResolvedValue({ events: HARNESS_EVENTS, total: 5, nextCursor: null });
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: /Claude/, expanded: false }));
+    await waitFor(() => expect(screen.getByText('notion-search')).toBeInTheDocument());
+
+    // A known harness with a version: "Claude Code 2.1.3" (two calls).
+    expect(within(screen.getByRole('table')).getAllByText('Claude Code 2.1.3')).toHaveLength(2);
+    // A harness Hexis does not know shows its own name (no version reported).
+    expect(within(screen.getByRole('table')).getByText('Codex')).toBeInTheDocument();
+    // A self-reported name that collides with an Object prototype key is
+    // still shown as the name, not as inherited machinery.
+    expect(within(screen.getByRole('table')).getByText('Proto')).toBeInTheDocument();
+    // An event recorded before this change, or a request that named no client:
+    // shown as unknown, and never guessed from the principal's last report.
+    expect(within(screen.getByRole('table')).getByText('Unknown client')).toBeInTheDocument();
+    expect(within(screen.getByRole('table')).queryByText(/last reported/)).not.toBeInTheDocument();
+  });
+
+  it('filters events by harness', async () => {
+    vi.mocked(listPrincipals).mockResolvedValue([ALICE_CLAUDE]);
+    vi.mocked(listEvents).mockResolvedValue({ events: HARNESS_EVENTS, total: 4, nextCursor: null });
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: /Claude/, expanded: false }));
+    await waitFor(() => expect(screen.getByText('notion-search')).toBeInTheDocument());
+
+    const harnessGroup = screen.getByRole('group', { name: /by harness/ });
+    await userEvent.click(within(harnessGroup).getByRole('button', { name: 'Codex' }));
+    expect(screen.getByText('post_message')).toBeInTheDocument();
+    expect(screen.queryByText('notion-search')).not.toBeInTheDocument();
+    expect(screen.queryByText('grep')).not.toBeInTheDocument();
+
+    // Back to all events.
+    await userEvent.click(within(harnessGroup).getByRole('button', { name: 'All' }));
+    expect(screen.getByText('notion-search')).toBeInTheDocument();
+    expect(screen.getByText('get_issue')).toBeInTheDocument();
+  });
+
+  it('shows the last harness a connection reported, and nothing when it reported none', async () => {
+    vi.mocked(listPrincipals).mockResolvedValue([
+      { ...ALICE_CI, lastClient: { name: 'claude-code', version: '2.1.3' } },
+      ALICE_CLAUDE,
+    ]);
+    renderPage();
+    await waitFor(() => expect(screen.getByText('CI pipeline')).toBeInTheDocument());
+    const rowOf = (label: string) => screen.getByText(label).closest('li') as HTMLElement;
+    expect(within(rowOf('CI pipeline')).getByText(/Last seen with: Claude Code 2\.1\.3/)).toBeInTheDocument();
+    // A page or a key that never reported a client carries no such line.
+    expect(rowOf('Claude')).not.toHaveTextContent('Last seen with');
+  });
+
   it('shows an admin a key its owner deleted for good, marked as such, with its history intact', async () => {
     vi.mocked(listPrincipals).mockResolvedValue([{ ...BOB_OLD, deletedAt: NOW - 10 * DAY, eventCount: 18 }]);
     renderPage({ isAdmin: true });
@@ -223,8 +284,8 @@ describe('AuditLogPage', () => {
     vi.mocked(listPrincipals).mockResolvedValue([page]);
     vi.mocked(listEvents).mockResolvedValue({
       events: [
-        { id: 'e1', kind: 'capability', manual: null, name: 'read_file', outcome: 'ok', at: NOW - 2 * 60 * 1000 },
-        { id: 'e2', kind: 'capability', manual: null, name: 'edit_file', outcome: 'refused', at: NOW - 60 * 1000 },
+        { id: 'e1', kind: 'capability', manual: null, name: 'read_file', outcome: 'ok', at: NOW - 2 * 60 * 1000, client: null },
+        { id: 'e2', kind: 'capability', manual: null, name: 'edit_file', outcome: 'refused', at: NOW - 60 * 1000, client: null },
       ],
       total: 2,
       nextCursor: null,
@@ -239,6 +300,9 @@ describe('AuditLogPage', () => {
     await waitFor(() => expect(screen.getByText('refused')).toBeInTheDocument());
     expect(listEvents).toHaveBeenCalledWith('page', 'cGFnZQ', { limit: 50 });
     expect(screen.getByText('edit_file')).toBeInTheDocument();
+    // A page's calls have no harness: the column is not there at all.
+    expect(screen.queryByRole('columnheader', { name: 'Harness' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Unknown client')).not.toBeInTheDocument();
   });
 
   it('expands a row to its events once, keeps them across a collapse, and filters them', async () => {

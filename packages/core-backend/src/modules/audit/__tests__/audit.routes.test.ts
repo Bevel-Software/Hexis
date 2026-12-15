@@ -6,6 +6,7 @@ import {
   AuditPrincipalNotFoundError,
   InvalidCursorError,
   pagePrincipalId,
+  type AgentEventPage,
   type AuditPrincipal,
   type IAgentAuditService,
 } from '../audit.contract.js';
@@ -39,7 +40,7 @@ const OWNERS: Record<string, string> = { [KEY_ID]: ALICE.id, [AGENT_ID]: BOB.id,
 const audit = {
   listPrincipals: vi.fn(async () => [ALICE_KEY]),
   ownerOf: vi.fn(async (p: { id: string }) => OWNERS[p.id] ?? null),
-  listEvents: vi.fn(async () => ({ events: [], total: 0, nextCursor: null })),
+  listEvents: vi.fn(async (): Promise<AgentEventPage> => ({ events: [], total: 0, nextCursor: null })),
   revokeConnection: vi.fn(async () => {}),
 } satisfies IAgentAuditService;
 
@@ -95,9 +96,54 @@ describe('audit routes — principals', () => {
     expect(res.status).toBe(200);
     expect(audit.listPrincipals).toHaveBeenCalledWith('all');
   });
+
+  it('serves each principal with its last reported client, a revoked one included, and none where none was reported', async () => {
+    const revoked: AuditPrincipal = {
+      ...ALICE_KEY,
+      id: AGENT_ID,
+      kind: 'agent',
+      revokedAt: Date.UTC(2026, 5, 1),
+      lastClient: { name: 'pi', version: '0.52.0' },
+    };
+    audit.listPrincipals.mockResolvedValueOnce([revoked, { ...ALICE_KEY, lastClient: null }]);
+    const base = await listen(makeApp({ admin: false }));
+    const { principals } = (await (await fetch(`${base}/api/audit/principals`)).json()) as {
+      principals: AuditPrincipal[];
+    };
+    // The read API carries the stored value verbatim, revoked or not — the
+    // page shows "last seen with" from exactly these fields.
+    expect(principals[0].lastClient).toEqual({ name: 'pi', version: '0.52.0' });
+    expect(principals[1].lastClient).toBeNull();
+  });
 });
 
 describe('audit routes — events', () => {
+  it('serves each event with the client it was recorded with, and null for one recorded before this change', async () => {
+    audit.listEvents.mockResolvedValueOnce({
+      events: [
+        {
+          id: 'e-1',
+          kind: 'tool',
+          manual: 'notion',
+          name: 'ask',
+          outcome: 'ok',
+          at: Date.UTC(2026, 0, 2),
+          client: { name: 'codex-mcp-client', version: '0.9.0' },
+        },
+        { id: 'e-2', kind: 'tool', manual: null, name: 'ask', outcome: 'ok', at: Date.UTC(2026, 0, 1), client: null },
+      ],
+      total: 2,
+      nextCursor: null,
+    });
+    const base = await listen(makeApp({ admin: false }));
+    const { events } = (await (await fetch(`${base}/api/audit/principals/key/${KEY_ID}/events`)).json()) as {
+      events: Array<{ id: string; client: unknown }>;
+    };
+    expect(events[0].client).toEqual({ name: 'codex-mcp-client', version: '0.9.0' });
+    // An old row: the columns did not exist when it was written, and the read
+    // API names that `client: null`, not a missing field the page would guess at.
+    expect(events[1].client).toBeNull();
+  });
   it('serves the owner their events, with the page parameters passed through and clamped', async () => {
     const base = await listen(makeApp({ admin: false }));
     const res = await fetch(`${base}/api/audit/principals/key/${KEY_ID}/events?before=123.e-9&limit=5000`);

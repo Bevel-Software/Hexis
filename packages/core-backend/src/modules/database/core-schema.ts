@@ -353,6 +353,13 @@ export const externalApiKeys = pgTable('api_tokens', {
    * act as it (see `modules/bots`).
    */
   botUserId: uuid('bot_user_id').references(() => users.id, { onDelete: 'restrict' }),
+  /**
+   * The last client (harness) this key reported, same contract as
+   * `agent_connections.last_client_name`. Written only when the value
+   * changes, so a plain tool call pays no update.
+   */
+  lastClientName: text('last_client_name'),
+  lastClientVersion: text('last_client_version'),
 }, (t) => ({
   byUser: index('api_tokens_by_user').on(t.userId),
   byBot: index('api_tokens_by_bot').on(t.botUserId),
@@ -727,6 +734,15 @@ export const agentConnections = pgTable('agent_connections', {
    * from its next request.
    */
   botUserId: uuid('bot_user_id').references(() => users.id, { onDelete: 'restrict' }),
+  /**
+   * The last client (harness) this connection reported — through the
+   * `clientInfo` of its `initialize`, a valid `X-Bevel-Client` header, or a
+   * known `User-Agent`. Self-reported, shown by the Audit log as "last seen
+   * with". Never copied into an event. Written only when the value changes,
+   * so a plain tool call pays no update.
+   */
+  lastClientName: text('last_client_name'),
+  lastClientVersion: text('last_client_version'),
 }, (t) => ({
   byUser: index('agent_connections_by_user').on(t.userId),
   byBot: index('agent_connections_by_bot').on(t.botUserId),
@@ -827,6 +843,15 @@ export const agentEvents = pgTable('agent_events', {
    */
   botUserId: uuid('bot_user_id').references(() => users.id, { onDelete: 'restrict' }),
   at: timestamp('at').defaultNow().notNull(),
+  /**
+   * The client (harness) this call's own request named, as it reported
+   * itself: a valid `X-Bevel-Client` header or a known-harness User-Agent.
+   * Never an `initialize`, which travels alone. Self-reported and stored
+   * for this log only; null when the request named none (or for a row
+   * written before the columns existed).
+   */
+  clientName: text('client_name'),
+  clientVersion: text('client_version'),
 }, (t) => ({
   // The two read paths: one principal's events, newest first.
   byKey: index('agent_events_by_key').on(t.keyId, t.at),

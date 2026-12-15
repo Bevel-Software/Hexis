@@ -499,6 +499,10 @@ export async function createCoreServer(
     createAgentRestAuditMiddleware({
       recorder: core.agentAuditService,
       kbManualName: EXTERNAL_KB_MANUAL_NAME,
+      // The client (harness) sources of a REST call: the header the proxy
+      // sent, else a known-harness User-Agent. These are the /mcp route's
+      // rules minus the initialize (a REST skill read carries no handshake).
+      noteLastClient: (connectionId, client) => core.agentAuditService.noteLastClient({ kind: 'agent', id: connectionId }, client),
       skillFolders: async (userId) => {
         const user = await core.authService.getUserById(userId);
         if (!user) return [];

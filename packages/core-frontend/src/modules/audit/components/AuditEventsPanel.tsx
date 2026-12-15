@@ -1,8 +1,10 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Badge, Banner, Button } from '../../../shared/components';
+import { agentDisplayName } from '@bevel-software/platform-shared';
 import { cn } from '../../../lib/utils';
 import { pathForTool, pathForSkill } from '../../library';
+import { clientDisplayLine } from './client-label';
 import {
   listEvents,
   type AgentEvent,
@@ -42,6 +44,11 @@ const TYPE_FILTERS: { id: TypeFilter; label: string }[] = [
   { id: 'tool', label: KIND_LABEL.tool },
   { id: 'skill', label: KIND_LABEL.skill },
 ];
+
+/** "Claude Code" — the harness a filter groups by: the same harness at two versions is one entry. */
+function harnessLabelOf(event: AgentEvent): string {
+  return event.client ? agentDisplayName(event.client.name) : 'Unknown client';
+}
 
 function timeOf(at: number): string {
   return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -108,6 +115,10 @@ export function AuditEventsPanel({
   const [error, setError] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  // Which harness the loaded events are narrowed to, by display name; 'all'
+  // shows every event. Versions are ignored here: the same harness at two
+  // versions is one filter entry.
+  const [harnessFilter, setHarnessFilter] = useState<string>('all');
   const [errorsOnly, setErrorsOnly] = useState(false);
   const [query, setQuery] = useState('');
   // "Today" and "Yesterday" are decided against the moment the panel opened —
@@ -164,11 +175,32 @@ export function AuditEventsPanel({
       (events ?? []).filter(
         (e) =>
           (typeFilter === 'all' || e.kind === typeFilter) &&
+          (harnessFilter === 'all' || harnessLabelOf(e) === harnessFilter) &&
           (!errorsOnly || e.outcome !== 'ok') &&
           (!q || e.name.toLowerCase().includes(q) || (e.manual ?? '').toLowerCase().includes(q)),
       ),
-    [events, typeFilter, errorsOnly, q],
+    [events, typeFilter, harnessFilter, errorsOnly, q],
   );
+
+  // The harnesses among the loaded events, in the order they first appear.
+  // A filter exists only when a real harness is present: a page's calls and a
+  // key's old events name no harness, so there would be nothing to filter by.
+  const harnesses = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const event of events ?? []) {
+      const label = harnessLabelOf(event);
+      if (!seen.has(label)) {
+        seen.add(label);
+        out.push(label);
+      }
+    }
+    return out;
+  }, [events]);
+  const hasHarnessFilter = harnesses.some((h) => h !== 'Unknown client');
+  // A page's calls run in the viewer's browser, not in a harness.
+  const showHarness = kind !== 'page';
+  const columns = showHarness ? 5 : 4;
 
   // Day separators are derived at render: a separator before the first event
   // of each day, in the (newest-first) order the rows already have.
@@ -227,6 +259,29 @@ export function AuditEventsPanel({
             </button>
           ))}
         </div>
+        {hasHarnessFilter && (
+          <div className="flex flex-wrap gap-1" role="group" aria-label={`Filter ${label}'s events by harness`}>
+            {[
+              { id: 'all', label: 'All' },
+              ...harnesses.map((h) => ({ id: h, label: h })),
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                aria-pressed={harnessFilter === f.id}
+                onClick={() => setHarnessFilter(f.id)}
+                className={cn(
+                  'inline-flex items-center rounded-full border px-2.5 py-0.5 text-meta',
+                  harnessFilter === f.id
+                    ? 'border-line bg-white text-ink shadow-card'
+                    : 'border-transparent text-ink-muted hover:bg-hover hover:text-ink',
+                )}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-1.5 cursor-pointer select-none">
             <input type="checkbox" checked={errorsOnly} onChange={(e) => setErrorsOnly(e.target.checked)} />
@@ -256,6 +311,7 @@ export function AuditEventsPanel({
               <tr className="text-label uppercase tracking-[0.09em] text-ink-faint">
                 <th className="text-left font-semibold px-3 py-1.5 border-b border-line">What was called</th>
                 <th className="text-left font-semibold px-3 py-1.5 border-b border-line w-40">Type</th>
+                {showHarness && <th className="text-left font-semibold px-3 py-1.5 border-b border-line w-40">Harness</th>}
                 <th className="text-left font-semibold px-3 py-1.5 border-b border-line w-32">Outcome</th>
                 <th className="text-left font-semibold px-3 py-1.5 border-b border-line w-28">When</th>
               </tr>
@@ -263,7 +319,7 @@ export function AuditEventsPanel({
             <tbody>
               {visible.length === 0 && (
                 <tr>
-                  <td colSpan={4} className="px-3 py-3 text-center text-ink-muted">
+                  <td colSpan={columns} className="px-3 py-3 text-center text-ink-muted">
                     No events match these filters.
                   </td>
                 </tr>
@@ -271,7 +327,7 @@ export function AuditEventsPanel({
               {rows.map((row) =>
                 'day' in row ? (
                   <tr key={`day:${row.day}`}>
-                    <td colSpan={4} className="bg-sunken px-3 py-0.5 text-meta font-medium text-ink-muted">
+                    <td colSpan={columns} className="bg-sunken px-3 py-0.5 text-meta font-medium text-ink-muted">
                       {row.day}
                     </td>
                   </tr>
@@ -287,6 +343,16 @@ export function AuditEventsPanel({
                           {KIND_LABEL[row.event.kind]}
                         </span>
                       </td>
+                      {showHarness && (
+                        <td className="px-3 py-1.5 border-t border-line whitespace-nowrap">
+                          {/* `== null` on purpose: a row from an older server may omit the field entirely. */}
+                          {row.event.client == null ? (
+                            <span className="text-ink-muted">Unknown client</span>
+                          ) : (
+                            clientDisplayLine(row.event.client)
+                          )}
+                        </td>
+                      )}
                       <td className="px-3 py-1.5 border-t border-line">
                         <Badge tone={OUTCOME[row.event.outcome].tone}>{OUTCOME[row.event.outcome].label}</Badge>
                       </td>

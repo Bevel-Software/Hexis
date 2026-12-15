@@ -12,7 +12,13 @@ const KB = 'KNOWLEDGE_BASE';
  * `toolAuth` a test wants (the way the real gate does, per route), a couple
  * of routes answer as the platform tools do, and the recorder is watched.
  */
-function makeApp(auth: ToolAuth | null, skills: { name: string; path: string }[] = []) {
+function makeApp(
+  auth: ToolAuth | null,
+  skills: { name: string; path: string }[] = [],
+  clientDeps: {
+    noteLastClient?: (connectionId: string, client: { name: string; version: string | null }) => void;
+  } = {},
+) {
   const events: AgentEventInput[] = [];
   const skillFolders = vi.fn(async () => skills);
   const app = express();
@@ -20,7 +26,12 @@ function makeApp(auth: ToolAuth | null, skills: { name: string; path: string }[]
   const router = express.Router();
   router.use(
     '/agent/tools/:name',
-    createAgentRestAuditMiddleware({ recorder: { record: (e) => void events.push(e) }, kbManualName: KB, skillFolders }),
+    createAgentRestAuditMiddleware({
+      recorder: { record: (e) => void events.push(e) },
+      kbManualName: KB,
+      skillFolders,
+      ...clientDeps,
+    }),
   );
   const stampAuth: express.RequestHandler = (req, res, next) => {
     if (!auth) {
@@ -50,10 +61,10 @@ async function listen(app: express.Express): Promise<string> {
   return `http://127.0.0.1:${address.port}`;
 }
 
-const post = (base: string, name: string, body: unknown) =>
+const post = (base: string, name: string, body: unknown, headers: Record<string, string> = {}) =>
   fetch(`${base}/api/agent/tools/${name}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
   });
 
@@ -125,5 +136,65 @@ describe('the REST recorder for the local server', () => {
     expect(key.events).toEqual([]);
     expect(loopback.events).toEqual([]);
     expect(refused.events).toEqual([]);
+  });
+});
+
+/**
+ * The client (harness) behind a REST call. The route has no handshake, so one
+ * source exists here: the `X-Bevel-Client` header the proxy sends. A request
+ * that names no client records none — the connection's last reported client
+ * is never written into an event.
+ */
+describe('the REST recorder — the client behind a call', () => {
+  it('names the harness a skill read through REST carries in its header, and reports it to the connection', async () => {
+    const noted: Array<[string, { name: string; version: string | null }]> = [];
+    const { app, events } = makeApp(EXCHANGED_GRANT, [{ name: 'rfi', path: 'Guides/rfi' }], {
+      noteLastClient: (connectionId, client) => void noted.push([connectionId, client]),
+    });
+    const base = await listen(app);
+    const res = await post(base, 'get_skill', { name: 'rfi' }, { 'x-bevel-client': 'claude-code/2.1.3' });
+    expect(res.status).toBe(200);
+    await settle();
+    expect(events[0]).toMatchObject({
+      kind: 'skill',
+      name: 'rfi',
+    });
+    expect(events[0].client).toEqual({ name: 'claude-code', version: '2.1.3' });
+    expect(noted).toEqual([['conn-1', { name: 'claude-code', version: '2.1.3' }]]);
+  });
+
+  it('names the harness a Claude Code User-Agent carries when the request has no header', async () => {
+    const noted: Array<[string, { name: string; version: string | null }]> = [];
+    const { app, events } = makeApp(EXCHANGED_GRANT, [], {
+      noteLastClient: (connectionId, client) => void noted.push([connectionId, client]),
+    });
+    const base = await listen(app);
+    await post(base, 'read_file', { path: 'a.md' }, {
+      'user-agent': 'claude-code/2.1.332 (sdk-cli, agent-sdk/0.3.326)',
+    });
+    await settle();
+    expect(events[0].client).toEqual({ name: 'claude-code', version: '2.1.332' });
+    expect(noted).toEqual([['conn-1', { name: 'claude-code', version: '2.1.332' }]]);
+  });
+
+  it('records no client when the request names none', async () => {
+    const { app, events } = makeApp(EXCHANGED_GRANT);
+    const base = await listen(app);
+    await post(base, 'read_file', { path: 'a.md' });
+    await settle();
+    expect(events[0].client).toBeNull();
+  });
+
+  it('records no client when the header is unusable, and reports nothing to the connection', async () => {
+    const noted: unknown[] = [];
+    const { app, events } = makeApp(EXCHANGED_GRANT, [], {
+      noteLastClient: (id, client) => void noted.push([id, client]),
+    });
+    const base = await listen(app);
+    await post(base, 'read_file', { path: 'a.md' });
+    await post(base, 'read_file', { path: 'b.md' }, { 'x-bevel-client': 'claude%0Acode/1' });
+    await settle();
+    expect(events.map((e) => e.client)).toEqual([null, null]);
+    expect(noted).toEqual([]);
   });
 });

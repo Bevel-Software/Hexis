@@ -1,6 +1,6 @@
 import type { CodeModeUtcpClient } from '@utcp/code-mode';
 import { logger } from '../../shared/logging.js';
-import type { AgentEventOutcome, IAgentEventRecorder, RecordedPrincipal } from './audit.contract.js';
+import type { AgentEventClient, AgentEventOutcome, IAgentEventRecorder, RecordedPrincipal } from './audit.contract.js';
 import {
   classifyToolCall,
   skillReadPath,
@@ -38,6 +38,12 @@ export class RequestAudit {
       catalogNames: () => ReadonlyMap<string, string>;
       /** The caller's skill catalog, for telling a skill read from a file read. */
       loadSkills: () => Promise<readonly SkillFolder[]>;
+      /**
+       * The client (harness) this request's call is made with, resolved once
+       * per request by the proxy. Null when no source named one — and always
+       * null for a page, whose events carry no client.
+       */
+      client?: AgentEventClient | null;
     },
   ) {}
 
@@ -53,6 +59,7 @@ export class RequestAudit {
         name: call.name,
         outcome,
         durationMs,
+        client: this.ctx.client ?? null,
       });
     } catch (err) {
       log.warn('recording an agent event failed:', { err });

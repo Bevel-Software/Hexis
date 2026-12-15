@@ -152,6 +152,7 @@ describe('ExternalApiKeyService', () => {
         deletedAt: null,
         agentPath: null,
         botUserId: null,
+        lastClient: null,
       });
     });
 
@@ -374,6 +375,7 @@ describe('ExternalApiKeyService', () => {
         deletedAt: null,
         agentPath: null,
         botUserId: null,
+        lastClient: null,
       });
       expect(summaries[1].revokedAt).toBe(rows[1].revokedAt!.getTime());
       // sanity-check that ordering was requested (we can't introspect the
@@ -407,6 +409,7 @@ describe('ExternalApiKeyService', () => {
           deletedAt: null,
           agentPath: null,
           botUserId: null,
+          lastClient: null,
           user: { id: 'u-alice', email: 'alice@example.com', name: 'Alice' },
         },
         {
@@ -420,6 +423,7 @@ describe('ExternalApiKeyService', () => {
           deletedAt: null,
           agentPath: null,
           botUserId: null,
+          lastClient: null,
           user: { id: 'u-bob', email: 'bob@example.com', name: 'Bob' },
         },
       ]);

@@ -1,6 +1,7 @@
 import type { RequestHandler } from 'express';
+import { CLIENT_HEADER, firstClientHeaderValue, parseClientHeader, parseUserAgentClient, type AgentClientValue } from '@bevel-software/platform-shared';
 import { logger } from '../../shared/logging.js';
-import type { IAgentEventRecorder } from './audit.contract.js';
+import type { AgentEventClient, IAgentEventRecorder } from './audit.contract.js';
 import { classifyToolCall, skillReadPath, type SkillFolder } from './event-classifier.js';
 import '../tool-auth/index.js'; // Express Request augmentation (req.toolAuth)
 
@@ -12,6 +13,8 @@ export interface AgentRestAuditDeps {
   kbManualName: string;
   /** The caller's skill catalog, for telling a skill read from a file read; fetched only when a read names a path. */
   skillFolders: (userId: string) => Promise<readonly SkillFolder[]>;
+  /** Stores the client a request's valid header reported, so the principal list can say "last seen with". */
+  noteLastClient?: (connectionId: string, client: AgentClientValue) => void;
 }
 
 /**
@@ -60,6 +63,16 @@ export function createAgentRestAuditMiddleware(deps: AgentRestAuditDeps): Reques
       // the bot it acted as — or, refused because the bot could not be used,
       // the bot it was made as.
       const botUserId = auth.madeBy ? auth.userId : auth.stoppedBotUserId;
+      // The client this request names, resolved once before recording: the
+      // header the proxy sent, else a User-Agent with a known harness
+      // prefix, else none. A request that names no client records none — the
+      // connection's last reported client is never written into an event. A
+      // valid name is also REPORTED, so a proxy that only ever reads skills
+      // over REST still keeps "last seen with" fresh.
+      const namedClient =
+        parseClientHeader(firstClientHeaderValue(req.headers[CLIENT_HEADER])) ?? parseUserAgentClient(req.headers['user-agent']);
+      if (namedClient) deps.noteLastClient?.(auth.connectionId!, namedClient);
+      const client: AgentEventClient | null = namedClient ?? null;
       const record = (skills: readonly SkillFolder[] | null) => {
         try {
           deps.recorder.record({
@@ -69,6 +82,7 @@ export function createAgentRestAuditMiddleware(deps: AgentRestAuditDeps): Reques
             ...classifyToolCall(utcpName, args, ctx, skills),
             outcome,
             durationMs,
+            client,
           });
         } catch (err) {
           log.warn('recording a REST agent event failed:', { err });
