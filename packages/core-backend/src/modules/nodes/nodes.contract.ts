@@ -141,6 +141,8 @@ export interface INodeStore {
    * versions and links. The space's own node is not one of them. Answers how many.
    */
   purgeUnder(spaceId: string, tx?: DbExecutor): Promise<number>;
+  /** The deleted nodes of a space that had a path, last deleted first. */
+  deletedIn(spaceId: string, tx?: DbExecutor): Promise<NodeRecord[]>;
   /** Remove for good every node deleted before `date`, with what hangs on it. Answers how many went. */
   purgeDeletedBefore(date: Date, tx?: DbExecutor): Promise<number>;
 }

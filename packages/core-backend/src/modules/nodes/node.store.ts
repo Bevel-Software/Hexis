@@ -267,6 +267,15 @@ export class DbNodeStore implements INodeStore {
     return gone.length > 0;
   }
 
+  async deletedIn(spaceId: string, tx?: DbExecutor): Promise<NodeRecord[]> {
+    const rows = await (tx ?? this.db)
+      .select()
+      .from(nodes)
+      .where(and(eq(nodes.spaceId, spaceId), isNotNull(nodes.deletedAt), isNotNull(nodes.path)))
+      .orderBy(sql`${nodes.deletedAt} desc`);
+    return rows.map(toRecord);
+  }
+
   async purgeDeletedBefore(date: Date, tx?: DbExecutor): Promise<number> {
     const gone = await (tx ?? this.db)
       .delete(nodes)

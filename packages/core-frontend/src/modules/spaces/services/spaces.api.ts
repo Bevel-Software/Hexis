@@ -329,6 +329,25 @@ export async function readPersonalVersion(spaceId: string, path: string, version
   return (await handleApiResponse<{ content: string }>(await authFetch(filesUrl(spaceId, `versions/${version}`, path)))).content;
 }
 
+/** A file removed from a personal space that can still be brought back. */
+export interface PersonalRemoved {
+  id: string;
+  path: string;
+  name: string;
+  removedAt: string;
+}
+
+/** The removed files of a personal space, last removed first. */
+export async function listPersonalRemoved(spaceId: string): Promise<PersonalRemoved[]> {
+  return (await handleApiResponse<{ removed: PersonalRemoved[] }>(await authFetch(filesUrl(spaceId, 'removed')))).removed;
+}
+
+/** Bring a removed file back where it was, with its versions. */
+export async function restorePersonalRemoved(spaceId: string, id: string): Promise<void> {
+  const res = await authFetch(filesUrl(spaceId, `removed/${encodeURIComponent(id)}/restore`), { method: 'POST' });
+  if (!res.ok) throw await refusalOf(res);
+}
+
 export async function updateSpace(id: string, request: UpdateSpaceRequest): Promise<SpaceSummary> {
   const res = await authFetch(`/api/spaces/${encodeURIComponent(id)}`, {
     method: 'PATCH',
