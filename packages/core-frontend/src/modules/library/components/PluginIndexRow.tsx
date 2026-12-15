@@ -32,15 +32,15 @@ export interface PluginIndexRowProps {
   /**
    * The row's own menu, BESIDE Open — Share for a plugin the caller can read,
    * Subscribe for one it cannot. Empty (the default) leaves the row exactly as
-   * it was: the caller's own space is not a plugin and has neither verb, so it
-   * grows no `…` rather than growing one that can only say "Open".
+   * it was: a row with neither verb grows no `…` rather than growing one
+   * that can only say "Open".
    */
   actions?: ItemAction[];
   onOpen(): void;
 }
 
 /**
- * One row on the all-plugins index — a plugin, or one of the two personal views.
+ * One row on the all-plugins index — a plugin.
  *
  * The whole row is the target, which is why it is a `<button>` and not a card
  * with a link inside it: every row here means exactly one thing, "go there".

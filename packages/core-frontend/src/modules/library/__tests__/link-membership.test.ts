@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import {
   filterLibraryItems,
   isInPlugin,
-  isUngrouped,
   pluginCounts,
   pluginsOfItem,
   withLinkHealth,
@@ -49,9 +48,6 @@ describe('membership by link', () => {
     expect(isInPlugin(shared, 'Ops')).toBe(true);
     expect(isInPlugin(shared, 'Sales')).toBe(false);
     expect(pluginsOfItem(shared).sort()).toEqual(['GTM', 'Ops']);
-    // Shared is not "yours alone" — only the personal skill is.
-    expect(isUngrouped(shared)).toBe(false);
-    expect(isUngrouped(personal)).toBe(true);
   });
 
   it('the plugin view and the sidebar counts follow links', () => {
