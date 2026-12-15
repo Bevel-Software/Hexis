@@ -22,16 +22,23 @@ on the app, so `docker compose up` fetches the image the tag currently names
 instead of reusing whatever the host pulled last; if you copied an older
 compose file, take the release's.
 
-Database migrations and the knowledge-base maintenance phase run
-automatically while the app boots — no manual steps, but the first start
-after an upgrade can take a little longer.
+Database migrations run automatically while the app boots — no manual
+steps, but the first start after an upgrade can take a little longer.
 
-The maintenance phase commits to the knowledge base on every branch when a
-release needs it. The current steps: rename a legacy `Groups/` root to
-`Plugins/`; create the `Skills/` root (and take back the `.bevelignore` rule an
-earlier release added for it — the Skills & Tools sidebar shows that root as
-a file tree now); write a `plugin.json` into every plugin folder that predates
-the manifest. Each is idempotent, so a second start writes nothing.
+### Upgrade from 0.46 (next release)
+
+Upgrade to 0.46 and start it once before you take this release. Releases up
+to 0.46 reshaped an older repository at each start: `Groups/` became
+`Plugins/`, each plugin folder got its `plugin.json`, personal plugins moved
+to `Plugins/personal/`, and the guide copies an earlier release wrote were
+removed. This release no longer does any of that, so a repository that never
+ran 0.46 keeps its old layout and shows no plugins.
+
+The start no longer writes files into a repository:
+
+- No `.bevelignore`, `.gitignore` or `access.md` is added at its root. An
+  empty repository gets one empty commit, so its default branch exists.
+- `KB_TEMPLATE_DIR` is no longer read. Remove it from your `.env`.
 
 ### The repository moves from the settings into its space (next release)
 

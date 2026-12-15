@@ -1115,8 +1115,12 @@ export class WorkspaceService implements IWorkspaceService {
     if (!draft && (this.branchDirs.has(branch) || (await besideDisk.exists(repoDir)))) return null;
     this.storeTrees.set(branch, read);
     const saved = await this.withSavesOf(workspaceId, branch, read);
-    const inSpace = (repositoryPath: string): boolean => !this.inSpace || this.inSpace(workspaceId, repositoryPath);
-    return { workspaceDir, view: new StoreWorkspaceView(saved.tree, besideDisk, saved.savesKey, commit, inSpace) };
+    // Every file is in a space: the view lists and reads rule files only there (before the spaces are known, everywhere).
+    const spaces = {
+      inSpace: (repositoryPath: string): boolean => !this.inSpace || this.inSpace(workspaceId, repositoryPath),
+      leadsToSpace: (repositoryFolder: string): boolean => !this.leadsToSpace || this.leadsToSpace(workspaceId, repositoryFolder),
+    };
+    return { workspaceDir, view: new StoreWorkspaceView(saved.tree, besideDisk, saved.savesKey, commit, spaces) };
   }
 
   /**
@@ -2549,8 +2553,14 @@ export class WorkspaceService implements IWorkspaceService {
    * root, in the repository of this workspace, lies in a space.
    */
   private inSpace: ((workspaceId: string, repositoryPath: string) => boolean) | null = null;
-  onlyInSpaces(inSpace: (workspaceId: string, repositoryPath: string) => boolean): void {
+  /** And whether a folder of that repository, itself in no space, has a space somewhere below it. */
+  private leadsToSpace: ((workspaceId: string, repositoryFolder: string) => boolean) | null = null;
+  onlyInSpaces(
+    inSpace: (workspaceId: string, repositoryPath: string) => boolean,
+    leadsToSpace: (workspaceId: string, repositoryFolder: string) => boolean,
+  ): void {
     this.inSpace = inSpace;
+    this.leadsToSpace = leadsToSpace;
   }
 
   /**

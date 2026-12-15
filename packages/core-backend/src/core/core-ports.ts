@@ -97,21 +97,6 @@ export interface CorePorts {
    */
   erasureParticipants?: IErasureParticipant[];
   /**
-   * Root folders THIS distribution reserves in the knowledge base, on top of
-   * core's `KnowledgeBase/` + `Plugins/`. Core default: `[]`.
-   *
-   * A name here does two things: the seeder guarantees the folder exists on
-   * every branch it tops up, and — because the names are already reserved in
-   * `kb-layout.ts` — the file tree keeps rendering it as its own root instead
-   * of folding it into Knowledge as stray content.
-   *
-   * The folder is created as an empty `<dir>/.gitkeep`, written rather than
-   * copied, so reserving a root does not oblige a distribution to fork the
-   * packaged template. Ship a `KB_TEMPLATE_DIR` of your own when those folders
-   * should arrive carrying READMEs.
-   */
-  kbExtraRootDirs?: readonly string[];
-  /**
    * Steps THIS distribution appends to the KB startup phase, run after core's
    * own steps in array order (see `startup/on-server-start.ts` for the
    * contract each step signs up to). Core default: `[]`.

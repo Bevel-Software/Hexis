@@ -20,11 +20,6 @@ export function coreMigrationsDir(): string {
   return path.join(packageRoot(), 'migrations');
 }
 
-/** Absolute path of the packaged KB seed template (`kb-template/`). */
-export function defaultKbTemplateDir(): string {
-  return path.join(packageRoot(), 'kb-template');
-}
-
 /**
  * The sections of the platform's agent guide, one markdown file each — the
  * text `get_agent_guide` and a `read_file` of the guide's name serve, composed

@@ -102,19 +102,10 @@ export interface KbStartupRunnerOptions {
    */
   setAsideRoot?: string;
   kbDirName: string;
-  templateDir: string;
   defaultBranch: () => string;
   protectedBranches: () => readonly string[];
   /** The ordered step chain — core's steps plus whatever the distribution appends. */
   steps: readonly OnServerStart[];
-  /** The empty-remote seed commit builder (the template tree), injected
-      so the runner stays free of template knowledge. Receives the temp dir to
-      fill; the runner handles init/commit/push around it. Resolves to the
-      repo-relative paths the builder GENERATED itself (rather than copied from
-      the template) — the runner force-adds them after `git add -A`, so a
-      template `.gitignore` rule can never silently drop a required seed file
-      from the commit. */
-  buildSeedTree: (dir: string) => Promise<string[]>;
   /**
    * Called with the workspace id of each working copy the phase is ABOUT TO
    * set aside for being a clone of another repository, and awaited first.
@@ -783,15 +774,9 @@ export class KbStartupRunner {
       const seededByOther = await withTempDir(async (dir) => {
         await git(this.opts.gitRunner, dir, ['init', '-b', defaultBranch]);
         await stampIdentity(this.opts.gitRunner, dir);
-        const generated = await this.opts.buildSeedTree(dir);
-        await git(this.opts.gitRunner, dir, ['add', '-A']);
-        // The template may ship a `.gitignore` whose rules happen to match a
-        // GENERATED seed file (a reserved root's .gitkeep) —
-        // `add -A` would silently drop it from the seed commit. Force-add
-        // exactly what the builder generated; `-f` on an already-staged path
-        // is a no-op.
-        if (generated.length > 0) await git(this.opts.gitRunner, dir, ['add', '-f', '--', ...generated]);
-        await git(this.opts.gitRunner, dir, ['commit', '-m', 'Seed knowledge base from Bevel template']);
+        // An empty repository gets its default branch, and no file: a
+        // repository holds what its spaces hold.
+        await git(this.opts.gitRunner, dir, ['commit', '--allow-empty', '-m', 'Start the repository']);
         for (const b of protectedBranches) {
           if (b !== defaultBranch) await git(this.opts.gitRunner, dir, ['branch', b]);
         }
@@ -870,7 +855,6 @@ export class KbStartupRunner {
       return h;
     };
     return {
-      templateDir: this.opts.templateDir,
       defaultBranch: async () => handleFor(this.opts.defaultBranch()),
       protectedBranches: async () => this.opts.protectedBranches().map(handleFor),
       allBranches: async () => {

@@ -38,10 +38,16 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
      */
     readonly tip: string | null = null,
     /**
-     * Whether a repository path is in a space. Ignore rules start at a
-     * space's root: a `.bevelignore` in no space is not read. Absent: every path is.
+     * Where the repository's spaces are. Every file is in a space: what the
+     * repository holds beside them is not listed, and ignore rules start at
+     * a space's root (a `.bevelignore` in no space is not read). Absent:
+     * every path is in a space.
      */
-    private readonly inSpace: ((repositoryPath: string) => boolean) | null = null,
+    private readonly spaces: {
+      inSpace(repositoryPath: string): boolean;
+      /** Whether a folder in no space has a space somewhere below it. */
+      leadsToSpace(repositoryFolder: string): boolean;
+    } | null = null,
   ) {
     this.workspaceDir = path.dirname(tree.root);
     this.repoName = path.basename(tree.root);
@@ -126,7 +132,17 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
   }
 
   async listDir(p: string): Promise<WalkedEntry[] | null> {
-    if (!this.isWorkspaceDir(p)) return this.source(p).listDir(p);
+    if (!this.isWorkspaceDir(p)) {
+      const listed = await this.source(p).listDir(p);
+      const rel = this.inRepository(p);
+      const spaces = this.spaces;
+      if (!listed || !spaces || rel === null || (rel !== '' && spaces.inSpace(rel))) return listed;
+      // Above the spaces: the spaces, the folders that lead to one, and nothing else.
+      return listed.filter((entry) => {
+        const child = rel === '' ? entry.name : `${rel}/${entry.name}`;
+        return spaces.inSpace(child) || (entry.isDirectory() && spaces.leadsToSpace(child));
+      });
+    }
     const beside = ((await this.disk.listDir(p)) ?? []).filter((e) => e.name !== this.repoName);
     const repo: WalkedEntry = { name: this.repoName, isFile: () => false, isDirectory: () => true, isSymbolicLink: () => false };
     return [...beside, repo].sort((a, b) => comparePathComponents(a.name, b.name));
@@ -166,13 +182,19 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
     // Folder by folder through this view, so a walk from the workspace folder
     // goes down into the repository's folders and the disk's alike.
     const rules = BevelIgnoreStack.empty((file) => {
-      const inRepo = path.relative(this.tree.root, file).split(path.sep).join('/');
-      if (this.inSpace && !inRepo.startsWith('..') && !this.inSpace(inRepo)) {
+      const inRepo = this.inRepository(file);
+      if (this.spaces && inRepo !== null && !this.spaces.inSpace(inRepo)) {
         return Promise.reject(Object.assign(new Error(`ENOENT: no such file or directory, open '${file}'`), { code: 'ENOENT' }));
       }
       return this.readTextFile(file);
     });
     return walkTree(this, rules, root, options, listeners);
+  }
+
+  /** `p` from the repository's root, `''` for the root itself; null for a path beside the repository. */
+  private inRepository(p: string): string | null {
+    const rel = path.relative(this.tree.root, p).split(path.sep).join('/');
+    return rel === '..' || rel.startsWith('../') || path.isAbsolute(rel) ? null : rel;
   }
 
   walkKb(root: string, listeners: readonly WalkListener[], options: Omit<TreeWalkOptions, 'skip'> = {}): Promise<WalkResult> {

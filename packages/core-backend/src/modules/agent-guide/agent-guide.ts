@@ -155,10 +155,8 @@ export const CORE_SECTION_IDS: readonly string[] = Object.freeze([
  * it — a blockquote line among the first lines of the file — and not anywhere
  * in the text: a note of the organisation's own that quotes the platform's
  * sentence in its body must not read as ours, because the consequence of the
- * mistake is a deletion. Still read on every start, to take the copies
- * earlier releases wrote out of the repository (see template-files.step.ts),
- * and on every read of the guide's name, so a copy still on a draft is not
- * served twice.
+ * mistake is a deletion. Read on every read of the guide's name, so a copy
+ * an earlier release wrote is not served twice.
  */
 const MANAGED_GUIDE_HEADER_LINE = '> **This file is managed by the platform.**';
 

@@ -17,8 +17,7 @@ TENANT_MASTER_KEY=<32+ random characters>   # node -e "console.log(require('cryp
 
 Everything the process needs regardless of tenant is read from the usual
 variables: `DATABASE_URL` (or the `POSTGRES_*` parts), `PORT`,
-`TRUST_PROXY` or `DOMAIN`, `WORKSPACES_ROOT`, `KB_TEMPLATE_DIR`,
-`GIT_TIMEOUT_MS`. The per-deployment variables (`ADMIN_EMAIL`,
+`TRUST_PROXY` or `DOMAIN`, `WORKSPACES_ROOT`, `GIT_TIMEOUT_MS`. The per-deployment variables (`ADMIN_EMAIL`,
 `JWT_SECRET`, `SECRETS_ENC_KEY`, `KB_REPO_URL`, …) are not read in this
 mode: every tenant has its own, from the file or from its Deployment page.
 

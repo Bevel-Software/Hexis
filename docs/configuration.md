@@ -44,7 +44,6 @@ deployment that was set up with one repository before spaces.
 | `TENANT_ID` | no | Slug branding credential prefixes (default `bevel`) |
 | `DB_SCHEMA` | no | The Postgres schema this deployment's tables live in (default `public`). Set it to keep several knowledge bases in one database, each on a schema of its own. Applied as a connection startup parameter, so a non-default schema needs a direct connection or session-mode pooling; the process refuses to start on a connection that lost it |
 | `TENANTS_FILE` / `TENANT_MASTER_KEY` / `TENANT_IDLE_MINUTES` | multi-tenant | Serve several knowledge bases from one process, one per host name — see [multi-tenant.md](multi-tenant.md) |
-| `KB_TEMPLATE_DIR` | no | Overrides the packaged KB seed template |
 | `INTERNAL_TOKEN_SECRET` | no | Dedicated HMAC key for internal (loopback) tool tokens; unset, one is derived from `JWT_SECRET` |
 | `EMBED_SHARED_SECRET` | no | Shared secret the Atlassian connector presents to the embed mint (`POST /api/embed/token`). Unset on a deployment with no connector pointed at it, which makes that one route answer 404 — nothing else about the embed depends on it. An agent's `open_page` mints through the authenticated MCP session instead, on every https deployment. The embedded view needs an **https** public address: a chat host runs the view in a sandboxed https iframe that loads this deployment's embed bundle and calls its embed routes, and no browser lets an https document load scripts from or fetch from a plain-`http:` origin, so `open_page` on an http deployment answers the page's text and its address in the app and says so |
 | `UPDATE_CHECK` | no | `false` disables the release check behind the admin upgrade banner, the app's one outbound request (air-gapped deployments) |
@@ -116,12 +115,8 @@ from the file tree, and it moves and deletes like any other page. Put your own
 conventions there; every agent is told to read both. The guide names the
 folders as you called them in setup.
 
-Earlier versions wrote the guide into the repository and refreshed it on every
-start. The first start on this version removes those copies from every
-protected branch — only a copy that still carries the platform's own header,
-never a file someone edited — and takes the rule that hid them out of
-`.bevelignore`. A copy left on a draft branch is recognised the same way and
-never served.
+Versions before 0.46 wrote the guide into the repository. A copy that still
+carries the platform's own header is recognised and never served.
 
 The **Agent guide file** setting that let you give the written guide another
 name is gone: the guide is read as `AGENTS.md` on every deployment. A name a

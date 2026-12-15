@@ -71,13 +71,7 @@ import { GitStoreObjects } from '../modules/workspace/startup/store-tree.js';
 import { GitDraftStore } from '../modules/workspace/draft-store.js';
 import { StoreLockingFilesystem } from '../modules/workspace/store-locking-filesystem.js';
 import { DefaultBranchLockingFilesystem } from '../modules/workspace/default-branch-locking-filesystem.js';
-import { GroupsToPluginsStep } from '../modules/workspace/startup/steps/groups-to-plugins.step.js';
-import { PluginDisplayNamesStep } from '../modules/workspace/startup/steps/plugin-display-names.step.js';
-import { PluginManifestsStep } from '../modules/workspace/startup/steps/plugin-manifests.step.js';
-import { PersonalPluginsLayoutStep } from '../modules/workspace/startup/steps/personal-plugins-layout.step.js';
-import { TemplateFilesStep } from '../modules/workspace/startup/steps/template-files.step.js';
 import { RolesGroupsImportStep } from '../modules/workspace/startup/steps/roles-groups-import.step.js';
-import { buildSeedTree } from '../modules/workspace/startup/steps/seed-tree.js';
 import {
   DeploymentSettingsService,
   retireMergedBranchesOn,
@@ -239,7 +233,6 @@ import { McpService } from '../modules/mcp/mcp.service.js';
 import { ManualInHand } from '../modules/mcp/manual-in-hand.js';
 import { registerCallable } from '@utcp/direct-call';
 import { AgentAuditService, retentionDaysFrom } from '../modules/audit/agent-audit.service.js';
-import { isUuid } from '../modules/audit/audit.contract.js';
 import { AgentDescription, PREAMBLE_FILE, type AgentPreambleReader } from '../modules/agent-instructions/index.js';
 import {
   agentGuideSections,
@@ -1097,20 +1090,11 @@ async function buildCoreServices(
   // The access rules: rows that say who may do what on which node.
   const accessRules = new DbAccessRules(db, nodeStore, principalStore);
   const accessRequestStore = new DbAccessRequestStore(db);
-  // The KB startup phase: every seeding, scaffolding and migration concern,
-  // run through one runner at the deployment's quiet moments (boot + setup
-  // completion) instead of lazily on branch loads. Root folders this
-  // distribution reserves on top of core's two are a plain value, not a
-  // getter: they are named in the composition root rather than collected on
-  // the setup screen, so there is nothing to re-read.
-  const extraDirs = ports.kbExtraRootDirs ?? [];
-  // Core's steps first, in dependency order — the Groups→Plugins migration
-  // reshapes trees the template top-up would otherwise re-scaffold — then
-  // whatever the distribution appends.
-  // The disk the steps that visit every branch read through: a draft with no
-  // working copy is read from the repository, so a boot makes no checkout of
-  // it (see `startup-fs.ts`). The steps that visit only protected branches,
-  // which keep their checkouts, read the plain disk.
+  // The start-up phase of the first repository. Nothing in it shapes the
+  // repository any more: a repository holds what its spaces hold. Core's one
+  // step, then whatever the distribution appends.
+  // The disk a step that visits a draft reads through: a draft has no
+  // working copy and is read from the repository (see `startup-fs.ts`).
   const startupFs = new StartupFs(disk);
   const kbStartupSteps = [
     // (The note about anything sitting BESIDE a checkout is not a step: it is
@@ -1118,26 +1102,10 @@ async function buildCoreServices(
     // setup never finished — so `noteBesideCheckout` runs once from the server
     // builder, ahead of this gated phase.)
     //
-    // First, before anything can ask an access question: a deployment with
-    // no role yet gets its roles and groups, from the files an older release
-    // kept them in or, when it is new, the Admin role for `ADMIN_EMAIL`.
+    // Before anything can ask an access question: a deployment with no role
+    // yet gets its roles and groups, from the files an older release kept
+    // them in or, when it is new, the Admin role for `ADMIN_EMAIL`.
     new RolesGroupsImportStep(disk, rolesGroups, [config.adminEmail]),
-    new GroupsToPluginsStep(startupFs, kb),
-    new PluginManifestsStep(startupFs, kb),
-    // After the manifests step: a folder that only just got its manifest got
-    // one the renderer wrote, which already carries the display name — the
-    // backfill then has nothing to do for it. Ordered the other way, the
-    // backfill would walk a tree still missing those manifests.
-    new PluginDisplayNamesStep(startupFs, kb),
-    // Before the step that keeps personal folders closed, so it visits each
-    // at the path it is left at. The owner's email names the new folder;
-    // looked up FORWARD (the accounts are wired below, and the phase runs
-    // after this function returns). An id no account can have — ids are
-    // UUIDs — names an owner who is gone.
-    new PersonalPluginsLayoutStep(startupFs, kb, async (userId) =>
-      isUuid(userId) ? ((await authService.getUserById(userId))?.email ?? null) : null,
-    ),
-    new TemplateFilesStep(disk, kb, extraDirs),
     ...(ports.kbStartupSteps ?? []),
   ];
   const kbStartupRunner = new KbStartupRunner({
@@ -1173,11 +1141,9 @@ async function buildCoreServices(
     onDraftWorkingCopyRemoved: (workspaceId) => workspaceService.forgetClone(workspaceId),
     changesWaitFor: async (workspaceId) => (await new DbChangeQueue(db).pendingCount(workspaceId)) > 0,
     kbDirName,
-    templateDir: config.kbTemplateDir,
     defaultBranch: () => kb.defaultBranch,
     protectedBranches: () => [...kb.protectedBranches],
     steps: kbStartupSteps,
-    buildSeedTree: buildSeedTree(disk, config.kbTemplateDir, extraDirs, kb),
     gitRunner,
     // The work on a working copy that is about to be set aside leaves first:
     // its queued commits and the locks on its branch (see
@@ -2065,7 +2031,13 @@ async function buildCoreServices(
   // service refuses a path of a repository that no space holds. (Before
   // that, at the start, nothing a person asks for is answered yet.)
   spaceDirectory.onLoaded(() =>
-    workspaceService.onlyInSpaces((workspaceId, repositoryPath) => spaceDirectory.spacePathOf(repositoryKeyOfWorkspaceId(workspaceId), repositoryPath) !== null),
+    workspaceService.onlyInSpaces(
+      (workspaceId, repositoryPath) => spaceDirectory.spacePathOf(repositoryKeyOfWorkspaceId(workspaceId), repositoryPath) !== null,
+      (workspaceId, repositoryFolder) => {
+        const key = repositoryKeyOfWorkspaceId(workspaceId);
+        return spaceDirectory.spaces().some((space) => space.repositoryKey === key && space.folder.startsWith(`${repositoryFolder}/`));
+      },
+    ),
   );
   const releasedPlaces = new ReleasedPlaces(kb, spaceDirectory);
   // Roles are the deployment's, whatever repositories it has.

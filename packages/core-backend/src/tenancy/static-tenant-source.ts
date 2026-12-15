@@ -3,7 +3,7 @@ import path from 'node:path';
 import { resolveDatabaseUrl, workersFromEnv, type StateBackend, type TenantConfig } from '../core-config.js';
 import { DEFAULT_DB_SCHEMA, assertSchemaName } from '../modules/database/connection.js';
 import { DEFAULT_GIT_TIMEOUT_MS } from '../modules/version-control/git/node-git-runner.js';
-import { defaultKbTemplateDir, defaultStarterPacksDir } from '../assets.js';
+import { defaultStarterPacksDir } from '../assets.js';
 import { DEFAULT_GIT_USERNAME } from '../shared/git.contract.js';
 import { parseEmailDomainList } from '../shared/email-domains.js';
 import { deriveTenantSecrets } from './tenant-secrets.js';
@@ -22,7 +22,6 @@ export interface TenantHostSettings {
   readonly trustProxy: string;
   /** Each tenant's workspaces live under `<workspacesRoot>/<slug>`; its backups, uploads and caches beside them. */
   readonly workspacesRoot: string;
-  readonly kbTemplateDir: string;
   readonly starterPacksDir: string;
   readonly gitTimeoutMs: number;
   readonly updateCheckEnabled: boolean;
@@ -195,7 +194,6 @@ export function tenantConfigFrom(record: TenantRecord, settings: TenantHostSetti
     kbDirName: (record.kbDirName ?? '').trim(),
     gitUsername,
     gitToken: (record.gitToken ?? '').trim(),
-    kbTemplateDir: settings.kbTemplateDir,
     starterPacksDir: settings.starterPacksDir,
     updateCheckEnabled: settings.updateCheckEnabled,
     allowedEmailDomains,
@@ -279,7 +277,7 @@ const MAX_TIMER_MS = 2_147_483_647;
  * The host's settings from the environment: the same variables a
  * single-tenant deployment reads for these facts (`DATABASE_URL` and the
  * `POSTGRES_*` parts, `PORT`, `TRUST_PROXY`, `WORKSPACES_ROOT`,
- * `KB_TEMPLATE_DIR`, `STARTER_PACKS_DIR`, `GIT_TIMEOUT_MS`, …), plus the three that only a host
+ * `STARTER_PACKS_DIR`, `GIT_TIMEOUT_MS`, …), plus the three that only a host
  * has: `TENANTS_FILE`, `TENANT_MASTER_KEY` and `TENANT_IDLE_MINUTES`.
  */
 export function tenantHostEnv(env: NodeJS.ProcessEnv = process.env): TenantHostEnv {
@@ -303,7 +301,6 @@ export function tenantHostEnv(env: NodeJS.ProcessEnv = process.env): TenantHostE
     nodeEnv: env.NODE_ENV || 'development',
     trustProxy: (env.TRUST_PROXY || (domain ? '1' : '')).trim(),
     workspacesRoot,
-    kbTemplateDir: env.KB_TEMPLATE_DIR || defaultKbTemplateDir(),
     starterPacksDir: env.STARTER_PACKS_DIR || defaultStarterPacksDir(),
     gitTimeoutMs:
       Number.isFinite(gitTimeout) && gitTimeout > 0 && gitTimeout <= MAX_TIMER_MS ? gitTimeout : DEFAULT_GIT_TIMEOUT_MS,

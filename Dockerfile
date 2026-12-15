@@ -104,7 +104,7 @@ COPY apps/web/package.json apps/web/
 RUN pnpm install --frozen-lockfile --prod
 
 # Compiled packages + their packaged assets. `coreMigrationsDir()` /
-# `defaultKbTemplateDir()` / `agentGuideDir()` / `mcpAppDir()` /
+# `agentGuideDir()` / `mcpAppDir()` /
 # `defaultStarterPacksDir()` (src/assets.ts) resolve these relative to the
 # package root, so the layout must mirror the source tree.
 # Every folder assets.ts names must be copied here: a missing one is not found
@@ -116,7 +116,6 @@ COPY --from=builder /app/packages/shared/dist packages/shared/dist
 COPY --from=builder /app/packages/mcp-core/dist packages/mcp-core/dist
 COPY --from=builder /app/packages/core-backend/dist packages/core-backend/dist
 COPY --from=builder /app/packages/core-backend/migrations packages/core-backend/migrations
-COPY --from=builder /app/packages/core-backend/kb-template packages/core-backend/kb-template
 COPY --from=builder /app/packages/core-backend/agent-guide packages/core-backend/agent-guide
 COPY --from=builder /app/packages/core-backend/mcp-app packages/core-backend/mcp-app
 COPY --from=builder /app/packages/core-backend/starter-packs packages/core-backend/starter-packs

@@ -3,6 +3,15 @@ import path from 'node:path';
 import ignore, { type Ignore } from 'ignore';
 import { IGNORE_FILENAME, isAbsence, type IgnoreRules } from '../../shared/fs.contract.js';
 
+/**
+ * What is never content, at any depth, wherever ignore rules are honoured:
+ * tooling folders, git's own files, the empty-folder placeholder, and the
+ * `access.md` Hexis writes from the access rules. These were the rules of
+ * the `.bevelignore` earlier releases seeded at a repository's root; ignore
+ * rules start at a space's root now, so they are the platform's own.
+ */
+const PLATFORM_HIDDEN: Ignore = ignore().add(['.github/', '.claude/', '.gitignore', '.gitattributes', '.gitkeep', 'access.md']);
+
 /** One .bevelignore file's rules, scoped to the directory it lives in. */
 interface IgnoreLayer {
   /** Absolute path of the directory where the .bevelignore lives. */
@@ -66,7 +75,11 @@ export class BevelIgnoreStack implements IgnoreRules {
    * @param isDirectory needed because gitignore patterns ending in `/` match directories only
    */
   isIgnored(absolutePath: string, isDirectory: boolean): boolean {
-    let ignored = false;
+    // The platform's own rules come first, as the root file every repository
+    // was seeded with had them: a rule file of the space may still say otherwise.
+    const name = path.basename(absolutePath);
+    const platform = PLATFORM_HIDDEN.test(isDirectory ? `${name}/` : name);
+    let ignored = platform.ignored;
     for (const layer of this.layers) {
       const rel = path.relative(layer.root, absolutePath).replace(/\\/g, '/');
       // Skip entries that aren't under this layer's root (shouldn't happen in normal
