@@ -96,11 +96,10 @@ async function refuseOutsideConnectionScope(
  *    the new folder off from everyone else. `parent` is a grouping folder
  *    below the plugins root to make it in. See `PluginProvisionService` for
  *    why this is an endpoint and not a write path.
- *  - `POST /plugins/personal` — the caller's own space, ensured (idempotent).
- *    The UI calls it lazily before the first personal-skill write; an agent
- *    calls it to learn where to put a person's skills.
- *  - `POST /knowledge/personal` — the caller's private knowledge folder,
- *    ensured the same way (`my_knowledge_folder`).
+ *  - `POST /plugins/personal-space` — the caller's personal Skills & Tools
+ *    space, made on first use (`my_plugin`).
+ *  - `POST /knowledge/personal-space` — the caller's personal Knowledge
+ *    space, made the same way (`my_knowledge_folder`).
  *
  * Mounted apart from the other plugin routes, behind a gate that admits an
  * agent's connection key as well as a session (see `keyOrSessionAuth`):
@@ -109,7 +108,7 @@ async function refuseOutsideConnectionScope(
  * gate established.
  */
 export function createPluginCreationRoutes(
-  provision: Pick<PluginProvisionService, 'createPlugin' | 'ensurePersonalPlugin' | 'ensurePersonalKnowledgeFolder'>,
+  provision: Pick<PluginProvisionService, 'createPlugin'>,
   /** Null for no identity; a refusal (one sentence) for a credential that may not act, answered as it is. */
   resolveUser: (req: express.Request) => Promise<AuthUser | { refused: string } | null>,
   /**
@@ -166,30 +165,12 @@ export function createPluginCreationRoutes(
     }
   });
 
-  router.post('/plugins/personal', async (req, res) => {
-    const user = await callerOf(req, res);
-    if (!user) return;
-    // These two routes ARE the `create_plugin` and `my_plugin` tools, so an
-    // agent's call is checked against what those tools declare, exactly as a
-    // route-hosted tool's is in `toolHandler`: a call that does not match, or
-    // a connection whose agent does not list the tool, is refused before
-    // anything is provisioned.
-    if (await refuseOutsideConnectionScope(req, res, 'my_plugin')) return;
-    if (refuseMismatchedArguments(req, res)) return;
-    try {
-      res.json(await provision.ensurePersonalPlugin(user));
-    } catch (err) {
-      // The service's own refusals keep their status — a 503 for incomplete
-      // discovery tells the caller to try again, which a 500 would not.
-      if (err instanceof PluginProvisionError) {
-        res.status(err.status).json({ error: err.message });
-        return;
-      }
-      log.error('personal-folder ensure failed:', { err });
-      res.status(500).json({ error: 'Failed to prepare your personal folder' });
-    }
-  });
-
+  // These routes ARE the `create_plugin`, `my_plugin` and
+  // `my_knowledge_folder` tools, so an agent's call is checked against what
+  // those tools declare, exactly as a route-hosted tool's is in
+  // `toolHandler`: a call that does not match, or a connection whose agent
+  // does not list the tool, is refused before anything is made.
+  //
   // The `my_knowledge_folder` tool: the caller's personal Knowledge space,
   // made on first use (D123). The answer's `path` is the space's name, which
   // is where the file tools address it.
@@ -218,27 +199,6 @@ export function createPluginCreationRoutes(
     mount('/knowledge/personal-space', 'my_knowledge_folder', 'knowledge');
     mount('/plugins/personal-space', 'my_plugin', 'skills');
   }
-
-  // The caller's private knowledge folder in the repository, ensured
-  // (idempotent): what the app calls before the first item added under
-  // "Personal" in the Knowledge tree, until that section shows the personal
-  // space. The same door as the personal plugin's, under the knowledge root.
-  router.post('/knowledge/personal', async (req, res) => {
-    const user = await callerOf(req, res);
-    if (!user) return;
-    if (await refuseOutsideConnectionScope(req, res, 'my_knowledge_folder')) return;
-    if (refuseMismatchedArguments(req, res)) return;
-    try {
-      res.json(await provision.ensurePersonalKnowledgeFolder(user));
-    } catch (err) {
-      if (err instanceof PluginProvisionError) {
-        res.status(err.status).json({ error: err.message });
-        return;
-      }
-      log.error('personal knowledge folder ensure failed:', { err });
-      res.status(500).json({ error: 'Failed to prepare your personal folder' });
-    }
-  });
 
   return router;
 }
@@ -466,7 +426,7 @@ export function createPluginsRoutes(
     }
   });
 
-  // `POST /plugins` and `POST /plugins/personal` — the creation doors — live
+  // `POST /plugins` and `POST /plugins/personal-space` — the creation doors — live
   // in `createPluginCreationRoutes` below, mounted behind a gate that admits
   // an agent's connection key as well as a session, since the same two
   // endpoints are what the `create_plugin` and `my_plugin` tools describe.

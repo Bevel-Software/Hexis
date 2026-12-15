@@ -5,9 +5,9 @@ import { toolDef } from '../tool-helpers/index.js';
  * The two plugin tools an agent has, both surfaces — DESCRIPTIONS of the
  * app's own creation endpoints, not a second implementation of them:
  *
- *  - `my_plugin`     → `POST /api/plugins/personal`
+ *  - `my_plugin`     → `POST /api/plugins/personal-space`
  *  - `create_plugin` → `POST /api/plugins`
- *  - `my_knowledge_folder` → `POST /api/knowledge/personal` (the same door, under the knowledge root)
+ *  - `my_knowledge_folder` → `POST /api/knowledge/personal-space`
  *
  * The endpoints are the same ones the New plugin button and the first-visit
  * personal-folder ensure call; they sit behind a gate that admits an agent's
@@ -105,7 +105,7 @@ export function myKnowledgeFolderDescription(): string {
   );
 }
 
-/** The `my_knowledge_folder` definition: `POST /api/knowledge/personal`, no inputs. */
+/** The `my_knowledge_folder` definition: `POST /api/knowledge/personal-space`, no inputs. */
 export function myKnowledgeFolderDef(): UtcpTool {
   return toolDef({
     name: 'my_knowledge_folder',

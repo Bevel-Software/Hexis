@@ -36,8 +36,6 @@ import type { Discovery, PluginSource } from './discovery/plugin-source.js';
 import {
   PLUGIN_MANIFEST_FILE,
   PLUGIN_SKILLS_DIR,
-  pluginDisplayNameOf,
-  pluginIdentityOf,
   pluginManifestName,
   renderPluginManifest,
   PERSONAL_DIR,
@@ -45,7 +43,6 @@ import {
   isPersonalPluginDir,
   isPersonalPluginFolder,
   isReservedPersonalPluginName,
-  personalFolderPath,
   personalLeafHoldsId,
   personalPluginFolderName,
   validateFilename,
@@ -111,21 +108,6 @@ export interface ProvisionedPlugin {
   /** False when an ensure found the folder already there. */
   created: boolean;
 }
-
-/** The caller's personal knowledge folder, as `my_knowledge_folder` answers it. */
-export interface PersonalKnowledgeFolder {
-  /** Repo-relative: `<knowledge root>/personal/<email part>-<id>`, the path the file tools address. */
-  path: string;
-  /** False when the folder was already there. */
-  created: boolean;
-}
-
-/**
- * How many names a personal knowledge folder is tried at before the request
- * is refused: the first, then `-2-` up to this. Each taken name is one
- * earlier address with the same email part, or a folder somebody else made.
- */
-export const PERSONAL_FOLDER_CANDIDATES = 20;
 
 /** A refusal the route can pass through: message + HTTP status. */
 export class PluginProvisionError extends Error {
@@ -335,113 +317,6 @@ export class PluginProvisionService {
       throw new PluginProvisionError(`"${listed}" is inside a plugin — a plugin cannot hold another plugin.`, 422);
     }
     return place;
-  }
-
-  /**
-   * Ensure the caller's personal plugin exists — idempotent, found by the
-   * stable user id at `<plugins root>/personal/<email part>-<id>`, made there
-   * when absent. Returns `created: false` when it is already there, and with it
-   * the `name` and `displayName` the existing manifest carries (see
-   * {@link persistedNames}): the answer is what the file says when the call
-   * reads it, so a repeated call with no edit in between answers as the call
-   * that made the folder did.
-   *
-   * The manifest of a new one carries the identifier `personal-<id>`, as a
-   * personal plugin's always has: the folder is where it lives, the
-   * identifier is what grants and URLs spell, and a move changes only the
-   * first. When a PLUGIN holds `personal` itself, a new personal plugin is
-   * refused rather than made inside it, where discovery would count it as
-   * part of somebody else's.
-   */
-  async ensurePersonalPlugin(user: AuthUser): Promise<ProvisionedPlugin> {
-    const identity = personalPluginFolderName(user.id);
-    return this.creations.run(`plugin:${pluginManifestName(identity)}`, async () => {
-      const root = this.placeOf(this.pluginsRoot);
-      const found = await this.findPersonalFolder(root, user);
-      const leaf = found ?? personalFolderPath('', user).slice(1);
-      const target: Place = { ...root, folder: `${root.folder}/${leaf}`, listed: `${root.listed}/${leaf}` };
-      const alreadyThere = async (): Promise<ProvisionedPlugin> => {
-        const { name, displayName } = await this.persistedNames(target, identity);
-        return provisioned(target.listed, name, displayName, false);
-      };
-      if (found !== null) return alreadyThere();
-      // A plugin that holds the place of personal folders would hold this one
-      // too, and no catalogue would list it: refused, for an admin to rename.
-      const { claimed, unreadable } = await this.discoveredAt(root.wsId);
-      if (unreadable.length > 0) throw incompleteDiscovery(unreadable);
-      const parent = `${root.folder}/${PERSONAL_DIR}`;
-      if (claimed.some((c) => parent === c || parent.startsWith(`${c}/`))) {
-        throw new PluginProvisionError(
-          `A plugin holds "${root.listed}/${PERSONAL_DIR}", where personal folders go, so yours cannot be made. Ask an admin to rename that plugin.`,
-          409,
-        );
-      }
-      try {
-        await this.provision(user, target, { plugin: pluginManifestName(identity), isPrivate: true }, identity);
-      } catch (err) {
-        // ENSURE semantics even under a race the lock cannot see (another
-        // process, a checkout that appeared between check and write): the
-        // folder existing is this method's success case, never its error.
-        // Only when it is there: a 409 for another reason (the identity is
-        // held by another folder, such as an old `personal-<id>`) is said.
-        if (err instanceof PluginProvisionError && err.status === 409 && (await this.findPersonalFolder(root, user)) !== null) {
-          return alreadyThere();
-        }
-        throw err;
-      }
-      return provisioned(target.listed, pluginManifestName(identity), identity, true);
-    });
-  }
-
-  /**
-   * Ensure the caller's personal KNOWLEDGE folder exists:
-   * `<knowledge root>/personal/<email part>-<id>/`, holding nothing but a
-   * placeholder file when made, with private rules on its node. The same
-   * door as the personal plugin: one lock per person, one exclusive write,
-   * one synchronous commit. It has no manifest, which only a plugin has. A
-   * `personal` folder the knowledge base already had is the parent; its own
-   * files are not touched.
-   *
-   * The folder a person is handed is one whose rules name THEM its owner and
-   * nobody else ({@link findOwnKnowledgeFolder}). The id in a folder's name
-   * narrows the search and proves nothing: anyone who may write under
-   * `personal/` can make a folder carrying somebody's id, with rules that
-   * read as private and name themselves a reader. So a folder holding the
-   * id that is not the caller's by its rules is neither handed over nor
-   * changed, and never keeps the caller from a folder: theirs is made at the
-   * first free name, `<email part>-<id>` and then `<email part>-<n>-<id>`
-   * from n = 2 ({@link personalFolderLeaf}). Grants spell an email: a person
-   * whose address changed is no longer the owner the old folder names, and
-   * gets a new one, also when the email part stayed the same. Past
-   * {@link PERSONAL_FOLDER_CANDIDATES} names the request is refused (409).
-   */
-  async ensurePersonalKnowledgeFolder(user: AuthUser): Promise<PersonalKnowledgeFolder> {
-    const root = this.kb.layout.knowledgeBaseDir;
-    return this.creations.run(`personal-knowledge:${user.id}`, async () => {
-      const found = await this.findOwnKnowledgeFolder(root, user);
-      if (found !== null) return { path: found, created: false };
-      const base = this.anyPlace(root);
-      for (let n = 1; n <= PERSONAL_FOLDER_CANDIDATES; n++) {
-        // A folder at the name with no rules of its own gets the private ones
-        // here, before anything of the owner's goes in.
-        const target = personalFolderPath(root, user, n);
-        const inRepository = personalFolderPath(base.folder, user, n);
-        try {
-          await this.provision(user, { ...base, folder: inRepository, listed: target }, { plugin: null, isPrivate: true }, null);
-          return { path: target, created: true };
-        } catch (err) {
-          if (!(err instanceof PluginProvisionError && err.status === 409)) throw err;
-          // Made by a racing call, or rules that are not the caller's: only
-          // the first is the person's folder; the other keeps its name.
-          const raced = await this.findOwnKnowledgeFolder(root, user);
-          if (raced !== null) return { path: raced, created: false };
-        }
-      }
-      throw new PluginProvisionError(
-        `No free name was found for your personal folder under ${root}/${PERSONAL_DIR}/: the first ${PERSONAL_FOLDER_CANDIDATES} names for it are taken. Ask an admin to remove the folders that are no longer used.`,
-        409,
-      );
-    });
   }
 
   /**
@@ -705,25 +580,6 @@ export class PluginProvisionService {
     if (!children) return null;
     const lower = name.toLowerCase();
     return children.find((c) => c.name.toLowerCase() === lower)?.name ?? null;
-  }
-
-  /**
-   * What the plugin at `folder` is ALREADY called, its `name` and its
-   * `displayName`, read from its manifest by the shared rules discovery uses
-   * (`pluginIdentityOf`, `pluginDisplayNameOf`). `fallback` (the folder's
-   * leaf) stands in only where the manifest says nothing usable: no manifest
-   * yet (a folder mid-creation), a `plugin.json` that is not an object, a
-   * `name` that is not an identifier.
-   *
-   * An ensure that found the folder already there answers with the FILE's
-   * answer, never the folder's spelling wherever the manifest names it, and
-   * an idempotent call whose second answer differed from its first would
-   * be this service telling the caller a plugin had been renamed.
-   */
-  private async persistedNames(place: Place, fallback: string): Promise<{ name: string; displayName: string }> {
-    const wsDir = await this.workspaceService.getWorkspacePath(place.wsId);
-    const manifest = await this.filesOf(place.wsId, wsDir).readJsonObject(path.join(wsDir, this.kbDirName, ...place.folder.split('/'), PLUGIN_MANIFEST_FILE));
-    return { name: pluginIdentityOf(manifest, fallback), displayName: pluginDisplayNameOf(manifest) || fallback };
   }
 
   /**

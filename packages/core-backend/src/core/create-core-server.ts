@@ -701,7 +701,7 @@ export async function createCoreServer(
 
   ext.postTools?.(app, core);
 
-  // The plugin creation doors — `POST /api/plugins`, `POST /api/plugins/personal`
+  // The plugin creation doors — `POST /api/plugins`, `POST /api/plugins/personal-space`
   // — take an agent's connection key as well as a session, because the
   // `create_plugin` and `my_plugin` tools describe these very endpoints.
   // Mounted HERE, before the first `app.use('/api', authMiddleware, …)`
