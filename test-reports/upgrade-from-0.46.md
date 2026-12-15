@@ -215,3 +215,36 @@ Run as `NEW_REF=bf3b12e5c test-reports/upgrade-from-0.46/run-all.sh` from scratc
 | New page, move with links, draft, change request | PASS |
 | Start commits | NOTE: 14 by Bevel Workflow (this seed has one more page commit than round 1) |
 | Warn lines | NOTE: only the `gitMode` line, at both starts |
+
+---
+
+# Round 4: 0ca8a15e4 (listing fix)
+
+`origin/feat/spaces-and-nodes` merged (fast-forward to 0ca8a15e4). Run as `NEW_DIR=<this checkout> test-reports/upgrade-from-0.46/run-all.sh`; it ended with **1 FAIL**. Full table: `upgrade-from-0.46/results-0ca8a15e4.md`.
+
+**New seed content.** `KnowledgeBase/Restricted/access.md` denies bob read. The folder holds `Hidden.md`, and `Inner/ForBob.md`, whose own frontmatter grants `read: Bob Tester <bob@example.test>`.
+
+**New checks.** Run as bob, before `my_plugin` moves the personal folder:
+- the Restricted listings;
+- `grep` with pattern `todo`, with `Finish the upgrade proof`, and with `.` in `KnowledgeBase/personal` and in admin's folder;
+- a recursive `list_files` walk from `KnowledgeBase`;
+- `kb-files`.
+
+| Result | Check | Answer |
+|---|---|---|
+| PASS | bob: `list_files {branch:"main",path:"KnowledgeBase/personal"}` | `[]`, as on 0.46 (round 3: `["admin-<id>"]`) |
+| PASS | admin: same call | `["admin-<id>"]` (their own folder) |
+| PASS | bob: `list_files KnowledgeBase` lists `Restricted` (denied folder holding a file he may read) | `Engineering, How to get started.md, Images, Restricted, Sales, access.md, personal`; `Secret` is no longer listed (0.46 listed it) |
+| **FAIL** | bob: `list_files {branch:"main",path:"KnowledgeBase/Restricted"}` | `The "list_files" tool failed: You don't have permission to read "knowledge-base/KnowledgeBase/Restricted".` (0.46 answered the same) |
+| PASS | bob: `read_file KnowledgeBase/Restricted/Inner/ForBob.md` | reads it |
+| PASS | bob: `read_file KnowledgeBase/Restricted/Hidden.md` | refused |
+| PASS | bob: `grep` (`todo`, `Finish the upgrade proof`, `.` in `KnowledgeBase/personal`) | `{"matches":[]}` |
+| PASS | bob: `grep "." in KnowledgeBase/personal/admin-<id>` | refused ("You don't have permission to read …"); names nothing |
+| PASS | bob: recursive `list_files` walk of `KnowledgeBase` | 12 entries, only `KnowledgeBase/personal` under personal, nothing below it |
+| PASS | bob: `GET /api/workspace/~primary~main/kb-files` | nothing under the personal folder |
+| NOTE | bob: grep in admin's folder vs a folder that does not exist | Admin's folder answers "You don't have permission to read …". A made-up `admin-00000000-…` answers "Nothing to search: there is no file or directory at …". So grep confirms a guessed path exists. That needs the full id; the listing no longer gives it |
+| NOTE | bob: walk reaches ForBob.md | No: the walk stops at `Restricted`, the same cause as the FAIL |
+
+**The FAIL.** The listing now names `Restricted` to bob because a file below it is his, but listing `Restricted` itself refuses him. So he can open `ForBob.md` only by its exact path, and an agent that browses hits a dead end. 0.46 refused the same call. Every other check is unchanged from round 3: PASS, including no query overlap and no new commit at the second start.
+
+**Script fixes in this round.** The id-line comparison now applies to `.md` files only. A grep that is refused, not answered, is no longer counted as naming the path it was asked about.

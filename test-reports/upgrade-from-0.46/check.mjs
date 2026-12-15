@@ -31,7 +31,7 @@ if (phase === 'first') {
     const r = await tool('admin', 'read_file', { branch: 'main', path });
     const got = r.json?.content;
     if (path.endsWith('access.md')) { R.rec(typeof got === 'string' ? 'NOTE' : false, `read ${path}`, typeof got === 'string' ? 'rewritten from the access settings (intended)' : show(r)); continue; }
-    if (path.endsWith('SKILL.md')) { R.rec(typeof got === 'string' && got.replace(/^(---\n)id: [^\n]+\n/, '$1') === want, `read ${path} (same, apart from an id line)`, show(r)); continue; }
+    if (path.endsWith('SKILL.md') || (path.endsWith('.md') && want.startsWith('---\n'))) { R.rec(typeof got === 'string' && got.replace(/^(---\n)id: [^\n]+\n/, '$1') === want, `read ${path} (same, apart from an id line)`, show(r)); continue; }
     R.rec(got === want ? true : typeof got === 'string' && stripId(got) === want ? true : false, `read ${path} (same body; id block allowed)`, got === want ? 'identical' : typeof got === 'string' && stripId(got) === want ? 'id block added' : `read_file → ${show(r)}`);
   }
   const png = await download('admin', 'main', M.png.path);
@@ -54,6 +54,46 @@ if (phase === 'first') {
   const bl = await tool('bob', 'list_files', { branch: 'main', path: 'KnowledgeBase/personal' });
   const blNames = (bl.json?.entries ?? []).map((e) => e.name);
   R.rec(JSON.stringify(blNames) === JSON.stringify(M.baseline046.bobListsPersonal.entries), 'bob: list_files KnowledgeBase/personal shows what it showed on 0.46', `0.46: ${JSON.stringify(M.baseline046.bobListsPersonal.entries)}; now: ${bl.ok ? JSON.stringify(blNames) : show(bl)}`);
+  const own = await tool('admin', 'list_files', { branch: 'main', path: 'KnowledgeBase/personal' });
+  const ownNames = (own.json?.entries ?? []).map((e) => e.name);
+  R.rec(ownNames.some((n) => M.personal.knowledge.endsWith(n)), 'admin: list_files KnowledgeBase/personal still shows their own folder', own.ok ? JSON.stringify(ownNames) : show(own));
+
+  // A folder bob may not read, holding one file he may read, is still listed for him
+  const kbNames = ((await tool('bob', 'list_files', { branch: 'main', path: 'KnowledgeBase' })).json?.entries ?? []).map((e) => e.name);
+  R.rec(kbNames.includes('Restricted'), 'bob: list_files KnowledgeBase lists Restricted (denied folder holding a file he may read)', `now: ${JSON.stringify(kbNames)}; 0.46: ${JSON.stringify(M.baseline046.bobListsKnowledgeBase)}`);
+  const rsl = await tool('bob', 'list_files', { branch: 'main', path: 'KnowledgeBase/Restricted' });
+  const rsNames = (rsl.json?.entries ?? []).map((e) => e.name);
+  R.rec(rsNames.includes('Inner') && !rsNames.includes('Hidden.md'), 'bob: list_files KnowledgeBase/Restricted lists Inner and not Hidden.md', `now: ${rsl.ok ? JSON.stringify(rsNames) : show(rsl)}; 0.46: ${M.baseline046.bobListsRestricted}`);
+  const fb = await tool('bob', 'read_file', { branch: 'main', path: 'KnowledgeBase/Restricted/Inner/ForBob.md' });
+  R.rec(fb.ok, 'bob reads KnowledgeBase/Restricted/Inner/ForBob.md', fb.ok ? `0.46: ${M.baseline046.bobReadsForBob}` : `${show(fb)}; 0.46: ${M.baseline046.bobReadsForBob}`);
+  const hd = await tool('bob', 'read_file', { branch: 'main', path: 'KnowledgeBase/Restricted/Hidden.md' });
+  R.rec(!hd.ok, 'bob is refused KnowledgeBase/Restricted/Hidden.md', show(hd));
+
+  // grep and a recursive listing as bob name nothing under admin's personal folder
+  const adminDir = M.personal.knowledge.split('/').pop();
+  const leaks = (t) => t.includes(adminDir) || /Finish the upgrade proof|My todo/.test(t);
+  for (const [pattern, path] of [['todo', undefined], ['Finish the upgrade proof', undefined], ['.', 'KnowledgeBase/personal'], ['.', M.personal.knowledge]]) {
+    const g = await tool('bob', 'grep', { branch: 'main', pattern, ignore_case: true, ...(path ? { path } : {}) });
+    // A refusal names only the path that was asked for; a match or a listing would be a leak.
+    const named = g.ok ? leaks(g.text) : false;
+    R.rec(!named, `bob: grep ${JSON.stringify(pattern)}${path ? ` in ${path}` : ''} names nothing under admin's personal folder`, g.text.slice(0, 200));
+  }
+  // Does a refusal tell an existing folder from a missing one?
+  const ghost = M.personal.knowledge.replace(/[0-9a-f]{8}-/, '00000000-');
+  const gReal = await tool('bob', 'grep', { branch: 'main', pattern: '.', path: M.personal.knowledge });
+  const gGhost = await tool('bob', 'grep', { branch: 'main', pattern: '.', path: ghost });
+  const norm = (t) => t.replaceAll(M.personal.knowledge, '<P>').replaceAll(ghost, '<P>');
+  R.rec(norm(gReal.text) === norm(gGhost.text) ? true : 'NOTE', "bob: grep in admin's folder answers as for a folder that does not exist", `real: ${gReal.text.slice(0, 160)} / missing: ${gGhost.text.slice(0, 160)}`);
+  const walked = [];
+  const walk = async (p, depth) => {
+    const r = await tool('bob', 'list_files', { branch: 'main', path: p });
+    for (const e of r.json?.entries ?? []) { const q = `${p}/${e.name}`; walked.push(q); if (e.type === 'directory' && depth < 8) await walk(q, depth + 1); }
+  };
+  await walk('KnowledgeBase', 0);
+  R.rec(!walked.some(leaks), 'bob: recursive list_files walk of KnowledgeBase names nothing under admin\'s personal folder', `${walked.length} entries; under personal: ${JSON.stringify(walked.filter((p) => p.includes('/personal')))}`);
+  R.rec(walked.includes('KnowledgeBase/Restricted/Inner/ForBob.md') && !walked.includes('KnowledgeBase/Restricted/Hidden.md') ? true : 'NOTE', 'bob: the walk reaches ForBob.md and not Hidden.md (same cause as the Restricted listing)', JSON.stringify(walked.filter((p) => p.includes('Restricted'))));
+  const kbf = await api('bob', 'GET', '/api/workspace/~primary~main/kb-files');
+  R.rec(!leaks(kbf.text), 'bob: GET /api/workspace/~primary~main/kb-files names nothing under admin\'s personal folder', `${kbf.status}`);
   const tree = await api('bob', 'GET', '/api/workspace/~primary~main/files');
   R.rec(!/admin-[0-9a-f-]{36}/.test(tree.text), 'bob: app tree GET /api/workspace/~primary~main/files shows no admin-<id>', `${tree.status}`);
 
