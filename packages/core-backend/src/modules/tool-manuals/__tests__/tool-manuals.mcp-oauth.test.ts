@@ -436,11 +436,10 @@ describe('ToolManualService — MCP OAuth auto-discovery decoration', () => {
       warn.mockRestore();
     });
 
-    // PINNED (since 8013ad667): with every Skills & Tools space unreadable, liveDeclaration('user@example.com', 'hubspot',
-    // 'HUBSPOT_TOKEN') resolves null ("no sign-in declared") instead of rejecting. The released scan reads the spaces
-    // through discoverInSpaces, which logs a space it cannot read and marks the scan incomplete, so scanDisk(undefined,
-    // 'throw') no longer throws; liveDeclaration does not look at `incomplete`.
-    test.fails('a workspace that cannot be opened is an error for a sign-in start, where the catalog answers empty', async () => {
+    // Was pinned (since 8013ad667): liveDeclaration resolved null ("no sign-in declared") when no space could be
+    // read, as the scan only marks itself `incomplete`. Fixed in 58a748b9b: an incomplete scan is an error for a
+    // sign-in start, in its own words rather than the workspace's.
+    test('a workspace that cannot be opened is an error for a sign-in start, where the catalog answers empty', async () => {
       await writeDeclaredServer({ clientId: 'owner-app', ...HUBSPOT_ENDPOINTS });
       // Down every way a catalogue opens a branch: a draft's workspace, and a space's tree (8013ad667).
       const unavailable = async () => {
@@ -461,7 +460,7 @@ describe('ToolManualService — MCP OAuth auto-discovery decoration', () => {
       await expect(svc.listAccessible('user@example.com')).resolves.toEqual([]);
       // …but a sign-in start must not read that as "no sign-in declared".
       await expect(svc.liveDeclaration('user@example.com', 'hubspot', 'HUBSPOT_TOKEN')).rejects.toThrow(
-        'workspace unavailable',
+        'The tool files of a space could not be read, so this sign-in cannot be looked up.',
       );
     });
 
