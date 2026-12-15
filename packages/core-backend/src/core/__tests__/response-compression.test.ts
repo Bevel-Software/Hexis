@@ -1,7 +1,7 @@
 import express from 'express';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { gunzipSync } from 'node:zlib';
+import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { compressApiJson } from '../response-compression.js';
 
@@ -16,6 +16,10 @@ beforeAll(async () => {
   app.post('/api/data', (_req, res) => res.json(data));
   app.get('/api/small', (_req, res) => res.json({ ok: true }));
   app.get('/api/export', (_req, res) => res.attachment('export.json').json(data));
+  app.get('/api/no-transform', (_req, res) => {
+    res.set('Cache-Control', 'no-store, no-transform');
+    res.json(data);
+  });
   app.get('/api/chunks', (_req, res) => {
     res.type('application/json');
     res.write('{"value":');
@@ -72,6 +76,21 @@ it.each(['/api/small', '/api/export', '/api/chunks'])('does not compress %s', as
   const res = await request(path, { 'accept-encoding': 'gzip' });
   expect(res.headers['content-encoding']).toBeUndefined();
   expect(JSON.parse(res.body.toString())).toEqual(path === '/api/small' ? { ok: true } : data);
+});
+
+it('does not compress a large JSON answer that sets Cache-Control: no-transform', async () => {
+  const res = await request('/api/no-transform', { 'accept-encoding': 'gzip' });
+  expect(res.headers['content-encoding']).toBeUndefined();
+  expect(res.headers['cache-control']).toBe('no-store, no-transform');
+  expect(JSON.parse(res.body.toString())).toEqual(data);
+});
+
+it.each(['br', 'deflate'])('negotiates %s for large API JSON', async (encoding) => {
+  const res = await request('/api/data', { 'accept-encoding': encoding });
+  expect(res.headers['content-encoding']).toBe(encoding);
+  expect(res.headers.vary).toBe('Accept-Encoding');
+  const body = (encoding === 'br' ? brotliDecompressSync : inflateSync)(res.body);
+  expect(JSON.parse(body.toString())).toEqual(data);
 });
 
 it('answers an unconditional HEAD with the representation headers and no body', async () => {

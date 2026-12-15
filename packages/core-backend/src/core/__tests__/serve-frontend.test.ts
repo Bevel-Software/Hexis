@@ -15,9 +15,11 @@ vi.mock('node:zlib', async (importOriginal) => {
 
 const html = '<!doctype html><title>Hexis</title>';
 const script = 'console.log("Hexis");\n'.repeat(100);
+const cssBody = 'body{color:#333}\n'.repeat(100);
 const asset = '/assets/x-aB1_De2x.js';
 const retryAsset = '/assets/retry-aB1_De2x.js';
 const css = '/assets/s-aB1_De2x.css';
+const smallCss = '/assets/tiny-aB1_De2x.css';
 const icon = '/assets/icon-aB1_De2x.png';
 const unlisted = '/assets/help-download.js';
 const rootScript = '/root-aB1_De2x.js';
@@ -29,10 +31,10 @@ beforeAll(async () => {
   root = await mkdtemp(path.join(tmpdir(), 'serve-frontend-'));
   await mkdir(path.join(root, 'assets'));
   for (const [file, body] of [
-    ['/index.html', html], [asset, script], [css, 'body{}'], [icon, 'png'],
+    ['/index.html', html], [asset, script], [css, cssBody], [smallCss, 'body{}'], [icon, 'png'],
     [retryAsset, script], [unlisted, script], [rootScript, script], ['/favicon.png', 'png'],
     ['/embed-manifest.json', JSON.stringify({
-      'index.html': { file: asset.slice(1), css: [css.slice(1)], assets: [icon.slice(1)] },
+      'index.html': { file: asset.slice(1), css: [css.slice(1), smallCss.slice(1)], assets: [icon.slice(1)] },
       'retry.js': { file: retryAsset.slice(1) },
       'root.js': { file: rootScript.slice(1) },
     })],
@@ -163,15 +165,22 @@ it('does not cache a compression fallback and retries compression on the next re
   expect(gunzipSync(retry.body).toString()).toBe(script);
 });
 
-it('uses Vite CSS and asset lists and does not compress small files or PNGs', async () => {
-  const headers = { 'accept-encoding': 'br' };
-  for (const url of [css, icon]) {
-    const res = await request(url, headers);
-    expect(res.status).toBe(200);
-    expect(res.headers['cache-control']).toBe('public, max-age=31536000, immutable');
-    expect(res.headers['content-encoding']).toBeUndefined();
-    expect(res.headers.vary).toBe(url === css ? 'Accept-Encoding' : undefined);
-  }
+it('compresses a large manifest CSS from the css list with Brotli', async () => {
+  const res = await request(css, { 'accept-encoding': 'br' });
+  expect(res.status).toBe(200);
+  expect(res.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+  expect(res.headers['content-encoding']).toBe('br');
+  expect(res.headers.vary).toBe('Accept-Encoding');
+  expect(brotliDecompressSync(res.body).toString()).toBe(cssBody);
+});
+
+it.each([smallCss, icon])('keeps %s unencoded with immutable caching', async (url) => {
+  const res = await request(url, { 'accept-encoding': 'br' });
+  expect(res.status).toBe(200);
+  expect(res.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+  expect(res.headers['content-encoding']).toBeUndefined();
+  expect(res.headers.vary).toBe(url === smallCss ? 'Accept-Encoding' : undefined);
+  expect(res.body.toString()).toBe(url === smallCss ? 'body{}' : 'png');
 });
 
 it.each([
