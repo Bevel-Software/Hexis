@@ -2723,8 +2723,17 @@ async function buildCoreServices(
   // the layout and the default branch are read per call, so a name the setup
   // save applies lands without a restart, and the distribution's hook sees
   // every composition.
+  // A deployment from before spaces has spaces called after its layout's
+  // folders, and the guide's examples name them. One made since has no such
+  // folders: there an example names a space by its kind.
   const agentGuideSectionsReader: AgentGuideSectionsReader = () =>
-    agentGuideSections(kb.layout, ports.agentGuide, { kbDirName, defaultBranch: kb.branchModel.defaultBranch });
+    agentGuideSections(kb.layout, ports.agentGuide, {
+      kbDirName,
+      defaultBranch: kb.defaultBranchName,
+      ...(firstRepository === null
+        ? { namedAs: { knowledgeBaseDir: '<Knowledge space>', skillsDir: '<Skills & Tools space>', pluginsDir: '<Skills & Tools space>' } }
+        : {}),
+    });
   const agentGuide: AgentGuideReader = async () => joinGuideSections(await agentGuideSectionsReader());
   // The Audit log. Records through the proxy below (every call an external
   // agent makes), reads keys through the key service so their shape is
@@ -2821,8 +2830,9 @@ async function buildCoreServices(
       // read per request so a layout the setup save applies lands without a restart.
       kbLayout: () => kb.layout,
       // The branch the shared rules name as the one people read — a getter
-      // too, so the name in effect is the one an agent is told. Git's own name.
-      defaultBranch: () => kb.branchModel.defaultBranch,
+      // too, so the name in effect is the one an agent is told. Git's own name:
+      // the plain one every space's default branch is passed as.
+      defaultBranch: () => kb.defaultBranchName,
       secretsScope,
       // Read at listing time, by when the hints below exist.
       readOnlyOverrides: () => readOnlyHints.overrides(),

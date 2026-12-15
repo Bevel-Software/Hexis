@@ -2,19 +2,20 @@
 
 ```text
 {{kbDirName}}/
-├── {{knowledgeBaseDir}}/        ← the knowledge itself; organise it however suits you
+├── <Space>/              ← a space: a named place for content, of the Knowledge app or of Skills & Tools
+│   ├── …                 ← its files and folders
+│   └── access.md         ← the access rules of a folder, written by Hexis
 ├── <Name>'s Knowledge/   ← a person's own space, listed for them alone (`my_knowledge_folder`)
-├── {{skillsDir}}/               ← shared skills, organised by who owns them
-├── {{pluginsDir}}/              ← one folder per plugin: its tools, and links to skills
-├── access.md             ← the access rules of a folder, written by Hexis
 └── Nodes/                ← not files of a branch: roles and groups (`Nodes/role/<id>`, `Nodes/group/<id>`)
 ```
 
-(The three root names are this deployment's own: a deployment may rename them
-in its setup screen, and this guide names the folders in effect.)
+Everything is in a space, and a path names its space first:
+`{{kbDirName}}/<Space>/…`. `list_files` on `{{kbDirName}}` shows every space
+you may read. A name in angle brackets is a placeholder: use a name
+`list_files` shows.
 
-Tool paths are workspace-relative, and the workspace root holds this
-repository as the `{{kbDirName}}/` folder: a file in it is
+Tool paths are workspace-relative, and the workspace root holds the spaces
+under the `{{kbDirName}}/` folder: a file is
 `{{kbDirName}}/{{knowledgeBaseDir}}/Foo.md`. Write the prefix where you can, as
 every tool reports paths with it; a path without it is placed under
 `{{kbDirName}}/`, so `{{knowledgeBaseDir}}/Foo.md` and the app's Copy path
@@ -22,21 +23,16 @@ every tool reports paths with it; a path without it is placed under
 `./` and doubled slashes are tidied away; `..`, any other `.` segment,
 backslashes and other absolute paths are refused.
 
-The folders of content at the root are spaces. A deployment may have more
-spaces than these, and a space may be kept in a git repository of its own:
-`list_files` on `{{kbDirName}}` shows every space you may read. Its paths read
-the same, `{{kbDirName}}/<Space>/…` on the default branch. One call takes
-paths in the spaces of one repository; a call that mixes two is refused
-(`space-branch-mismatch`), so make two calls.
+A space may be kept in a git repository of its own. Its paths read the same
+on the default branch. One call takes paths in the spaces of one repository;
+a call that mixes two is refused (`space-branch-mismatch`), so make two calls.
 
-Only those three folders are structural, and `Data/`, `Agents/` and
-`Workflows/` are reserved names on every deployment. Under
-`{{knowledgeBaseDir}}/`, subfolders, naming and whether a topic is one file or
-twenty are yours to decide. `{{skillsDir}}/` holds shared skills at any depth:
-the folder that holds a `SKILL.md` is the skill, and the folders above it are
-ownership (`{{skillsDir}}/<scope>/…/<skill>/SKILL.md`, with its own access rules
-on any scope folder that needs them). `{{pluginsDir}}/` has a layout the
-platform reads:
+In a Knowledge space, subfolders, naming and whether a topic is one file or
+twenty are yours to decide. A Skills & Tools space holds shared skills at any
+depth: the folder that holds a `SKILL.md` is the skill, and the folders above
+it are ownership (`{{skillsDir}}/<scope>/…/<skill>/SKILL.md`, with its own
+access rules on any scope folder that needs them). A plugin, in a Skills &
+Tools space, has a layout the platform reads:
 
 ```text
 {{pluginsDir}}/<Plugin>/plugin.json                  the manifest: what makes the folder a plugin; its `name` is the plugin's identity

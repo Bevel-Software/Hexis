@@ -225,6 +225,13 @@ export interface AgentGuideContext {
    * gets its branch model from the setup screen after the services are built.
    */
   defaultBranch?: string;
+  /**
+   * What the guide's examples call a Knowledge space and a Skills & Tools
+   * space, in place of the layout's folder names. A deployment from before
+   * spaces has spaces called after those folders, and gives none; a
+   * deployment made since has no such folders, and names a space by its kind.
+   */
+  namedAs?: Pick<KbLayout, 'knowledgeBaseDir' | 'skillsDir' | 'pluginsDir'>;
 }
 
 /** The checkout folder's name when none is given — core's own default. */
@@ -287,7 +294,7 @@ export async function agentGuideSections(
             section.body
               .replaceAll('{{kbDirName}}', () => kbDirName)
               .replaceAll('{{defaultBranch}}', () => defaultBranch),
-            resolved,
+            { ...resolved, ...context.namedAs },
           )
     ).trim();
     return { id: section.id, title: titleOf(body, section.id), body };

@@ -191,8 +191,7 @@ export function sharedFileRules(layout: KbLayout, defaultBranch = ''): readonly 
         'moves or deletes one, and an archive lands without it. Change access with set_access. ' +
         'A folder moved or deleted takes its own along, in one change. On a draft, what has access rules of its ' +
         'own, or holds something that has, is not moved or renamed: move it on the default branch. ' +
-        'A platform folder (the root, or a reserved one like ' +
-        `\`${layout.knowledgeBaseDir}/\`), git metadata, and making a platform file or folder at a destination are ` +
+        'The root, a space\'s own top folder, git metadata, and making a platform file at a destination are ' +
         'refused; so is a path that is or crosses a symlink: links are never followed or removed. On a protected ' +
         'branch you must be able to write all a call touches — for a folder, every file under it, at its old and new ' +
         'path. file_stat reports `managed`, `movable` and `deletable` up front.',
