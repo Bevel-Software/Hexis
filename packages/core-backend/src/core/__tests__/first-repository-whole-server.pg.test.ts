@@ -377,24 +377,24 @@ describe.skipIf(!PG_ADMIN_URL)('the first repository: the github-app way, a repo
     PG_TEST_TIMEOUT,
   );
 
-  // PINNED (since 2d63217bf, "A new deployment makes no repository"): settings that name a repository on a host
-  // with no default branch make the deployment count as new (create-core-services.ts: `fromBeforeSpaces` needs a row,
-  // an external source or the managed folder), so firstRow answers null and the "without a default branch" warning is
-  // never logged; only "The environment still sets …" is. The commit says settings naming a repository on a host mark a
-  // deployment from before spaces; whether that covers one ignored for its missing default branch is undecided.
-  it.fails(
-    'keeps its own repository on main when the settings name one on a host without a default branch, and says why',
+  // A deployment that ever ran with settings naming a repository on a host kept its repository in
+  // the managed folder, so it counts as from before spaces. One with neither a row nor that folder is
+  // new: settings naming a host repository with no default branch make no repository, and are
+  // ignored with the one warning that the environment still sets them.
+  it(
+    'makes no repository when the settings name one on a host without a default branch and nothing was kept, and says the settings are ignored',
     async () => {
       const d = await existingDeployment();
       const s = await start(d, { settingsEnv: { GIT_MODE: 'token', KB_REPO_URL: d.repositoryUrl, GIT_TOKEN: TOKEN } });
-      const row = await firstRow(d.db);
-      expect(row).toMatchObject({ source: 'managed', url: null, defaultBranch: 'main', credentialSealed: null });
-      const said = warnings(s.lines).join('\n');
-      expect(said).toContain('without a default branch');
-      expect(said).not.toContain(TOKEN);
+      expect(await firstRow(d.db)).toBeNull();
+      expect(existsSync(join(d.root, 'backups', 'managed-repository'))).toBe(false);
+      const said = warnings(s.lines);
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain('The environment still sets what used to name the deployment');
+      expect(said.join('\n')).not.toContain('without a default branch');
+      expect(said.join('\n')).not.toContain(TOKEN);
       expect((await s.call('GET', '/setup/status')).body).toMatchObject({ complete: true });
-      const registry = await registryOver(d);
-      expect(registry.urlOf('primary')).toBe(join(d.root, 'backups', 'managed-repository', 'primary', 'knowledge-base.git'));
+      expect(d.host.attempts).toEqual([]);
     },
     PG_TEST_TIMEOUT,
   );
