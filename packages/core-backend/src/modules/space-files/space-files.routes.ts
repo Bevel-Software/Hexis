@@ -137,6 +137,21 @@ export function createSpaceFilesRoutes(deps: SpaceFilesRoutesDeps): express.Rout
     res.json({ path, removed: await deps.files.remove(spaceId, path) });
   }));
 
+  // The files removed from the space, still recoverable until the retention window passes.
+  router.get('/:id/removed', route(async (spaceId, _req, res) => {
+    const removed = await deps.files.removed(spaceId);
+    res.json({ removed: removed.map((node) => ({ id: node.id, path: node.path, name: node.name, removedAt: node.deletedAt })) });
+  }));
+
+  router.post('/:id/removed/:nodeId/restore', route(async (spaceId, req, res) => {
+    const back = await deps.files.bringBack(spaceId, String(req.params.nodeId ?? ''), req.userId ?? null);
+    if (!back) {
+      res.status(404).json({ error: 'There is no such removed file.', kind: 'space-file-not-found' });
+      return;
+    }
+    res.json({ path: back.path });
+  }));
+
   router.get('/:id/versions', route(async (spaceId, req, res) => {
     const path = pathOf(req.query.path, 'path');
     const node = await fileAt(spaceId, path, res);

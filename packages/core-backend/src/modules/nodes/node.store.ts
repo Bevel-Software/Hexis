@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { and, eq, isNotNull, isNull, like, notLike, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, like, lt, notLike, or, sql, type SQL } from 'drizzle-orm';
 import type { DbExecutor } from '../database/index.js';
 import { nodes, pgErrorCode } from '../database/index.js';
 import { NodeRefusedError, assertNodePath, folderPrefix, likeLiteral } from './node-path.js';
@@ -265,6 +265,23 @@ export class DbNodeStore implements INodeStore {
   async purge(id: string, tx?: DbExecutor): Promise<boolean> {
     const gone = await (tx ?? this.db).delete(nodes).where(eq(nodes.id, id)).returning({ id: nodes.id });
     return gone.length > 0;
+  }
+
+  async deletedIn(spaceId: string, tx?: DbExecutor): Promise<NodeRecord[]> {
+    const rows = await (tx ?? this.db)
+      .select()
+      .from(nodes)
+      .where(and(eq(nodes.spaceId, spaceId), isNotNull(nodes.deletedAt), isNotNull(nodes.path)))
+      .orderBy(sql`${nodes.deletedAt} desc`);
+    return rows.map(toRecord);
+  }
+
+  async purgeDeletedBefore(date: Date, tx?: DbExecutor): Promise<number> {
+    const gone = await (tx ?? this.db)
+      .delete(nodes)
+      .where(and(isNotNull(nodes.deletedAt), lt(nodes.deletedAt, date)))
+      .returning({ id: nodes.id });
+    return gone.length;
   }
 
   async purgeUnder(spaceId: string, tx?: DbExecutor): Promise<number> {

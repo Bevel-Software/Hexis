@@ -54,15 +54,14 @@ describe('libraryFilterForPath ↔ pathForLibraryFilter', () => {
 
 /**
  * Where "back" goes from an item page. The plugin is named by its IDENTITY
- * (resolved by the caller through the catalog) but a personal shelf is a
- * place decided by the FOLDER — a personal item's identity is null, and it
- * must still go home to "Yours".
+ * (resolved by the caller through the catalog), else by its folder — an old
+ * personal plugin folder is named like any other.
  */
 describe('libraryHomeForItemPath', () => {
-  it('sends a personal item to Yours even though it has no plugin identity', () => {
+  it('names an old personal plugin folder like any plugin, never "Personal plugin"', () => {
     expect(libraryHomeForItemPath('Plugins/personal-u1/skills/notes', null)).toEqual({
-      label: 'Personal plugin',
-      path: `${LIBRARY_ROOT}/yours`,
+      label: 'personal-u1',
+      path: pathForPlugin('personal-u1'),
     });
   });
 

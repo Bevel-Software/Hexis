@@ -463,6 +463,21 @@ export const CORE_SETTINGS: SettingDef[] = [
 
   {
     /**
+     * How long earlier versions and deleted files of spaces kept in the
+     * database stay: a number of days, a year when unset, zero or less for
+     * ever (D95). Read at every sweep. Set by the environment variable: the
+     * setup screen has no field for it yet, so it is not taken from a save.
+     */
+    key: 'versionRetentionDays',
+    envVar: 'VERSION_RETENTION_DAYS',
+    section: 'audit',
+    internal: true,
+    blankMeansDefault: true,
+    validate: (v) => (parseRetentionWindow(v) === null ? 'Enter a whole number of days, or 0 to keep versions for ever.' : null),
+  },
+
+  {
+    /**
      * The read-only hints an admin set on the Tools page, overriding a
      * platform tool's or a code-mode meta-tool's built-in one: a JSON map from
      * tool name to `true`/`false`. Written by the Tools page's admin route

@@ -47,7 +47,16 @@ import {
   type SpaceSummary,
   type SpaceView,
 } from '../modules/spaces/index.js';
-import { AddressableKinds, DbNodeStore, DbNodeVersionStore, NodeRefusedError, type INodeStore, type INodeVersionStore } from '../modules/nodes/index.js';
+import {
+  AddressableKinds,
+  DbNodeStore,
+  DbNodeVersionStore,
+  NodeRefusedError,
+  NodeRetention,
+  versionRetentionDaysFrom,
+  type INodeStore,
+  type INodeVersionStore,
+} from '../modules/nodes/index.js';
 import { SpaceFiles } from '../modules/space-files/index.js';
 import { ChangeRunner, DbChangeQueue, mergeTexts } from '../modules/change-queue/index.js';
 import { DbAccessRequestStore, DbAccessRules, DbPrincipalStore, FOLDER_KIND, SPACE_KIND, type IAccessRules } from '../modules/access-index/index.js';
@@ -1107,7 +1116,23 @@ async function buildCoreServices(
   // dropped on every worker when one changes (the signal). The access model
   // reads them for every repository and branch.
   const nodeStore = new DbNodeStore(db);
-  const nodeVersions = new DbNodeVersionStore(db);
+  const storedVersions = new DbNodeVersionStore(db);
+  // Versions and deleted nodes are kept for a year by default (D95). The
+  // sweep is asked for when a version is saved, and never awaited by it.
+  const nodeRetention = new NodeRetention({
+    versions: storedVersions,
+    nodes: nodeStore,
+    days: () => versionRetentionDaysFrom(settings.resolve('versionRetentionDays')),
+  });
+  const nodeVersions: INodeVersionStore = {
+    record: async (nodeId, snapshot, tx) => {
+      await storedVersions.record(nodeId, snapshot, tx);
+      void nodeRetention.maybeSweep();
+    },
+    list: (nodeId) => storedVersions.list(nodeId),
+    get: (nodeId, version) => storedVersions.get(nodeId, version),
+    pruneOlderThan: (date, tx) => storedVersions.pruneOlderThan(date, tx),
+  };
   // The same save writes the index of them in `principals` and `principal_members`.
   const principalStore = new DbPrincipalStore(db);
   const rolesGroupsStore = new DbRolesGroupsStore(db, nodeStore, nodeVersions, principalStore);

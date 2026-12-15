@@ -7,7 +7,10 @@ import { formatRelativeTime } from '../../../lib/utils';
 import {
   ensurePersonalSpace,
   listPersonalFiles,
+  listPersonalRemoved,
   listPersonalVersions,
+  restorePersonalRemoved,
+  type PersonalRemoved,
   makePersonalFolder,
   movePersonalEntry,
   readPersonalFile,
@@ -23,6 +26,48 @@ import {
 import { useSpaces } from '../state/spaces-context';
 import { personalSpaceAddress } from '../utils/personal-space-address';
 import { SPACE_APP_ROOT } from '../utils/space-address';
+
+/**
+ * The files removed from the space that can still be brought back. Closed
+ * until asked for: most visits are not about a removed file. A restored
+ * file returns where it was, with its versions.
+ */
+function RemovedFiles({ spaceId, busy, restore }: { spaceId: string; busy: boolean; restore: (id: string) => Promise<void> }) {
+  const [removed, setRemoved] = useState<PersonalRemoved[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const read = () =>
+    listPersonalRemoved(spaceId).then(
+      (list) => {
+        setFailed(false);
+        setRemoved(list);
+      },
+      () => setFailed(true),
+    );
+  return (
+    <section aria-label="Deleted files" className="flex flex-col gap-2">
+      <div>
+        <Button size="sm" leadingIcon={<Trash2 size={13} />} onClick={() => void (removed ? Promise.resolve(setRemoved(null)) : read())}>
+          Deleted files
+        </Button>
+      </div>
+      {failed && <p className="text-ui text-ink-faint">The deleted files could not be read.</p>}
+      {removed && (
+        <ul className="flex flex-col gap-0.5 rounded-sm border border-line p-2 text-ui" data-testid="personal-space-removed">
+          {removed.length === 0 && <li className="text-ink-faint">Nothing deleted here can be brought back.</li>}
+          {removed.map((file) => (
+            <li key={file.id} className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate text-ink-muted">{file.path}</span>
+              <span className="text-meta text-ink-faint">deleted {formatRelativeTime(file.removedAt)}</span>
+              <Button size="sm" disabled={busy} onClick={() => void restore(file.id).then(read)}>
+                Restore
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
 
 const parentOf = (path: string): string => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
@@ -296,7 +341,12 @@ export function PersonalSpacePage() {
           </ul>
         </aside>
         <main className="min-w-0 flex-1 overflow-y-auto p-6">
-          {!isFile && <p className="text-ui text-ink-faint">Open a page, or make a new one.</p>}
+          {!isFile && (
+            <div className="flex max-w-3xl flex-col gap-4">
+              <p className="text-ui text-ink-faint">Open a page, or make a new one.</p>
+              <RemovedFiles spaceId={space.id} busy={busy} restore={(id) => change(() => restorePersonalRemoved(space.id, id))} />
+            </div>
+          )}
           {isFile && (
             <div className="mx-auto flex max-w-3xl flex-col gap-3">
               <div className="flex items-center gap-2">

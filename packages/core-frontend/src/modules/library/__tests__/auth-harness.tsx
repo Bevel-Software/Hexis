@@ -18,7 +18,7 @@ import { AuthContext, type AuthContextValue } from '../../auth/state/auth.contex
 /** The name every Library suite expects to see reflected back. */
 export const TEST_USER_NAME = 'Juan Viera';
 
-/** What `personalPluginName()` produces — the own-space heading, one name for everyone. */
+/** The label the removed "Personal plugin" row and page wore: tests assert it is gone. */
 export const TEST_PERSONAL_GROUP = 'Personal plugin';
 
 export function authValue(over: Partial<AuthContextValue> = {}): AuthContextValue {

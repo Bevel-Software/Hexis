@@ -217,11 +217,14 @@ describe('LibraryRoutes', () => {
     expect(await screen.findByRole('heading', { name: 'Everything', level: 1 })).toBeInTheDocument();
     expect(within(nav()).getByRole('button', { name: /^Everything/ })).toHaveAttribute('aria-current', 'true');
     expect(within(nav()).getByRole('button', { name: /^Owned by me/ })).toHaveAttribute('aria-current', 'false');
-    // The plugin rows: the caller's own space first, then the index.
+    // The plugin rows are the index alone: no personal row leads them any more (D121).
     expect(await within(main()).findByRole('heading', { name: 'Plugins', level: 2 })).toBeInTheDocument();
-    expect(within(main()).getByRole('button', { name: new RegExp(`^${TEST_PERSONAL_GROUP}`) })).toBeInTheDocument();
     expect(within(main()).getByRole('button', { name: /^GTM/ })).toBeInTheDocument();
+    expect(within(main()).queryByRole('button', { name: new RegExp(`^${TEST_PERSONAL_GROUP}`) })).toBeNull();
+    expect(screen.queryByText(TEST_PERSONAL_GROUP)).toBeNull();
     expect(screen.getByTestId('library-card-skill-outreach')).toBeInTheDocument();
+    // An item in no plugin is still a card of Everything.
+    expect(screen.getByTestId('library-card-skill-scratch')).toBeInTheDocument();
   });
 
   /**
@@ -235,7 +238,6 @@ describe('LibraryRoutes', () => {
     ['Everything', '/skills-and-tools', 'Everything'],
     ['a group', '/skills-and-tools/teams/GTM%20Team', 'GTM Team'],
     ['a plugin', '/skills-and-tools/plugins/GTM', 'GTM'],
-    ['your own space', '/skills-and-tools/yours', TEST_PERSONAL_GROUP],
   ])('the title of %s keeps its ink', async (_what, path, heading) => {
     renderAt(path);
     await screen.findByRole('heading', { name: heading, level: 1 });
@@ -273,17 +275,15 @@ describe('LibraryRoutes', () => {
     expect(await within(main()).findByRole('button', { name: /^GTM/ })).toBeInTheDocument();
     expect(within(main()).queryByRole('button', { name: /^Ops/ })).toBeNull();
     expect(within(main()).queryByRole('button', { name: /^Product/ })).toBeNull();
+    // No personal row leads Owned by me either.
+    expect(within(main()).queryByRole('button', { name: new RegExp(`^${TEST_PERSONAL_GROUP}`) })).toBeNull();
+    expect(screen.queryByText(TEST_PERSONAL_GROUP)).toBeNull();
   });
 
-  it("/skills-and-tools/yours is the caller's own plugin, as a plugin page", async () => {
+  it('/skills-and-tools/yours, the old personal plugin page, lands on the personal Skills & Tools space', async () => {
     renderAt('/skills-and-tools/yours');
-    expect(await screen.findByRole('heading', { name: TEST_PERSONAL_GROUP, level: 1 })).toBeInTheDocument();
-    // Your own space is not a group: no nav row for it, and nothing else lights up.
-    expect(within(nav()).queryByRole('button', { name: new RegExp(`^${TEST_PERSONAL_GROUP}`) })).toBeNull();
-    expect(within(nav()).queryByRole('button', { current: true })).toBeNull();
-    expect(screen.getByRole('heading', { name: 'Skills', level: 2 })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Tools', level: 2 })).toBeInTheDocument();
-    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toBeInTheDocument();
+    await waitFor(() => expect(pathname()).toBe('/personal/skills'));
+    expect(screen.queryByRole('heading', { name: TEST_PERSONAL_GROUP })).toBeNull();
   });
 
   it('lists the teams in the nav, and a team row opens what that team can use', async () => {
@@ -401,7 +401,7 @@ describe('LibraryRoutes', () => {
     }
   });
 
-  it('marks a plugin Private on its row when its access.md says so — and your own space always', async () => {
+  it('marks a plugin Private on its row when its access.md says so', async () => {
     pluginsMock.listPlugins.mockResolvedValue([
       ...PLUGINS,
       { ...PLUGINS[0]!, name: 'Mine', folders: ['Plugins/Mine'], canWrite: false, isOwner: false, isPrivate: true },
@@ -413,9 +413,8 @@ describe('LibraryRoutes', () => {
     const gtm = within(main()).getByRole('button', { name: /^GTM/ });
     expect(within(gtm).getByText('Owner')).toBeInTheDocument();
     expect(within(gtm).queryByText('Private')).toBeNull();
-    // The personal space is private by construction.
-    const own = within(main()).getByRole('button', { name: new RegExp(`^${TEST_PERSONAL_GROUP}`) });
-    expect(within(own).getByText('Private')).toBeInTheDocument();
+    // And no personal row stands beside them.
+    expect(within(main()).queryByRole('button', { name: new RegExp(`^${TEST_PERSONAL_GROUP}`) })).toBeNull();
   });
 
   it('sends /plugins alone home: a plugin has a page, the word has none', async () => {
@@ -584,11 +583,11 @@ describe('LibraryRoutes', () => {
     expect(await screen.findByTestId('library-card-skill-outreach')).toBeInTheDocument();
   });
 
-  it('keeps the own-space row on screen while the plugin index is still loading', async () => {
+  it('shows the rows the catalog proves while the plugin index is still loading, and no personal row', async () => {
     pluginsMock.listPlugins.mockReturnValue(new Promise<PluginSummary[]>(() => {}));
     renderAt('/skills-and-tools');
     expect(await screen.findByText('Loading plugins…')).toBeInTheDocument();
-    expect(within(main()).getByRole('button', { name: new RegExp(`^${TEST_PERSONAL_GROUP}`) })).toBeInTheDocument();
+    expect(within(main()).queryByRole('button', { name: new RegExp(`^${TEST_PERSONAL_GROUP}`) })).toBeNull();
     // And what the catalog proves is there is a row already: the index is not the only witness.
     expect(within(main()).getByRole('button', { name: /^GTM/ })).toBeInTheDocument();
   });
@@ -1002,6 +1001,23 @@ describe('LibraryRoutes: spaces', () => {
     expect(within(main()).queryByTestId('library-row-skill-scratch')).toBeNull();
     // Everything is no longer the page on screen.
     expect(within(nav()).getByRole('button', { name: /^Everything/ })).toHaveAttribute('aria-current', 'false');
+  });
+
+  // D121: an item in no plugin has no personal row to live under; it is listed
+  // where it lies, on Everything and on its space's page, and no personal row
+  // stands on either.
+  it('lists an item in no plugin on Everything and on its space\'s page, with no personal row', async () => {
+    renderWithSpaces('/skills-and-tools', [SKILLS, PLUGINS_SPACE]);
+    await screen.findByRole('heading', { name: 'Everything', level: 1 });
+    expect(await within(main()).findByTestId('library-card-skill-scratch')).toBeInTheDocument();
+    expect(within(main()).queryByRole('button', { name: new RegExp(`^${TEST_PERSONAL_GROUP}`) })).toBeNull();
+
+    fireEvent.click(within(nav()).getByRole('button', { name: 'Skills' }));
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/Skills'));
+    expect(await screen.findByRole('heading', { name: 'Skills', level: 1 })).toBeInTheDocument();
+    expect(await within(main()).findByTestId('library-row-skill-scratch')).toBeInTheDocument();
+    expect(within(main()).queryByTestId('library-row-skill-outreach')).toBeNull();
+    expect(screen.queryByText(TEST_PERSONAL_GROUP)).toBeNull();
   });
 
   it('goes home when the address names no space the person may open, in this app', async () => {

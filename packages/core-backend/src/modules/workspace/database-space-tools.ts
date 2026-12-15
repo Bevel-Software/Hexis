@@ -42,7 +42,7 @@ const LISTED_FILES = 100;
 const APPLIED_AT_ONCE = 'A personal space has no drafts: the change applies at once, whatever branch you named. The earlier text is kept as a version.';
 
 export interface DatabaseSpaceToolsDeps {
-  spaces: Pick<ISpaceDirectory, 'resolve' | 'spaces'>;
+  spaces: Pick<ISpaceDirectory, 'resolve' | 'spaces' | 'spacePathOf'>;
   files: SpaceFiles;
   kbDirName: string;
   /** Asked before a file is read: the deployment's read hook, as for a repository file. */
@@ -542,6 +542,24 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
       dest: pathOf(to.space, to.path),
       branch,
       kbDirName,
+      // The paths here are by space. A root link written before spaces names
+      // its file from the repository's root: read as the same file by its
+      // space, and written by its space from then on, as on a draft.
+      rooted: {
+        read: (path) => {
+          const key = from.space.repositoryKey;
+          if (key === null || !path.startsWith(`${kbDirName}/`)) return path;
+          const below = path.slice(kbDirName.length + 1);
+          try {
+            if (spaces.resolve(branch, below).space !== null) return path;
+          } catch {
+            return path;
+          }
+          const bySpace = spaces.spacePathOf(key, below);
+          return bySpace === null ? path : `${kbDirName}/${bySpace}`;
+        },
+        write: (path) => path,
+      },
       allFiles: [...nodes.keys()],
       canRead: async (paths) => new Map(await Promise.all(paths.map(async (p) => [p, await mayRead(from, ctx, rulesPathOf(p))] as const))),
       writeBlocked: async (paths) => {

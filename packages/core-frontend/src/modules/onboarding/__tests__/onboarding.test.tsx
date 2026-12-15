@@ -229,7 +229,7 @@ describe('WelcomePage', () => {
       <Routes>
         <Route path={WELCOME_PATH} element={<WelcomePage />} />
         <Route path="/skills-and-tools" element={<div>library</div>} />
-        <Route path="/skills-and-tools/yours" element={<div>your plugin</div>} />
+        <Route path="/personal/skills" element={<div>your skills space</div>} />
       </Routes>,
       auth,
       WELCOME_PATH,
@@ -493,17 +493,16 @@ describe('WelcomePage', () => {
     });
   });
 
-  // Exact, not a substring: `/skills-and-tools` is a PREFIX of the personal
-  // plugin's path, so a loose match would pass even if Done dropped someone in
-  // the whole company's catalog instead of their own shelf.
-  it('Done concludes: server write + landing in your own plugin', async () => {
+  // Exact, not a substring: the personal Skills & Tools space (D121), not the
+  // whole company's catalog and not the old personal plugin page.
+  it('Done concludes: server write + landing in your personal skills space', async () => {
     mountPage();
     await userEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(authFetchMock).toHaveBeenCalledWith(
       '/api/auth/onboarding-done',
       expect.objectContaining({ method: 'POST' }),
     );
-    expect(screen.getByTestId('pathname')).toHaveTextContent(/^\/skills-and-tools\/yours$/);
+    expect(screen.getByTestId('pathname')).toHaveTextContent(/^\/personal\/skills$/);
   });
 
   // Both exits, one destination: stated as its own fact so a future change to
@@ -575,13 +574,12 @@ describe('WelcomePage', () => {
     expect(screen.getAllByRole('radio').map((o) => o.getAttribute('tabindex'))).toEqual(['0', '-1', '-1', '-1']);
   });
 
-  // Into the person's OWN plugin, not the whole catalog — the same place the
-  // sidebar's personal row goes.
-  it('the skip link leaves for your own plugin, without concluding', async () => {
+  // Into the person's OWN space, not the whole catalog.
+  it('the skip link leaves for your personal skills space, without concluding', async () => {
     mountPage();
     await userEvent.click(screen.getByRole('button', { name: /Go to your skills/ }));
     expect(authFetchMock).not.toHaveBeenCalled();
-    expect(screen.getByTestId('pathname')).toHaveTextContent('/skills-and-tools/yours');
+    expect(screen.getByTestId('pathname')).toHaveTextContent(/^\/personal\/skills$/);
   });
 
   /**
@@ -601,7 +599,7 @@ describe('WelcomePage', () => {
         <AppRegistryContext.Provider value={{ ...EMPTY_REGISTRY, welcomeExit }}>
           <Routes>
             <Route path={WELCOME_PATH} element={<WelcomePage />} />
-            <Route path="/skills-and-tools/yours" element={<div>your plugin</div>} />
+            <Route path="/personal/skills" element={<div>your skills space</div>} />
             <Route path="/knowledge" element={<div>knowledge</div>} />
           </Routes>
         </AppRegistryContext.Provider>,
@@ -628,11 +626,11 @@ describe('WelcomePage', () => {
       expect(screen.queryByRole('button', { name: /Go to your skills/ })).not.toBeInTheDocument();
     });
 
-    it('falls back to the skills shelf when a registry sets nothing', async () => {
+    it('falls back to the personal skills space when a registry sets nothing', async () => {
       mountWithExit(undefined);
       expect(screen.getByRole('button', { name: /Go to your skills/ })).toBeInTheDocument();
       await userEvent.click(screen.getByRole('button', { name: 'Done' }));
-      expect(screen.getByTestId('pathname')).toHaveTextContent('/skills-and-tools/yours');
+      expect(screen.getByTestId('pathname')).toHaveTextContent(/^\/personal\/skills$/);
     });
   });
 });

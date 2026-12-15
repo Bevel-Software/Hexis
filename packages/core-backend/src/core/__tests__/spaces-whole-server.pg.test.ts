@@ -1294,7 +1294,7 @@ describe.skipIf(!PG_ADMIN_URL)('the start writes nothing into a repository, thro
   };
 
   it(
-    "keeps a 0.46 repository's files as they are, lists its plugin, runs a distribution's step after the roles import, and imports the roles once",
+    "brings a 0.46 repository's plugins to the current layout once, lists its plugins, runs a distribution's step after the roles import, and imports the roles once",
     async () => {
       let core: Awaited<ReturnType<typeof createCoreServices>> | null = null;
       const saw: string[] = [];
@@ -1316,22 +1316,31 @@ describe.skipIf(!PG_ADMIN_URL)('the start writes nothing into a repository, thro
       await p.settled();
       const git = async (...args: string[]) => (await run('git', args, { cwd: p.repository })).stdout;
       const subjects = (await git('log', '--format=%s', 'main')).split('\n').filter(Boolean);
-      expect(subjects.filter((subject) => subject !== MIRROR)).toEqual([expect.stringContaining('marker'), 'Seed test knowledge base']);
-      // Every file of the seed is there, byte for byte, but the space access.md files the mirror owns.
+      // The first start on this release runs the one migration from before
+      // spaces (UPGRADING.md): the 0.46 plugin folders are brought to the
+      // current layout, and the distribution's marker goes in the same commit.
+      expect(subjects.filter((subject) => subject !== MIRROR)).toEqual(['Reorganise Plugins/ to the Agent Plugins layout', 'Seed test knowledge base']);
+      expect(await git('log', '--format=%B', 'main')).toContain('The distribution wrote its marker');
+      // Every file of the seed is there, byte for byte, at its place in the current layout, but the space access.md files the mirror owns.
+      const MOVED: Record<string, string> = {
+        'Plugins/Sales/prospecting/SKILL.md': 'Plugins/Sales/skills/prospecting/SKILL.md',
+        'Plugins/Old Kit/kit/SKILL.md': 'Plugins/Old Kit/skills/kit/SKILL.md',
+      };
       const seedFiles = { ...LAYOUT_046, 'roles.yaml': 'roles:\n  Admin:\n    - admin@example.com\n', 'KnowledgeBase/Guide.md': '---\nid: guide\n---\n# Guide\n' };
-      for (const [file, text] of Object.entries(seedFiles)) expect(await p.committed(p.repository, file), file).toBe(text);
+      const seedAt = Object.fromEntries(Object.entries(seedFiles).map(([file, text]) => [MOVED[file] ?? file, text]));
+      for (const [file, text] of Object.entries(seedAt)) expect(await p.committed(p.repository, file), file).toBe(text);
       const files = (await git('ls-tree', '-r', '--name-only', 'main')).split('\n').filter(Boolean);
-      const added = files.filter((file) => !(file in seedFiles) && !/^(KnowledgeBase|Skills|Plugins)\/\.gitkeep$/.test(file));
-      expect(added.filter((file) => !/^(KnowledgeBase|Skills|Plugins)\/access\.md$/.test(file))).toEqual(['Distribution/marker.md']);
-      expect(files).not.toContain('Plugins/Old Kit/plugin.json');
+      for (const old of Object.keys(MOVED)) expect(files).not.toContain(old);
+      const added = files.filter((file) => !(file in seedAt) && !/^(KnowledgeBase|Skills|Plugins)\/\.gitkeep$/.test(file));
+      expect(added.filter((file) => !/^(KnowledgeBase|Skills|Plugins)\/access\.md$/.test(file)).sort()).toEqual(['Distribution/marker.md', 'Plugins/Old Kit/plugin.json']);
 
-      // The plugin is listed; the legacy folder with no plugin.json is not a plugin.
+      // Both plugins are listed: the legacy folder got its plugin.json.
       const plugins = await eventually('the plugin listed', async () => {
         const listed = ((await p.call('GET', '/plugins')).body.plugins ?? []) as Array<{ name: string }>;
         return listed.some((plugin) => plugin.name === 'sales') ? listed : null;
       }, 20_000);
       expect(plugins.map((plugin) => plugin.name)).toContain('sales');
-      expect(plugins.map((plugin) => plugin.name).join(',')).not.toMatch(/old[- ]kit/i);
+      expect(plugins.map((plugin) => plugin.name).join(',')).toMatch(/old[- ]kit/i);
 
       // The default branch's working copy is clean.
       const dir = join(await p.core.workspaceService.getWorkspacePath('~primary~main'), KB);

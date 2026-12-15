@@ -441,9 +441,9 @@ export type KbHref =
       path: string;
       hash: string;
       /**
-       * The path was written from the root (`/<kb folder>/…` or
-       * `<kb folder>/…`), not relative to its file: its first part may name
-       * a space, which is how a file in another space is linked (D31).
+       * The path was written from the root (`/<kb folder>/…`), not relative
+       * to its file: its first part may name a space, which is how a file in
+       * another space is linked (D31).
        */
       rooted?: boolean;
     };
@@ -541,7 +541,7 @@ export function resolveKbHref(
     branch: null,
     path: repair(resolveRelativePath(basePath, written)),
     hash,
-    rooted: written.startsWith('/') || (kbDirName !== null && written.startsWith(`${kbDirName}/`)),
+    rooted: written.startsWith('/'),
   };
 }
 
