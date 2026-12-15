@@ -50,6 +50,7 @@ export {
 // Space paths at the edge of the agent tools: in before a handler runs, out in what it reports.
 export {
   ANSWERED_PATH_KEYS,
+  SENTENCE_KEYS,
   toWorkspaceArgs,
   withBranchesInSpace,
   withOutwardPaths,

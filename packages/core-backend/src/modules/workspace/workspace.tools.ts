@@ -15,7 +15,7 @@ import type { IRoutineWritePolicy } from './routine-write-policy.js';
 import type { ToolHandlerFactory } from '../tool-helpers/index.js';
 import { requireInternalSource, requireExternalSource } from '../tool-auth/index.js';
 import { workspaceIdForBranch } from '../../shared/workspace-id.js';
-import { ANSWERED_PATH_KEYS, toWorkspaceArgs, withOutwardPaths, type ISpaceDirectory } from '../spaces/index.js';
+import { ANSWERED_PATH_KEYS, SENTENCE_KEYS, toWorkspaceArgs, withOutwardPaths, type ISpaceDirectory } from '../spaces/index.js';
 import { parseNodeAddress, type AddressableKinds } from '../nodes/index.js';
 import { createNodeAddressTools } from './node-address-tools.js';
 import { IN_GIT, createDatabaseSpaceTools, type SearchOnDraft } from './database-space-tools.js';
@@ -2339,12 +2339,15 @@ export function registerWorkspaceTools(
           // from its root; a space of the first repository is its folder
           // there, and nothing changes.
           const skip = spec.everyBranch ? (value: string) => isTmpRef(value) || isNodeAddress(value) : isTmpRef;
-          const placed = spaces ? toWorkspaceArgs(spaces, kbDirName, named, { skip }) : null;
+          // The access rules name a path without the repository folder in front, in a refusal and in its reason.
+          const placed = spaces ? toWorkspaceArgs(spaces, kbDirName, named, { skip, bareNames: true }) : null;
           const normalized = placed?.args ?? named;
           // What a handler answers names paths of the repository it ran in:
           // turned back into the paths the caller would pass.
           const answered = <T,>(result: T): T =>
-            placed && !placed.same ? withOutwardPaths(result, ANSWERED_PATH_KEYS, placed.outward) : result;
+            placed && !placed.same
+              ? withOutwardPaths(withOutwardPaths(result, ANSWERED_PATH_KEYS, placed.outward), SENTENCE_KEYS, placed.said)
+              : result;
           // The checkout's own name is reserved at the repository root on this
           // surface too. The routes meet that rule inside `WorkspaceService`;
           // these tools write through the locking filesystem, which never

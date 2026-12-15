@@ -91,9 +91,14 @@ export interface WorkspaceArgs {
    * that reads that one in a message tries it next.
    */
   readonly refusal: (err: unknown) => unknown;
+  /** A sentence of an answer (`SENTENCE_KEYS`), with the paths it quotes turned the same way. */
+  readonly said: (text: string) => string;
   /** Nothing was changed: every path leads where it reads. */
   readonly same: boolean;
 }
+
+/** The keys under which an answer or a refusal says a sentence that may quote a path. */
+export const SENTENCE_KEYS: ReadonlySet<string> = new Set(['message', 'reason']);
 
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -122,7 +127,7 @@ export function toWorkspaceArgs(
   options: ToWorkspaceArgsOptions = {},
 ): WorkspaceArgs {
   const given = typeof args.branch === 'string' && args.branch !== '' ? args.branch : null;
-  const untouched: WorkspaceArgs = { args, branch: given, outward: (path) => path, refusal: (err) => err, same: true };
+  const untouched: WorkspaceArgs = { args, branch: given, outward: (path) => path, said: (text) => text, refusal: (err) => err, same: true };
   if (given === null) return untouched;
 
   let branch: string | null = null;
@@ -191,26 +196,35 @@ export function toWorkspaceArgs(
     const under = bareLongestFirst.find((p) => path === p || path.startsWith(`${p}/`));
     return under === undefined ? path : `${bare.get(under)!}${path.slice(under.length)}`;
   };
+  // A sentence with every path in it as the caller would pass it. One pass,
+  // so nothing is turned twice: a quoted workspace path (also a folder above
+  // or below the ones passed), then a passed path as the handler took it,
+  // longest first because a folder's path starts its files' paths, then,
+  // where the handler names paths bare, a quoted bare one.
+  const longestFirst = [...passedAs.keys()].sort((a, b) => b.length - a.length);
+  const named = new RegExp(
+    [
+      `(?<=")${escaped(kbDirName)}(?:/[^"]*)?(?=")`,
+      ...longestFirst.map(escaped),
+      ...bareLongestFirst.map((path) => `(?<=")${escaped(path)}(?=["/])`),
+    ].join('|'),
+    'g',
+  );
+  const said = (text: string): string => text.replace(named, (path) => passedAs.get(path) ?? bare.get(path) ?? outward(path));
   const refusal = (err: unknown): unknown => {
-    if (passedAs.size === 0 || !(err instanceof Error)) return err;
-    // Longest first, in one pass: a folder's path is the start of its files' paths.
-    const longestFirst = [...passedAs.keys()].sort((a, b) => b.length - a.length);
-    const named = new RegExp(
-      [...longestFirst.map(escaped), ...bareLongestFirst.map((path) => `(?<=")${escaped(path)}(?=["/])`)].join('|'),
-      'g',
-    );
-    err.message = err.message.replace(named, (path) => passedAs.get(path) ?? bare.get(path) ?? path);
+    if (!(err instanceof Error)) return err;
+    err.message = said(err.message);
     // A tool's refusal carries its fields as `details`, a domain refusal as `payload`.
     const carrier = err as { details?: unknown; payload?: unknown };
-    if (carrier.details && typeof carrier.details === 'object') {
-      carrier.details = withOutwardPaths(carrier.details, ANSWERED_PATH_KEYS, outwardEither);
-    }
-    if (carrier.payload && typeof carrier.payload === 'object') {
-      carrier.payload = withOutwardPaths(carrier.payload, ANSWERED_PATH_KEYS, outwardEither);
-    }
+    const turned = (fields: unknown): unknown =>
+      fields && typeof fields === 'object'
+        ? withOutwardPaths(withOutwardPaths(fields, ANSWERED_PATH_KEYS, outwardEither), SENTENCE_KEYS, said)
+        : fields;
+    carrier.details = turned(carrier.details);
+    carrier.payload = turned(carrier.payload);
     return err;
   };
-  return { args: out, branch: ran, outward, refusal, same: !changed };
+  return { args: out, branch: ran, outward, said, refusal, same: !changed };
 }
 
 /**
