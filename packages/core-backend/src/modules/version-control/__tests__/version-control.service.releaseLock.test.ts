@@ -1,5 +1,5 @@
 import { primaryBranch } from '../../../__tests__/branch-refs.js';
-import { describe, it, expect, vi, beforeEach, type Mock, type MockInstance } from 'vitest';
+import { describe, it, expect, vi, beforeEach, type MockInstance } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import type { AuthUser, Change } from '@bevel-software/platform-shared';
 import type { GitService } from '../git/git.service.js';

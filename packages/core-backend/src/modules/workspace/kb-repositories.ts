@@ -30,6 +30,8 @@ export interface IKbRepositories {
 export interface KbRepositoriesOptions {
   /** The keys of the repositories the deployment has beside its first, read at every use. */
   otherKeys: () => readonly string[];
+  /** Whether the deployment has the repository it was set up with before spaces. Absent: it has. */
+  hasPrimary?: () => boolean;
   /** Build the repository with this key. Called once per key, on first use. */
   make: (repositoryKey: string) => IKbRepository;
 }
@@ -45,7 +47,7 @@ export class KbRepositories implements IKbRepositories {
   ) {}
 
   ofKey(repositoryKey: string): IKbRepository | null {
-    if (repositoryKey === PRIMARY_REPOSITORY_KEY) return this.primary;
+    if (repositoryKey === PRIMARY_REPOSITORY_KEY) return this.hasPrimary() ? this.primary : null;
     const known = this.opts.otherKeys().includes(repositoryKey);
     const existing = this.made.get(repositoryKey);
     if (!known) {
@@ -70,7 +72,12 @@ export class KbRepositories implements IKbRepositories {
 
   all(): IKbRepository[] {
     const others = [...this.opts.otherKeys()].sort().map((key) => this.ofKey(key));
-    return [this.primary, ...others.filter((repository): repository is IKbRepository => repository !== null)];
+    return [...(this.hasPrimary() ? [this.primary] : []), ...others.filter((repository): repository is IKbRepository => repository !== null)];
+  }
+
+  /** A deployment from before spaces has a repository no space made; a new one has none (absent: it has). */
+  private hasPrimary(): boolean {
+    return this.opts.hasPrimary?.() ?? true;
   }
 }
 

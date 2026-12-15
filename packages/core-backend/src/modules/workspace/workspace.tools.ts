@@ -2358,7 +2358,11 @@ export function registerWorkspaceTools(
           // a change to it.
           if (spec.fileTool !== false) await assertToolPathsNotGitInternals(normalized, ctx);
           if (!spec.proposable) {
-            const result = await spec.handler(normalized, ctx);
+            // The root is no place of any repository, and its listing is the
+            // spaces. On a deployment with no repository from before spaces
+            // there is no branch to run the handler on: the answer starts empty.
+            const rootWithNoRepository = spec.name === 'list_files' && named.path === kbDirName && !kb.defaultBranch;
+            const result = rootWithNoRepository ? { path: kbDirName, entries: [] } : await spec.handler(normalized, ctx);
             if (spec.name === 'list_files') {
               const others = await spacesAtRoot(result, named, ctx);
               const listed = databaseSpaces ? await databaseSpaces.withOwnSpaces(others, named, ctx) : others;
@@ -2458,7 +2462,8 @@ export function registerWorkspaceTools(
       const { sessionId } = await sessionSink.createSession(ctx.user.id, new Date());
       // Read here, not at registration: the setup save applies a branch model
       // to the running graph, and the name in effect is the one to give.
-      const defaultBranch = kb.defaultBranch;
+      // With no repository from before spaces, the name alone: it means the default branch of whichever space a path is in.
+      const defaultBranch = kb.defaultBranch || kb.defaultBranchName;
       // What the connection was made as, read off the scope the tool handler
       // already resolved from the token: no lookup, no clone.
       const agent = ctx.connectionScope?.toWire()?.agent;

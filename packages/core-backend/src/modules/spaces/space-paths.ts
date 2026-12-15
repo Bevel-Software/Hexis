@@ -38,8 +38,10 @@ export interface SpaceView {
 
 /** What a default branch is, per repository: the part of the knowledge-base context the resolver reads. */
 export interface DefaultBranches {
-  /** The first repository's default branch: the name people mean by "the default branch". */
+  /** The default branch of the repository a deployment had before spaces, as a reference: the name people mean by "the default branch". `''` on a deployment with no such repository. */
   readonly defaultBranch: string;
+  /** The plain name people mean by "the default branch", whatever repositories the deployment has. */
+  readonly defaultBranchName?: string;
   /** The default branch of the repository with this key, as a branch reference; `''` when unknown. */
   defaultBranchOfRepository(repositoryKey: string): string;
 }
@@ -82,7 +84,11 @@ function spaceNamed(spaces: readonly SpaceView[], name: string): { space: SpaceV
 export function branchInRepository(branch: string, repositoryKey: string, defaults: DefaultBranches): string {
   const given = partsOfBranchRef(branch);
   if (given.repositoryKey === repositoryKey) return branch;
-  const meansDefault = branch === defaults.defaultBranch || (given.repositoryKey === '' && branch === gitBranchOf(defaults.defaultBranch));
+  // What people call the default branch: the name it has in the repository
+  // the deployment had before spaces, or, with no such repository, the name
+  // a repository Hexis keeps gives it.
+  const name = defaults.defaultBranch ? gitBranchOf(defaults.defaultBranch) : (defaults.defaultBranchName ?? '');
+  const meansDefault = branch === defaults.defaultBranch || (given.repositoryKey === '' && name !== '' && branch === name);
   if (meansDefault) {
     const own = defaults.defaultBranchOfRepository(repositoryKey);
     if (own) return own;

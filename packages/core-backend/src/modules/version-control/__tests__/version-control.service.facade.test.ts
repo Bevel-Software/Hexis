@@ -17,7 +17,7 @@ import type { IChangeRequestReviewService } from '../change-request-review/chang
 import type { WorkspaceService } from '../../workspace/index.js';
 import type { IAccessControl } from '../../access/index.js';
 import { FileLockService } from '../file-lock.service.js';
-import { HttpCommunicationProtocol } from '@utcp/http';
+import '@utcp/http';
 import { VersionControlService } from '../version-control.service.js';
 import type { ChangeRequestOpenedEvent, IChangeRequestHooks } from '../change-request-hooks.js';
 import {
@@ -2364,8 +2364,8 @@ describe('VersionControlService.mergeBranch — settles the source branch\'s wri
       git, makePrs(), makeChangeRequestReview(), workspaces, access, makeFileLockService(),
       testKbContext(), openChangeGate(),
     );
-    const drain = vi.fn(async (_branch: string) => {});
-    const bundle = vi.fn(async (_ws: string, _branch: string) => {});
+    const drain = vi.fn<(branch: string) => Promise<void>>(async () => {});
+    const bundle = vi.fn<(ws: string, branch: string) => Promise<void>>(async () => {});
     svc.setQueueDrain(drain);
     svc.bundleDraftsWith({ bundle, pending: async () => false });
     return { svc, git, merge, drain, bundle };

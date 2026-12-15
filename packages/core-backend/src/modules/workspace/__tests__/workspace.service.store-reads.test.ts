@@ -1,4 +1,3 @@
-import { gitBranchOf } from '../../../shared/workspace-id.js';
 import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';

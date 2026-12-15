@@ -379,8 +379,7 @@ export class KbStartupRunner {
   private async prepareOthersOnce(onlyNew: boolean): Promise<void> {
     const { repositories, defaultBranchOfRepository } = this.opts;
     if (!repositories || !defaultBranchOfRepository) return;
-    // As the phase: nothing is prepared on a deployment whose setup is not finished.
-    if (!this.opts.defaultBranch()) return;
+    // Whether or not the deployment has a repository from before spaces: a new one has none, and its spaces' repositories are these.
     const others = repositories.all().filter((repository) => repository !== this.repository);
     for (const key of [...this.otherRepositoriesPrepared]) {
       // One that was removed and is added again is new again.

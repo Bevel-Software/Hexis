@@ -627,7 +627,7 @@ export class WorkspaceService implements IWorkspaceService {
      * none (the first repository's default), and each repository's own
      * default branch.
      */
-    private readonly kb: Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'layout'> & Partial<Pick<KbContext, 'defaultBranchOf'>>,
+    private readonly kb: Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'layout'> & Partial<Pick<KbContext, 'defaultBranchOf' | 'landingBranch'>>,
     private readonly disk: ITreeWalker,
     /**
      * How git is run — see `shared/git.contract.ts`. The composition root
@@ -1866,7 +1866,16 @@ export class WorkspaceService implements IWorkspaceService {
    * `branch` is passed.
    */
   async getOrCreateForUser(_user: AuthUser, branch?: string): Promise<WorkspaceInfo> {
-    return this.getOrCreateForBranch(branch ?? this.kb.defaultBranch);
+    return this.getOrCreateForBranch(branch ?? this.landingBranch());
+  }
+
+  /**
+   * The branch opened when none is named: the default branch of the
+   * repository the deployment had before spaces, or of the first one its
+   * spaces have. `''` while the deployment has no repository at all.
+   */
+  landingBranch(): string {
+    return this.kb.landingBranch ?? this.kb.defaultBranch;
   }
 
   /**

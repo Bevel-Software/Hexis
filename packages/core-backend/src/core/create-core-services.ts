@@ -795,13 +795,30 @@ async function buildCoreServices(
     githubAppUrl: (read) => githubApp.url(read),
     seal: (token) => repositoryTokens.encrypt(token),
   });
-  const firstRepository = await new DbRepositoryStore(db).ensureFirst(formerRepository.facts);
-  if (formerRepository.ignored) {
+  // A NEW deployment has no repository: it has no space, and its first space
+  // brings its own (D113, D114). Only a deployment from before spaces has
+  // one that no space made: it has its row already, or its settings name a
+  // repository on a host, or the folder Hexis kept its repository in is there.
+  // Where the first repository lives when Hexis keeps it: the folder it has
+  // always had, under the backups root. (The others it keeps are under
+  // `managed-repositories/<key>/`.)
+  const managedRepository = new ManagedRepository(path.join(config.backupsRoot, 'managed-repository'));
+  const repositoryRows = new DbRepositoryStore(db);
+  const fromBeforeSpaces =
+    (await repositoryRows.byKey(PRIMARY_REPOSITORY_KEY)) !== null ||
+    formerRepository.facts.source === 'external' ||
+    (await managedRepository.exists());
+  const firstRepository = fromBeforeSpaces ? await repositoryRows.ensureFirst(formerRepository.facts) : null;
+  if (firstRepository && formerRepository.ignored) {
     logger('setup').warn(`${formerRepository.ignored}; the deployment keeps its own repository. A repository on a host is added as a space that mirrors it.`);
   }
   {
     // Only once the row can be relied on: one Hexis keeps, one the GitHub connection reaches, or one with its token in the row.
-    const settled = firstRepository.source === 'managed' || firstRepository.credentialSealed !== null || !formerRepository.facts.credentialSealed;
+    const settled =
+      firstRepository === null ||
+      firstRepository.source === 'managed' ||
+      firstRepository.credentialSealed !== null ||
+      !formerRepository.facts.credentialSealed;
     const stillSet: string[] = [];
     for (const key of FORMER_REPOSITORY_SETTINGS) {
       const from = settings.sourceOf(key);
@@ -818,8 +835,10 @@ async function buildCoreServices(
   }
   const kb = new KbContext(
     kbDirName,
-    // The first repository's default branch is its row's: it is configured from the first boot.
-    KbContext.branchModelOrUnconfigured(KbContext.modelOf(firstRepository.defaultBranch)),
+    // The default branch of the repository a deployment had before spaces is
+    // its row's. A deployment with no such repository has none here: every
+    // repository it has belongs to a space, and says its own.
+    KbContext.branchModelOrUnconfigured(KbContext.modelOf(firstRepository?.defaultBranch ?? '')),
     settings.resolveKbLayout(),
   );
   // The shared package's process-wide live bindings, set from `kb` for an
@@ -828,19 +847,18 @@ async function buildCoreServices(
   // folder names take a restart. Nothing in this package reads them; a host
   // serving several knowledge bases turns this off.
   if (ports.mirrorSharedBindings !== false) {
-    // Git names, not branch references.
-    configureBranchModel({
-      defaultBranch: kb.branchModel.defaultBranch,
-      protectedBranches: [...kb.branchModel.protectedBranches],
-    });
+    // Git names, not branch references. A deployment with no repository from
+    // before spaces has no such branch to bind.
+    if (kb.branchModel.defaultBranch) {
+      configureBranchModel({
+        defaultBranch: kb.branchModel.defaultBranch,
+        protectedBranches: [...kb.branchModel.protectedBranches],
+      });
+    }
     configureKbLayout(kb.layout);
   }
   // The disk: one walk, one probe, for every reader below.
   const disk = new NodeFs();
-  // Where the first repository lives when Hexis keeps it: the folder it has
-  // always had, under the backups root. (The others it keeps are under
-  // `managed-repositories/<key>/`.)
-  const managedRepository = new ManagedRepository(path.join(config.backupsRoot, 'managed-repository'));
   // How git is run, for every module that runs it: one environment, one buffer
   // ceiling, one error shape, and — the reason it exists — one deadline, so a
   // git that never returns cannot hold a workspace (and with it the commit
@@ -890,7 +908,7 @@ async function buildCoreServices(
   // of a folder that is not there. Left to that phase to report if it cannot
   // be made: its failures are classified and shown, where a throw here would
   // take the boot down.
-  if (firstRepository.source === 'managed') {
+  if (firstRepository?.source === 'managed') {
     await managedRepository
       .ensure(gitRunner, firstRepository.defaultBranch || MANAGED_DEFAULT_BRANCH)
       .catch((err: unknown) => logger('setup').error('the repository the deployment keeps could not be created:', { err }));
@@ -899,7 +917,7 @@ async function buildCoreServices(
   // anything reads it: a working copy's credential helper is stamped
   // according to whether there is a token, by code that cannot wait for one.
   // A failure is the startup phase's to report, for the same reason as above.
-  if (firstRepository.source === 'external' && firstRepository.credentialSealed === null && githubReaches(firstRepository.url ?? '')) {
+  if (firstRepository?.source === 'external' && firstRepository.credentialSealed === null && githubReaches(firstRepository.url ?? '')) {
     await githubApp.prepare().catch(() => undefined);
   }
   /** The address git reaches the first repository at: its row's, or the folder Hexis keeps it in. */
@@ -968,6 +986,7 @@ async function buildCoreServices(
    */
   const kbRepositories = new KbRepositories(kbRepository, {
     otherKeys: () => repositoryRegistry.otherKeys(),
+    hasPrimary: () => firstRepository !== null,
     make: (key) => {
       const repository = new KbRepository({
         key,
@@ -1102,6 +1121,13 @@ async function buildCoreServices(
   // The disk a step that visits a draft reads through: a draft has no
   // working copy and is read from the repository (see `startup-fs.ts`).
   const startupFs = new StartupFs(disk);
+  const rolesImport = new RolesGroupsImportStep(disk, rolesGroups, [config.adminEmail]);
+  // A new deployment has no repository, so no phase runs for it: it is given
+  // its Admin role here, before anything can ask an access question.
+  if (!firstRepository) {
+    const given = await rolesImport.forNewDeployment();
+    if (given.outcome === 'skipped') logger('setup').warn(given.reason);
+  }
   const kbStartupSteps = [
     // (The note about anything sitting BESIDE a checkout is not a step: it is
     // read-only, needs no remote, and must be said even on a deployment whose
@@ -1111,7 +1137,7 @@ async function buildCoreServices(
     // Before anything can ask an access question: a deployment with no role
     // yet gets its roles and groups, from the files an older release kept
     // them in or, when it is new, the Admin role for `ADMIN_EMAIL`.
-    new RolesGroupsImportStep(disk, rolesGroups, [config.adminEmail]),
+    rolesImport,
     // The one migration of a repository from before spaces: a deployment may
     // come here from any earlier release, and its plugins may still be in the
     // layout of that release. Brought forward once, before its first spaces
@@ -1730,7 +1756,11 @@ async function buildCoreServices(
     connectedRepositoryInside: (fullName, branch) => githubApp.insideOf(fullName, branch),
     first: {
       // Its row, made at the start: asked for again here, it is found as it is.
-      facts: () => ({ source: firstRepository.source, url: firstRepository.url, defaultBranch: firstRepository.defaultBranch }),
+      // A deployment with no such repository: no default branch, so there is nothing to make spaces from.
+      facts: () =>
+        firstRepository
+          ? { source: firstRepository.source, url: firstRepository.url, defaultBranch: firstRepository.defaultBranch }
+          : { source: 'managed', url: null, defaultBranch: '' },
       folders: () => ({
         knowledge: kb.layout.knowledgeBaseDir,
         skills: kb.layout.skillsDir,
@@ -1738,6 +1768,8 @@ async function buildCoreServices(
         dashboards: 'Dashboards',
       }),
       rootNames: async () => {
+        // No repository from before spaces: no root, so no name a space could clash with.
+        if (!firstRepository) return [];
         const { stdout } = await gitRunner.run(kbRepository.dir, ['ls-tree', '--name-only', '-z', kb.defaultBranch]);
         return stdout.split('\0').filter(Boolean);
       },
@@ -2041,7 +2073,9 @@ async function buildCoreServices(
           title: `Changes that could not be merged into ${gitBranchOf(defaultBranch)}`.slice(0, 200),
           description:
             `These changes were saved in Hexis while the same ${paths.length === 1 ? 'file' : 'files'} changed on the git host, and the two could not be merged automatically. ` +
-            `Nothing was lost: ${gitBranchOf(defaultBranch)} holds the host's version, and this request holds yours. Resolve the conflict here and merge.\n\n${shown}` +
+            `Nothing was lost: ${gitBranchOf(defaultBranch)} holds the host's version, and this request holds yours. ` +
+            `Merging it as it is replaces the host's version of ${paths.length === 1 ? 'that file' : 'those files'} with yours: ` +
+            `compare the two first, and edit the draft so it keeps what both changed.\n\n${shown}` +
             (paths.length > 20 ? `\n- and ${paths.length - 20} more` : ''),
         },
       );
@@ -2637,6 +2671,8 @@ async function buildCoreServices(
   // (`spaces.start`): the file is read from the repository itself, which
   // that phase has brought up. No working copy is made for it.
   const formerDescription = async (): Promise<string | null> => {
+    // Only a deployment from before spaces can have the file.
+    if (!firstRepository) return null;
     const listed = await gitRunner.run(kbRepository.dir, ['ls-tree', firstRepository.defaultBranch, '--', PREAMBLE_FILE]).then(
       (ran) => ran.stdout,
       // No such branch yet: a new deployment, which never had the file.

@@ -82,6 +82,26 @@ export class KbContext {
     return this.defaultBranchOfRepository(PRIMARY_REPOSITORY_KEY);
   }
 
+  /**
+   * The plain name people and agents mean by "the default branch": a path
+   * read or written on it is read or written on the default branch of the
+   * repository its space is in, whatever that one is called. The name of the
+   * default branch of the repository a deployment had before spaces; with no
+   * such repository, `main`.
+   */
+  get defaultBranchName(): string {
+    return this.defaults.get(PRIMARY_REPOSITORY_KEY) ?? 'main';
+  }
+
+  /**
+   * The branch the interface opens when it is told none: the default branch
+   * of the repository the deployment had before spaces, or, with no such
+   * repository, of the first one its spaces have. `''` while it has none.
+   */
+  get landingBranch(): string {
+    return this.defaultBranches()[0] ?? '';
+  }
+
   /** The protected branch of the repository the settings describe, as a branch reference; empty until configured. */
   get protectedBranches(): ReadonlySet<string> {
     return new Set(this.defaultBranch ? [this.defaultBranch] : []);

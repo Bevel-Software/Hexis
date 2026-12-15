@@ -657,6 +657,11 @@ export function createVersionControlRoutes(
     if (!user) return;
     const fresh = isTruthyQuery(req.query.fresh);
     try {
+      // A deployment with no space yet has no repository, so no request either.
+      if (workspaceService.landingBranch() === '') {
+        res.json([]);
+        return;
+      }
       const workspace = await workspaceService.getOrCreateForUser(user);
       res.json(
         await scopeApplyFailures(req, await versionControl.listChangeRequestsForUser(workspace.id, user.email, { fresh }), user),

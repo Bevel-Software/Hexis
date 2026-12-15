@@ -30,9 +30,12 @@ export interface PublicConfigAddresses {
  */
 export function publicConfig(kb: KbContext, { marketplaceGitUrl, mcpUrl }: PublicConfigAddresses) {
   return {
+    // The branch the interface starts on. A deployment with no repository
+    // from before spaces starts on the first one its spaces have, and says
+    // none while it has no space.
     branchModel: {
-      defaultBranch: kb.defaultBranch,
-      protectedBranches: [...kb.protectedBranches],
+      defaultBranch: kb.landingBranch,
+      protectedBranches: kb.defaultBranch ? [...kb.protectedBranches] : kb.landingBranch ? [kb.landingBranch] : [],
     },
     /**
      * The three renameable KB roots, for the same reason as the branch

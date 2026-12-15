@@ -52,15 +52,16 @@ you to take:
   `DEFAULT_BRANCH` and `GITHUB_APP_REPOSITORY` are no longer read. The
   server log names the ones your environment still sets. Remove them once
   the first start has gone well. **Keep them for that first start**: without
-  them the deployment cannot find its repository and starts with one of its
-  own.
+  them the deployment cannot find its repository and starts as a new one,
+  with no space and no content.
 - To change the token or the address later, open the space's settings.
   Changing the variable has no effect.
 - A multi-tenant deployment: the same holds per tenant, for `kbRepoUrl`,
   `gitToken`, `gitUsername` and `defaultBranch` in its record.
 
 The setup screen at first sign-in is gone. A new deployment starts with no
-space, and an admin makes the first one in the app. Single sign-on, the
+space and no repository, and an admin makes the first space in the app; each
+space brings its own repository. Single sign-on, the
 folder names of an older deployment, the hook secret and the GitHub
 connection are on the admin's **Deployment** page.
 

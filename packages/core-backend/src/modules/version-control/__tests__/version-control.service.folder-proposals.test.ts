@@ -97,7 +97,7 @@ function makeHarness(requests: PullRequestSummary[], access: Access = {}) {
   // A draft's saves held in the database and not bundled yet: none, unless a test says so.
   const draftSaves = {
     bundle: vi.fn(async () => {}),
-    pending: vi.fn(async (_ws: string) => false),
+    pending: vi.fn<(ws: string) => Promise<boolean>>(async () => false),
   };
 
   const workspaceService = {

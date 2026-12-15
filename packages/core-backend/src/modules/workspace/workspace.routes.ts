@@ -508,7 +508,16 @@ export function createWorkspaceRoutes(
       }
       const branch = typeof req.query.branch === 'string' && req.query.branch.length > 0
         ? req.query.branch
-        : kb.defaultBranch;
+        : kb.landingBranch;
+      // A deployment with no space yet has no repository, so no branch to
+      // open: the interface gets an empty workspace, and offers the first space.
+      if (branch === '') {
+        res.json({
+          workspace: { id: '', name: '', absolutePath: '', createdAt: new Date(0).toISOString(), kbDirName: kb.kbDirName },
+          fileTree: { name: '', relativePath: '', type: 'directory', children: [] },
+        });
+        return;
+      }
       // Opening a branch reads it: a draft with no checkout is read from the
       // repository, and gets none made for it here.
       const workspace = await workspaceService.openForReading(branch);

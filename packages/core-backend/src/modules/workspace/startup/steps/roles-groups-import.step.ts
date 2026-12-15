@@ -69,15 +69,28 @@ export class RolesGroupsImportStep implements OnServerStart {
     if ((await this.rolesGroups.current()).roles.length > 0) return { outcome: 'ok' };
 
     const repoDir = await (await ctx.defaultBranch()).repoDir();
-    const read = async (name: string): Promise<string | null> => {
+    return this.give(async (name) => {
       try {
         return await this.disk.readTextFile(path.join(repoDir, name));
       } catch (err) {
         if (isAbsence(err)) return null;
         throw err;
       }
-    };
+    });
+  }
 
+  /**
+   * A deployment with no repository from before spaces (a new one): there is
+   * no file to read, so it gets the Admin role, held by the configured admin.
+   * Does nothing once the deployment has a role.
+   */
+  async forNewDeployment(): Promise<StepResult> {
+    if ((await this.rolesGroups.current()).roles.length > 0) return { outcome: 'ok' };
+    return this.give(async () => null);
+  }
+
+  /** Save the roles and groups `read` finds in the old files, with the Admin role held by somebody. */
+  private async give(read: (name: string) => Promise<string | null>): Promise<StepResult> {
     const notes: string[] = [];
     const rolesText = await read(ROLES_FILE);
     const roles = rolesText === null ? [] : rolesOfFile(rolesText, notes);
