@@ -226,8 +226,20 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     return node.kind === FOLDER_NODE_KIND;
   };
 
+  /** Whether a file somewhere below this folder of a space in a repository is the caller's to read. */
+  const holdsReadable = async (at: Placed, ctx: ToolContext, folder: string): Promise<boolean> => {
+    for (const below of await files.filesBelow(at.space.id, folder)) {
+      if (await mayRead(at, ctx, repoPathOf(at, below))) return true;
+    }
+    return false;
+  };
+
   const list = async (at: Placed, ctx: ToolContext): Promise<unknown> => {
-    await assertMayRead(at, ctx);
+    // A folder closed to the caller is still theirs to walk when a file
+    // below it is theirs to read: it lists the way to that file and no more.
+    if (at.inRepository === null || !(await mayRead(at, ctx))) {
+      if (at.inRepository === null || !(await holdsReadable(at, ctx, at.path))) await assertMayRead(at, ctx);
+    }
     if (!(await isFolderAt(at, 'Nothing to list'))) throw notFound(at.value, 'Nothing to list');
     const nodes = await files.list(at.space.id, at.path);
     if (at.inRepository === null) return { path: at.value, entries: nodes.map(entryOf) };
@@ -239,14 +251,7 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
       const repoPath = repoPathOf(at, node);
       if (!(await mayRead(at, ctx, repoPath))) {
         if (node.kind !== FOLDER_NODE_KIND || node.path === null) continue;
-        let holdsSomething = false;
-        for (const below of await files.filesBelow(at.space.id, node.path)) {
-          if (await mayRead(at, ctx, repoPathOf(at, below))) {
-            holdsSomething = true;
-            break;
-          }
-        }
-        if (!holdsSomething) continue;
+        if (!(await holdsReadable(at, ctx, node.path))) continue;
       }
       entries.push({ ...entryOf(node), canWrite: await mayWrite(at, ctx, repoPath) });
     }

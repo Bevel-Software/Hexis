@@ -146,8 +146,10 @@ export interface INodeStore {
    * shortest name first, at most `limit`. Folders and deleted files are left
    * out. Who may read each is the caller's to judge. `spaceIds`: only in these
    * spaces, so the limit is spent on files the caller may be answered.
+   * `offset`: how many to pass over first, for a caller that reads on past
+   * the ones it may not answer.
    */
-  findFilesByName(text: string, limit: number, tx?: DbExecutor, spaceIds?: readonly string[]): Promise<NodeRecord[]>;
+  findFilesByName(text: string, limit: number, tx?: DbExecutor, spaceIds?: readonly string[], offset?: number): Promise<NodeRecord[]>;
   /** The deleted nodes of a space that had a path, last deleted first. */
   deletedIn(spaceId: string, tx?: DbExecutor): Promise<NodeRecord[]>;
   /** Remove for good every node deleted before `date`, with what hangs on it. Answers how many went. */

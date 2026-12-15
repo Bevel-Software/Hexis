@@ -840,19 +840,31 @@ export async function createCoreServer(
         .spaces(app)
         .filter((space) => space.repositoryKey !== null || (space.kind === 'personal' && space.ownerUserId === userId))
         .map((space) => space.id);
-      const found = (await core.spaces.nodes.findFilesByName(text, 400, undefined, searched)).flatMap((node) => {
-        const space = node.spaceId === null ? null : core.spaces.directory.byId(node.spaceId);
-        if (!space || node.path === null || isFolderPlaceholder(node.name) || node.name === 'access.md') return [];
-        if (app !== undefined && space.app !== app) return [];
-        if (space.repositoryKey === null && (space.kind !== 'personal' || space.ownerUserId !== userId)) return [];
-        return [{ space, path: node.path, name: node.name, listed: `${space.name}/${node.path}` }];
-      });
-      const shared = found.filter((file) => file.space.repositoryKey !== null).map((file) => file.listed);
-      const readable = await core.spaces.released.judge(shared, (wsId, paths) => core.accessControl.canReadBatch(wsId, email, paths));
-      return found
-        .filter((file) => file.space.repositoryKey === null || readable.get(file.listed) === true)
-        .slice(0, 30)
-        .map((file) => ({ spaceId: file.space.id, space: file.space.name, app: file.space.app, path: file.path, name: file.name }));
+      // Read on, a page at a time, past the files this person may not read:
+      // those must not take the places of ones they may, or what is missing
+      // from an answer would tell how many there are. Twenty-five pages is the
+      // most one search reads.
+      const PAGE = 400;
+      const WANTED = 30;
+      const answer: { spaceId: string; space: string; app: 'knowledge' | 'skills'; path: string; name: string }[] = [];
+      for (let page = 0; page < 25 && answer.length < WANTED; page += 1) {
+        const nodes = await core.spaces.nodes.findFilesByName(text, PAGE, undefined, searched, page * PAGE);
+        const found = nodes.flatMap((node) => {
+          const space = node.spaceId === null ? null : core.spaces.directory.byId(node.spaceId);
+          if (!space || node.path === null || isFolderPlaceholder(node.name) || node.name === 'access.md') return [];
+          if (app !== undefined && space.app !== app) return [];
+          if (space.repositoryKey === null && (space.kind !== 'personal' || space.ownerUserId !== userId)) return [];
+          return [{ space, path: node.path, name: node.name, listed: `${space.name}/${node.path}` }];
+        });
+        const shared = found.filter((file) => file.space.repositoryKey !== null).map((file) => file.listed);
+        const readable = await core.spaces.released.judge(shared, (wsId, paths) => core.accessControl.canReadBatch(wsId, email, paths));
+        for (const file of found) {
+          if (file.space.repositoryKey !== null && readable.get(file.listed) !== true) continue;
+          answer.push({ spaceId: file.space.id, space: file.space.name, app: file.space.app, path: file.path, name: file.name });
+        }
+        if (nodes.length < PAGE) break;
+      }
+      return answer.slice(0, WANTED);
     },
   }));
   // The files of a personal space, for its owner: the same storage the file tools reach.

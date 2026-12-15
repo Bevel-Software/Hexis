@@ -267,7 +267,7 @@ export class DbNodeStore implements INodeStore {
     return gone.length > 0;
   }
 
-  async findFilesByName(text: string, limit: number, tx?: DbExecutor, spaceIds?: readonly string[]): Promise<NodeRecord[]> {
+  async findFilesByName(text: string, limit: number, tx?: DbExecutor, spaceIds?: readonly string[], offset = 0): Promise<NodeRecord[]> {
     if (spaceIds !== undefined && spaceIds.length === 0) return [];
     const rows = await (tx ?? this.db)
       .select()
@@ -283,7 +283,8 @@ export class DbNodeStore implements INodeStore {
         ),
       )
       .orderBy(sql`char_length(${nodes.name})`, nodes.name, nodes.id)
-      .limit(limit);
+      .limit(limit)
+      .offset(offset);
     return rows.map(toRecord);
   }
 
