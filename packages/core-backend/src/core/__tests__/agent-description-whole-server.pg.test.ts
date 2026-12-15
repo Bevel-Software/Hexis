@@ -23,7 +23,8 @@ async function eventually<T>(what: string, check: () => Promise<T | null | undef
   }
 }
 
-// Pinned: see test-reports/agent-description.md. The one copy of the former
+// Was pinned (see test-reports/agent-description.md); passes since the copy no
+// longer runs as the services are built. What it was: the one copy of the former
 // file runs as the services are built (`create-core-services.ts`, `void
 // agentDescription.importOnce(() => readFormerDescriptionFile(...))`), and
 // `readFormerDescriptionFile` checks out the default branch while the start-up
@@ -35,7 +36,7 @@ async function eventually<T>(what: string, check: () => Promise<T | null | undef
 describe.skipIf(!PG_ADMIN_URL)('the first start of a deployment that kept mcp-description.md', () => {
   afterAll(() => dropScratchDatabases(), PG_TEST_TIMEOUT);
 
-  it.fails('comes up and copies the former text once, comments included', async () => {
+  it('comes up and copies the former text once, comments included', async () => {
     let p: PersonalPlatform | undefined;
     try {
       p = await startPersonalPlatform({ seeded: { 'mcp-description.md': FORMER } });
