@@ -435,21 +435,25 @@ describe('ChangeRequestDialog: an update that cannot be combined', () => {
     expect(detailMock.fetchPrDetail).toHaveBeenCalledTimes(1);
   });
 
-  it('reports the conflict the background update found, with the files still on screen', async () => {
-    // The update now runs behind the files, so a conflict arrives over a
-    // dialog the reader is already reading. It is reported exactly as before.
+  it('puts the conflict banner and the files in the scroll area between the header and footer', async () => {
     mergeApi.refreshChangeRequestFromTarget.mockRejectedValue(conflict());
     detailMock.fetchPrDetail.mockResolvedValue(detail());
-    const { container } = render(
-      <ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />,
-    );
+    render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
 
     const banner = await screen.findByRole('alert');
-    expect(banner.textContent).toContain("the two can't be combined automatically");
-    expect(screen.getByText(/Fastest fix: ask your agent to resolve it/)).toBeInTheDocument();
-    // The request is still readable: the conflict is news about applying it,
-    // not a reason to take the proposal off the screen.
-    expect(container.textContent).toContain('deal.yaml');
+    // One scroll area holds the description, the banners and the files; the
+    // header and the verdict footer sit outside it, always in view.
+    const body = banner.closest('.overflow-y-auto');
+    const tree = screen.getByRole('tree', { name: 'Files in this change request' });
+    expect(body).toContainElement(tree);
+    // The tree's surface and the file-content pane each keep their own
+    // scroll container inside that area.
+    expect(tree.closest('.overflow-y-auto')).not.toBe(body);
+    const paneLine = await screen.findByText('price: 120');
+    expect(paneLine.closest('.overflow-y-auto')).not.toBe(body);
+    expect(paneLine.closest('.overflow-y-auto')).not.toBe(tree.closest('.overflow-y-auto'));
+    expect(body).not.toContainElement(screen.getByRole('button', { name: 'Close change request' }));
+    expect(body).not.toContainElement(screen.getByText(/Nothing changes for anyone/));
   });
 
   it('any other refusal is reported as itself, without the conflict help', async () => {

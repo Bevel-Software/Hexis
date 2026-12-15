@@ -1,0 +1,5 @@
+---
+'@bevel-software/platform-core-frontend': patch
+---
+
+The change request dialog renders the description as Markdown and scrolls as one area. The description goes through the shared Markdown renderer: the one-line preview flattens every block element, GFM footnote sections included, into styled inline text, Read more opens the full layout with lists, tables and code blocks, links stay clickable in the preview and open in a new tab in both views, and images show their alt text rather than fetching bytes from a branch that is not checked out. Raw HTML never renders and `javascript:` URLs are stripped by the shared pipeline. The body between the header and the verdict footer is one scroll area, so a long description scrolls with the banners and the files instead of owning its own scroll region, while the file pane keeps a stable viewport inside it. The fixed header text and the waiting-on line are bounded so a maximum-length title or a long list of waiting approvers cannot push the files and the verdict out of reach, and an apply refusal scrolls into view when it appears.
