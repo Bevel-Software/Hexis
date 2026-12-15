@@ -229,7 +229,7 @@ describe('WorkspaceService over several repositories', () => {
       kbRepoUrl: () => firstRemote,
       workspacesRoot,
       kbDirName: KB,
-      defaultBranch: () => kb.defaultBranch,
+      defaultBranch: () => kb.defaultBranchOfRepository(first.key),
       protectedBranches: () => [...kb.protectedBranches],
       steps: [],
       repository: first,

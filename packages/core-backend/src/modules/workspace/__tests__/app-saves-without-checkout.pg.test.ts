@@ -106,7 +106,7 @@ async function startPlatform(opts: { mirror?: boolean; spaces?: boolean } = {}) 
   stops.push(() => stopCore(core));
   const app = await createCoreServer(core, {}, { boot: false });
   if (opts.spaces) {
-    await core.workspaceService.getOrCreateForBranch(core.kb.defaultBranch);
+    await core.workspaceService.getOrCreateForBranch(core.kb.landingBranch);
     await core.spaces.start();
   }
   server.on('request', app);

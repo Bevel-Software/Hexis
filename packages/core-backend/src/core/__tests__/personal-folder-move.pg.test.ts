@@ -122,7 +122,7 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
   const settled = async () => {
     let last = '';
     await eventually('the default branch to settle', async () => {
-      if ((await p.core.changeQueue.pendingCount(workspaceIdForBranch(p.core.kb.defaultBranch))) > 0) return false;
+      if ((await p.core.changeQueue.pendingCount(workspaceIdForBranch(p.core.kb.landingBranch))) > 0) return false;
       if ((await status()) !== '') return false;
       const now = await head();
       const same = now === last;
@@ -230,7 +230,7 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
   beforeAll(async () => {
     restoreLogger = record();
     p = await startPersonalPlatform();
-    repo = join(await p.core.workspaceService.getWorkspacePath(p.core.kb.defaultBranch), KB);
+    repo = join(await p.core.workspaceService.getWorkspacePath(p.core.kb.landingBranch), KB);
     pluginsSpaceId = ((ok(await p.admin.call('GET', '/spaces')).spaces as Space[]).find((s) => s.name === 'Plugins'))!.id;
     bob = await p.person('bob@example.com', 'Bob Keeps');
     bobPlugin = await oldPlugin(bob, { 'skills/bobs-secret/SKILL.md': SKILL('bobs-secret', 'Only for Bob'), 'tools/bob.tool': TOOL('bob') });

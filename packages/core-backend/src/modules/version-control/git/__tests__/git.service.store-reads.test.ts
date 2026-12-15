@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { realDisk } from '../../../../__tests__/real-disk.js';
 import { NodeGitRunner } from '../node-git-runner.js';
-import { newWorkspaceService } from '../../../../__tests__/workspace-service.js';
+import { oneDefaultBranch, newWorkspaceService } from '../../../../__tests__/workspace-service.js';
 import { realGitService, realVersionControlHooks } from '../../../../__tests__/real-version-control.js';
 import { testKbContext } from '../../../../__tests__/kb-context.js';
 import { FloatingReads, GitStoreObjects, type WorkspaceService } from '../../../workspace/index.js';
@@ -72,7 +72,7 @@ afterEach(async () => {
 });
 
 function services(floating = false) {
-  const ws: WorkspaceService = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: primaryBranch('main') }, realDisk(), new NodeGitRunner());
+  const ws: WorkspaceService = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, ...oneDefaultBranch(primaryBranch('main')) }, realDisk(), new NodeGitRunner());
   ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(root, 'workspaces.repository', '.kb-repositories', 'primary', 'knowledge-base.git')));
   // As a deployment reads a draft: over the default branch as it stands now.
   if (floating) ws.readDraftsOverDefaultBranch(new FloatingReads(new NodeGitRunner(), path.join(root, 'workspaces.repository', '.kb-repositories', 'primary', 'knowledge-base.git')));

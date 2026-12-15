@@ -20,7 +20,7 @@ import { secondRepositorySpace } from '../../../__tests__/released-places.js';
 import type { SpaceView } from '../../spaces/index.js';
 
 const KB = 'knowledge-base';
-const BRANCH = testKbContext().defaultBranch;
+const BRANCH = testKbContext().landingBranch;
 const REPO = 'Data/Thing.md';
 const WS = `${KB}/${REPO}`;
 const PAGE = '# Thing\n\nWhat it is.\n';

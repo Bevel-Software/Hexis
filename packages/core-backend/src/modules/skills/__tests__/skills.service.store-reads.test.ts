@@ -9,7 +9,7 @@ import path from 'node:path';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import { GitStoreObjects } from '../../workspace/index.js';
-import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import { oneDefaultBranch, newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { withSpaces } from '../../../__tests__/released-places.js';
 import { realGitService, realVersionControlHooks } from '../../../__tests__/real-version-control.js';
@@ -94,7 +94,7 @@ afterEach(async () => {
 });
 
 function services(objectsRunner: NodeGitRunner = new NodeGitRunner()) {
-  const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: primaryBranch('main') }, realDisk(), new NodeGitRunner());
+  const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, ...oneDefaultBranch(primaryBranch('main')) }, realDisk(), new NodeGitRunner());
   ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(objectsRunner, path.join(root, 'workspaces.repository', '.kb-repositories', 'primary', 'knowledge-base.git')));
   // The rules are the same on every branch: the draft is judged by them with no checkout.
   const access = new AccessControlService(ws, KB_DIR, realDisk(), [], new NodeGitRunner());

@@ -15,7 +15,7 @@ import type { VersionControlEventBus } from '../../version-control/event-bus.js'
 import type { ToolAuth } from '../../tool-auth/tool-auth.middleware.js';
 import type { KbContext } from '../../../shared/kb-context.js';
 import { BRANCH_REQUIRED_MESSAGE } from '../../../shared/domain-errors.js';
-import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { isBranchRef, workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { createToolContextResolver } from '../tool-context.js';
 import { createToolHandlerFactory } from '../tool-handler.js';
 import {
@@ -119,7 +119,7 @@ describe('a tool declares how it treats its branch', () => {
     kb = testKbContext({ kbDirName: KB_DIR });
     const workspaces = newWorkspaceService(workspacesRoot, upstream, kb, new NodeFs());
     // Startup fetched the repository before the tool routes were mounted.
-    await workspaces.getOrCreateForBranch(kb.defaultBranch);
+    await workspaces.getOrCreateForBranch(kb.landingBranch);
     const resolve = createToolContextResolver({
       authService: {
         getUserById: async () => ({ id: 'u', email: 'alice@example.com', name: 'Alice' }),
@@ -132,9 +132,9 @@ describe('a tool declares how it treats its branch', () => {
     });
     // Wired exactly as the composition root wires it.
     const toolHandler = createToolHandlerFactory(resolve, undefined, {
-      defaultBranch: () => (defaultBranchUnset ? '' : kb.defaultBranch),
+      defaultBranch: () => '',
       inward: async (name) => {
-        if (name === kb.branchModel.defaultBranch) return kb.defaultBranch;
+        if (isBranchRef(name)) return name;
         const found = await workspaces.branchesNamed(name);
         return found.length === 1 ? found[0]! : name;
       },
@@ -144,7 +144,7 @@ describe('a tool declares how it treats its branch', () => {
           ? Promise.reject(
               Object.assign(new Error(`EACCES: permission denied, access '${workspacesRoot}/x'`), { code: 'EACCES' }),
             )
-          : workspaces.isBranchMissing(branch),
+          : Promise.resolve(isBranchRef(branch)).then((ref) => ref && workspaces.isBranchMissing(branch)),
     });
 
     const router = express.Router();

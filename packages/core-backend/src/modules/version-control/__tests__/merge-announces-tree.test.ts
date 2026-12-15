@@ -161,7 +161,7 @@ describe('applying a change request announces the tree it rewrote', () => {
     // The deployment's own default branch, read from the context the service
     // was handed rather than written into the emit: these two are the same
     // thing, and a hardcoded branch name would make them differ.
-    expect(kb.defaultBranch).toBe(TRUNK);
+    expect(kb.landingBranch).toBe(TRUNK);
   });
 
   /**

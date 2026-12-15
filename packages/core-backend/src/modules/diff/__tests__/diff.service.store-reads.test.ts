@@ -10,7 +10,7 @@ import { realDisk } from '../../../__tests__/real-disk.js';
 import { WorkspaceMutex } from '../../kb-fs/index.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import { GitStoreObjects } from '../../workspace/index.js';
-import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import { oneDefaultBranch, newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import { DiffService } from '../diff.service.js';
 
 /**
@@ -82,7 +82,7 @@ afterEach(async () => {
 function services() {
   const workspacesRoot = path.join(root, 'workspaces');
   const backupsRoot = path.join(root, 'backups');
-  const ws = newWorkspaceService(workspacesRoot, upstream, { kbDirName: KB_DIR, defaultBranch: primaryBranch('main') }, realDisk(), new NodeGitRunner());
+  const ws = newWorkspaceService(workspacesRoot, upstream, { kbDirName: KB_DIR, ...oneDefaultBranch(primaryBranch('main')) }, realDisk(), new NodeGitRunner());
   ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(`${workspacesRoot}.repository`, '.kb-repositories', 'primary', 'knowledge-base.git')));
   const diff = new DiffService(ws, new WorkspaceMutex(), workspacesRoot, backupsRoot, KB_DIR, realDisk());
   diff.readCheckoutlessFromStore();

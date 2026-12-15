@@ -27,7 +27,7 @@ const spaces: SpaceView[] = [
 ];
 
 const defaults: DefaultBranches = {
-  defaultBranch: '~primary~main',
+  defaultBranchName: 'main',
   defaultBranchOfRepository: (key) => ({ primary: '~primary~main', docs: '~docs~trunk', site: '~site~main' })[key] ?? '',
 };
 

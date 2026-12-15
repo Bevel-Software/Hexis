@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-const DEFAULT_BRANCH = testKbContext().defaultBranch;
+const DEFAULT_BRANCH = testKbContext().landingBranch;
 import { FileChangeNotifier } from '../../modules/kb-fs/file-change-notifier.js';
 import { VersionControlEventBus } from '../../modules/version-control/index.js';
 import { registerCatalogCacheInvalidation } from '../catalog-cache-invalidation.js';
