@@ -1186,8 +1186,15 @@ export function registerVersionControlTools(
       }
       // A branch named plainly is one of the repository the file is in: the
       // one the workspace is a branch of, however `branch` itself was named.
+      // The default branch's plain name reaches here as the deployment's
+      // default (the tool handler turns `from` inward): in another
+      // repository it means that repository's default, as for `branch`.
       const within = branchForWorkspaceId(workspaceId);
-      const inRepository = (name: string): string => (isBranchRef(name) || !isBranchRef(within) ? name : siblingBranchRef(within, name));
+      const inRepository = (name: string): string => {
+        if (!isBranchRef(within)) return name;
+        if (name === kb.defaultBranch && repositoryKeyOfBranch(name) !== repositoryKeyOfBranch(within)) return kb.defaultBranchOf(within) || name;
+        return isBranchRef(name) ? name : siblingBranchRef(within, name);
+      };
       const from = inRepository(args.from);
       const to = inRepository(args.to);
       const compared = await ctx.versionControlService.compareFile(workspaceId, path, from, to, async (sides) => {
