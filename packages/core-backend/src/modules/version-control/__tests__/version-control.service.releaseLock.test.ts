@@ -598,6 +598,10 @@ describe('VersionControlService.updateFromRemote — a pull conflict is thrown, 
 
     await expect(svc.updateFromRemote(primaryBranch('main'))).rejects.toBe(CONFLICT);
     expect(git.push).not.toHaveBeenCalled();
+    // What the caller is answered (a 409) promises no recovery: nothing is queued for it.
+    expect(CONFLICT.status).toBe(409);
+    expect(CONFLICT.message).not.toMatch(/recovery|queued/i);
+    expect(CONFLICT.message).toContain('PR-Overviews/PR-7.html, other.md');
     expect(git.commitFile).not.toHaveBeenCalled();
   });
 

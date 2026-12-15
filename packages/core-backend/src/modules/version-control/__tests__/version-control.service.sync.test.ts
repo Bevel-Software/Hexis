@@ -149,9 +149,11 @@ describe('VersionControlService.syncWorkspaceFromRemote', () => {
       conflictedPaths: ['Plugins/x/SKILL.md'],
       error: message,
     });
+    // Nothing is queued for a conflict: the sentence promises no recovery.
+    expect(message).not.toMatch(/recovery|queued/i);
     expect(message).toBe(
       'main is not in sync yet: Plugins/x/SKILL.md changed both in Hexis and on the git host. ' +
-        'Recovery is queued; if this stays, open the files on main in Hexis, keep what you want, and save.',
+        'Open the files on main in Hexis, keep what you want, and save.',
     );
     // The branch's banner gets the same sentence, plus the files to open.
     expect(emit).toHaveBeenCalledTimes(1);

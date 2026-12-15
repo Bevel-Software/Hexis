@@ -215,7 +215,7 @@ describe('POST /api/sync — body and result', () => {
             branch: 'main',
             outcome: 'conflict',
             conflictedPaths: ['Plugins/x/SKILL.md'],
-            error: 'main is not in sync yet: Plugins/x/SKILL.md changed both in Hexis and on the git host. Recovery is queued; if this stays, open the files on main in Hexis, keep what you want, and save.',
+            error: 'main is not in sync yet: Plugins/x/SKILL.md changed both in Hexis and on the git host. Open the files on main in Hexis, keep what you want, and save.',
           },
         ],
         changeRequests: { closedDeletedBranch: 0 },
@@ -225,7 +225,7 @@ describe('POST /api/sync — body and result', () => {
     expect(res.status).toBe(409);
     const body = (await res.json()) as SyncResult;
     expect(body.results[1]).toMatchObject({ outcome: 'conflict' });
-    expect((body.results[1] as { error: string }).error).toContain('Recovery is queued');
+    expect((body.results[1] as { error: string }).error).toContain('Open the files on main in Hexis');
   });
 
   it('503 when a branch could not be pulled and none is in conflict', async () => {
