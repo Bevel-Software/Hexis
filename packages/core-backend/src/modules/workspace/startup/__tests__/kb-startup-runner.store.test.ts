@@ -491,9 +491,8 @@ describe('the fold-in of what an earlier release left of drafts\' working copies
     expect(await show(d.upstream, 'bob/current:Knowledge/page.md')).toBe('edited, not committed');
   }, 240_000);
 
-  // Production: `foldIn` pushes a draft's tip whenever the remote lacks the branch, so a draft deleted on the
-  // host (merged, then deleted there) is pushed back from a clean working copy an earlier release left.
-  it.fails('does not bring back a draft deleted on the host from a working copy that holds nothing of its own', async () => {
+  // Fixed in fab5d0547: `foldIn` pushes only a tip no `refs/remotes/origin/*` ref holds.
+  it('does not bring back a draft deleted on the host from a working copy that holds nothing of its own', async () => {
     const d = await deploymentWithWorkingCopies();
     // fay's work was merged and her branch deleted on the host; her working copy holds nothing more.
     await git(d.upstream, ['update-ref', '-d', 'refs/heads/fay/clean']);
@@ -502,5 +501,28 @@ describe('the fold-in of what an earlier release left of drafts\' working copies
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     await d.run();
     expect((await git(d.upstream, ['branch', '--list', 'fay/clean'])).trim()).toBe('');
+  }, 240_000);
+
+  it('pushes a never-pushed draft only when it holds something of its own: not a clean one, but one with a commit or a saved file', async () => {
+    const d = await deploymentWithWorkingCopies();
+    // Made here, never pushed, holding nothing beyond the default branch's tip.
+    await leftWorkingCopy(d.workspacesRoot, 'new/empty');
+    // Made here, never pushed, with a commit only this working copy holds.
+    await leftWorkingCopy(d.workspacesRoot, 'new/committed');
+    await fs.writeFile(path.join(d.co('new/committed'), 'own.md'), 'own commit');
+    await git(d.co('new/committed'), ['add', '-A']);
+    await git(d.co('new/committed'), ['commit', '-qm', 'own commit, never pushed']);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await d.run();
+
+    expect((await git(d.upstream, ['branch', '--list', 'new/empty'])).trim()).toBe('');
+    expect(await exists(d.co('new/empty'))).toBe(false);
+    expect(await subject(d.upstream, 'new/committed')).toBe('own commit, never pushed');
+    expect(await show(d.upstream, 'new/committed:own.md')).toBe('own commit');
+    expect(await exists(d.co('new/committed'))).toBe(false);
+    // The dirty one of the deployment (a saved file, never pushed) is on the host as before.
+    expect(await show(d.upstream, 'new/unpushed:fresh.md')).toBe('fresh');
+    expect(await subject(d.upstream, 'new/unpushed')).toBe(KEEP);
   }, 240_000);
 });

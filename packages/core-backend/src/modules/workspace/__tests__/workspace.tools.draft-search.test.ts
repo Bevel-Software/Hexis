@@ -281,15 +281,4 @@ describe('grep on a draft with no checkout, read over the default branch as it s
     expect(await exists(workspaceDir())).toBe(false);
   }, 120_000);
 
-  it('makes the checkout to search it, as before, when drafts are not read over the default branch', async () => {
-    const base = await start(workspaces(false));
-    const all = await call(base, 'grep', { pattern: 'needle' });
-    // The draft at its own commit: the default branch's news is not in it.
-    expect(found(all)).toEqual([
-      `${K}/Both.md:1: both, by the draft: needle-d`,
-      `${K}/Gone.md:1: needle in a file main removes`,
-      `${K}/Team/Notes.md:3: the needle of the notes`,
-    ]);
-    expect(await exists(workspaceDir())).toBe(true);
-  }, 120_000);
 });

@@ -58,7 +58,9 @@ import { createWorkspaceRoutes } from '../workspace.routes.js';
  */
 
 const KB = 'knowledge-base';
-const BRANCH = 'drop-draft';
+// The default branch: the one branch whose archive lands in a working copy (a draft has none, 4fa0b2562;
+// its writes are saves, bundled into one commit). DRAFT_TREE's root access.md lets everyone write.
+const BRANCH = 'target-company-state';
 const ANA: AuthUser = { id: 'u-ana', email: 'ana@x.io', name: 'Ana' };
 const ACCESS_FILE_SENTENCE =
   'access.md is written by Hexis from the access settings and is not edited; change access in the Share dialog.';
@@ -422,7 +424,7 @@ describe.each(doors)('an archive extracted through %s whose commit lands but who
     const res = await unzip({ path: `${KB}/Finance/drop.zip` });
 
     expect(res.status).toBe(409);
-    expect(((await res.json()) as { error: string }).error).toMatch(/^Saved locally on "drop-draft"/);
+    expect(((await res.json()) as { error: string }).error).toMatch(/^Saved locally on "target-company-state"/);
     expect(await commitCount()).toBe(before + 1);
     expect(await filesOfHead()).toEqual(['Finance/Secret/Budget.xlsx', 'Finance/Secret/Readme.md']);
     expect(await exists('Finance/Notes')).toBe(true);
@@ -459,7 +461,9 @@ describe.each(doors)('an archive extracted through %s into a new folder directly
 describe.each(doors)('an archive extracted through %s into a folder the person cannot read', (_door, start) => {
   beforeEach(() => seed(BRANCH, DRAFT_TREE));
 
-  it('skips the entry read-before-write refuses, with the gate\'s refusal, and lands the rest as one commit', async () => {
+  // On the default branch (the one with a working copy) the write rule is asked first, and it refuses what the
+  // person may not read: the entry is skipped with the write gate's refusal, naming nothing in the folder.
+  it('skips the entry the gates refuse (the write rule, on the default branch), with the gate\'s refusal, and lands the rest as one commit', async () => {
     const unzip = await start();
     const zip = new AdmZip();
     zip.addFile('Sealed/peek.md', Buffer.from('# Peek\n'));
@@ -472,7 +476,7 @@ describe.each(doors)('an archive extracted through %s into a folder the person c
     expect(res.status).toBe(200);
     const body = (await res.json()) as { extracted: string[]; skipped: { path: string; reason: string }[] };
     expect(body.extracted).toEqual([`${KB}/Finance/open.md`]);
-    expect(body.skipped).toEqual([{ path: 'Sealed/peek.md', reason: expect.stringContaining('read access to "Finance/Sealed/peek.md"') }]);
+    expect(body.skipped).toEqual([{ path: 'Sealed/peek.md', reason: `You don't have permission to write to "${KB}/Finance/Sealed/peek.md". Eligible: none.` }]);
     expect(await commitCount()).toBe(before + 1);
     expect(await filesOfHead()).toEqual(['Finance/open.md']);
     expect(await exists('Finance/Sealed/peek.md')).toBe(false);
@@ -526,9 +530,9 @@ describe.each(doors)('an archive extracted through %s: under a folder the person
     const body = (await res.json()) as { extracted: string[]; skipped: { path: string; reason: string }[] };
     expect(body.extracted).toEqual([`${KB}/Finance/open.md`]);
     const reasonOf = (name: string) => body.skipped.find((s) => s.path === name)?.reason ?? '';
-    expect(reasonOf('Sealed/link/through.md')).toContain('read access to "Finance/Sealed/link/through.md"');
+    expect(reasonOf('Sealed/link/through.md')).toBe(`You don't have permission to write to "${KB}/Finance/Sealed/link/through.md". Eligible: none.`);
     expect(reasonOf('Sealed/link/through.md').replaceAll('link/through', 'X')).toBe(reasonOf('Sealed/plain.md').replaceAll('plain', 'X'));
-    expect(reasonOf('Sealed/link/sub/')).toContain('read access to "Finance/Sealed/link/sub"');
+    expect(reasonOf('Sealed/link/sub/')).toContain(`"${KB}/Finance/Sealed/link/sub"`);
     expect(reasonOf('Sealed/link/sub/').replaceAll('link/sub', 'X')).toBe(reasonOf('Sealed/fresh/').replaceAll('fresh', 'X'));
     expect(await fs.readdir(elsewhere)).toEqual([]);
   });

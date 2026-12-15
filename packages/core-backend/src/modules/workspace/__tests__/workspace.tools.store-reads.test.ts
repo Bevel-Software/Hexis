@@ -254,7 +254,7 @@ async function everyRead(base: string): Promise<unknown[]> {
 }
 
 describe('the read tools on a draft with no checkout', () => {
-  it('answer as they answer on its checkout, and make no checkout', async () => {
+  it('answer from the repository, and make no checkout, even once the draft is opened', async () => {
     const service = workspaces();
     const base = await start(service);
     const fromStore = await everyRead(base);
@@ -271,10 +271,11 @@ describe('the read tools on a draft with no checkout', () => {
     expect(answer(10).body).toMatchObject({ content: DRAFT_FILES['KnowledgeBase/Team/Notes.md'] });
     expect(answer(13).status).toBe(403); // Closed/ is the admins'
 
+    // A draft never has a working copy now: opening it makes none, and the answers stay the same.
     await service.getOrCreateForBranch(DRAFT);
-    expect(await exists(workspaceDir())).toBe(true);
-    const fromCheckout = await everyRead(base);
-    expect(withoutDates(fromStore)).toEqual(withoutDates(fromCheckout));
+    expect(await exists(workspaceDir())).toBe(false);
+    const again = await everyRead(base);
+    expect(withoutDates(again)).toEqual(withoutDates(fromStore));
   }, 180_000);
 
   it('reports the commit date for a file of the repository', async () => {
