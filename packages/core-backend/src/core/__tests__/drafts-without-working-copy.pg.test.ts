@@ -70,6 +70,25 @@ describe.skipIf(!PG_ADMIN_URL)('a draft never has a working copy, on a whole ser
   const bundled = (draft: string, rel: string, content: string) =>
     eventually(`${rel} committed on ${draft}`, async () => (await gitOf(['show', `${plain(draft)}:${rel}`]).catch(() => null)) === content);
 
+  // B4: the embed's propose writes to the person's suggestions branch, a draft (embed.service.ts `propose`).
+  it('proposes from an embed onto the suggestions draft, read from the repository, with no folder; a second proposal reuses it', async () => {
+    const reference = 'KnowledgeBase/Guide.md';
+    const { token } = await p.core.embedService.mintForUser({ userId: p.admin.id, reference });
+    const first = ok(await p.admin.call('POST', '/embed/propose', { token, content: '# Guide, proposed\n' }), 'propose');
+    const draft = String(first.branch);
+    expect(draft).not.toMatch(/^(~primary~)?main$/);
+    // Committed and pushed before the answer, on the draft only.
+    expect(await gitOf(['show', `${plain(draft)}:${reference}`])).toBe('# Guide, proposed');
+    expect(await gitOf(['show', `main:${reference}`])).not.toContain('proposed');
+    expect(String(ok(await p.admin.tool('read_file', { branch: draft, path: `${KB}/${reference}` }), 'read draft').content)).toBe('# Guide, proposed\n');
+    await noFolder(draft, 'propose');
+
+    const second = ok(await p.admin.call('POST', '/embed/propose', { token, content: '# Guide, proposed again\n' }), 'propose again');
+    expect(second.branch).toBe(first.branch);
+    expect(await gitOf(['show', `${plain(draft)}:${reference}`])).toBe('# Guide, proposed again');
+    await noFolder(draft, 'second propose');
+  }, PG_TEST_TIMEOUT);
+
   it('lives through the agent tools with no folder: write, edit, read, list, grep, stat, copy, move, mkdir, delete, status, history, compare, read at, change request, merge', async () => {
     const draft = await draftOf('admin/tools-life');
     await noFolder(draft, 'create_branch');
