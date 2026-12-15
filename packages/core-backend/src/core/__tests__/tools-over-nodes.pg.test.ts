@@ -317,11 +317,15 @@ describe.skipIf(!PG_ADMIN_URL).each([
       expect(last.startsWith(`${WES.name} <${WES.email}>|`)).toBe(true);
     }, PG_TEST_TIMEOUT);
 
-    it('move_file: moves the node, says links are not rewritten, and git follows by the caller', async () => {
+    // Since 92e552ba6 the move rewrites links, and answers what it did (`links`).
+    it('move_file: moves the node, answers the links it rewrote, and git follows by the caller', async () => {
       ok(await wes.tool('write_file', { branch: 'main', path: `${top}/Work/from.txt`, content: 'moving\n' }));
       const node = (await nodeAt('Work/from.txt'))!;
       const moved = ok(await wes.tool('move_file', { branch: 'main', src: `${top}/Work/from.txt`, dest: `${top}/Work/Moved/to.txt` }));
-      expect(moved).toEqual({
+      // `unsearched` is there when the space holds a page Wes may not read, which depends on the cases run before.
+      const links = { ...(moved.links as Record<string, unknown>) };
+      delete links.unsearched;
+      expect({ ...moved, links }).toEqual({
         src: `${top}/Work/from.txt`,
         dest: `${top}/Work/Moved/to.txt`,
         kind: 'file',
@@ -329,7 +333,8 @@ describe.skipIf(!PG_ADMIN_URL).each([
         accessChanges: false,
         allowed: true,
         moved: true,
-        message: 'Moved. Links that name its old path are not rewritten.',
+        links: { filesEdited: 0, linksRewritten: 0, edits: [], notRewritten: [] },
+        message: 'Moved.',
       });
       expect(await nodeAt('Work/from.txt')).toBeNull();
       expect((await nodeAt('Work/Moved/to.txt'))!.id).toBe(node.id);

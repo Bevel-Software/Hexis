@@ -1,6 +1,5 @@
-import { cp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { defaultKbTemplateDir } from '../assets.js';
 
 /**
  * The folders a deployment set up before D114 has at its repository's root:
@@ -17,7 +16,7 @@ export const EXISTING_DEPLOYMENT_FOLDERS = ['KnowledgeBase', 'Plugins', 'Skills'
  * where they used to copy the template alone.
  */
 export async function seedExistingDeployment(dir: string): Promise<void> {
-  await cp(defaultKbTemplateDir(), dir, { recursive: true });
+  await mkdir(dir, { recursive: true });
   for (const folder of EXISTING_DEPLOYMENT_FOLDERS) {
     await mkdir(join(dir, folder), { recursive: true });
     await writeFile(join(dir, folder, '.gitkeep'), '');

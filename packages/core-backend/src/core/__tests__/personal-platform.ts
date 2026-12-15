@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
@@ -10,7 +10,6 @@ import {
   createCoreServices,
   createCoreServer,
   stopCore,
-  defaultKbTemplateDir,
   defaultStarterPacksDir,
   type TenantConfig,
 } from '../../index.js';
@@ -86,7 +85,7 @@ export async function startPersonalPlatform(opts: {
   const root = await mkdtemp(join(tmpdir(), 'personal-spaces-'));
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const seed = join(root, 'seed');
-  if (opts.existing === false) await cp(defaultKbTemplateDir(), seed, { recursive: true });
+  if (opts.existing === false) await mkdir(seed, { recursive: true });
   else await seedExistingDeployment(seed);
   await writeFile(join(seed, 'roles.yaml'), `roles:\n  Admin:\n    - ${ADMIN_EMAIL}\n  Create Spaces:\n    - ${MAKER_EMAIL}\n`);
   if (opts.existing !== false) await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '---\nid: guide\n---\n# Guide\n');
@@ -115,7 +114,7 @@ export async function startPersonalPlatform(opts: {
     jwtSecret: 'personal-spaces-test-secret', adminEmail: ADMIN_EMAIL, adminPassword: 'test-password',
     oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
     kbRepoUrl: repository, kbDirName: KB, gitUsername: '', gitToken: '',
-    kbTemplateDir: defaultKbTemplateDir(), starterPacksDir: defaultStarterPacksDir(),
+    starterPacksDir: defaultStarterPacksDir(),
     updateCheckEnabled: false, loginPasswordEnabled: true, allowedEmailDomains: [],
     secretsEncKey: randomBytes(32).toString('base64'), internalTokenSecret: 'personal-spaces-internal-secret',
     embedSharedSecret: '', trustProxy: '', gitTimeoutMs: 30_000,
