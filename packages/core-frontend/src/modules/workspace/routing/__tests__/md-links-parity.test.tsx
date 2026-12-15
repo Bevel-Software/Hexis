@@ -130,7 +130,7 @@ describe('md-links agrees with the app on a shared fixture set', () => {
     const before = `/workspace/main/${KB}/Projects/My%20Doc.md#x`;
     expect(resolveMdLink(before, opts)).toMatchObject({ form: 'workspace', branch: 'main', path: `${KB}/Projects/My Doc.md` });
     // The app takes it for a mangled path and repairs it: the file, on the branch the reader is on.
-    expect(resolveKbHref(before, opts)).toEqual({ kind: 'workspace', branch: null, path: `${KB}/Projects/My Doc.md`, hash: '#x' });
+    expect(resolveKbHref(before, opts)).toEqual({ kind: 'workspace', branch: null, path: `${KB}/Projects/My Doc.md`, hash: '#x', rooted: true });
   });
 
   it('link syntax inside inline code: a link to neither the app nor the rewriter', () => {
