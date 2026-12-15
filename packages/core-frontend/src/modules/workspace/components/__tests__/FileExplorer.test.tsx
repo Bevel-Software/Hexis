@@ -4211,3 +4211,206 @@ describe('FileExplorer: a document the server could not read', () => {
     expect(screen.queryByTestId('tree-unreadable-notice')).toBeNull();
   });
 });
+
+/**
+ * Knowledge's sidebar is its spaces (a5201603f): the list of spaces, the open
+ * one with its tree, and nothing of the old layout. Each test reads what is
+ * drawn, or what a person's action asks of the workspace.
+ */
+describe('FileExplorer: Knowledge is its spaces', () => {
+  beforeEach(() => {
+    cleanup();
+    mockAuthFetch.mockReset();
+  });
+
+  const MOVE_MIME = 'application/x-workspace-path';
+  const d = (rel: string, children: FileTreeEntry[] = []): FileTreeEntry => ({
+    name: rel.split('/').pop()!,
+    relativePath: rel,
+    type: 'directory',
+    children,
+  });
+  const f = (rel: string): FileTreeEntry => ({ name: rel.split('/').pop()!, relativePath: rel, type: 'file' });
+
+  /** A checkout with the old named roots, a nested team folder and a loose file. */
+  const CHECKOUT_TREE: FileTreeEntry = {
+    name: '.',
+    relativePath: '.',
+    type: 'directory',
+    children: [
+      d('KnowledgeBase', [f('KnowledgeBase/handbook.md')]),
+      d('Data', [f('Data/rows.csv')]),
+      d('Agents', [f('Agents/bot.md')]),
+      d('Teams', [d('Teams/Sales', [f('Teams/Sales/playbook.md'), d('Teams/Sales/Deals')]), d('Teams/HR', [f('Teams/HR/leave.md')])]),
+      f('roles.yaml'),
+    ],
+  };
+  const treePaths = () =>
+    Array.from(document.querySelectorAll<HTMLElement>('[data-tree-path]')).map((el) => el.dataset.treePath);
+  const spaceRow = (id: string) => document.querySelector<HTMLElement>(`[data-space-row="${id}"]`);
+
+  const KB_SPACE = spaceFixture({ id: 'sp-kb', name: 'KnowledgeBase' });
+  const SALES_TEAM = spaceFixture({ id: 'sp-sales-team', name: 'Sales', folder: 'Teams/Sales' });
+  const ELSEWHERE = spaceFixture({ id: 'sp-else', name: 'Sales Playbook', repositoryKey: 'sales-playbook', defaultBranch: '~sales-playbook~main', folder: '' });
+
+  it('draws the list of spaces with no space in it once the list is known, and no folder of the checkout', () => {
+    renderExplorer({ fileTree: CHECKOUT_TREE, spaces: [] });
+    const list = screen.getByTestId('space-list');
+    expect(list.querySelectorAll('[data-space-row]')).toHaveLength(0);
+    expect(within(list).getByText('Spaces')).toBeInTheDocument();
+    expect(treePaths()).toEqual([]);
+    expect(screen.queryByText('Knowledge')).toBeNull();
+    expect(screen.queryByText('Personal')).toBeNull();
+    expect(screen.queryByText('roles.yaml')).toBeNull();
+    expect(screen.queryByTestId('tree-empty-notice')).toBeNull();
+  });
+
+  it('draws no list while the list of spaces is unknown, and no old layout in its place', () => {
+    renderExplorer({ fileTree: CHECKOUT_TREE, spaces: [], spacesKnown: false });
+    expect(screen.queryByTestId('space-list')).toBeNull();
+    expect(treePaths()).toEqual([]);
+    expect(screen.queryByText('Knowledge')).toBeNull();
+    expect(screen.queryByText('Data')).toBeNull();
+  });
+
+  it('draws a space that is a whole repository as the checkout under the space\'s name, everything in it', () => {
+    renderExplorer({ fileTree: CHECKOUT_TREE, spaces: [WHOLE_REPOSITORY] });
+    const row = screen.getByText(WHOLE_REPOSITORY.name).closest('button')!;
+    expect(row).toHaveAttribute('data-tree-path', KB_DIR);
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(spaceRow(WHOLE_REPOSITORY.id)).toHaveAttribute('data-space-open', 'true');
+    // Every top folder and file of the checkout is in it, none relabelled.
+    for (const p of ['KnowledgeBase', 'Data', 'Agents', 'Teams', 'roles.yaml']) expect(treePaths()).toContain(kbPath(p));
+    expect(screen.queryByText('Knowledge')).toBeNull();
+    // The checkout's own name is not a row.
+    expect(screen.queryByText(KB_DIR)).toBeNull();
+  });
+
+  it('draws a space in a nested folder as that folder under the space\'s name, and nothing beside it', () => {
+    renderExplorer({ fileTree: CHECKOUT_TREE, spaces: [SALES_TEAM], openTopFolders: false });
+    const row = screen.getByText('Sales').closest('button')!;
+    expect(row).toHaveAttribute('data-tree-path', kbPath('Teams/Sales'));
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(treePaths()).toEqual([kbPath('Teams/Sales'), kbPath('Teams/Sales/playbook.md'), kbPath('Teams/Sales/Deals')]);
+    // Its own folders start closed.
+    expect(screen.getByText('Deals').closest('button')).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Teams')).toBeNull();
+    expect(screen.queryByText('HR')).toBeNull();
+    expect(screen.queryByText('handbook.md')).toBeNull();
+  });
+
+  it('draws a space absent on this branch as an empty row at the path it will have', () => {
+    const later = spaceFixture({ id: 'sp-later', name: 'Roadmap', folder: 'Plans/Roadmap' });
+    renderExplorer({ fileTree: CHECKOUT_TREE, spaces: [later] });
+    const row = screen.getByText('Roadmap').closest('button')!;
+    expect(row).toHaveAttribute('data-tree-path', kbPath('Plans/Roadmap'));
+    expect(treePaths()).toEqual([kbPath('Plans/Roadmap')]);
+    // Open, and it says it is empty.
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Empty')).toBeInTheDocument();
+    // Nothing that reads the folder: no zip of nothing.
+    fireEvent.contextMenu(screen.getByText('Roadmap'));
+    expect(screen.queryByRole('menuitem', { name: /Download/ })).toBeNull();
+  });
+
+  it('draws the row of a space kept in another repository, and no tree, while the workspace is in this one', () => {
+    renderExplorer({ fileTree: CHECKOUT_TREE, spaces: [ELSEWHERE] });
+    expect(spaceRow(ELSEWHERE.id)).not.toBeNull();
+    expect(screen.getByRole('button', { name: /Sales Playbook/ })).toHaveAttribute('aria-expanded', 'false');
+    expect(treePaths()).toEqual([]);
+    expect(screen.queryByText('handbook.md')).toBeNull();
+  });
+
+  it('draws the rows of this repository\'s spaces, and no tree, while the workspace is in another repository', () => {
+    renderExplorer({ fileTree: CHECKOUT_TREE, spaces: [KB_SPACE], workspaceId: encodeURIComponent('~sales-playbook~main') });
+    expect(spaceRow(KB_SPACE.id)).not.toBeNull();
+    expect(screen.getByText('KnowledgeBase')).toBeInTheDocument();
+    expect(treePaths()).toEqual([]);
+    expect(screen.queryByText('handbook.md')).toBeNull();
+    expect(screen.queryByText('roles.yaml')).toBeNull();
+  });
+
+  it('draws only the folders a narrowed tree names, in its order, with no list of spaces', () => {
+    renderExplorer({ fileTree: CHECKOUT_TREE, spaces: [WHOLE_REPOSITORY, KB_SPACE], roots: ['agents', 'Data', 'Missing'] });
+    expect(screen.queryByTestId('space-list')).toBeNull();
+    expect(screen.queryByText(WHOLE_REPOSITORY.name)).toBeNull();
+    const tops = treePaths().filter((p) => p!.split('/').length === 2);
+    expect(tops).toEqual([kbPath('Agents'), kbPath('Data')]);
+    expect(screen.queryByText('KnowledgeBase')).toBeNull();
+    expect(screen.queryByText('roles.yaml')).toBeNull();
+  });
+
+  it('leaves out a space whose top folder an app claims, in any case; the others stay', () => {
+    const agentsSpace = spaceFixture({ id: 'sp-agents', name: 'Agent notes', folder: 'Agents' });
+    const nested = spaceFixture({ id: 'sp-agents-team', name: 'Agent team', folder: 'Agents/Team' });
+    const apps: AppDef[] = [{ id: 'agents', label: 'Agents', path: '/agents', element: <div />, roots: ['agents'] }];
+    renderExplorer({ fileTree: CHECKOUT_TREE, spaces: [KB_SPACE, agentsSpace, nested], apps });
+    expect(spaceRow(KB_SPACE.id)).not.toBeNull();
+    expect(spaceRow(agentsSpace.id)).toBeNull();
+    expect(spaceRow(nested.id)).toBeNull();
+    expect(screen.queryByText('Agent notes')).toBeNull();
+    expect(screen.queryByText('bot.md')).toBeNull();
+  });
+
+  it('uploads and moves nothing on a drop on the background, and offers no drop there', async () => {
+    const { dispatchUpload, moveEntry } = renderExplorer({ fileTree: CHECKOUT_TREE, spaces: [SALES_TEAM] });
+    const background = screen.getByTestId('file-explorer-root');
+    const file = new File(['x'], 'dropped.md', { type: 'text/markdown' });
+    // Not prevented: the browser's own cursor says "not here".
+    expect(fireEvent.dragOver(background, { dataTransfer: { files: [file], items: [], types: ['Files'] } })).toBe(true);
+    await act(async () => {
+      fireEvent.drop(background, { dataTransfer: { files: [file], items: [], getData: () => '' } });
+    });
+    await act(async () => {
+      fireEvent.drop(background, {
+        dataTransfer: { files: [], getData: (t: string) => (t === MOVE_MIME ? kbPath('Teams/Sales/playbook.md') : '') },
+      });
+    });
+    expect(dispatchUpload).not.toHaveBeenCalled();
+    expect(moveEntry).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  describe("writes in a space's tree go to the row's own path", () => {
+    it('creates a page in the space\'s folder at its own path', async () => {
+      const { createFile } = renderExplorer({ fileTree: CHECKOUT_TREE, spaces: [SALES_TEAM] });
+      const row = screen.getByText('Sales').closest('[draggable]')!;
+      await act(async () => {
+        fireEvent.click(within(row as HTMLElement).getByTitle('New file'));
+      });
+      const input = screen.getByPlaceholderText('filename');
+      await act(async () => {
+        fireEvent.change(input, { target: { value: 'brief.md' } });
+        fireEvent.keyDown(input, { key: 'Enter' });
+      });
+      expect(createFile).toHaveBeenCalledTimes(1);
+      expect(createFile).toHaveBeenCalledWith(kbPath('Teams/Sales/brief.md'));
+    });
+
+    it('uploads files dropped on a folder of the space into that folder', async () => {
+      const { dispatchUpload } = renderExplorer({ fileTree: CHECKOUT_TREE, spaces: [SALES_TEAM] });
+      const file = new File(['x'], 'deck.pdf', { type: 'application/pdf' });
+      await act(async () => {
+        fireEvent.drop(screen.getByText('Deals'), { dataTransfer: { files: [file], getData: () => '' } });
+      });
+      expect(dispatchUpload).toHaveBeenCalledTimes(1);
+      expect(dispatchUpload.mock.calls[0]![0]).toEqual({ kind: 'files', files: [file] });
+      expect(dispatchUpload.mock.calls[0]![1]).toBe(kbPath('Teams/Sales/Deals'));
+    });
+
+    it('moves a page dragged onto a folder of the space into that folder, once confirmed', async () => {
+      const { moveEntry } = renderExplorer({ fileTree: CHECKOUT_TREE, spaces: [SALES_TEAM] });
+      await act(async () => {
+        fireEvent.drop(screen.getByText('Deals'), {
+          dataTransfer: { files: [], getData: (t: string) => (t === MOVE_MIME ? kbPath('Teams/Sales/playbook.md') : '') },
+        });
+      });
+      expect(moveEntry).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Move' }));
+      });
+      expect(moveEntry).toHaveBeenCalledTimes(1);
+      expect(moveEntry).toHaveBeenCalledWith(kbPath('Teams/Sales/playbook.md'), kbPath('Teams/Sales/Deals/playbook.md'));
+    });
+  });
+});
