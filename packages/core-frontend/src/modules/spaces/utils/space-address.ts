@@ -184,6 +184,27 @@ export function spacePathOf(branch: string, workspaceRelativePath: string, known
 }
 
 /**
+ * The file a path written by its space names, for a reader that fetches
+ * bytes and opens no address (a picture): the branch to read it on and its
+ * workspace path there. The branch is the space's default, or `near` when
+ * that is a branch of the same repository. Null when the first part below
+ * the kb folder names no space.
+ */
+export function fileOfSpacePath(
+  workspaceRelativePath: string,
+  near: string | null,
+  known: SpaceAddresses = current,
+): { branch: string; workspacePath: string } | null {
+  const below = pathBelowKbDir(workspaceRelativePath, known.kbDirName);
+  if (!below || !known.kbDirName) return null;
+  const [name, ...inside] = below.split('/');
+  const space = known.spaces.find((candidate) => candidate.name === name);
+  if (!space) return null;
+  const branch = near !== null && inSameRepository(space.defaultBranch, near) ? near : space.defaultBranch;
+  return { branch, workspacePath: [known.kbDirName, space.folder, ...inside].filter(Boolean).join('/') };
+}
+
+/**
  * The address of a file named by its space (see `spacePathOf`): the space
  * the first part below the kb folder names, on its repository's default
  * branch (D31). `near` is the branch the reader is on, kept when it is a

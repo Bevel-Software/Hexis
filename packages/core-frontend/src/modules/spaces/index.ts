@@ -61,6 +61,7 @@ export {
   spaceAddressOf,
   spacePathOf,
   addressOfSpacePath,
+  fileOfSpacePath,
   spaceOfRepository,
   withAddressParam,
   type SpaceAddresses,
