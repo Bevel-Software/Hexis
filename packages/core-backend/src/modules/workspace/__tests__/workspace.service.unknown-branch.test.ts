@@ -83,7 +83,7 @@ describe('WorkspaceService — a branch origin does not have', () => {
     await expect(svc.getOrCreateForBranch('nobody/never-made-this')).rejects.toMatchObject({
       name: 'BranchNotFoundError',
       status: 404,
-      message: 'There is no branch named nobody/never-made-this.',
+      message: `There is no branch named nobody/never-made-this. A branch belongs to the repository of a space: when several spaces could hold it, name the space (\`space\`) or a file in it.`,
       payload: { kind: 'branch-not-found', branch: 'nobody/never-made-this' },
     });
   });
@@ -112,7 +112,7 @@ describe('WorkspaceService — a branch origin does not have', () => {
     await expect(svc.getOrCreateForBranch('nobody/never-made-this')).rejects.toMatchObject({
       name: 'BranchNotFoundError',
       status: 404,
-      message: 'There is no branch named nobody/never-made-this.',
+      message: `There is no branch named nobody/never-made-this. A branch belongs to the repository of a space: when several spaces could hold it, name the space (\`space\`) or a file in it.`,
       payload: { kind: 'branch-not-found', branch: 'nobody/never-made-this' },
     });
     expect(await fs.readdir(workspacesRoot)).toEqual([]);

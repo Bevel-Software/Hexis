@@ -100,7 +100,7 @@ describe('GET /api/workspace — a branch that cannot be opened', () => {
     expect(body).toEqual({
       kind: 'branch-not-found',
       branch: 'nobody/never-made-this',
-      error: 'There is no branch named nobody/never-made-this.',
+      error: `There is no branch named nobody/never-made-this. A branch belongs to the repository of a space: when several spaces could hold it, name the space (\`space\`) or a file in it.`,
     });
   });
 
