@@ -1198,12 +1198,9 @@ describe.skipIf(!PG_ADMIN_URL)('ignore rules of a space, through the whole serve
     PG_TEST_TIMEOUT,
   );
 
-  // PIN: request_file_download resolves its workspace with
-  // `workspaceIdForBranch(branch)` (workspace.tools.ts, requestFileDownload),
-  // never the space's repository, so on `main` every path of a space kept in
-  // a repository of its own answers `refused: [{ reason: 'not found' }]`,
-  // while read_file and write_file reach the same path.
-  it.fails(
+  // request_file_download reads each path in the repository of its space
+  // (f2226ec21), as read_file and write_file do.
+  it(
     'request_file_download finds a file of a space kept in a repository of its own',
     async () => {
       const p = await startPlatform();
