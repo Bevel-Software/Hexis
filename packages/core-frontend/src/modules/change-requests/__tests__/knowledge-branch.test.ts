@@ -1,16 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { configureBranchModel, currentBranchModel } from '@bevel-software/platform-shared';
+import { describe, expect, it } from 'vitest';
 import { knowledgeSuggestionBranchFor } from '..';
 
-const model = currentBranchModel();
-const original = { defaultBranch: model.defaultBranch, protectedBranches: [...model.protectedBranches] };
-afterEach(() => configureBranchModel(original));
-
 describe('the knowledge suggestions branch', () => {
-  it.each(['primary', 'handbook'])('names the default repository %s', (key) => {
-    const branch = `~${key}~main`;
-    configureBranchModel({ defaultBranch: branch, protectedBranches: [branch] });
-    expect(knowledgeSuggestionBranchFor({ id: '12345678-abcd', email: 'alex@example.com' }))
+  it.each(['primary', 'handbook'])('is a branch of the repository %s the file is in', (key) => {
+    // The default branch of the file's repository says which repository: no deployment-wide default is read.
+    expect(knowledgeSuggestionBranchFor({ id: '12345678-abcd', email: 'alex@example.com' }, `~${key}~main`))
       .toBe(`~${key}~suggestions/alex-12345678/knowledge`);
   });
 });
