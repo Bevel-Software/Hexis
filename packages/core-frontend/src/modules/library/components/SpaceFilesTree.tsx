@@ -25,15 +25,14 @@ function Caret({ open, show = true }: { open?: boolean; show?: boolean }) {
 }
 
 /**
- * The open space of Skills & Tools as a tree, for a space kept in a
- * repository of its own: its folders and files as they lie, each with an
- * icon for what it is (a skill, a tool, a folder, a plain file). A file
- * opens on the space's own branch, where reading and editing reach the
- * right repository.
+ * The open space of Skills & Tools as a tree, while the workspace on screen
+ * is of another repository than the space's: its folders and files as they
+ * lie, each with an icon for what it is (a skill, a tool, a folder, a plain
+ * file). A file opens on the space's own branch.
  *
- * It only reads. Files are added on the file's page and through an agent:
- * the sidebar's create and upload controls write to the first repository's
- * workspace, which is not where this space is kept.
+ * It only reads. The sidebar moves the workspace to the open space and then
+ * draws the tree that edits (`LibraryLayout`); this one shows until the
+ * workspace is there, and for as long as unsaved text holds it back.
  */
 export function SpaceFilesTree({ space, parts }: { space: ReachableSpace; parts: SpaceRowParts }) {
   const files = useSpaceFiles(space);
