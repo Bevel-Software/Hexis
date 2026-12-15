@@ -667,10 +667,7 @@ describe.skipIf(!PG_ADMIN_URL)('the hosted MCP endpoint discovers the tools it h
     expect(client.getInstructions()).toContain('reader');
   });
 
-  // PINNED (fault of 61efda926): the released tool catalogue is empty. ToolManualService.scanDisk() now defaults its branch to '' and
-  // first calls workspaceService.getOrCreateForBranch(''), which throws on the empty name; the catalogue path answers that as an
-  // empty scan, so no .tool of any Skills & Tools space is listed (GET /tools answers {"tools":[],"invalid":[]}).
-  it.fails("discovers an inline `.tool`'s tools for the person who may read it, and not for one who may not", async () => {
+  it("discovers an inline `.tool`'s tools for the person who may read it, and not for one who may not", async () => {
     const { baseUrl, key: adminKey, core, hits } = await startPlatform({ inlineTool: true });
     const member = await core.authService.getOrCreateByEmail('member@example.com');
     const { plaintext: memberKey } = await core.externalApiKeyService.mint(member!.id, 'member');
