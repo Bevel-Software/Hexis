@@ -11,6 +11,10 @@ Branch `test/backend-old-layout-hunt`, merged with `feat/spaces-and-nodes` @ `20
 | Old deployment: app refuses delete of `KnowledgeBase`/`Skills`/`Plugins` (409 platform folder) | yes | same |
 | Old deployment: tools refuse them, on `main` (400 `is_space`) and on a draft (400 platform folder) | yes | same |
 | Old deployment: tree still shows them to a person denied them | yes | same |
+| New deployment: a folder `Plugins/personal` in a Knowledge space (tools and app); `personal` at the top of a space called `Plugins` | yes | `layout-names-in-spaces.pg.test.ts` |
+| Space called `Plugins`: a skill proposed at its top is pending | yes with fix `76802ec82` (fault R3-1) | same |
+| Space called `Plugins`: skills, tools, plugins in a folder `personal-…` listed to a second person | yes | same |
+| Space called `Plugins`: `GET /teams` lists the skills, tools, plugins of a folder `personal-…` | **no** (fault R3-2) | same, `it.fails` |
 | Download right after an upload | **no** (fault R2-1) | same, `it.fails` |
 | Embed propose right after a write | yes (not reproduced at `20d25d206`, 7 runs) | same |
 
@@ -18,7 +22,11 @@ Branch `test/backend-old-layout-hunt`, merged with `feat/spaces-and-nodes` @ `20
 
 R2-1. **A file just uploaded is "not found" for download.** `apply_file_upload { branch: main, destination: knowledge-base/Docs }` answers 200 `created`; at once `request_file_download` of it answers `{ files: [], refused: [{ reason: "not found" }] }` while other saves of the space are queued (3 of 3 runs; passes when the queue is idle). The download reads git, not the queued write. Pinned `it.fails` in `reserved-roots-by-repository.pg.test.ts`. Suggested fix: resolve download paths through the same read the tools use for a queued write (the node / working-copy read that `read_file` uses), not the committed tree.
 
+R3-2. **Teams leave out a `personal-…` folder of a space called `Plugins`.** On a new deployment, a Skills & Tools space named `Plugins` with a folder `personal-finance` (skill, tool) or `personal-team` (a plugin with its manifest), opened to Everyone: Rita gets them from `GET /skills`, `/tools`, `/plugins`, but `GET /teams` answers Everyone without them. The same in `Field Tools` is listed. File: `packages/core-backend/src/modules/plugins/teams.routes.ts:89-91` (`isPersonalPluginDir` / `personalPluginFolderOf` with `kb.layout` on catalogue paths, so any space named like `pluginsDir` counts as the old Plugins folder). The same rule sits in `skills.service.ts:779` and `tool-manuals.service.ts:383` (owner for name clashes) and the discovery sources (`native.source.ts:95`, `bundle.source.ts:159`, the `personal` flag). Suggested fix: decide "personal plugin" with `kb.reservedRootsOf(<branch of the space holding the path>)`. The teams route has only `places.judge`, so it needs the space or branch of a catalogue path passed in. Not a few lines, so no fix commit from me.
+
 ## Fixed
+
+- R3-1: a skill proposed at the top of a space called `Plugins` (new deployment) was missing from `GET /skills/pending` (`pending-skills.service.ts:113`). Fix commit `76802ec82` (only the repository from before spaces has a Plugins folder with plugins first). A unit test keeps the old exclusion: `pending-skills.service.test.ts`, "takes no SKILL.md directly in a plugin folder…".
 
 - Round 1, faults 1 and 2 (reserved top folders in a space with its own repository): fixed by the lead in `58a748b9b`; the two pins are ordinary tests.
 
@@ -31,4 +39,4 @@ R2-1. **A file just uploaded is "not found" for download.** `apply_file_upload {
 
 ## Round 3 hunt (layout names one level down)
 
-In progress.
+Cleared through the server: `assertRepoRootNameFree` / `assertRepoRootNameFreeArgs` (`Plugins/personal` is refused only as a catalogue path `<kb>/Plugins/personal`; in a space of its own repository it is made, by tools and app), `creator-access` (space-aware), `isPlatformFile` (by file name only, the layout is unused). Still to try: `shared-file-rules.ts:195` (agent text naming `KnowledgeBase/`), `create-core-services.ts:1784`, the diff routes, the embed service.
