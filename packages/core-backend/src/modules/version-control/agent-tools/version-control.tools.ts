@@ -278,7 +278,7 @@ export function registerVersionControlTools(
           if (!spaces) return spec.handler(normalized, ctx);
           // The position, as the file tools take it: the branches in the
           // space the call names, and each path in the repository of its space.
-          const placed = toWorkspaceArgs(spaces, kbDirName, withBranchesInSpace(spaces, normalized));
+          const placed = toWorkspaceArgs(spaces, kbDirName, withBranchesInSpace(spaces, normalized), { bareNames: true });
           const answer = await Promise.resolve(spec.handler(placed.args, ctx)).catch((err: unknown) => {
             throw placed.refusal(err);
           });

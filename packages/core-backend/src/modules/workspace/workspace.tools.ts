@@ -2378,13 +2378,17 @@ export function registerWorkspaceTools(
             // Awaited here so a refusal is caught; proposable tools never stream.
             return answered(await spec.handler(normalized, ctx));
           } catch (err) {
-            return rethrowAsWriteDenial(
-              placed ? placed.refusal(err) : err,
+            // The write denial is made from the handler's refusal, its path
+            // among its fields: what it throws is turned, once.
+            return await rethrowAsWriteDenial(
+              err,
               { tool: spec.name, branch: normalized.branch, userEmail: ctx.user.email, userId: ctx.user.id },
               accessControl,
               kb,
               changeGate,
-            );
+            ).catch((refused: unknown) => {
+              throw placed ? placed.refusal(refused) : refused;
+            });
           }
         },
         { write: spec.write, writeScope: spec.writeScope },

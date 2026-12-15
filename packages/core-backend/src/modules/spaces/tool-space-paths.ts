@@ -100,6 +100,8 @@ const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\
 export interface ToWorkspaceArgsOptions {
   /** A value that is no workspace path (a tmp ref), passed on as written. */
   readonly skip?: (value: string) => boolean;
+  /** The handler names paths in its refusals without the repository folder too (the history tools). */
+  readonly bareNames?: boolean;
 }
 
 const stripPrefix = (path: string, kbDirName: string): string | null =>
@@ -172,15 +174,39 @@ export function toWorkspaceArgs(
     const spacePath = directory.spacePathOf(repositoryKey, repositoryPath);
     return spacePath === null ? path : withPrefix(spacePath, kbDirName);
   };
+  // The history tools name a path without the repository folder in front
+  // (`"Pricing.md"`): for them that form is turned too, quoted in a sentence
+  // and as a whole field, the path passed or one below it.
+  const bare = new Map<string, string>();
+  if (options.bareNames) {
+    for (const [handlers, passed] of passedAs) {
+      const inRepository = stripPrefix(handlers, kbDirName);
+      const asPassed = stripPrefix(passed, kbDirName);
+      if (inRepository && asPassed && inRepository !== asPassed) bare.set(inRepository, asPassed);
+    }
+  }
+  const bareLongestFirst = [...bare.keys()].sort((a, b) => b.length - a.length);
+  const outwardEither = (path: string): string => {
+    if (stripPrefix(path, kbDirName) !== null) return outward(path);
+    const under = bareLongestFirst.find((p) => path === p || path.startsWith(`${p}/`));
+    return under === undefined ? path : `${bare.get(under)!}${path.slice(under.length)}`;
+  };
   const refusal = (err: unknown): unknown => {
     if (passedAs.size === 0 || !(err instanceof Error)) return err;
     // Longest first, in one pass: a folder's path is the start of its files' paths.
     const longestFirst = [...passedAs.keys()].sort((a, b) => b.length - a.length);
-    const named = new RegExp(longestFirst.map(escaped).join('|'), 'g');
-    err.message = err.message.replace(named, (path) => passedAs.get(path) ?? path);
-    const carrier = err as { details?: unknown };
+    const named = new RegExp(
+      [...longestFirst.map(escaped), ...bareLongestFirst.map((path) => `(?<=")${escaped(path)}(?=["/])`)].join('|'),
+      'g',
+    );
+    err.message = err.message.replace(named, (path) => passedAs.get(path) ?? bare.get(path) ?? path);
+    // A tool's refusal carries its fields as `details`, a domain refusal as `payload`.
+    const carrier = err as { details?: unknown; payload?: unknown };
     if (carrier.details && typeof carrier.details === 'object') {
-      carrier.details = withOutwardPaths(carrier.details, ANSWERED_PATH_KEYS, outward);
+      carrier.details = withOutwardPaths(carrier.details, ANSWERED_PATH_KEYS, outwardEither);
+    }
+    if (carrier.payload && typeof carrier.payload === 'object') {
+      carrier.payload = withOutwardPaths(carrier.payload, ANSWERED_PATH_KEYS, outwardEither);
     }
     return err;
   };
