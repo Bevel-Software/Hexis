@@ -56,10 +56,15 @@ export const KNOWN_AGENTS: Readonly<Record<string, string>> = {
  */
 const OLD_PROXY_CLIENT_PREFIX = 'utcp-mcp-client';
 
+/** The exact legacy name, and its key form with the session key after the documented hyphen. */
+function isOldProxyClient(key: string): boolean {
+  return key === OLD_PROXY_CLIENT_PREFIX || key.startsWith(`${OLD_PROXY_CLIENT_PREFIX}-`);
+}
+
 /** "Claude Code", "Cursor" — the client as a person names it. */
 export function agentDisplayName(name: string): string {
   const key = name.trim().toLowerCase();
-  if (key.startsWith(OLD_PROXY_CLIENT_PREFIX)) return 'Local proxy · harness unknown';
+  if (isOldProxyClient(key)) return 'Local proxy · harness unknown';
   // Own properties only: a self-reported name like `__proto__` or
   // `constructor` must fall through to the title case, never come back as
   // inherited Object machinery.
@@ -226,16 +231,15 @@ export function parseClientHeader(raw: string): AgentClientValue | null {
  * The client an `initialize` message's `clientInfo` names, or null when it
  * names none. The parts arrive as plain JSON strings, so there is nothing to
  * decode; the same limits apply as to a header part. A version that is
- * absent, or not a string at all, counts as none — the same reading the
- * proxy's handshake makes.
+ * absent, not a string at all, or present but unusable, counts as none — the
+ * same reading the proxy's handshake and the header builder make.
  */
 export function parseClientInfo(clientInfo: unknown): AgentClientValue | null {
   if (typeof clientInfo !== 'object' || clientInfo === null) return null;
   const { name, version } = clientInfo as { name?: unknown; version?: unknown };
   if (typeof name !== 'string' || !isClientPart(name) || !name.trim()) return null;
-  // A whitespace-only version is refused like any other unusable one: the
-  // header builder would have sent the bare name instead, so a handshake
-  // carrying one does not follow the rule the server reads with.
-  if (version !== undefined && typeof version === 'string' && (!isClientPart(version) || !version.trim())) return null;
-  return { name, version: typeof version === 'string' ? version : null };
+  // An unusable version drops only itself, as the header builder would have
+  // dropped it and sent the bare name: a name alone names the harness better
+  // than nothing.
+  return { name, version: typeof version === 'string' && isClientPart(version) && version.trim() ? version : null };
 }
