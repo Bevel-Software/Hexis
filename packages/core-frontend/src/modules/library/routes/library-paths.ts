@@ -1,7 +1,6 @@
 import {
   currentKbLayout,
   pluginOfPath,
-  isPersonalPluginFolder,
 } from '@bevel-software/platform-shared';
 import { matchPath } from 'react-router-dom';
 import { kbFileUrl } from '../../workspace';
@@ -17,7 +16,6 @@ import {
   type ReachableSpace,
 } from '../../spaces';
 import type { LibraryFilter } from '../utils/status';
-import { PERSONAL_PLUGIN_NAME } from '../utils/personal-plugin';
 
 /**
  * The Library's URL↔selection mapping, in one place and in both directions.
@@ -64,7 +62,6 @@ export function libraryFilterForPath(pathname: string): LibraryFilter | null {
   const exact = { end: true, caseSensitive: true };
   if (matchPath({ path: LIBRARY_ROOT, end: true }, pathname)) return { kind: 'all' };
   if (matchPath({ path: `${LIBRARY_ROOT}/owned`, ...exact }, pathname)) return { kind: 'owned' };
-  if (matchPath({ path: `${LIBRARY_ROOT}/yours`, ...exact }, pathname)) return { kind: 'ungrouped' };
   const team = matchPath({ path: `${LIBRARY_ROOT}/teams/:group`, ...exact }, pathname);
   if (team?.params.group) return { kind: 'team', group: decodeSegment(team.params.group) };
   const plugin = matchPath({ path: `${LIBRARY_ROOT}/plugins/:plugin`, ...exact }, pathname);
@@ -79,8 +76,6 @@ export function pathForLibraryFilter(filter: LibraryFilter): string {
       return LIBRARY_ROOT;
     case 'owned':
       return `${LIBRARY_ROOT}/owned`;
-    case 'ungrouped':
-      return `${LIBRARY_ROOT}/yours`;
     case 'team':
       return pathForTeam(filter.group);
     case 'group':
@@ -269,11 +264,6 @@ export function libraryHomeForItemPath(
   path: string;
 } {
   const folder = pluginOfPath(repoRelativePath, currentKbLayout());
-  // A personal shelf is decided by the FOLDER, whatever identity the caller
-  // resolved (a personal item's identity is null: a shelf is not a plugin).
-  if (folder !== null && isPersonalPluginFolder(folder)) {
-    return { label: PERSONAL_PLUGIN_NAME, path: `${LIBRARY_ROOT}/yours` };
-  }
   const plugin = pluginName ?? folder;
   if (plugin !== null) {
     return { label: labelOf(plugin), path: pathForPlugin(plugin) };

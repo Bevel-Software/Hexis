@@ -2,11 +2,10 @@ import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-do
 import { LibraryToastProvider } from '../state/toast';
 import { LibraryProvider, useLibrary } from '../state/library-data';
 import { useWorkspace } from '../../workspace';
-import { useSpaceLocation } from '../../spaces';
+import { personalSpaceAddress, useSpaceLocation } from '../../spaces';
 import { LibraryLayout } from '../components/LibraryLayout';
 import { LibraryPage } from '../components/LibraryPage';
 import { PluginPage } from '../components/PluginPage';
-import { PersonalPluginPage } from '../components/PersonalPluginPage';
 import { TeamRoute } from '../components/TeamRoute';
 import { SpacePage } from '../components/SpacePage';
 import { WelcomePage } from '../../onboarding/components/WelcomePage';
@@ -75,11 +74,9 @@ export function LibraryRoutes() {
 
             <Route caseSensitive path="owned" element={<LibraryPage filter={{ kind: 'owned' }} />} />
 
-            {/* `yours` is a PLUGIN page, not a gallery filter — the items in no
-                folder, given the same page the folders get. It has no nav row
-                (your own space is not a group); it is reached from its row on
-                Everything, the welcome page and by URL. */}
-            <Route caseSensitive path="yours" element={<PersonalPluginPage />} />
+            {/* `yours` was the page of a person's own skills and tools. Those
+                are in their personal space now, and an old link leads there. */}
+            <Route caseSensitive path="yours" element={<Navigate to={personalSpaceAddress('skills')} replace />} />
 
             {/* A plugin is a PLACE: `plugins/:plugin` is a real page with a real
                 URL, and `PluginPage` — not the router — decides whether the

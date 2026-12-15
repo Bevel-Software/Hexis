@@ -4,7 +4,7 @@ import { ExternalLink, UserPlus, Users } from 'lucide-react';
 import { Badge, Banner } from '../../../shared/components';
 import { useAdmin } from '../../admin';
 import { useLibrary, workspaceHasNoPlugins } from '../state/library-data';
-import { LIBRARY_ROOT, pathForPlugin } from '../routes/library-paths';
+import { pathForPlugin } from '../routes/library-paths';
 import { adminNamesOf, ownersTextOf, primaryFolderOf } from '../utils/plugin-summary';
 import { AlreadyReadableError, requestPluginAccess } from '../services/plugins.api';
 import { useLibraryToast } from '../state/toast.context';
@@ -112,7 +112,6 @@ export function PluginRows({
       icon: <ExternalLink size={14} />,
       onSelect: () => openEntry(entry),
     };
-    if (entry.name === null) return [];
     if (entry.member) {
       const folder = entry.summary ? primaryFolderOf(entry.summary) : null;
       if (!folder || !onShare) return [];
@@ -137,7 +136,7 @@ export function PluginRows({
   }
 
   function openEntry(entry: PluginEntry) {
-    navigate(entry.name === null ? `${LIBRARY_ROOT}/yours` : pathForPlugin(entry.name));
+    navigate(pathForPlugin(entry.name));
   }
 
   const offerCreate = showCreate && isAdmin && workspaceHasNoPlugins(lib);
@@ -186,10 +185,7 @@ export function PluginRows({
               label={entry.label}
               badge={badgesOf(entry)}
               {...describe(entry)}
-              trailing={trailingOf(
-                entry,
-                entry.name !== null && justRequested.includes(entry.name),
-              )}
+              trailing={trailingOf(entry, justRequested.includes(entry.name))}
               actions={actionsOf(entry)}
               onOpen={() => openEntry(entry)}
             />
@@ -221,7 +217,7 @@ export function PluginRows({
  */
 function badgesOf(entry: PluginEntry): ReactNode {
   const owner = entry.summary?.isOwner === true;
-  const isPrivate = entry.name === null || entry.summary?.isPrivate === true;
+  const isPrivate = entry.summary?.isPrivate === true;
   if (!owner && !isPrivate) return undefined;
   return (
     <>
@@ -242,9 +238,6 @@ function badgesOf(entry: PluginEntry): ReactNode {
 
 function describe(entry: PluginEntry): { description: string; meta?: string } {
   const counts = countsText(entry.skillCount, entry.toolCount);
-  if (entry.name === null) {
-    return { description: 'Your sign-ins and the skills no plugin carries', meta: counts };
-  }
   if (!entry.summary) return { description: counts };
   return { description: `Run by ${ownersTextOf(entry.summary)}`, meta: counts };
 }

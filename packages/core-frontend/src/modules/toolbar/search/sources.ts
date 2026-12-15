@@ -1,14 +1,11 @@
 import {
   KNOWLEDGE_BASE_DIR,
   SKILLS_DIR,
-  currentKbLayout,
-  isPersonalPluginFolder,
-  pluginOfPath,
   type FileTreeEntry,
 } from '@bevel-software/platform-shared';
 import type { LibrarySkillSummary, PluginSummary } from '../../library';
 import type { ToolSecrets } from '../../secrets-vault';
-import { pathForPlugin, urlForLibraryItem, pluginLabel, pluginNameForPath, PERSONAL_PLUGIN_NAME } from '../../library';
+import { pathForPlugin, urlForLibraryItem, pluginLabel, pluginNameForPath } from '../../library';
 import { displayFileName } from '../../workspace';
 
 /**
@@ -91,8 +88,6 @@ function itemLocation(
 ): string {
   const plugin = memberships?.find((m) => !m.linked)?.name ?? pluginNameForPath(path, plugins);
   if (plugin) return pluginLabel(plugin, plugins);
-  const folder = pluginOfPath(path, currentKbLayout());
-  if (folder !== null && isPersonalPluginFolder(folder)) return PERSONAL_PLUGIN_NAME;
   if (path === SKILLS_DIR || path.startsWith(`${SKILLS_DIR}/`)) return SKILLS_DIR;
   return 'Skills & Tools';
 }

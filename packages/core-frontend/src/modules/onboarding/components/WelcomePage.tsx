@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../../../shared/components';
 import { useAuth } from '../../auth';
-import { useLibraryToast, COPY_FAILED_TOAST, pathForLibraryFilter, displayFirstName } from '../../library';
+import { useLibraryToast, COPY_FAILED_TOAST, displayFirstName } from '../../library';
+import { personalSpaceAddress } from '../../spaces';
 import { useAppRegistry } from '../../../core/registry';
 import { mcpEndpointUrl } from '../../../shared/mcp';
 import { useOnboarding } from '../state/onboarding';
@@ -48,7 +49,8 @@ export function WelcomePage() {
   // them in a surface they did not come for. The label travels with the path
   // so the two cannot contradict each other.
   const { welcomeExit } = useAppRegistry();
-  const defaultExit = { path: pathForLibraryFilter({ kind: 'ungrouped' }), label: 'Go to your skills' };
+  // A person's own skills are in their personal Skills & Tools space.
+  const defaultExit = { path: personalSpaceAddress('skills'), label: 'Go to your skills' };
   const exit = welcomeExit ?? defaultExit;
 
   /**
