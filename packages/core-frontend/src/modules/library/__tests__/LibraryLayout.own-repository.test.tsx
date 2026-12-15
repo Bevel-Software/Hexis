@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import { configureSpaces, firstSpaces, spaceFixture } from '../../../__tests__/space-addresses';
 import { makeWorkspaceFixture } from '../../../__tests__/workspace-fixture';
-import { WorkspaceContext, type WorkspaceContextValue } from '../../workspace/state/workspace.context';
+import { WorkspaceContext } from '../../workspace/state/workspace.context';
 import { AdminContext } from '../../admin/state/admin.context';
 import type { LibraryData } from '../hooks/useLibraryData';
 const dataMock = vi.hoisted(() => ({ useLibraryData: vi.fn() }));
