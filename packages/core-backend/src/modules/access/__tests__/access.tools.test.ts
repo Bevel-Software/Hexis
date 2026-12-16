@@ -367,7 +367,7 @@ describe('get_access and set_access', () => {
     expect((await get(ENG, open)).status).toBe(200);
   });
 
-  it('the last person who may change a node in no space cannot give that up; once somebody else may, they can', async () => {
+  it('the last person who may change a private node in no space cannot give that up; once somebody else may, they can', async () => {
     t = await toolWorld();
     const secret = `${KB}/Nodes/ticket/private`;
     await set(ADMIN, secret, 'grant', 'owner', BOB);

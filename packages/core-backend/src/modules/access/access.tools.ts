@@ -234,8 +234,8 @@ export function createAccessTools(deps: AccessToolsDeps) {
       if (action === 'grant') await assertGrantable(accessControl, workspaceIdForBranch(args.branch), user.email, named, verb);
       const { changed } = await mutation.changeOnNode(chain, action, verb, storedPrincipal(named), by);
       const answer = await nodeAnswer(args.path, chain, user.email);
-      // A node in no space has no folder above it: with no writer left, nobody could ever change its access again, and a private one nobody could read.
-      if (changed && action !== 'grant' && answer.write.length === 0) {
+      // A private node (everyone is denied on it) with no writer left is out of reach for good, for an Admin too.
+      if (changed && action !== 'grant' && answer.write.length === 0 && answer.denied.includes('deny everyone')) {
         await mutation.changeOnNode(chain, 'grant', verb, storedPrincipal(named), by);
         throw new AccessMutationError('Nobody else may change this item. Give somebody else write access first.', 409, { kind: 'last-writer', path: args.path });
       }
