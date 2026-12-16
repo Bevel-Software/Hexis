@@ -32,6 +32,8 @@ const cleanups: Array<() => Promise<void>> = [];
 let skillRequests: { tool: string; body: Record<string, unknown> }[] = [];
 /** How each call of the `slow` route this test ended: answered, or cut off by its caller first. */
 let slowCalls: Promise<'answered' | 'cut off'>[] = [];
+/** How often the harness read the workspace's own `onboard` skill this test. */
+let onboardReads = 0;
 
 // Module-hosted tool endpoints + their registered defs: a stand-in echo `ask`
 // (mirrors the real `{text, sessionId}` contract) and an erroring `boom`.
@@ -60,13 +62,14 @@ async function setup(deps?: {
   botUserId?: string | null;
   /** Released skills listed beside `rfi` — listed only: `get_skill` answers not-found for them. */
   listedOnly?: { name: string; description: string; path: string }[];
-  /** The workspace's `onboard` skill exists but fails the Agent Skills validation: `get_skill` answers `skill_invalid` for it. */
-  invalidOnboard?: boolean;
+  /** The workspace's `onboard` skill exists but fails the Agent Skills validation: `get_skill` answers `skill_invalid` for it. `'once'` answers so for the FIRST read of it only, `not_found` after. */
+  invalidOnboard?: boolean | 'once';
   /** `list_skills` accepts the request and never answers: a hung loopback. */
   skillsHang?: boolean;
 }) {
   skillRequests = [];
   slowCalls = [];
+  onboardReads = 0;
   const registry = new ToolRegistry();
   registry.registerExternalTool(
     toolDef({
@@ -161,7 +164,10 @@ async function setup(deps?: {
     skillRequests.push({ tool: 'get_skill', body: b });
     // What the real route answers for a skill that fails the Agent Skills
     // standard: the skill exists and is readable, but nothing is served.
-    if (b.name === 'broken' || (b.name === 'onboard' && deps?.invalidOnboard === true)) {
+    if (
+      b.name === 'broken' ||
+      (b.name === 'onboard' && (deps?.invalidOnboard === true || (deps?.invalidOnboard === 'once' && onboardReads++ === 0)))
+    ) {
       res.json({
         ok: false,
         error: 'skill_invalid',
@@ -1096,6 +1102,20 @@ describe('McpService — the Audit log records what an agent calls', () => {
     await expect(client.getPrompt({ name: 'onboard' })).rejects.toThrow(
       /fails the Agent Skills validation: description: The description must be at most 1,024 characters/,
     );
+    await settle();
+    expect(recorder.events[0]).toMatchObject({ kind: 'skill', name: 'onboard', outcome: 'error' });
+  });
+
+  it('reuses the probe read for a hidden invalid onboard skill: one read, its refusal even when a second read would not find it', async () => {
+    const recorder = spyRecorder();
+    const client = await setup({ auditRecorder: recorder, invalidOnboard: 'once' });
+    // The probe that found the invalid skill IS the read that answers it.
+    // Reading the same skill again would double the reads, and could replace
+    // the diagnosed refusal with "Unknown skill" if the skill is gone by then.
+    await expect(client.getPrompt({ name: 'onboard' })).rejects.toThrow(
+      /fails the Agent Skills validation: description: The description must be at most 1,024 characters/,
+    );
+    expect(skillRequests.filter((r) => r.tool === 'get_skill')).toHaveLength(1);
     await settle();
     expect(recorder.events[0]).toMatchObject({ kind: 'skill', name: 'onboard', outcome: 'error' });
   });
