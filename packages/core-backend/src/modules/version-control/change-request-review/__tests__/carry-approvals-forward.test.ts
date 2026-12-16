@@ -486,7 +486,13 @@ describe('ChangeRequestReviewService.approveFiles: one write for the whole batch
     files: [file('Sales/Deal.md'), file('Sales/Terms.md')],
   } as unknown as PullRequestDetail;
 
-  const approver = (h: ReturnType<typeof makeService>) =>
+  // What the published refs say when the batch re-checks them, after the
+  // access checks: the refs the reviewer saw, a head that moved since, or a
+  // fetch that failed because origin dropped the branch.
+  const approver = (
+    h: ReturnType<typeof makeService>,
+    remote: { baseSha: string; headSha: string } | Error = { baseSha: BASE_SHA, headSha: NEW_HEAD },
+  ) =>
     new ChangeRequestReviewService(
       h.db,
       {
@@ -507,8 +513,12 @@ describe('ChangeRequestReviewService.approveFiles: one write for the whole batch
         isBot: () => false,
       } as unknown as IAccessControl,
       { ensureRemotesFetched: vi.fn(async () => undefined) } as unknown as WorkspaceService,
-      // What the published refs say when the batch re-checks them.
-      { resolvePrShas: async () => ({ baseSha: BASE_SHA, headSha: NEW_HEAD }) } as unknown as GitService,
+      {
+        resolvePrShas: async () => {
+          if (remote instanceof Error) throw remote;
+          return remote;
+        },
+      } as unknown as GitService,
     );
 
   it('writes every path in one locked insert, with repeats collapsed', async () => {
@@ -577,6 +587,38 @@ describe('ChangeRequestReviewService.approveFiles: one write for the whole batch
       ),
     ).rejects.toMatchObject({ status: 409 });
     expect(h.inserted).toHaveLength(0);
+  });
+
+  it('refuses the whole batch when the published head moved while the access checks ran', async () => {
+    const h = makeService([]);
+    // The pair the reviewer saw still matches the detail. Only the second
+    // read of the published refs finds the push that landed in between.
+    await expect(
+      approver(h, { baseSha: BASE_SHA, headSha: 'f'.repeat(40) }).approveFiles(
+        PR,
+        { paths: ['Sales/Deal.md'], headSha: NEW_HEAD, baseSha: BASE_SHA },
+        USER,
+        seen,
+        'ws-1',
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(h.inserted).toHaveLength(0);
+    expect(h.stored).toHaveLength(0);
+  });
+
+  it('refuses the whole batch when the published branch is gone from the remote', async () => {
+    const h = makeService([]);
+    await expect(
+      approver(h, new Error("fatal: couldn't find remote ref refs/heads/ada/draft")).approveFiles(
+        PR,
+        { paths: ['Sales/Deal.md'], headSha: NEW_HEAD, baseSha: BASE_SHA },
+        USER,
+        seen,
+        'ws-1',
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(h.inserted).toHaveLength(0);
+    expect(h.stored).toHaveLength(0);
   });
 });
 
