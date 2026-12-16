@@ -467,7 +467,7 @@ function indexEntryFor(
         // ever fetch. The files stay in the tree: the plugin folder's digest
         // still covers them, and a clone still delivers them.
         if (isSafeSkillName(s.name)) return true;
-        warnings.push(`${p.slug}: skill "${s.name}" cannot be a request path segment — left out of the index`);
+        warnings.push(`${p.slug}: skill "${s.name}" cannot be a request path segment, left out of the index`);
         return false;
       })
       .map((s) => ({

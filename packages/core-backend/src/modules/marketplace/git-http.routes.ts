@@ -228,7 +228,7 @@ export function createMarketplaceGitRoutes(deps: {
   router.all(`${repoRoute}{/*rest}`, async (req, res) => {
     const service = String(req.query.service ?? '');
     const rest = `/${([] as string[]).concat((req.params as { rest?: string | string[] }).rest ?? []).join('/')}`;
-    // Refuse writes before touching anything — by service name on info/refs,
+    // Refuse writes before touching anything: by service name on info/refs,
     // and by endpoint on the POST.
     if (service === 'git-receive-pack' || rest === '/git-receive-pack') {
       res.status(403).type('text/plain').send('This repository is read-only.');
