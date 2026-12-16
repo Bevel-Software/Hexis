@@ -130,7 +130,9 @@ export function createSkillsRoutes(
     // workspace, so it names none.
     res.json({
       ...result,
-      ...(!version && kb.kbDirName
+      // Same normalization the service applies: a blank version IS the
+      // current read.
+      ...(!version?.trim() && kb.kbDirName
         ? { skill: { ...result.skill, workspace: { id: kb.defaultWorkspaceId(), kbDirName: kb.kbDirName } } }
         : {}),
       ...(allowedTools ? { warnings: await allowedTools.check(email, result.skill.allowedTools) } : {}),

@@ -903,8 +903,21 @@ export function SkillPage({
         />
       ) : readFailure ? (
         // A settled read failure is a sentence, not a spinner: the pane ends
-        // its busy state and says which of the two answers it holds.
-        <p role="alert">{readFailure.kind === 'denied' ? 'You do not have access to this file.' : readFailure.reason}</p>
+        // its busy state and says which of the two answers it holds. A denial
+        // is settled by asking a person for access; any other failure is
+        // transient, so it offers the retry the read type promises. Bumping
+        // the revision changes the read's key, so the cached failure is not
+        // served again.
+        readFailure.kind === 'denied' ? (
+          <p role="alert">You do not have access to this file.</p>
+        ) : (
+          <p role="alert">
+            {readFailure.reason}{' '}
+            <Button variant="quiet" size="sm" onClick={() => setRevision((r) => r + 1)}>
+              Try again
+            </Button>
+          </p>
+        )
       ) : editing && editorBase !== null && fileAccess.canWrite !== null ? (
         <SkillFileEditor
           file={active}
