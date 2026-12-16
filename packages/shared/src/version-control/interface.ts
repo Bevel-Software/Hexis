@@ -585,7 +585,12 @@ export interface IVersionControlService {
     authorIdHash: string | null,
     workspaceId: string,
   ): Promise<FileApproval[]>;
-  /** Approve many files of one open request in one request; see `IChangeRequestReviewService.approveFiles`. */
+  /**
+   * Approve 1 to 500 files of one open request in one transaction. All or
+   * nothing: refused (404, 403, 422, or 409) with nothing written when any
+   * path fails the access check or the request has moved off
+   * `headSha`/`baseSha`. See `IChangeRequestReviewService.approveFiles`.
+   */
   approveFiles(
     number: number,
     batch: ApproveChangeRequestFilesInput,

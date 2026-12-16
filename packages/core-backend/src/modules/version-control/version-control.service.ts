@@ -3489,7 +3489,10 @@ export class VersionControlService implements IVersionControlService {
       if (!detail.lastApplyFailure) return false;
       // A late target move can add files that the approvals do not cover.
       const current = await this.git.resolvePrShas(workspaceId, detail.base, detail.branch, { strict: true })
-        .catch(() => null);
+        .catch((err: unknown) => {
+          crLog.warn(`could not re-read the commits of change request #${number}; keeping its refusal:`, { err });
+          return null;
+        });
       return current !== null && current.baseSha === batch.baseSha && current.headSha === batch.headSha;
     });
   }
