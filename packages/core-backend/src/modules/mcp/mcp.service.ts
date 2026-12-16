@@ -1078,6 +1078,12 @@ export class McpService {
       // A workspace skill the listing DOES show is read like any other
       // prompt, and a read that fails there is a failed read, never a
       // reason to serve the platform's text.
+      // One read settles an `onboard`-named prompt, whatever it answers: the
+      // probe's verdict rides below, so a hidden invalid skill costs one read
+      // and its refusal stands even where a reissued read would no longer
+      // find the skill and would downgrade it to "Unknown skill".
+      const started = performance.now();
+      let probed: { skill: LoadedSkill } | { invalid: { field: string; message: string }[] } | null | undefined;
       if (offerOnboard && request.params.name === ONBOARD_PROMPT.name) {
         const released = await this.skillListOf(loopbackBearer);
         if (!released.some((s) => s.name === ONBOARD_PROMPT.name)) {
@@ -1088,10 +1094,10 @@ export class McpService {
               messages: [{ role: 'user', content: { type: 'text', text: ONBOARD_PROMPT.text } }],
             };
           }
+          probed = held;
         }
       }
-      const started = performance.now();
-      const read = await this.skillOf(loopbackBearer, request.params.name);
+      const read = probed ?? (await this.skillOf(loopbackBearer, request.params.name));
       const served = read !== null && 'skill' in read ? read.skill : null;
       // A prompt IS a skill read, the same event `get_skill` produces. A
       // refusal (an invalid skill) is recorded here too, before the MCP
