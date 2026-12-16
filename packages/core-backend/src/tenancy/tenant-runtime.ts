@@ -45,7 +45,7 @@ async function activateWithCore(descriptor: TenantDescriptor): Promise<TenantGra
   const core = await createCoreServices(descriptor.config, { ...descriptor.ports, mirrorSharedBindings: false });
   try {
     // No static dir: the host serves the SPA once, for every tenant.
-    const app = await createCoreServer(core, descriptor.extensions ?? {}, {});
+    const app = await createCoreServer(core, descriptor.extensions ?? {}, { processDiagnostics: false });
     return { core, app };
   } catch (err) {
     // A graph whose boot failed still holds a pool and a lease.

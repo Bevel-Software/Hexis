@@ -35,6 +35,8 @@ import {
   createToolHintsRoutes,
 } from '../modules/tool-registry/read-only-hints.js';
 import { createCatalogRevisionRoutes } from './catalog-revision.js';
+import { createDiagnosticsRoutes, startSharedDiagnostics } from '../modules/diagnostics/index.js';
+import { createServerTimingMiddleware, serverTimingHeaderEnabled } from '../shared/server-timing.js';
 import {
   createToolManualsAgentRoutes,
   createToolManualsBrowserRoutes,
@@ -185,6 +187,12 @@ export async function createCoreServer(
     staticDir?: string;
     /** Run {@link startCore} at the usual point of the mount order. Default true. */
     boot?: boolean;
+    /**
+     * Mount `GET /api/admin/diagnostics` and give the overload monitor this
+     * graph's lease. Default true. A multi-tenant host passes false: the
+     * snapshot is process-wide and would show one tenant's activity to another.
+     */
+    processDiagnostics?: boolean;
   } = {},
 ): Promise<ExpressApp> {
   const app = express();
@@ -236,6 +244,10 @@ export async function createCoreServer(
       exposedHeaders: ['Mcp-Protocol-Version', 'WWW-Authenticate', SYNC_RESPONSE_HEADER],
     }),
   );
+  // Per-request step timing (see `shared/server-timing.ts`): always on for
+  // the slow-request log and the diagnostics registry, and the
+  // `Server-Timing` header only with `SERVER_TIMING=on`, read once here.
+  app.use(createServerTimingMiddleware({ header: serverTimingHeaderEnabled() }));
   // Global JSON body parser. Some overlay routes carry a whole document dump
   // (e.g. the onboarding import), so their routers install their own larger
   // parser — skip the global one for those paths (body-parser ignores a second
@@ -893,6 +905,17 @@ export async function createCoreServer(
     core.authMiddleware,
     createUpdateCheckRoutes(core.updateCheckService, core.adminAccess),
   );
+  // Live diagnostics snapshot (admin-gated inside) and the overload monitor.
+  // The monitor logs a `diagnostics` line while the loop or a request is slow.
+  // Both are process-wide, so a multi-tenant host gets the log line only.
+  if (opts.processDiagnostics ?? true) {
+    app.use('/api', core.authMiddleware, createDiagnosticsRoutes(
+      startSharedDiagnostics({ commitWorkerHeld: () => core.commitWorker.held }),
+      core.adminAccess,
+    ));
+  } else {
+    startSharedDiagnostics();
+  }
   // Account management (list/create password accounts, GDPR erasure) —
   // admin-gated inside.
   app.use('/api', core.authMiddleware, createAccountRoutes(
