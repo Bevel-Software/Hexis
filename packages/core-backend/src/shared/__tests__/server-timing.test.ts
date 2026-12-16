@@ -26,6 +26,9 @@ async function start(opts: { header: boolean; slowMs?: number }): Promise<string
   app.get('/api/plain', (_req, res) => {
     res.json({ ok: true });
   });
+  app.get('/api/items/:id', (_req, res) => {
+    res.json({ ok: true });
+  });
   server = app.listen(0);
   await new Promise<void>((resolve) => server!.once('listening', () => resolve()));
   return `http://127.0.0.1:${(server!.address() as AddressInfo).port}`;
@@ -92,9 +95,17 @@ describe('server timing', () => {
       const base = await start({ header: false, slowMs: 0 });
       await fetch(`${base}/api/plugins?x=1`);
       await new Promise((r) => setTimeout(r, 10));
-      const slow = lines.find((l) => l.message === 'slow request');
-      expect(slow?.fields).toMatchObject({ method: 'GET', path: '/api/plugins', status: 200 });
-      expect(Object.keys(slow?.fields?.steps as object)).toEqual(['model', 'catalog', 'resolver']);
+      const plugins = lines.find((l) => l.message === 'slow request');
+      expect(plugins?.fields).toMatchObject({ method: 'GET', route: '/api/plugins', status: 200 });
+      expect(Object.keys(plugins?.fields?.steps as object)).toEqual(['model', 'catalog', 'resolver']);
+      // A route with a dynamic value logs the pattern, never the URL.
+      await fetch(`${base}/api/items/42?x=1`);
+      await new Promise((r) => setTimeout(r, 10));
+      const item = lines.find(
+        (l) => l.message === 'slow request' && (l.fields as { route?: string }).route?.startsWith('/api/items/'),
+      );
+      expect(item?.fields).toMatchObject({ method: 'GET', route: '/api/items/:id', status: 200 });
+      expect(item?.fields?.route).not.toContain('42');
     } finally {
       setLogger(previous);
     }

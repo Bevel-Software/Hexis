@@ -24,13 +24,16 @@ let stats: ProcessStats;
 let service: DiagnosticsService;
 let loopP99 = 0;
 
-function make(thresholds: DiagnosticsThresholds = { loopP99Ms: 200, slowRequestMs: 10_000 }) {
+function make(
+  thresholds: DiagnosticsThresholds = { loopP99Ms: 200, slowRequestMs: 10_000 },
+  commitWorkerHeld: (() => boolean) | null = () => false,
+) {
   registry = new DiagnosticsRegistry(() => performance.now());
   stats = new ProcessStats();
   loopP99 = 0;
   vi.spyOn(stats, 'lastBucketP99Ms').mockImplementation(() => loopP99);
   vi.spyOn(stats, 'tick').mockImplementation(() => undefined);
-  service = new DiagnosticsService({ registry, stats, thresholds, commitWorkerHeld: () => false });
+  service = new DiagnosticsService({ registry, stats, thresholds, commitWorkerHeld: commitWorkerHeld ?? undefined });
   service.start();
 }
 
@@ -130,6 +133,22 @@ describe('overload monitor', () => {
     // An unref'd timer reports hasRef() === false.
     const timer = (service as unknown as { timer: NodeJS.Timeout }).timer;
     expect(timer.hasRef()).toBe(false);
+  });
+
+  it('keeps commitWorkerHeld in the line when a lease reader is given', () => {
+    make();
+    loopP99 = 500;
+    vi.advanceTimersByTime(5_000);
+    expect(diagLines()).toHaveLength(1);
+    expect(diagLines()[0]?.fields).toHaveProperty('commitWorkerHeld', false);
+  });
+
+  it('omits commitWorkerHeld from the line when no lease reader is given', () => {
+    make(undefined, null);
+    loopP99 = 500;
+    vi.advanceTimersByTime(5_000);
+    expect(diagLines()).toHaveLength(1);
+    expect(diagLines()[0]?.fields).not.toHaveProperty('commitWorkerHeld');
   });
 
   it('puts no email, query string or path in the line', () => {
