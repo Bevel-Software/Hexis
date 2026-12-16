@@ -1779,7 +1779,8 @@ if (typeof target !== 'string' || !storedPaths.has(target)) return realRemove(ta
       expect(removals).toHaveLength(2);
       // The first deletion ends. The second is still held.
       gates[0]!();
-      await new Promise((r) => setTimeout(r, 20));
+      await removals[0]!;
+      await new Promise<void>((resolve) => setImmediate(resolve));
       // The sweep must still be waiting for it.
       expect(swept).toBe(false);
       gates[1]!();
