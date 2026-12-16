@@ -1428,19 +1428,21 @@ describe('FileExplorer rows: the prototype tree', () => {
     expect(writeText).toHaveBeenCalledWith(`/${kbPath('Everything/docs/a.md')}`);
   });
 
-  // The root row is the CHECKOUT folder — copying its path hands over the
-  // repository, which is not a destination anything links to.
-  // PIN: the row of a space that is the whole repository is the checkout
-  // (the tree's root), as the flat root row was, which offered no Copy path.
-  // The space's row is drawn without `root`, so it offers Copy path of the
-  // checkout folder (and Pin to top). Unsure whether that is meant: reported.
-  it.fails('does not offer Copy path on the row of a space that is the whole repository', () => {
+  // The row of a space that is the whole repository is the checkout (the
+  // tree's root), but it names the space: Copy path is meant to be offered
+  // there and to give the space's path, as agents and links name it (D31).
+  it('offers Copy path on the row of a space that is the whole repository, as the space', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
     renderExplorer({ fileTree: TREE });
-    fireEvent.contextMenu(screen.getByText('reports'));
-    expect(screen.getByRole('menuitem', { name: /Copy path/i })).toBeInTheDocument();
-    fireEvent.keyDown(document, { key: 'Escape' });
     fireEvent.contextMenu(screen.getByText(WHOLE_REPOSITORY.name));
-    expect(screen.queryByRole('menuitem', { name: /Copy path/i })).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: /Copy path/i }));
+    });
+    expect(writeText).toHaveBeenCalledWith(`/${kbPath(WHOLE_REPOSITORY.name)}`);
   });
 
   it('offers Copy path on a folder row too', () => {
