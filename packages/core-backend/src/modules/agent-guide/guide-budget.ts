@@ -93,7 +93,7 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
  * Every core section at once: what `section: "all"` returns. 24,550 since
  * `skills` says the write check also decides what agents are served: an
  * invalid skill is withheld from the prompts and `get_skill`, and left out of
- * an exported marketplace (about 65: agents would otherwise load a skill the
+ * an exported marketplace (about 135: agents would otherwise load a skill the
  * platform refuses to serve, or miss why one vanished from the menu); 24,450
  * before. 24,400 since
  * `access-control` says that approving a change takes `write`, not `owner`,
