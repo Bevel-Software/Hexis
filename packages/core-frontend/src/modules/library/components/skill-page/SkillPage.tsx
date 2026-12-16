@@ -911,12 +911,12 @@ export function SkillPage({
         readFailure.kind === 'denied' ? (
           <p role="alert">You do not have access to this file.</p>
         ) : (
-          <p role="alert">
-            {readFailure.reason}{' '}
+          <div className="flex items-center gap-2">
+            <p role="alert">{readFailure.reason}</p>
             <Button variant="quiet" size="sm" onClick={() => setRevision((r) => r + 1)}>
               Try again
             </Button>
-          </p>
+          </div>
         )
       ) : editing && editorBase !== null && fileAccess.canWrite !== null ? (
         <SkillFileEditor
