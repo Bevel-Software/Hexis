@@ -149,6 +149,21 @@ describe('LockingFilesystem.moveWithEdits', () => {
     ]);
   });
 
+  it('a validator that claims a folder move reads no file content for it', async () => {
+    // The skill gate claims every write under the skills folder, a moved
+    // folder's destination among them. A folder carries no single candidate:
+    // reading the source as a file only fails, and the skills it carries are
+    // judged by the move's own under-lock check, not by this validator.
+    const validator = vi.fn(async () => undefined);
+    (validator as unknown as { appliesTo: (p: string) => boolean }).appliesTo = (p) =>
+      p === `${KB}/Projects/A` || p === `${KB}/Topics/Deep/A`;
+    const before = (await git(repo, ['rev-list', '--count', 'HEAD'])).trim();
+    await fsLayer(validator as never).moveWithEdits(`${KB}/Projects/A`, `${KB}/Topics/Deep/A`, [], 'Move A');
+    expect((await git(repo, ['rev-list', '--count', 'HEAD'])).trim()).toBe(String(Number(before) + 1));
+    expect((await git(repo, ['status', '--porcelain'])).trim()).toBe('');
+    expect(validator).not.toHaveBeenCalled();
+  });
+
   it('a reactor that throws cannot unwind the landed move: the hook runs isolated, the commit, the files and the rename stay', async () => {
     hooks.onCommitLanded(() => {
       throw new Error('reactor exploded');
