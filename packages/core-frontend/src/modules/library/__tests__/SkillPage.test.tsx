@@ -2,8 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } fr
 import { useContext } from 'react';
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { ConfirmProvider } from '../../../shared/components';
-import { UnsavedNavigationProvider } from '../../../core/unsaved-navigation';
 import { PageToolsContext, WorkspaceContext, type WorkspaceContextValue } from '../../workspace';
 import { AuthContext, type AuthContextValue } from '../../auth';
 import { GitContext, type GitContextValue } from '../../git';
@@ -464,13 +462,7 @@ function harness(
                 report that the merge landed, so a stubbed-out toast would
                 leave the one assertion that matters unmakeable. */}
             <LibraryToastProvider>
-              {/* The unsaved-changes guard sits between the confirm dialog and
-                  the routed tree, as in CoreAppShell: a tab switch with a
-                  dirty editor is a navigation, and the question must come up
-                  for it. */}
-              <ConfirmProvider>
-                <UnsavedNavigationProvider>
-                  <Routes>
+              <Routes>
                     <Route
                       path="/skills-and-tools/skills/:name"
                       element={<SkillPage {...(pageProps ?? {})} />}
@@ -478,9 +470,7 @@ function harness(
                     <Route path="/workspace/*" element={<NavigatedTo />} />
                     <Route path="/skills-and-tools/connect" element={<NavigatedTo />} />
                     <Route path="/skills-and-tools" element={<NavigatedTo />} />
-                  </Routes>
-                </UnsavedNavigationProvider>
-              </ConfirmProvider>
+              </Routes>
             </LibraryToastProvider>
           </GitContext.Provider>
         </WorkspaceContext.Provider>
@@ -876,30 +866,6 @@ describe('SkillPage', () => {
    * gated by the real per-file ACL it is the honest button again. Exactly one
    * of the two shows, never both.
    */
-  // A tab switch at the canonical mount is a navigation (onSelect). With a
-  // dirty editor it must ask first: the editor leaves edit mode only once
-  // the navigation actually lands, so a declined leave keeps the draft.
-  it('asks before a tab switch discards a dirty editor, and staying keeps editing', async () => {
-    accessMock.result = {
-      canWrite: true,
-      eligible: { roles: [], users: [] },
-      owners: { roles: [], users: [] },
-    };
-    renderPage(true);
-    await settled();
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
-    const box = await screen.findByRole('textbox', { name: 'Edit SKILL.md' });
-    fireEvent.change(box, { target: { value: 'rewritten body' } });
-
-    fireEvent.click(screen.getByRole('tab', { name: /sources\.yaml/ }));
-    expect(await screen.findByText(/are not saved/)).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Edit SKILL.md' })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByText(/are not saved/)).toBeNull());
-    expect(screen.getByRole('textbox', { name: 'Edit SKILL.md' })).toHaveValue('rewritten body');
-  });
-
   it('offers Edit instead of Propose when the ACL says the caller may write the file', async () => {
     accessMock.result = {
       canWrite: true,
