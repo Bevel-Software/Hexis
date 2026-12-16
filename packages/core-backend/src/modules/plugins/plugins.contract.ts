@@ -99,7 +99,11 @@ export interface PluginSummary {
    * for them. Zero for a plugin whose links are not managed here.
    */
   brokenLinks: number;
-  /** For display: "Run by …" (fallback chain: owners → writers → 'the workspace admins'). */
+  /**
+   * For display: "Run by …" (fallback chain: owners → writers → 'the workspace admins').
+   * An owner the access file names by address only carries the display name
+   * of the live account behind it, when the host can look it up.
+   */
   owners: ResolvedPrincipals;
   writers: ResolvedPrincipals;
   readers: ResolvedReaders;

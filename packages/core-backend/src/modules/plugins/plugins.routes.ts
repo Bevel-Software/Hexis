@@ -11,6 +11,7 @@ import {
   type IVersionControlService,
 } from '@bevel-software/platform-shared';
 import type { IAccessControl } from '../access/index.js';
+import { canonicalEmail } from '../../shared/email-identity.js';
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
 import { pluginFolderBelowRoot } from './plugins.service.js';
@@ -249,6 +250,13 @@ export function createPluginsRoutes(
   links?: PluginLinksService,
   /** Optional: a host without it has no rename route. */
   rename?: PluginRenameService,
+  /**
+   * The live accounts behind a set of addresses, keyed by canonical address
+   * (`AuthService.findActiveAccountsByEmail`). What fills an owner's display
+   * name when the access files carry only the address; a host without it
+   * lists owner names exactly as the files spell them.
+   */
+  findAccountsByEmail?: (emails: readonly string[]) => Promise<ReadonlyMap<string, { name: string }>>,
 ): express.Router {
   const router = express.Router();
 
@@ -510,6 +518,36 @@ export function createPluginsRoutes(
             ? null
             : (record?.status === 'failed' ? (record.failureReason ?? 'it could not be completed') : null),
         });
+      }
+      // Owner names the access files do not carry: ONE batched lookup over
+      // the addresses this answer already carries, never a probe of a plugin
+      // the caller cannot see. A lookup failure logs and leaves the names
+      // empty rather than taking the listing down.
+      if (findAccountsByEmail) {
+        const emails = new Set(
+          plugins.flatMap(({ owners }) =>
+            owners.users
+              .filter(({ name }) => !name.trim())
+              .map(({ email }) => canonicalEmail(email)),
+          ),
+        );
+        if (emails.size > 0) {
+          try {
+            const accounts = await findAccountsByEmail([...emails]);
+            for (const plugin of plugins) {
+              plugin.owners = {
+                ...plugin.owners,
+                users: plugin.owners.users.map((user) => {
+                  if (user.name.trim()) return user;
+                  const name = accounts.get(canonicalEmail(user.email))?.name.trim();
+                  return name ? { ...user, name } : user;
+                }),
+              };
+            }
+          } catch (err) {
+            log.warn(`owner name lookup failed: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
       }
       res.json({ plugins });
     } catch (err) {
