@@ -1,6 +1,7 @@
 import { branchLabel, inSameRepository, siblingBranch } from './branch-label';
 import { pathBelowKbDir, spaceHolding, type ReachableSpace } from './space-location';
 import type { SpaceApp, SpaceSummary } from '../services/spaces.api';
+import { SPACE_APP_ROOT as APP_ROOTS } from '../../../shared/space-app-roots';
 
 /** A personal space, as far as an address needs it. */
 export type PersonalSpace = Pick<SpaceSummary, 'id' | 'app' | 'name'>;
@@ -33,7 +34,7 @@ export type PersonalSpace = Pick<SpaceSummary, 'id' | 'app' | 'name'>;
  */
 
 /** Where each app is mounted. A space's address starts with its app's. */
-export const SPACE_APP_ROOT: Record<SpaceApp, string> = { knowledge: '/knowledge', skills: '/skills-and-tools' };
+export const SPACE_APP_ROOT: Record<SpaceApp, string> = APP_ROOTS;
 /** The query parameter that names the draft a person is in. */
 export const DRAFT_PARAM = 'draft';
 

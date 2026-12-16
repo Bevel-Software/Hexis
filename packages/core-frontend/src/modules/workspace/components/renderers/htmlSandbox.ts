@@ -39,7 +39,9 @@
 
 import { sha256Base64, sha384Base64 } from '@bevel-software/platform-shared';
 import { isPageLinkExternalHref, normalizeHref } from '../../../../shared/markdown/hrefs';
-import { SPACE_APP_ROOT } from '../../../spaces';
+// The roots alone, not the spaces module: this file is bundled into the
+// frame's builder, which loads without React or the app.
+import { SPACE_APP_ROOT } from '../../../../shared/space-app-roots';
 
 /** Where a file's own address in the app starts: the root of each app that holds spaces. */
 const APP_ADDRESS_ROOTS = Object.values(SPACE_APP_ROOT);
