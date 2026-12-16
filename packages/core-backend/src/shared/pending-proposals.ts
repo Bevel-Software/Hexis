@@ -3,10 +3,14 @@ import type { WorkspaceService } from '../modules/workspace/workspace.service.js
 import type { KbContext } from './kb-context.js';
 import type { IAccessControl } from '../modules/access/access-control.interface.js';
 import { canonicalEmail, hashEmail } from './email-identity.js';
+import { mapPooled } from './map-pooled.js';
 import { printable } from './printable.js';
 import { logger } from './logging.js';
 
 const log = logger('pending-proposals');
+
+/** Git reads on proposal branches allowed in flight at once. */
+const READS_AT_ONCE = 4;
 
 /**
  * The mechanics every "proposed, not released" surface shares.
@@ -114,18 +118,29 @@ export async function visibleProposedFiles(
   await sources.workspaceService.ensureRemotesFetched(wsId).catch(() => undefined);
 
   const out: ProposedFile[] = [];
-  for (const { cr, path } of candidates) {
-    const isAuthor = !!cr.authorId && cr.authorId === authorHash;
-    // Fail closed, matching the catalog: only an explicit `true` admits a
-    // reviewer. A missing entry (the batch skipped the path, the tree could not
-    // be read) means denied, never shown.
-    if (!isAuthor && writable.get(path) !== true) continue;
+  // A few reads at a time, not one per candidate at once: each read waits on
+  // git, and a shelf of 30 proposals must not hold 30 git calls open together.
+  // mapPooled keeps READS_AT_ONCE in flight and refills a slot as soon as a
+  // read finishes, so one slow read cannot idle the other slots, and answers
+  // in candidate order even when reads finish in another order.
+  const files = await mapPooled(
+    candidates,
+    READS_AT_ONCE,
+    async ({ cr, path }): Promise<ProposedFile | null> => {
+      const isAuthor = !!cr.authorId && cr.authorId === authorHash;
+      // Fail closed, matching the catalog: only an explicit `true` admits a
+      // reviewer. A missing entry (the batch skipped the path, the tree could
+      // not be read) means denied, never shown.
+      if (!isAuthor && writable.get(path) !== true) return null;
 
-    const content = await readAt(sources.workspaceService, wsId, cr.branch, path);
-    // Nothing to describe: the request touched the path but the file is gone at
-    // its head (proposed then withdrawn within the branch), or unreadable.
-    if (content === null) continue;
-    out.push({ cr, path, content, isAuthor });
+      const content = await readAt(sources.workspaceService, wsId, cr.branch, path);
+      // Nothing to describe: the request touched the path but the file is gone
+      // at its head (proposed then withdrawn within the branch), or unreadable.
+      return content === null ? null : { cr, path, content, isAuthor };
+    },
+  );
+  for (const file of files) {
+    if (file !== null) out.push(file);
   }
   return out;
 }
