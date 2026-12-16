@@ -24,9 +24,10 @@ export interface GitContextValue {
   /**
    * Re-read the status and the branch list together, as the mount does: the
    * listing carries the server-side `git fetch`, and the status is read again
-   * only when it moved the current branch. Calls that arrive while one runs
-   * share a single follow-up. The branch picker calls it with `fresh` when it
-   * opens, because nothing polls the list any more.
+   * after the listing completes, so it reflects any remote movement. Calls
+   * that arrive while one runs share a single follow-up and resolve once it
+   * has landed. The branch picker calls it with `fresh` when it opens,
+   * because nothing polls the list any more.
    */
   refreshRemote(opts?: { fresh?: boolean }): Promise<void>;
   /**

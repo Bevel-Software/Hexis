@@ -22,8 +22,8 @@ import {
 
 /**
  * A tab that becomes visible, or a window that gets focus, refreshes the remote
- * state only when the last refresh is older than this. There is no timer: a
- * tab that nobody touches sends no branch request at all.
+ * state when the last refresh is this old or older. There is no timer: after
+ * the initial load, a tab that nobody touches sends nothing.
  */
 const REMOTE_STALE_MS = 30_000;
 
@@ -72,6 +72,10 @@ export function useGitState(workspaceId: string | null): GitContextValue {
   const pendingRefreshRef = useRef(false);
   // The follow-up of a coalesced call forces the fetch when any caller did.
   const pendingFreshRef = useRef(false);
+  // The promise of the refresh cycle that is running. A coalesced call awaits
+  // it, so its own promise resolves only once the cycle, follow-up included,
+  // has landed.
+  const inFlightRunRef = useRef<Promise<void> | null>(null);
   /** When the last remote refresh started: the floor of the focus and event triggers. */
   const lastRemoteRefreshAtRef = useRef(0);
 
@@ -151,47 +155,55 @@ export function useGitState(workspaceId: string | null): GitContextValue {
     if (remoteRefreshInFlightRef.current) {
       // Coalesce concurrent calls into a single follow-up. Without this, a
       // workspace switch during an in-flight refresh would silently drop the
-      // new workspace's initial fetch.
+      // new workspace's initial fetch. The caller awaits the running cycle,
+      // whose queued follow-up covers this call, so its promise resolves
+      // only once fresh data is in.
       pendingRefreshRef.current = true;
       if (opts.fresh) pendingFreshRef.current = true;
+      await inFlightRunRef.current;
       return;
     }
     remoteRefreshInFlightRef.current = true;
-    let fresh = opts.fresh === true;
-    // Loop instead of recursing so the trailing follow-up always reads the
-    // latest workspaceIdRef, without needing the callback to depend on itself.
-    do {
-      pendingRefreshRef.current = false;
-      const forceFetch = fresh || pendingFreshRef.current;
-      fresh = false;
-      pendingFreshRef.current = false;
-      lastRemoteRefreshAtRef.current = Date.now();
-      const wid: string | null = workspaceIdRef.current;
-      if (!wid) break;
-      try {
-        // Status is a cheap local call and is the ONLY thing the branch
-        // switcher's mid-switch label waits on — fire it up front so it
-        // resolves in a single round-trip instead of queuing behind the
-        // branch-list fetch (which carries a slow server-side `git fetch`).
-        const initialStatus = refreshStatus();
-        // `loadBranches` performs that server-side fetch, refreshing origin's
-        // remote-tracking refs. Run it concurrently; once it lands, refresh
-        // status again so `unmergedFromUpstream` reflects the freshly-fetched
-        // refs (the reason the two were ordered branches-then-status before).
-        // (Upstream's listing carries no per-branch counts, so it cannot say
-        // whether the fetch moved the current branch, so the status is
-        // always read again.)
-        const branchesThenStatus = loadBranches(forceFetch ? { fresh: true } : {}).then(() => {
-          if (workspaceIdRef.current === wid) return refreshStatus();
-        });
-        await Promise.all([initialStatus, branchesThenStatus]);
-      } catch {
-        // loadBranches/refreshStatus already record their own errors;
-        // swallow here so a transient failure doesn't strand the in-flight
-        // flag and block the queued follow-up.
-      }
-    } while (pendingRefreshRef.current);
-    remoteRefreshInFlightRef.current = false;
+    const run = (async () => {
+      let fresh = opts.fresh === true;
+      // Loop instead of recursing so the trailing follow-up always reads the
+      // latest workspaceIdRef, without needing the callback to depend on itself.
+      do {
+        pendingRefreshRef.current = false;
+        const forceFetch = fresh || pendingFreshRef.current;
+        fresh = false;
+        pendingFreshRef.current = false;
+        lastRemoteRefreshAtRef.current = Date.now();
+        const wid: string | null = workspaceIdRef.current;
+        if (!wid) break;
+        try {
+          // Status is a cheap local call and is the ONLY thing the branch
+          // switcher's mid-switch label waits on — fire it up front so it
+          // resolves in a single round-trip instead of queuing behind the
+          // branch-list fetch (which carries a slow server-side `git fetch`).
+          const initialStatus = refreshStatus();
+          // `loadBranches` performs that server-side fetch, refreshing origin's
+          // remote-tracking refs. Run it concurrently; once it lands, refresh
+          // status again so `unmergedFromUpstream` reflects the freshly-fetched
+          // refs (the reason the two were ordered branches-then-status before).
+          // (Upstream's listing carries no per-branch counts, so it cannot say
+          // whether the fetch moved the current branch, so the status is
+          // always read again.)
+          const branchesThenStatus = loadBranches(forceFetch ? { fresh: true } : {}).then(() => {
+            if (workspaceIdRef.current === wid) return refreshStatus();
+          });
+          await Promise.all([initialStatus, branchesThenStatus]);
+        } catch {
+          // loadBranches/refreshStatus already record their own errors;
+          // swallow here so a transient failure doesn't strand the in-flight
+          // flag and block the queued follow-up.
+        }
+      } while (pendingRefreshRef.current);
+      inFlightRunRef.current = null;
+      remoteRefreshInFlightRef.current = false;
+    })();
+    inFlightRunRef.current = run;
+    await run;
   }, [loadBranches, refreshStatus]);
 
   // Initial load. There is no interval: nothing here asks on a timer. The
@@ -233,7 +245,7 @@ export function useGitState(workspaceId: string | null): GitContextValue {
     // hook's own stale mark; its listener answers it.)
     const onShown = () => {
       if (!visible()) return;
-      if (Date.now() - lastRemoteRefreshAtRef.current > REMOTE_STALE_MS) scheduleEventRefresh(0);
+      if (Date.now() - lastRemoteRefreshAtRef.current >= REMOTE_STALE_MS) scheduleEventRefresh(0);
     };
     document.addEventListener('visibilitychange', onShown);
     window.addEventListener('focus', onShown);
