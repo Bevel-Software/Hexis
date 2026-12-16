@@ -70,10 +70,11 @@ export interface RequestProbe {
 /**
  * The part of a git argument list that may be shown: flags only. A leading
  * `-c key=value` pair (the credential helper rides there) and a leading
- * `-C <dir>` pair are dropped. Every argument after `--` is dropped. A flag
- * keeps its name and loses any `=value`. A bare word after the subcommand
- * (a ref, a URL, a pathspec) is dropped, because it can hold a path or a URL
- * with credentials.
+ * `-C <dir>` pair are dropped. Every argument after `--` is dropped. A long
+ * flag keeps its name and loses any `=value`. A short flag keeps only its
+ * first letter, so an attached value (a URL, a message) cannot show. A bare
+ * word after the subcommand (a ref, a URL, a pathspec) is dropped, because
+ * it can hold a path or a URL with credentials.
  */
 export function describeGitArgs(args: readonly string[]): { subcommand: string; flags: string[] } {
   let i = 0;
@@ -87,7 +88,8 @@ export function describeGitArgs(args: readonly string[]): { subcommand: string; 
       j++;
       continue;
     }
-    if (arg.startsWith('-')) flags.push(arg.split('=')[0] as string);
+    if (arg.startsWith('--')) flags.push(arg.split('=')[0] as string);
+    else if (arg.startsWith('-')) flags.push(arg.slice(0, 2));
   }
   return { subcommand, flags };
 }
