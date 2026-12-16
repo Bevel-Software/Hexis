@@ -49,7 +49,8 @@ export interface DiagnosticsSnapshot {
     recentSlow: ReturnType<DiagnosticsRegistry['recentSlowRequests']>;
   };
   sseSessions: number;
-  commitWorkerLease: { held: boolean };
+  /** Present only when the service was given a commit-lease reader; a multi-tenant host's monitor is not. */
+  commitWorkerLease?: { held: boolean };
 }
 
 export interface DiagnosticsServiceOptions {
@@ -69,7 +70,7 @@ export class DiagnosticsService {
   private readonly registry: DiagnosticsRegistry;
   private readonly stats: ProcessStats;
   private readonly thresholds: DiagnosticsThresholds;
-  private readonly commitWorkerHeld: () => boolean;
+  private readonly commitWorkerHeld: (() => boolean) | null;
   private readonly now: () => number;
   private timer: NodeJS.Timeout | null = null;
   private lastOverloadAt: number | null = null;
@@ -79,7 +80,7 @@ export class DiagnosticsService {
     this.registry = opts.registry ?? sharedRegistry;
     this.stats = opts.stats ?? new ProcessStats();
     this.thresholds = opts.thresholds ?? diagnosticsThresholdsFromEnv();
-    this.commitWorkerHeld = opts.commitWorkerHeld ?? (() => false);
+    this.commitWorkerHeld = opts.commitWorkerHeld ?? null;
     this.now = opts.now ?? (() => globalThis.performance.now());
   }
 
@@ -106,7 +107,7 @@ export class DiagnosticsService {
       cacheBuilds: { inFlight: this.registry.buildsInFlight(), recent: this.registry.recentBuilds() },
       requests: { inFlight: this.registry.requestsInFlight(), recentSlow: this.registry.recentSlowRequests() },
       sseSessions: this.registry.sseSessions(),
-      commitWorkerLease: { held: this.commitWorkerHeld() },
+      ...(this.commitWorkerHeld ? { commitWorkerLease: { held: this.commitWorkerHeld() } } : {}),
     };
   }
 
@@ -158,7 +159,7 @@ function compact(snap: DiagnosticsSnapshot, overloaded: boolean, loopP99Ms: numb
       steps: Object.fromEntries(Object.entries(r.steps).map(([k, v]) => [k, v.ms])),
     })),
     sseSessions: snap.sseSessions,
-    commitWorkerHeld: snap.commitWorkerLease.held,
+    ...(snap.commitWorkerLease ? { commitWorkerHeld: snap.commitWorkerLease.held } : {}),
   };
 }
 

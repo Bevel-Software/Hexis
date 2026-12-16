@@ -144,7 +144,7 @@ export function createServerTimingMiddleware(opts: ServerTimingOptions): Request
       for (const [step, { ms }] of timer.steps) steps[step] = Math.round(ms);
       log.info('slow request', {
         method: req.method,
-        path: req.originalUrl.split('?')[0],
+        route: routePattern(req),
         status: res.statusCode,
         totalMs: Math.round(total),
         steps,
