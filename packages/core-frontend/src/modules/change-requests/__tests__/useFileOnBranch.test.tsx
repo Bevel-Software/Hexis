@@ -124,4 +124,20 @@ describe('useFileOnBranchRead', () => {
     rerender({ path: 'Ops/gone.yaml' });
     expect(result.current).toEqual(FAILED_404);
   });
+
+  it('isolates resolved locations and late reads by session', async () => {
+    let finish!: (value: string) => void;
+    api.readFileOnBranch.mockImplementationOnce(() => new Promise<string>((resolve) => { finish = resolve; }));
+    const { result, rerender } = renderHook(
+      ({ actor }) => useFileOnBranchRead('main', 'a/SKILL.md', 1, { id: 'main', kbDirName: 'kb', actor }),
+      { initialProps: { actor: 'first' } },
+    );
+    rerender({ actor: 'second' });
+    await waitFor(() => expect(result.current.content).toBe('content of a/SKILL.md'));
+    // The first session's late answer lands under its own key: the page on
+    // the second session's key never shows it.
+    finish('old');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(result.current.content).toBe('content of a/SKILL.md');
+  });
 });

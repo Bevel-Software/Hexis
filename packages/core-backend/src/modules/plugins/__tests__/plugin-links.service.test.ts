@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import { KbPluginSource } from '../discovery/kb-plugin-source.js';
+import type { PluginSource } from '../discovery/plugin-source.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -46,6 +47,7 @@ describe('PluginLinksService', () => {
   let skills: SkillService;
   let index: PluginLinkIndex;
   let svc: PluginLinksService;
+  let workspaceService: WorkspaceService;
 
   const write = async (rel: string, text: string) => {
     const abs = path.join(repo, rel);
@@ -60,7 +62,7 @@ describe('PluginLinksService', () => {
     commits = [];
     subjects = [];
     failCommitsUnder = null;
-    const workspaceService = {
+    workspaceService = {
       getOrCreateForBranch: async () => ({ id: wsId }),
       getWorkspacePath: async (id: string) => path.join(root, id),
       readFile: async (id: string, rel: string) => fs.readFile(path.join(root, id, rel), 'utf-8'),
@@ -495,6 +497,66 @@ describe('PluginLinksService', () => {
 
       expect(await svc.repairAll(manager, 'gtm')).toEqual({ repaired: [], skipped: [] });
       expect(commits).toEqual([]);
+    });
+  });
+
+  describe('plugin links read the declarations-only walk', () => {
+    /** The two walks over one tree: the pruned declaration walk, and the full one. */
+    const bothIndexes = () => {
+      const kb = testKbContext({ kbDirName: KB_DIR });
+      const real = new KbPluginSource(new NodeFs(), kb);
+      const declarations = vi.spyOn(real, 'discoverDeclarations');
+      const discover = vi.spyOn(real, 'discover');
+      const fast = new PluginLinkIndex(workspaceService, skills, access, kb, real);
+      // A source without the declarations-only walk: the full discovery, as
+      // the custom sources other modules hand the index are.
+      const plain: PluginSource = { dialect: real.dialect, discover: real.discover.bind(real) };
+      const plainDiscover = vi.spyOn(plain, 'discover');
+      const full = new PluginLinkIndex(workspaceService, skills, access, kb, plain);
+      return { declarations, discover, plainDiscover, fast, full };
+    };
+
+    it('builds the same membership the full discovery reports, from the pruned declaration walk', async () => {
+      // A tree both walks must answer alike: a linked root, a plugin nested
+      // below the root, an inline skill inside the plugin folder, and folders
+      // outside the plugins root that cannot hold a declaration at all.
+      await write(
+        'Plugins/GTM/plugin.json',
+        `${JSON.stringify(withLinkedSkillRoots({ name: 'gtm', version: '1.0.0' }, ['Skills/Eng']), null, 2)}\n`,
+      );
+      await write('Plugins/teams/Deep/plugin.json', '{"name":"deep","version":"1.0.0"}');
+      await write('Plugins/teams/Deep/access.md', '---\nread:\n  - everyone\n---\n');
+      await write('Plugins/GTM/skills/outreach/SKILL.md', '---\ndescription: Reach out.\n---\n');
+      await write('Archive/old/notes.txt', 'not a plugin');
+      skills.invalidate();
+
+      const { declarations, discover, plainDiscover, fast, full } = bothIndexes();
+      const fromDeclarations = await fast.membership();
+      expect(declarations).toHaveBeenCalledTimes(1);
+      expect(discover).not.toHaveBeenCalled();
+
+      // The same tree through the full walk: not one link differs.
+      expect(await full.membership()).toEqual(fromDeclarations);
+      expect(plainDiscover).toHaveBeenCalledTimes(1);
+      expect(fromDeclarations.byPlugin.get('gtm')?.linkedSkills.sort()).toEqual([
+        'Skills/Eng/deploy',
+        'Skills/Eng/rollback',
+      ]);
+      expect(fromDeclarations.bySkill.get('Plugins/GTM/skills/outreach')).toEqual([
+        { name: 'gtm', linked: false, granted: true },
+      ]);
+    });
+
+    it('falls back to discover when the source has no declarations-only walk', async () => {
+      await write(
+        'Plugins/GTM/plugin.json',
+        `${JSON.stringify(withLinkedSkillRoots({ name: 'gtm', version: '1.0.0' }, ['Skills/Eng/deploy']), null, 2)}\n`,
+      );
+      skills.invalidate();
+
+      const { plainDiscover, full } = bothIndexes();
+      expect((await full.membership()).byPlugin.get('gtm')?.linkedSkills).toEqual(['Skills/Eng/deploy']);
+      expect(plainDiscover).toHaveBeenCalledTimes(1);
     });
   });
 });

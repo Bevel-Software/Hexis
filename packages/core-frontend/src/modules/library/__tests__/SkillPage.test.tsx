@@ -534,8 +534,12 @@ async function answerChangeRequestReads(url: URL): Promise<Response | null> {
   const repoRelativePath = path.replace(/^knowledge-base\//, '');
   try {
     return json({ content: await serverMock.fileOnBranch(branchOfWorkspace(read[1]), repoRelativePath) });
-  } catch {
-    return new Response('{}', { status: 404 });
+  } catch (err) {
+    // The read's own status, when the rejection names one (a refusal stays a
+    // refusal); everything else is the 404 a missing file answers.
+    const status = (err as { status?: unknown } | null)?.status;
+    const code = typeof status === 'number' ? status : 404;
+    return new Response(JSON.stringify({ error: (err as Error).message }), { status: code });
   }
 }
 
@@ -602,6 +606,38 @@ beforeEach(() => {
     eligible: { roles: [], users: [] },
     owners: { roles: [], users: [] },
   };
+});
+
+describe('SkillPage direct read', () => {
+  // What the skills API adds to a current skill: the workspace its files read
+  // from, so the page can read them without opening a workspace first.
+  const location = { id: encodeURIComponent(DEFAULT_BRANCH), kbDirName: 'knowledge-base' };
+
+  beforeEach(() => {
+    apiMock.getSkill.mockResolvedValue({ ...skillDetail, workspace: location });
+    apiMock.getOrCreateWorkspace.mockClear();
+  });
+
+  it('uses the supplied workspace to show the full file without opening the workspace again', async () => {
+    renderPage(false);
+    expect((await screen.findByTestId('md-view')).textContent).toContain('name: newsletter');
+    expect(apiMock.getOrCreateWorkspace).not.toHaveBeenCalled();
+    expect(screen.getByRole('tabpanel')).not.toHaveAttribute('aria-busy');
+  });
+
+  it.each([
+    [403, 'You do not have access to this file.'],
+    [404, 'HTTP 404'],
+    [500, 'HTTP 500'],
+  ] as const)('ends the busy state and reports a %i read failure', async (status, expected) => {
+    // The client wraps the failed read as `HTTP <status>`; a 403 is described
+    // as the access decision it is.
+    serverMock.fileOnBranch.mockRejectedValue(Object.assign(new Error('read failed'), { status }));
+    renderPage(false);
+    expect(await screen.findByRole('alert')).toHaveTextContent(expected);
+    expect(screen.getByRole('tabpanel')).not.toHaveAttribute('aria-busy');
+    expect(screen.queryByTestId('md-view')).toBeNull();
+  });
 });
 
 describe('SkillPage', () => {

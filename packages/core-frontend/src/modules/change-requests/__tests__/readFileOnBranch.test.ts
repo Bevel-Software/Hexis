@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 
 /**
  * `readFileOnBranch` is two reads: open the branch's workspace, then read the
@@ -75,5 +76,19 @@ describe('readFileOnBranch', () => {
     expect(err).toBeInstanceOf(BranchUnavailableError);
     expect(statusOf(err)).toBeNull();
     expect(isDenial(err)).toBe(false);
+  });
+
+  it('uses the resolved default workspace without waiting for a tree and never substitutes it for a draft', async () => {
+    const source = '---\nname: proof\n---\n# Proof\n';
+    wsMock.readFile.mockResolvedValue(source);
+    const known = { id: encodeURIComponent(DEFAULT_BRANCH), kbDirName: 'custom' };
+    await expect(readFileOnBranch(DEFAULT_BRANCH, 'proof/SKILL.md', known)).resolves.toBe(source);
+    expect(wsMock.getOrCreateWorkspace).not.toHaveBeenCalled();
+    expect(wsMock.readFile).toHaveBeenCalledWith(known.id, 'custom/proof/SKILL.md');
+    // A location handed for the default branch must not answer another branch:
+    // a draft read still resolves its own workspace, or fails as its own.
+    wsMock.getOrCreateWorkspace.mockRejectedValue(new WorkspaceApiError(404));
+    await expect(readFileOnBranch('draft', 'proof/SKILL.md', known)).rejects.toBeInstanceOf(BranchUnavailableError);
+    expect(wsMock.readFile).toHaveBeenCalledTimes(1);
   });
 });

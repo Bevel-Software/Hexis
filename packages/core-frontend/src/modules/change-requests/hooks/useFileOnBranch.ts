@@ -29,6 +29,9 @@ export interface BranchFileRead {
 
 const PENDING: BranchFileRead = { content: null, failed: false };
 
+/** A workspace already resolved for the default branch, with the reader it answers for: the actor keeps one session's answers out of another's. */
+type Location = { id: string; kbDirName: string; actor: string };
+
 /**
  * The file's RAW text on the default branch.
  *
@@ -55,8 +58,10 @@ export function useDefaultBranchFile(
 export function useDefaultBranchFileRead(
   repoRelativePath: string | null,
   revision = 0,
+  /** The default branch's already-resolved workspace, when the caller holds one: the read skips the get-or-create round trip. */
+  location?: Location,
 ): BranchFileRead {
-  return useFileOnBranchRead(DEFAULT_BRANCH, repoRelativePath, revision);
+  return useFileOnBranchRead(DEFAULT_BRANCH, repoRelativePath, revision, location);
 }
 
 /**
@@ -83,6 +88,7 @@ export function useFileOnBranchRead(
   branch: string | null,
   repoRelativePath: string | null,
   revision = 0,
+  location?: Location,
 ): BranchFileRead {
   /**
    * Answers are cached PER KEY, not as "the last one". The skill page's tabs
@@ -100,7 +106,8 @@ export function useFileOnBranchRead(
   const cache = useRef<Map<string, BranchFileRead>>(new Map());
   const asked = useRef<Set<string>>(new Set());
   const [, arrived] = useState(0);
-  const key = `${branch ?? ''}::${repoRelativePath ?? ''}::${revision}`;
+  const { id, kbDirName, actor } = location ?? {};
+  const key = JSON.stringify([branch, repoRelativePath, revision, id, kbDirName, actor]);
 
   /**
    * No `cancelled` flag, deliberately — pairing one with the `asked` guard
@@ -117,7 +124,13 @@ export function useFileOnBranchRead(
   useEffect(() => {
     if (!branch || !repoRelativePath || asked.current.has(key)) return;
     asked.current.add(key);
-    readFileOnBranch(branch, repoRelativePath)
+    // With a resolved default-branch workspace the read goes straight to the
+    // file in it; without one it opens the branch's workspace first.
+    const read =
+      id && kbDirName
+        ? readFileOnBranch(branch, repoRelativePath, { id, kbDirName })
+        : readFileOnBranch(branch, repoRelativePath);
+    read
       .then((content) => {
         cache.current.set(key, { content, failed: false });
         arrived((n) => n + 1);
@@ -135,7 +148,7 @@ export function useFileOnBranchRead(
           arrived((n) => n + 1);
         }),
       );
-  }, [branch, repoRelativePath, key]);
+  }, [branch, repoRelativePath, key, id, kbDirName]);
 
   // No path (or no branch) is not a failure — it is "nothing was asked for".
   if (!branch || !repoRelativePath) return PENDING;

@@ -189,7 +189,10 @@ export class PluginLinkIndex implements IPluginLinkIndex {
       bySkill.set(skillPath, list);
     };
 
-    const discovered = await this.source.discover(kbRoot);
+    // Links need declarations only: the pruned walk skips every subtree that
+    // cannot hold a plugin declaration, and answers the same plugins. The
+    // warnings it drops are log lines here, never a decision.
+    const discovered = await (this.source.discoverDeclarations?.(kbRoot) ?? this.source.discover(kbRoot));
     for (const w of discovered.warnings) log.warn(w);
 
     // Inline skills: the ones sitting INSIDE a plugin's folder, matched by
