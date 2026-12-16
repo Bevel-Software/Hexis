@@ -1123,7 +1123,9 @@ describe.skipIf(!PG_ADMIN_URL)('ignore rules of a space, through the whole serve
     'KnowledgeBase/Deep/More/.gitattributes': '',
     // `!access.md` in a space's own file shows it again.
     'Skills/.bevelignore': '!access.md\n',
-    'Skills/Team/access.md': '---\n---\n',
+    // A rule of its own: an access.md that grants nothing is removed when the
+    // server writes the access files from the rules, and this one must stay.
+    'Skills/Team/access.md': '---\n---\nwrite:\n  - role/Admin\n',
     'Skills/Team/.gitkeep': '',
     'Skills/Team/Guide.md': page('skills-guide'),
   };
@@ -1142,6 +1144,17 @@ describe.skipIf(!PG_ADMIN_URL)('ignore rules of a space, through the whole serve
     'reads no rule at the repository root, the space\'s own from its root down, and hides the platform\'s files, on the default branch and on a draft',
     async () => {
       const p = await startPlatform(SEEDED);
+      // The server writes the access files from the rules once it has read
+      // them, in commits of its own: a seeded access.md becomes its version, and
+      // one that grants nothing (Deep/More) goes. Every view below, and the
+      // draft, is of the branch after that.
+      await eventually('the access files written from the rules', async () => {
+        const team = await p.committed(p.repository, 'Skills/Team/access.md');
+        const top = await p.committed(p.repository, 'Skills/access.md');
+        const none = await p.committed(p.repository, 'KnowledgeBase/Deep/More/access.md');
+        return !!team?.includes('Written by Hexis') && !!top?.includes('Written by Hexis') && none === null;
+      });
+      await p.settled();
       await nodesHold(p, 'KnowledgeBase/Deep/Page.md');
       await nodesHold(p, 'Skills/Team/Guide.md');
       await expectSeen(p, 'main', 'KnowledgeBase', SHOWN, HIDDEN);
