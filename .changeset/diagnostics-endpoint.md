@@ -1,0 +1,5 @@
+---
+'@bevel-software/platform-core-backend': minor
+---
+
+Admins can read one live snapshot of the server at `GET /api/admin/diagnostics`: the requests in flight and the recent slow ones by route pattern and user id, the cache builds in flight and the recent ones, running git commands and per-subcommand totals, CPU, memory and event-loop delay, and whether this worker holds the commit lease. The route is read-only and admin-only, gated like `/admin/accounts`. Every request is now timed in memory. A request slower than one second logs one line with its route pattern, status and duration, and with `SERVER_TIMING=on` each answer carries a `Server-Timing` header with the request's steps. While the event loop or a request is slow, a 5 s check logs one `diagnostics` line until 30 s after the last overloaded check. Two optional settings tune that check: `DIAGNOSTICS_LOOP_P99_MS` (default 200) and `DIAGNOSTICS_SLOW_REQUEST_MS` (default 10000). Nothing recorded holds a body, a query string or an email.
