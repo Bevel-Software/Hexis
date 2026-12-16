@@ -670,7 +670,8 @@ export function CoreAppShell({ registry }: { registry: AppRegistry }) {
     // A root claimed twice fails here, when the shell mounts.
     rootClaims(apps);
     // Read by whatever draws a link, like the spaces themselves.
-    if (registry.outsideSpaces) configureSpaceAddresses({ outside: registry.outsideSpaces.addressOf });
+    const { outsideSpaces } = registry;
+    configureSpaceAddresses({ outside: outsideSpaces && ((path) => outsideSpaces.addressOf(path)) });
     return { ...withCoreModuleContributions(registry), apps };
   }, [registry]);
   // BrowserRouter wraps both auth and authenticated views so the address bar URL

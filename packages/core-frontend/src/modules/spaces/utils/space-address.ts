@@ -83,7 +83,7 @@ export function configureSpaceAddresses(next: Partial<SpaceAddresses>): void {
   const kbDirName = next.kbDirName || current.kbDirName;
   const spaces = next.spaces ?? current.spaces;
   const personal = next.personal ?? current.personal;
-  const outside = next.outside ?? current.outside;
+  const outside = 'outside' in next ? next.outside : current.outside;
   if (kbDirName === current.kbDirName && spaces === current.spaces && personal === current.personal && outside === current.outside) return;
   current = { spaces, personal, kbDirName, ...(outside ? { outside } : {}) };
 }

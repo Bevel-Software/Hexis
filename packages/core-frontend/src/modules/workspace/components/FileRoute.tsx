@@ -678,7 +678,8 @@ export function FileRoute() {
   if (error?.kind === 'file-missing') {
     return (
       <>
-        <LeadElsewhere path={`${here.space.name}/${here.inside}`} />
+        {/* The error stands a moment longer than its address when the person goes on to another file. */}
+        {error.path === pathFromUrl && <LeadElsewhere path={`${here.space.name}/${here.inside}`} />}
         <ErrorScreen title="File not found">
           <p className="text-ui text-ink-muted">
             <span className="font-mono text-ink">{error.path}</span> doesn't exist on{' '}
