@@ -329,6 +329,38 @@ describe('UnsavedNavigationProvider', () => {
     expect(screen.queryByText(/are not saved/)).toBeNull();
   });
 
+  it('takes its open question down when the provider itself unmounts', async () => {
+    function Tearing() {
+      const [guarded, setGuarded] = useState(true);
+      return (
+        <ConfirmProvider>
+          <button onClick={() => setGuarded(false)}>remove-guard</button>
+          {guarded && (
+            <MemoryRouter initialEntries={['/a']}>
+              <UnsavedNavigationProvider>
+                {tree(
+                  <>
+                    <Route path="/a" element={<Page name="a" withEditor />} />
+                    <Route path="/b" element={<Page name="b" />} />
+                  </>,
+                )}
+              </UnsavedNavigationProvider>
+            </MemoryRouter>
+          )}
+        </ConfirmProvider>
+      );
+    }
+    render(<Tearing />);
+    await makeDirty();
+    fireEvent.click(screen.getByRole('button', { name: 'to-b' }));
+    expect(await question()).toBeInTheDocument();
+
+    // The whole guarded tree goes away with the question open: the question
+    // belongs to the provider that asked it, so it must not outlive it.
+    fireEvent.click(screen.getByRole('button', { name: 'remove-guard' }));
+    expect(screen.queryByText(/are not saved/)).toBeNull();
+  });
+
   it('guards are per app instance: one dirty page never holds another tree', async () => {
     const first = mountApp();
     await makeDirty();
