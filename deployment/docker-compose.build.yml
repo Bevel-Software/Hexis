@@ -94,6 +94,9 @@ services:
       - SECRETS_ENC_KEY=${SECRETS_ENC_KEY}
       - INTERNAL_TOKEN_SECRET
       - UPDATE_CHECK
+      # Exact versions in every package.json a person or an agent writes
+      # (default off). Pass-through so the setting in .env reaches the app.
+      - PIN_PACKAGE_JSON_DEPENDENCIES
       - PUBLIC_BACKEND_URL
       - PUBLIC_FRONTEND_URL
       # The shared secret the Atlassian connector presents to the embed mint
