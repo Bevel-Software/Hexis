@@ -91,7 +91,12 @@ export interface ServerTimingOptions {
 
 const DEFAULT_SLOW_MS = 1_000;
 
-/** The matched route pattern, never the URL: `/api/plugins/:id`, not `/api/plugins/7?token=…`. */
+/**
+ * The matched route pattern, never the URL: `/api/plugins/:id`, not
+ * `/api/plugins/7?token=…`. A request no route matches (a static asset, a
+ * 404) gets the fixed label `(unmatched)`: the log cannot attribute asset
+ * slowness to one file.
+ */
 function routePattern(req: Parameters<RequestHandler>[0]): string {
   const route = (req.route as { path?: unknown } | undefined)?.path;
   if (route === undefined) return '(unmatched)';
