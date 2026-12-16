@@ -638,6 +638,17 @@ describe('SkillPage direct read', () => {
     expect(screen.getByRole('tabpanel')).not.toHaveAttribute('aria-busy');
     expect(screen.queryByTestId('md-view')).toBeNull();
   });
+
+  it('a broken read offers Try again, and a good retry shows the file', async () => {
+    serverMock.fileOnBranch
+      .mockRejectedValueOnce(Object.assign(new Error('read failed'), { status: 500 }))
+      .mockResolvedValueOnce(RAW_MAIN);
+    renderPage(false);
+    expect(await screen.findByRole('alert')).toHaveTextContent('HTTP 500');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByTestId('md-view')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 });
 
 describe('SkillPage', () => {

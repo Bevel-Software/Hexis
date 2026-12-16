@@ -68,6 +68,10 @@ describe('GET /api/skills/:name — allowed-tools warnings', () => {
       const response = await (await fetch(`${base}/api/skills/${name}`)).json();
       expect(response).not.toHaveProperty('skill.workspace');
     }
+    // A whitespace-only version normalizes to the current read in the service
+    // (`version?.trim()`), so the route must treat it as current too.
+    const blank = await (await fetch(`${base}/api/skills/rfi?version=%20%20`)).json();
+    expect(blank).toHaveProperty('skill.workspace');
   });
 
   it('answers with the warnings for the requesting user beside the skill', async () => {
