@@ -625,7 +625,7 @@ describe('SkillPage direct read', () => {
     renderPage(false);
     expect((await screen.findByTestId('md-view')).textContent).toContain('name: newsletter');
     expect(apiMock.getOrCreateWorkspace).not.toHaveBeenCalled();
-    // The read itself went to the workspace the skill payload named — not to
+    // The read itself went to the workspace the skill payload named, not to
     // whatever default workspace a fallback might pick.
     expect(
       resolvePathSpy.mock.calls.some(([input]) => String(input).includes(`/api/workspace/${location.id}/file?path=`)),
