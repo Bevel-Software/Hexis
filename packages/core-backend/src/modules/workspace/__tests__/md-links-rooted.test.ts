@@ -76,11 +76,13 @@ describe('rewriteMdLinks with rooted (D31)', () => {
     expect(run('[p](/knowledge-base/Old/Plan.md)', false)).toBe('[p](/knowledge-base/New/Plan.md)');
   });
 
-  it('an image root link in the space form is followed too', () => {
+  // Decided (lead): a move never rewrites a picture's root path (82cddc33d). A picture is
+  // served from the repository of the page that shows it, by its path there.
+  it('an image root link in the space form is left as written when the picture moves', () => {
     const out = rewriteMdLinks('![i](/knowledge-base/Sales/img/a.png)', {
       oldPath: PAGE, newPath: PAGE, mapPath: moveOf(`${KB}/img/a.png`, `${KB}/pics/a.png`), kbDirName: KB, branch: 'draft-1', rooted,
     }).text;
-    expect(out).toBe('![i](/knowledge-base/Sales/pics/a.png)');
+    expect(out).toBe('![i](/knowledge-base/Sales/img/a.png)');
   });
 
   // Was a pin. Accepted (lead): `<kb folder>/<Space>/…` with NO leading slash is an

@@ -1,13 +1,10 @@
 import fs from 'node:fs';
 import {
-  AGENTS_DIR,
-  DATA_DIR,
   DEFAULT_KB_LAYOUT,
   FIXED_PLATFORM_FILE_NAMES,
   HEXIS_EXTENSION_NS,
   HEXIS_TOOLS_DIR,
   PERSONAL_DIR,
-  WORKFLOWS_DIR,
   PLUGIN_MANIFEST_FILE,
   PLUGIN_MCP_FILE,
   PLUGIN_SKILLS_DIR,
@@ -220,11 +217,15 @@ describe('the guide names the folders and files kb-layout.ts defines', () => {
     expect(raw).not.toContain(`{{knowledgeBaseDir}}/${PERSONAL_DIR}/<email part>-<id>/`);
   });
 
-  it('names the platform files and reserved folders by their defined names', async () => {
+  it('names the platform files by their defined names', async () => {
     const guide = (await agentGuideSections(DEFAULT_KB_LAYOUT)).map((s) => s.body).join('\n');
-    for (const name of [...FIXED_PLATFORM_FILE_NAMES, PREAMBLE_FILE, BUNDLE_FILE, DATA_DIR, AGENTS_DIR, WORKFLOWS_DIR]) {
+    for (const name of [...FIXED_PLATFORM_FILE_NAMES, BUNDLE_FILE]) {
       expect(guide, name).toContain(name);
     }
+    // The guide no longer lists the reserved folder names (42093f2e9). The
+    // preamble file is not read any more (the description is deployment
+    // data), so the guide does not point an agent at it.
+    expect(guide).not.toContain(PREAMBLE_FILE);
     // A lowercase `.yaml` or `.json` file the guide names is one of the
     // platform's: a misspelt one (`group.yaml`) is a file nothing reads.
     const known = new Set([...FIXED_PLATFORM_FILE_NAMES, PLUGIN_MANIFEST_FILE, PLUGIN_MCP_FILE, BUNDLE_FILE]);

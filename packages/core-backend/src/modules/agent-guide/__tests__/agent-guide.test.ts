@@ -199,7 +199,7 @@ describe('the guide is composed from the platform\'s sections', () => {
 
   it('names the checkout folder this deployment uses, so the paths it shows are the paths the tools take', async () => {
     const guide = await composeAgentGuide(DEFAULT_KB_LAYOUT, undefined, { kbDirName: 'repo' });
-    expect(guide).toContain('repository as the `repo/` folder');
+    expect(guide).toContain('holds the spaces\nunder the `repo/` folder');
     expect(guide).toContain('`repo/KnowledgeBase/Foo.md`');
     expect(guide).not.toContain('knowledge-base/');
     expect(guide).not.toContain('{{kbDirName}}');

@@ -1168,7 +1168,8 @@ describe('grep with a path that names a file', () => {
     for (const path of [`${KB_DIR}/mixed/latin.txt`, `${KB_DIR}/mixed`]) {
       const one = await grep(base, { pattern: 'needle', path, max_results: 1 });
       expect(one.matches).toEqual([{ path: `${KB_DIR}/mixed/latin.txt`, line: 2, text: 'needle ok' }]);
-      expect(one.truncated).toBe(true);
+      // The one match answerable is answered: nothing was left out, so the answer is not cut (5c0eecd0d).
+      expect(one.truncated).toBe(false);
     }
   });
 
@@ -1416,7 +1417,8 @@ describe('grep runs ripgrep', () => {
     await fs.writeFile(`${KB_DIR}/open.md`, 'needle open\n');
     const res = await grep(base, { pattern: 'needle', max_results: 1 });
     expect(res.body.matches).toEqual([{ path: `${KB_DIR}/open.md`, line: 1, text: 'needle open' }]);
-    expect(res.body.truncated).toBe(true);
+    // The unreadable lines are not matches the caller was owed: nothing was left out (5c0eecd0d).
+    expect(res.body.truncated).toBe(false);
   });
 
   // Four million matching lines: a file ripgrep searched would spend far more
@@ -4347,12 +4349,12 @@ describe('preflight for moves and deletes', () => {
       const base = await seeded();
       const d = await def('delete_folder');
       expect(d.description).toContain('a non-empty folder wants `confirm: true`');
-      // The protocol itself, and what a platform folder does to it, are shared.
+      // The protocol itself, and what the root or a space's top folder does to it, are shared.
       const rules = sharedFileRulesSection(testKbContext().layout, testKbContext().defaultBranchName);
       expect(rules).toContain('`dryRun: true`');
       // Anyone's: a move asks when it changes who else may open or edit the file too (`holderChanges`).
       expect(rules).toContain("A non-empty folder is deleted, and a move that changes anyone's access runs, only with `confirm: true`");
-      expect(rules).toContain('platform folder');
+      expect(rules).toContain("The root, a space's own top folder, git metadata");
       const dry = await call(base, 'delete_folder', { path: KB('Sales/archive'), dryRun: true });
       const unconfirmed = await call(base, 'delete_folder', { path: KB('Sales/archive') });
       const confirmed = await call(base, 'delete_folder', { path: KB('Sales/archive'), confirm: true });

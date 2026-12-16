@@ -252,14 +252,10 @@ describe.skipIf(!PG_ADMIN_URL)('3. a refusal names each path as the caller passe
 
   // ── Each pin beside the same call on a space of the shared repository ──
 
-  /**
-   * Run `check` for the shared space and for the own one. Each was a pin for the
-   * own one; all pass at 5c0eecd0d but the one still `open`, which stays a pin.
-   */
-  const pinned = (what: string, check: (k: Kind) => Promise<void>, opts: { open?: boolean } = {}) => {
+  /** Run `check` for the shared space and for the own one. Each was a pin for the own one. */
+  const pinned = (what: string, check: (k: Kind) => Promise<void>) => {
     it(`${what}, in ${SHARED.how}`, () => check(SHARED));
-    if (opts.open) it.fails(`PIN: ${what}, in ${OWN.how}`, () => check(OWN));
-    else it(`${what}, in ${OWN.how}`, () => check(OWN));
+    it(`${what}, in ${OWN.how}`, () => check(OWN));
   };
 
   pinned('set_access revoke of an inherited grant names the folder above by its space path in its sentence', async (k) => {
@@ -267,12 +263,13 @@ describe.skipIf(!PG_ADMIN_URL)('3. a refusal names each path as the caller passe
     expect(res.body.error).toBe(`This access comes from the folder "${at(k, 'Team')}". Revoke it there, or deny it here with the action "deny".`);
   });
 
-  // Still open at 5c0eecd0d for a space with its own repository.
-  pinned('move_file to a taken destination at the top of the space names the space as the folder', async (k) => {
+  // Accepted wording (lead): at the top of a space that is a whole repository the
+  // folder is named by the checkout folder, `knowledge-base`, not by the space.
+  pinned('move_file to a taken destination at the top of the space names the folder it is in', async (k) => {
     const res = await p.tool('move_file', { branch: k.draft, src: at(k, `Free-${k.space}.md`), dest: at(k, 'Pricing.md') });
     expect(res.status, said(res)).toBe(409);
-    expect(res.body.error).toBe(`A file named Pricing.md already exists in ${k.space}.`);
-  }, { open: true });
+    expect(res.body.error).toBe(`A file named Pricing.md already exists in ${k === OWN ? 'knowledge-base' : k.space}.`);
+  });
 
   pinned('move_file of a file with access rules of its own, on a draft, names it by its space path', async (k) => {
     const res = await p.tool('move_file', { branch: k.draft, src: at(k, 'Pricing.md'), dest: at(k, 'Moved.md') });
