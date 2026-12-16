@@ -3267,12 +3267,19 @@ export class WorkspaceService implements IWorkspaceService {
     assertRepoRootNameFree(relativePath, this.kbDirName, this.kb.layout.pluginsDir);
     assertNoGitInternalsSegment(relativePath);
     assertValidPath(relativePath);
-    const transformed = await this.transformWrite(workspaceId, relativePath, content);
-    const toWrite = typeof transformed === 'string' ? transformed : Buffer.from(transformed).toString('utf-8');
+    // The first pass refuses what cannot be pinned before the turn is taken.
+    // The bytes that land are pinned again inside the turn, below, from the
+    // lockfile as the turn finds it (see `kb-fs/package-json-pin.ts`).
+    await this.transformWrite(workspaceId, relativePath, content);
     await this.withResolvedPathTurn(absolutePath, async () => {
       // Inside the turn, beside the link check (see `withPathTurn`).
       await assertNotGitInternals(workspaceDir, relativePath, absolutePath);
       await this.assertNotThroughLink(absolutePath, workspaceDir);
+      // Re-pin in the turn: the pass above read the lockfile outside it, so a
+      // lockfile save that landed since would otherwise land stale versions.
+      // A refusal here wrote nothing.
+      const transformed = await this.transformWrite(workspaceId, relativePath, content);
+      const toWrite = typeof transformed === 'string' ? transformed : Buffer.from(transformed).toString('utf-8');
       // Compare BEFORE creating anything. The parent chain used to be made
       // first, so a refused save at `x/new-folder/note.md` left an empty
       // `x/new-folder/` behind in everyone's tree — for a write that never
@@ -3360,7 +3367,9 @@ export class WorkspaceService implements IWorkspaceService {
     assertRepoRootNameFree(relativePath, this.kbDirName, this.kb.layout.pluginsDir);
     assertNoGitInternalsSegment(relativePath);
     assertValidPath(relativePath);
-    const toWrite = await this.transformWrite(workspaceId, relativePath, data);
+    // The first pass refuses what cannot be pinned before the turn is taken;
+    // the bytes that land are pinned again inside the turn, below.
+    await this.transformWrite(workspaceId, relativePath, data);
     // An upload over a path is a mutation of that path, so it takes the same
     // turn as a text write: see {@link withPathTurn}. The whole of it — the
     // parent chain too, so a folder delete serialized before this turn
@@ -3368,6 +3377,9 @@ export class WorkspaceService implements IWorkspaceService {
     await this.withResolvedPathTurn(absolutePath, async () => {
       await assertNotGitInternals(workspaceDir, relativePath, absolutePath);
       await this.assertNotThroughLink(absolutePath, workspaceDir);
+      // Re-pin in the turn, as the text write does above, from the lockfile as
+      // the turn finds it.
+      const toWrite = await this.transformWrite(workspaceId, relativePath, data);
       await fs.mkdir(path.dirname(absolutePath), { recursive: true });
       await fs.writeFile(absolutePath, toWrite);
       await this.diffService?.syncFromDisk(workspaceId, relativePath);

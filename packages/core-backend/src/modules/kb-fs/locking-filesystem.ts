@@ -268,6 +268,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     // Runs OUTSIDE the lock first so an ordinary refusal never acquires one,
     // then again under the lock on the bytes that land (see withLock's check).
     const validate = this.lockContext.validateWrite;
+    const asWritten = content;
     content = await this.transformOne(inputPath, content);
     await validate?.(inputPath, content);
     // Creator read grant (see LockingFilesystemContext.creatorAccess): planned
@@ -276,7 +277,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     // on disk before the file it makes visible.
     const plan = await this.planCreate(inputPath, 'file');
     if (plan?.kind === 'seed-access-md') await this.seedAccessMd(plan);
-    const toWrite = content;
+    let toWrite = content;
     // An EXCLUSIVE write (`overwrite: false`, the `wx` flag) that finds the
     // name taken is refused as a copy is (`asTakenRefusal`): the refusal is a
     // `DestinationTakenError`, so the lock is released untouched. Left as the
@@ -286,11 +287,16 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     return this.withLock(
       inputPath,
       () => (options?.overwrite === false ? this.asTakenRefusal(inputPath, land) : land()),
-      (check || validate) &&
+      (check || validate || this.lockContext.transformWrites) &&
         (async () => {
           // The caller's verdict first: it decides whether this write happens
           // at all, so the content validator only judges bytes that will land.
           await check?.();
+          // Re-run the transform under the lock, from the bytes as written: its
+          // first pass read a sibling lockfile before this lock was held, so a
+          // lockfile save that landed since would pin stale versions. The bytes
+          // the re-run answers are the bytes judged below and the bytes that land.
+          toWrite = await this.transformOne(inputPath, asWritten);
           await validate?.(inputPath, toWrite);
         }),
     );
@@ -800,6 +806,10 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     for (const w of writes) assertNoGitInternalsSegment(w.path);
     for (const d of deletes) assertNoGitInternalsSegment(d);
     for (const w of writes) this.assertInsideRepo(w.path);
+    // The bytes as written, kept for the under-lock re-pin below: the first
+    // pass has already replaced the ranges it pinned, and a re-run on the
+    // replaced bytes would find nothing left to resolve.
+    const asWritten = writes;
     // The content transform sees the whole batch, so a manifest and the
     // lockfile it is pinned from can arrive together. Before any plan,
     // validator or lock: a refusal leaves nothing planned, held or on disk.
@@ -968,6 +978,25 @@ export class LockingFilesystem extends GitGuardedFilesystem {
         // Nothing left to write: no commit, for the reason given below.
         await releaseAll(() => 'untouched');
         return null;
+      }
+    }
+
+    // Re-run the transform under the locks, from the bytes as written (see the
+    // first pass above): a manifest whose sibling lockfile was read before
+    // these locks were held would otherwise pin versions from a lockfile that
+    // has since changed on disk, or from a same-batch lockfile whose lock went
+    // to another writer and never lands. Under the locks the surviving writes'
+    // lockfiles are held by this batch, and the ones on disk are what the read
+    // gates see. A refusal here releases every lock untouched: nothing lands.
+    if (this.lockContext.transformWrites) {
+      try {
+        writes = await this.lockContext.transformWrites(
+          asWritten.filter((w) => !droppedAtLock.has(w.path)),
+          (p) => this.readIfExists(p),
+        );
+      } catch (err) {
+        await releaseAll(() => 'untouched');
+        throw err;
       }
     }
 
