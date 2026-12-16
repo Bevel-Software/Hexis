@@ -28,7 +28,7 @@ import type { KbContext } from '../../shared/kb-context.js';
 import type { AuthService } from '../auth/index.js';
 import { frontmatterHead, frontmatterHeadOfBytes, frontmatterHeadOfStart, type IAccessControl } from '../access/index.js';
 import { canReadWorkspacePath, resolveReadableMap, toKbRelative, isRolesYamlPath, assertRolesYamlParsable, decidesListing, fencedHead } from '../access-model/index.js';
-import { PackageJsonUnpinnedError } from '../kb-fs/index.js';
+import { PackageJsonUnpinnedError, isGovernedManifest } from '../kb-fs/index.js';
 import type { ICreatorAccess, IChangeReadGate } from '../access-model/index.js';
 import type { VersionControlEventBus } from '../version-control/index.js';
 import { PathTraversalError, PushNeedsAgentResolutionError, VersionControlDomainError } from '../../shared/domain-errors.js';
@@ -800,6 +800,20 @@ export function createWorkspaceRoutes(
   }
 
   /**
+   * Whether the at-ref write rule the lock enforces lets this caller write a
+   * manifest path. The manifest preflight asks it first: the preflight's 422
+   * says what the branch's lockfile resolves, and a caller the lock would
+   * refuse with 403 must not read that answer. Uncertainty allows (the same
+   * bootstrap rule `acquireLock` applies), so the preflight stays for anyone
+   * the lock would let through.
+   */
+  async function mayWriteManifestAtHead(workspaceId: string, email: string, repoPath: string): Promise<boolean> {
+    const kbRelative = toKbRelative(repoPath, kbDirName) ?? repoPath;
+    const verdicts = await accessControl.canWriteBatchAtRef(workspaceId, 'HEAD', email, [kbRelative]);
+    return verdicts === null || verdicts.get(kbRelative) === true;
+  }
+
+  /**
    * GET /workspace/:id/file/raw?path=<file>[&download=1][&v=<n>][&ref=<sha>[&side=before]]
    *
    * The bytes of one workspace file: for the document renderers' fetches, the
@@ -1462,8 +1476,17 @@ export function createWorkspaceRoutes(
       if (isRolesYamlPath(filePath, kbDirName)) assertRolesYamlParsable(content);
       // Refuse a manifest the deployment cannot pin before any look plans a
       // creator grant for it: the write checks again inside the lock, because
-      // the lockfile can change meanwhile.
-      if (workspaceService.writeTransform) await workspaceService.transformWrite(id, filePath, content);
+      // the lockfile can change meanwhile. Only for a caller the at-ref write
+      // rule lets through — the preflight's 422 tells them what the branch's
+      // lockfile resolves, and the lock's 403 must be the first answer a
+      // caller who cannot write the file at all gets.
+      if (
+        workspaceService.writeTransform &&
+        isGovernedManifest(filePath) &&
+        (await mayWriteManifestAtHead(id, user.email, filePath))
+      ) {
+        await workspaceService.transformWrite(id, filePath, content);
+      }
       // One turn for the whole sequence, because the DECISION spans three
       // steps that must agree about the same file: check the precondition,
       // plan a creator-access grant that COMMITS, then write. A save landing
@@ -1686,8 +1709,16 @@ export function createWorkspaceRoutes(
       }
       const data = Buffer.concat(chunks);
       // Refuse before the creator grant, as PUT /file does: the write checks
-      // again inside the turn, because the lockfile can change meanwhile.
-      if (workspaceService.writeTransform) await workspaceService.transformWrite(id, filePath, data);
+      // again inside the turn, because the lockfile can change meanwhile. Only
+      // for a caller the at-ref write rule lets through, as PUT /file does
+      // too: the 403 must come before any pin verdict.
+      if (
+        workspaceService.writeTransform &&
+        isGovernedManifest(filePath) &&
+        (await mayWriteManifestAtHead(id, user.email, filePath))
+      ) {
+        await workspaceService.transformWrite(id, filePath, data);
+      }
       // Creator read grant, mirroring PUT /file: an upload that starts a new
       // folder at a root seeds that folder's access.md first. An upload into
       // a folder the caller cannot read never gets this far — the lock's read
