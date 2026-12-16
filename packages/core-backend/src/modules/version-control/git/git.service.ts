@@ -2746,7 +2746,18 @@ export class GitService implements IGitService {
         // merge commit exists. Inside the attempt, so every retry judges the
         // exact bytes it would publish. A refusal throws out of the attempt
         // and nothing is committed or pushed: the target keeps its old tree.
-        await this.validateStagedSkills(cwd);
+        // The refusal unwinds the merge itself: a merge left mid-flight would
+        // keep MERGE_HEAD and the staged result in the shared checkout, where
+        // they block or pollute every later operation on it. The abort takes
+        // the merged bytes off the disk unreported, so the access model is
+        // dropped, the way the conflict path above does it.
+        try {
+          await this.validateStagedSkills(cwd);
+        } catch (err) {
+          await this.git(cwd, ['merge', '--abort']).catch(() => undefined);
+          this.accessControl?.invalidate(baseWorkspaceId);
+          throw err;
+        }
 
         await this.git(cwd, [
           'commit',
@@ -2794,23 +2805,32 @@ export class GitService implements IGitService {
   }
 
   /**
-   * Validate every skill folder the staged merge changes. Affected folders are
-   * the ancestors of the staged skill paths. A folder whose SKILL.md the merge
-   * deletes is not a skill anymore and is skipped, so deleting an invalid
-   * skill stays possible. A legacy skill that the merge does not touch is
-   * never judged.
+   * Validate every skill folder the staged merge changes. Affected folders
+   * are the ancestors of the staged skill paths below the skills root. A
+   * folder whose SKILL.md the merge deletes is not a skill anymore and is
+   * skipped, so deleting an invalid skill stays possible. A legacy skill that
+   * the merge does not touch is never judged.
    */
   private async validateStagedSkills(cwd: string): Promise<void> {
     const gate = this.skillPublicationGate;
     if (!gate) return;
-    const { stdout: staged } = await this.git(cwd, ['diff', '--cached', '--name-only', '-z']);
-    const skillsPrefix = `${this.kb.layout.skillsDir}/`;
+    // NUL-delimited and with renames as a delete plus an add, exactly like
+    // the `mergedPaths` query above: the two lists are built the same way, so
+    // the folders judged are derived from the same paths the access model
+    // holds for the same merge.
+    const { stdout: staged } = await this.git(cwd, ['diff', '--cached', '--name-only', '--no-renames', '-z']);
+    const skillsDir = this.kb.layout.skillsDir;
+    const skillsPrefix = `${skillsDir}/`;
+    // Ancestors below the skills root only: the root itself is not a skill
+    // folder, and a file sitting at it (say `Skills/SKILL.md`) is not a skill
+    // named after the root, so judging it there would gate an unrelated file.
+    const rootSegments = skillsDir.split('/').length;
     const changed = staged.split('\0').filter(Boolean).filter((p) => p.startsWith(skillsPrefix));
     if (changed.length === 0) return;
     const judged = new Set<string>();
     for (const file of changed) {
       const segments = file.split('/');
-      for (let end = 1; end < segments.length; end++) {
+      for (let end = rootSegments + 1; end < segments.length; end++) {
         const folder = segments.slice(0, end).join('/');
         if (judged.has(folder)) continue;
         judged.add(folder);
