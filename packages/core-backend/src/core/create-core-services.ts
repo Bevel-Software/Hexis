@@ -112,6 +112,7 @@ import { makeRolesYamlWriteValidator } from '../modules/access-model/index.js';
 // The implementations, from their files: the module entries offer them as
 // types only, so nothing that imports an entry loads a service.
 import { SkillService } from '../modules/skills/skills.service.js';
+import { SkillWriteGate } from '../modules/skills/skill-write-validator.js';
 import { PendingSkillsService } from '../modules/skills/pending-skills.service.js';
 import { ToolManualService } from '../modules/tool-manuals/tool-manuals.service.js';
 import { PendingToolsService } from '../modules/tool-manuals/pending-tools.service.js';
@@ -353,6 +354,8 @@ export interface CoreServices {
   changeGate: ChangeReadGate;
   routineWritePolicy: RoutineWritePolicyService;
   skillService: SkillService;
+  /** The ONE Agent Skills write gate, shared by every write boundary that can carry a skill. */
+  skillWriteGate: SkillWriteGate;
   pendingSkillsService: PendingSkillsService;
   toolManualService: ToolManualService;
   pendingToolsService: PendingToolsService;
@@ -1250,6 +1253,14 @@ async function buildCoreServices(
   // except that new folder at a root (see `access-model/change-gate.ts`).
   const changeGate = new ChangeReadGate(workspaceService, accessControl, kb, disk);
 
+  // The ONE Agent Skills write gate: the workspace service's own writes and
+  // moves, and the agent tool filesystems, all judge through this one
+  // instance. Publication (a merge) and delivery (the catalog) are gated
+  // separately. A draft with no checkout is not covered: its saves go to
+  // the store, which no filesystem gate reads.
+  const skillWriteGate = new SkillWriteGate(kbDirName, () => kb.layout);
+  workspaceService.setSkillWriteGate(skillWriteGate);
+
   // Per-run write restriction (by file extension). Shared by the workspace tool
   // surface (which enforces it) and the routine runner (which sets it for
   // dashboard-only `watchlist_check` runs). In-memory: a restriction lives only
@@ -2125,6 +2136,8 @@ async function buildCoreServices(
     creatorAccess,
     loadActiveGroups,
     draftWrites,
+    skillWriteGate,
+    canRead: (workspaceId, userEmail, kbRelativePath) => accessControl.canRead(workspaceId, userEmail, kbRelativePath),
   });
   const writeAccess = ports.writeAccess ?? alwaysWritable;
   // The branch every tool call runs on is resolved by the handler, before the
@@ -2507,6 +2520,7 @@ async function buildCoreServices(
     changeGate,
     routineWritePolicy,
     skillService,
+    skillWriteGate,
     pendingSkillsService,
     toolManualService,
     pendingToolsService,

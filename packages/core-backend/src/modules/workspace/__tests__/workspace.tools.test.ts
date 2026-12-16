@@ -30,7 +30,7 @@ import { ConnectionScope, NOT_AVAILABLE_TO_CONNECTION } from '../../agent-scope/
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { ArchiveRefusedError, type ArchiveEntryJudge, type ArchiveLanding, type WorkspaceService } from '../workspace.service.js';
 import { DEFAULT_KB_LAYOUT, isBranchAuthoredBy, isOwnSuggestionsBranch } from '@bevel-software/platform-shared';
-import { LockingFilesystem, normalizeWorkspacePath } from '../../kb-fs/index.js';
+import { LockingFilesystem, MoveLockedError, MoveRacedError, normalizeWorkspacePath } from '../../kb-fs/index.js';
 import { GIT_INTERNALS_MESSAGE, PathNotFoundError } from '../../../shared/domain-errors.js';
 import { isAbsence } from '../../../shared/fs.contract.js';
 import { setLogger } from '../../../shared/logging.js';
@@ -102,6 +102,8 @@ let fs: LocalFilesystem;
 let workspacePathCalls: string[] = [];
 /** Every `(archive, destination)` pair `unzip` handed the service. */
 let unzipCalls: [string, string | undefined][] = [];
+/** The read scope each `unzip` call handed the service (the caller's verdict). */
+let unzipScopes: ((rel: string) => Promise<boolean>)[] = [];
 /**
  * Workspace-relative targets the `unzipFile` stand-in pretends the archive
  * holds. Empty by default (the stub extracts nothing); a test that is about
@@ -286,6 +288,7 @@ async function start(
   await fs.writeFile('a.md', 'hello\nworld\n');
   workspacePathCalls = [];
   unzipCalls = [];
+unzipScopes = [];
   unzipEntries = [];
   batches = [];
   lockGate = null;
@@ -333,7 +336,9 @@ async function start(
         destRel: string | undefined,
         judge: ArchiveEntryJudge | undefined,
         landing: ArchiveLanding,
+        readScope?: (rel: string) => Promise<boolean>,
       ) => {
+        unzipScopes.push(readScope!);
         // Recorded so a test can assert the PATHS the tool handed over — both
         // ends normalised into the repository.
         unzipCalls.push([zipRel, destRel]);
@@ -3242,6 +3247,40 @@ describe('the tools place an unprefixed path inside the repository', () => {
 
     expect((await tool(base, 'unzip', { path: 'drop.zip', destination: 'Out' })).status).toBe(200);
     expect(unzipCalls).toContainEqual([`${KB_DIR}/drop.zip`, `${KB_DIR}/Out`]);
+  });
+
+  it('unzip hands the extraction the caller\'s own read verdict', async () => {
+    // The extraction judges skills the archive lands beside. A hidden skill's
+    // verdict may reach only a caller who may read it, so the service needs
+    // the caller's read verdict, as the app's unzip route passes one.
+    const base = await start('write', denyReads(new Set(['Skills/hidden/SKILL.md'])));
+    const zip = new AdmZip();
+    zip.addFile('in.md', Buffer.from('z'));
+    await fs.writeFile(`${KB_DIR}/drop.zip`, zip.toBuffer());
+
+    expect((await tool(base, 'unzip', { path: 'drop.zip' })).status).toBe(200);
+    expect(unzipScopes).toHaveLength(1);
+    const scope = unzipScopes[0];
+    expect(typeof scope).toBe('function');
+    expect(await scope!('Skills/hidden/SKILL.md')).toBe(false);
+    expect(await scope!('Skills/open/SKILL.md')).toBe(true);
+  });
+
+  it('a plain move answers 409 when the one-commit move cannot take its locks', async () => {
+    const base = await start();
+    await fs.writeFile(`${KB_DIR}/a.md`, 'a');
+    // The real LockingFilesystem raises these when another writer holds a
+    // path past the retries, or lands a file into the folder mid-move. The
+    // link-rewrite move maps both to 409; the plain move must say the same.
+    (fs as unknown as Record<string, unknown>).moveWithEdits = async () => {
+      throw new MoveLockedError(`${KB_DIR}/a.md`);
+    };
+    const lost = await (await tool(base, 'move_file', { src: 'a.md', dest: 'b.md', rewriteLinks: false })).json();
+    expect(lost.error).toContain('a.md');
+    (fs as unknown as Record<string, unknown>).moveWithEdits = async () => {
+      throw new MoveRacedError(`${KB_DIR}/a.md`);
+    };
+    expect((await tool(base, 'move_file', { src: 'a.md', dest: 'b.md', rewriteLinks: false })).status).toBe(409);
   });
 
   it('still refuses the spellings no prefix can rescue, on every tool', async () => {

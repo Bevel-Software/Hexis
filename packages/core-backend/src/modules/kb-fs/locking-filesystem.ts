@@ -170,6 +170,32 @@ export class MoveUndoError extends Error {
  */
 export type WriteValidator = ((path: string, content: FileContent) => void | Promise<void>) & {
   appliesTo?: (path: string) => boolean;
+  /**
+   * Opened by `writeFiles` before its validation loops: the whole batch, so a
+   * validator that judges a skill by its FINAL state can see the candidate
+   * `SKILL.md` written beside a resource in the same batch. Awaited: a
+   * validator that reads candidate state (the skill gate) finishes its
+   * whole-tree judgment here, BEFORE any lock, and refuses with every error
+   * at once. The candidate state is bound to this ONE operation. Cleared by
+   * `endBatch`.
+   */
+  beginBatch?: (
+    writes: readonly { path: string; content: FileContent }[],
+    deletes: readonly string[],
+  ) => void | Promise<void>;
+  /** Closed by `writeFiles` after its last validation loop, batch or single. */
+  endBatch?: () => void;
+  /**
+   * The same batch as one call: judge the whole candidate tree, then run
+   * `proceed` inside its scope, so an operation's candidates are visible to
+   * every validation inside it and to nothing outside. Callers that run
+   * their own multi-step operation around the validator take this form.
+   */
+  runBatch?: <T>(
+    writes: readonly { path: string; content: FileContent }[],
+    deletes: readonly string[],
+    proceed: () => Promise<T>,
+  ) => Promise<T>;
 };
 
 /**
@@ -409,13 +435,33 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     }
   }
 
+  /**
+   * The move/copy validator slot for a path whose bytes are read from
+   * `src`: skipped for a DIRECTORY source. A folder move carries no single
+   * candidate, and `readFile` on a folder only fails; its carried skills
+   * are judged by the move gate before anything moves (see
+   * `skill-write-validator.ts`). A file (or a broken link) keeps the old
+   * behavior: bytes read, validator asked.
+   */
+  private async validateResultingWriteFrom<C extends FileContent>(
+    src: string,
+    dest: string,
+  ): Promise<C | null> {
+    const srcAbsolute = this.resolveAbsolutePath(src);
+    if (srcAbsolute !== undefined) {
+      const srcStat = await lstatOrNull(srcAbsolute);
+      if (srcStat?.isDirectory()) return null;
+    }
+    return this.validateResultingWrite(dest, () => this.readFile(src) as Promise<C>);
+  }
+
   override async moveFile(src: string, dest: string, options?: CopyOptions): Promise<void> {
     await this.assertNotGitInternals(src);
     await this.assertNotGitInternals(dest);
     // Only the destination is gated: moving a stray INTO the repository is how
     // a file the old behaviour left beside the clone gets rescued.
     this.assertInsideRepo(dest);
-    await this.validateResultingWrite(dest, () => this.readFile(src));
+    await this.validateResultingWriteFrom<FileContent>(src, dest);
     // A move mutates two paths: the source is deleted and the destination
     // is created. Only locking `dest` would let a concurrent writer hold
     // the source's lock and mutate it under us, and would also leave the
@@ -433,7 +479,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     // lock's check): the source cannot change under its lock, so the bytes
     // judged there are the bytes the move lands.
     const check = async () => {
-      await this.validateResultingWrite(dest, () => this.readFile(src));
+      await this.validateResultingWriteFrom<FileContent>(src, dest);
     };
     const move = () => this.rawMove(src, dest, options);
     if (src === dest) {
@@ -524,7 +570,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       await this.assertNotGitInternals(e.path);
       this.assertInsideRepo(e.path);
     }
-    await this.validateResultingWrite(dest, () => this.readFile(src));
+    await this.validateResultingWriteFrom(src, dest);
     if (this.lockContext.validateWrite) {
       for (const e of edits) await this.lockContext.validateWrite(e.path, e.content);
     }
@@ -607,7 +653,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       await this.assertNoLinkBelowBase(src);
       await this.assertNoLinkBelowBase(dest);
       for (const e of edits) await this.assertNoLinkBelowBase(e.path);
-      await this.validateResultingWrite(dest, () => this.readFile(src));
+      await this.validateResultingWriteFrom(src, dest);
       if (this.lockContext.validateWrite) {
         for (const e of edits) await this.lockContext.validateWrite(e.path, e.content);
       }
@@ -815,9 +861,20 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       }
     };
     // Pre-disk gate every file BEFORE acquiring any lock (fail-closed): a
-    // refusal must not leave a lock held or a partial batch on disk.
+    // refusal must not leave a lock held or a partial batch on disk. The
+    // whole batch is shown to validators that judge a skill by its FINAL
+    // state (the skill gate), so a valid rename needs no invalid intermediate.
+    // `beginBatch` opens the batch scope; every path out of the span below
+    // it (each marked) closes it again with `endBatch`, so later single-file
+    // writes judge themselves against the disk, never against this batch.
     if (this.lockContext.validateWrite) {
-      for (const w of writes) await this.lockContext.validateWrite(w.path, w.content);
+      await this.lockContext.validateWrite.beginBatch?.(writes, deletes);
+      try {
+        for (const w of writes) await this.lockContext.validateWrite(w.path, w.content);
+      } catch (err) {
+        this.lockContext.validateWrite.endBatch?.(); // (span end)
+        throw err;
+      }
     }
     // Deterministic lock order (string sort) so two concurrent batch writes
     // can't deadlock by acquiring the same paths in opposite orders — the same
@@ -923,6 +980,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
             }
           }
           await releaseAll(() => 'untouched');
+          this.lockContext.validateWrite?.endBatch?.(); // (span end)
           throw reason;
         }
         if (result.acquired) {
@@ -934,6 +992,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
         if (attempt < attempts - 1) await sleep(ACQUIRE_RETRY_DELAY_MS);
       }
       await releaseAll(() => 'untouched');
+      this.lockContext.validateWrite?.endBatch?.(); // (span end)
       throw new PathHeldError(p, holderName);
     };
 
@@ -951,6 +1010,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       if (writes.length === 0 && deletes.length === 0) {
         // Nothing left to write: no commit, for the reason given below.
         await releaseAll(() => 'untouched');
+        this.lockContext.validateWrite?.endBatch?.(); // (span end)
         return null;
       }
     }
@@ -965,6 +1025,11 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       } catch (err) {
         await releaseAll(() => 'untouched');
         throw err;
+      } finally {
+        // The batch view is spent (span end): later single-file writes judge
+        // themselves against the disk again, never against this batch's
+        // candidates.
+        this.lockContext.validateWrite.endBatch?.();
       }
     }
 
@@ -972,6 +1037,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     // lock held, it decides which writes may still land. Nothing is on disk
     // yet, so both a dropped write and an outright refusal leave every locked
     // path exactly as it was.
+    const beforeCheck = writes.length;
     if (check) {
       try {
         writes = await check(writes);
@@ -986,6 +1052,22 @@ export class LockingFilesystem extends GitGuardedFilesystem {
         // left dirty on the paths we merely locked.
         await releaseAll(() => 'untouched');
         return null;
+      }
+    }
+    // A drop above may have taken away the SKILL.md a survivor's judgment
+    // leaned on (a dropped-at-lock or check-dropped candidate): judge the
+    // survivors once more against the state that will actually land, with a
+    // batch rebuilt from the survivors alone. Still under the locks, still
+    // before any byte, so a refusal leaves every locked path as it was.
+    if (this.lockContext.validateWrite && (droppedAtLock.size > 0 || beforeCheck !== writes.length)) {
+      try {
+        await this.lockContext.validateWrite.beginBatch?.(writes, deletes);
+        for (const w of writes) await this.lockContext.validateWrite(w.path, w.content);
+      } catch (err) {
+        await releaseAll(() => 'untouched');
+        throw err;
+      } finally {
+        this.lockContext.validateWrite.endBatch?.(); // (span end)
       }
     }
 

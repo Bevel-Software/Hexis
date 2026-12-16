@@ -19,6 +19,12 @@ metadata:
 - **The frontmatter is YAML.** Quote a value that contains `: ` or starts
   with a special character, as above, or the description comes out empty and
   nobody finds the skill. Read it back with `get_skill` after writing.
+- **The platform checks the resulting shared skill for every write under
+  the skills folder.** A save, upload, move or unzip that would leave an
+  invalid one is refused with a `code` naming the rule (for example
+  `name.directory-mismatch`: the folder does not match `name`). Fix what
+  the code names and write again. An unreadable skill is refused without a
+  code; drafts with no checkout and plugin folders are not checked.
 - **`description` is how the skill is found**: agents load a skill when its
   description fits the task. Say when to use it, in the words people use.
 - **`allowed-tools`** names the tools the skill uses: any of the platform's
