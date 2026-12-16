@@ -1,4 +1,5 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, render } from '@testing-library/react';
+import { useLayoutEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useVisibleRefetch } from '../useVisibleRefetch';
 
@@ -73,6 +74,29 @@ describe('useVisibleRefetch', () => {
     rerender({ refetch: latest });
     expect(result.current).toBe(schedule);
     act(() => vi.advanceTimersByTime(250));
+    expect(first).not.toHaveBeenCalled();
+    expect(latest).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs the callback of the commit when an event fires before paint', () => {
+    // Layout effects run after commit and before paint and passive effects, so
+    // a timer firing there stands in for any event in that window: it must
+    // read the callback of the commit just made, not the previous one.
+    const first = vi.fn();
+    const latest = vi.fn();
+    let fire = false;
+    let schedule: (delay?: number) => void = () => {};
+    function Harness({ refetch }: { refetch: () => void }) {
+      schedule = useVisibleRefetch(refetch, 250);
+      useLayoutEffect(() => {
+        if (fire) vi.advanceTimersByTime(250);
+      });
+      return null;
+    }
+    const view = render(<Harness refetch={first} />);
+    act(() => schedule());
+    fire = true;
+    view.rerender(<Harness refetch={latest} />);
     expect(first).not.toHaveBeenCalled();
     expect(latest).toHaveBeenCalledTimes(1);
   });
