@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
@@ -10,6 +10,10 @@ import {
 } from '../../state/workspace.context';
 import { makeWorkspaceFixture } from '../../__tests__/testFixtures';
 import { OpenChangeRequestsContext } from '../../state/open-change-requests.context';
+import { configureSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
+
+const NOTES = spaceFixture({ id: 'notes', app: 'knowledge', name: 'Field Notes', repositoryKey: 'field-notes', defaultBranch: '~field-notes~main', folder: '' });
+const TOOLS = spaceFixture({ id: 'tools', app: 'skills', name: 'Team Tools', repositoryKey: 'team-tools', defaultBranch: '~team-tools~main', folder: '' });
 import { ConfirmProvider } from '../../../../shared/components';
 
 function makeTab(path: string, overrides: Partial<OpenTab> = {}): OpenTab {
@@ -97,6 +101,9 @@ function Wrap({
  */
 describe('EditorTabs in a space of its own repository', () => {
   const ON_SCREEN = { workspaceBranch: '~team-tools~main', kbDirName: 'knowledge-base' };
+  beforeEach(() => {
+    configureSpaces([NOTES, TOOLS]);
+  });
 
   it('names an ordinary file by its file name', () => {
     const tabs = [makeTab('knowledge-base/gtm/mcp.json')];
@@ -104,14 +111,22 @@ describe('EditorTabs in a space of its own repository', () => {
     expect(screen.getByRole('tab').querySelector('.truncate')?.textContent).toBe('mcp.json');
   });
 
-  // FAULT. Rendered: the tab reads "plugin.json". `isPluginManifest`
-  // (utils/display-file-name.ts:66) names a manifest "Plugin settings" only
-  // under the top `Plugins/` folder of the old layout; a plugin of a space of
-  // its own repository has no such folder, so its settings file goes by its
-  // raw name in the tab, the tree and the page header.
-  it.fails("names a plugin's plugin.json Plugin settings", () => {
+  // Was a FAULT (fixed in "fix: call a plugin.json Plugin settings by the
+  // space that holds it"). Rendered: the tab read "plugin.json".
+  // `isPluginManifest` (utils/display-file-name.ts) named a manifest "Plugin
+  // settings" only under the top `Plugins/` folder of the old layout; a
+  // plugin of a space of its own repository has no such folder, so its
+  // settings file went by its raw name in the tab, the tree and the page header.
+  it("names a plugin's plugin.json Plugin settings", () => {
     const tabs = [makeTab('knowledge-base/gtm/plugin.json')];
     render(<Wrap workspace={makeWorkspace(tabs, tabs[0]!.path, ON_SCREEN)}><EditorTabs /></Wrap>);
     expect(screen.getByRole('tab').querySelector('.truncate')?.textContent).toBe('Plugin settings');
+  });
+
+  it('keeps the name of a plugin.json under a folder called Plugins in a Knowledge space', () => {
+    const tabs = [makeTab('knowledge-base/Plugins/gtm/plugin.json')];
+    const onNotes = { ...ON_SCREEN, workspaceBranch: '~field-notes~main' };
+    render(<Wrap workspace={makeWorkspace(tabs, tabs[0]!.path, onNotes)}><EditorTabs /></Wrap>);
+    expect(screen.getByRole('tab').querySelector('.truncate')?.textContent).toBe('plugin.json');
   });
 });
