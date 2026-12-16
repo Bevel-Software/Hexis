@@ -348,6 +348,11 @@ export class AccessControlService implements IAccessControl {
     });
   }
 
+  async holdersOnNode(verb: Verb, chain: NodeChain): Promise<Required<HolderList>> {
+    const { model, path, own } = chainSide(await this.rules(), chain);
+    return eligibleHoldersResolved(model, verb, path, own);
+  }
+
   async groupsOfUser(userEmail: string): Promise<string[]> {
     const { base } = await this.rules();
     const email = canonicalEmail(userEmail);

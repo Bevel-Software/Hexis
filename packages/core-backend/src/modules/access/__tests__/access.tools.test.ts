@@ -359,6 +359,10 @@ describe('get_access and set_access', () => {
     expect((await get(BOB_EMAIL, secret)).body).toMatchObject({ mayChange: true, read: [mine], write: [mine], owner: [mine], denied: ['deny everyone'] });
     expect((await get(ENG, secret)).body.kind).toBe('not-readable');
     expect((await get(ADMIN, secret)).body.kind).toBe('not-readable');
+    const [deploy] = (await t.world.rules.snapshot()).rules.filter((rule) => rule.node.name === 'deploy');
+    const [ticket] = (await t.world.rules.snapshot()).rules.filter((rule) => rule.node.name === 'private');
+    const holders = await t.world.access.holdersOnNode('read', { kind: 'workflow', nodeIds: [deploy!.node.id, ticket!.node.id] });
+    expect(holders).toMatchObject({ principals: [], users: [{ email: BOB_EMAIL }] });
     // The other ticket is as it was.
     expect((await get(ENG, open)).status).toBe(200);
   });

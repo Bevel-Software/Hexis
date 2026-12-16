@@ -184,6 +184,9 @@ export interface IAccessControl {
    */
   canOnNodes(userEmail: string, verb: 'read' | 'write' | 'download' | 'owner', chains: readonly NodeChain[]): Promise<boolean[]>;
 
+  /** Who holds `verb` on a node outside any space, judged as `canOnNodes` judges it. */
+  holdersOnNode(verb: 'read' | 'write' | 'download' | 'owner', chain: NodeChain): Promise<HolderList>;
+
   /**
    * Whether `userEmail` may read a node, named by the node and not by a
    * path of a workspace: a space's own node, a folder, a file, or the node
