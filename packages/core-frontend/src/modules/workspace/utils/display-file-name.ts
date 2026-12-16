@@ -6,8 +6,7 @@
  * the history preview, the search — read it from here.
  */
 import { PLUGIN_MANIFEST_FILE, PLUGIN_SKILLS_DIR } from '@bevel-software/platform-shared';
-import { currentSpaceAddresses } from '../../spaces/utils/space-address';
-import { spaceHolding } from '../../spaces/utils/space-location';
+import { currentSpaceAddresses, spaceHolding } from '../../spaces';
 
 /**
  * What the app CALLS a file, wherever it names one: a row in the tree, a tab,
