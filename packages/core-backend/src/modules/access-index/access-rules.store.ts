@@ -117,9 +117,9 @@ export class DbAccessRules implements IAccessRules {
     return this.resolve(this.db, target, false);
   }
 
-  async nodeById(nodeId: string): Promise<RuleNode | null> {
+  async nodeById(nodeId: string, q: DbExecutor = this.db): Promise<RuleNode | null> {
     if (!UUID.test(nodeId)) return null;
-    const node = await this.nodeStore.get(nodeId, this.db);
+    const node = await this.nodeStore.get(nodeId, q);
     if (!node || node.deletedAt !== null) return null;
     return { id: node.id, kind: node.kind, spaceId: node.spaceId, path: node.path, name: node.name };
   }
@@ -290,6 +290,7 @@ export class DbAccessRules implements IAccessRules {
 
   /** The node at a target. `make`: the node of a kind is made when it is not there yet. */
   private async resolve(q: DbExecutor, target: RuleTarget, make: boolean): Promise<RuleNode | null> {
+    if ('nodeId' in target) return this.nodeById(target.nodeId, q);
     if ('kind' in target) {
       const [row] = await q
         .select({ id: nodes.id, name: nodes.name })
@@ -334,7 +335,7 @@ export class DbAccessRules implements IAccessRules {
   private async labelOf(tx: DbExecutor, node: RuleNode): Promise<string> {
     if (node.kind === KIND_NODE_KIND) return `Nodes/${node.name}`;
     const spaceId = node.kind === SPACE_KIND ? node.id : node.spaceId;
-    if (spaceId === null) return node.name;
+    if (spaceId === null) return `Nodes/${node.kind}/${node.name}`;
     const [space] = await tx.select({ name: spaces.name }).from(spaces).where(eq(spaces.id, spaceId)).limit(1);
     const name = space?.name ?? '';
     return node.path ? `${name}/${node.path}` : name;

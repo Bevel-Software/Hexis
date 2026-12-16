@@ -84,10 +84,11 @@ export interface RuleWord {
   readonly deny: boolean;
 }
 
-/** Where a rule stands: a path of a space (`''` is the space's root), or the node of a kind (`Nodes/<Kind>`). */
+/** Where a rule stands: a path of a space (`''` is the space's root), the node of a kind (`Nodes/<Kind>`), or a live node by its id. */
 export type RuleTarget =
   | { readonly spaceId: string; readonly path: string }
-  | { readonly kind: string };
+  | { readonly kind: string }
+  | { readonly nodeId: string };
 
 /** Who a rule names. A plugin's permission group is named by the plugin's id and the verb. */
 export type RulePrincipal =

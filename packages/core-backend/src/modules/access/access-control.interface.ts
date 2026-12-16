@@ -7,6 +7,7 @@
  * branch, and where there is none yet, by the folders above it.
  */
 
+import type { NodeChain } from '../nodes/index.js';
 import type { AccessDeclaration } from './access-declarations.js';
 
 /**
@@ -173,6 +174,15 @@ export interface IAccessControl {
    * there whatever the rules say.
    */
   canOnKind(userEmail: string, kind: string, verb: 'read' | 'write' | 'download' | 'owner'): Promise<boolean>;
+
+  /**
+   * Whether `userEmail` holds `verb` on each node outside any space, in the
+   * order asked: its own rules first, then those of the nodes it follows,
+   * then those of the kind. The nearest one that says anything of the person
+   * decides. Admin holds write and read through the kind, unless a nearer
+   * rule keeps them out.
+   */
+  canOnNodes(userEmail: string, verb: 'read' | 'write' | 'download' | 'owner', chains: readonly NodeChain[]): Promise<boolean[]>;
 
   /**
    * Whether `userEmail` may read a node, named by the node and not by a

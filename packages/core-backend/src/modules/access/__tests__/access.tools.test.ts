@@ -78,6 +78,9 @@ interface ToolWorld {
 async function toolWorld(seed: RoutesWorldSeed = {}): Promise<ToolWorld> {
   const world = await routesWorld({ roles: { Admin: [ADMIN], Engineer: [ENG] }, groups: { 'Field Team': ['fay@bevel.software', OLIVE], 'Hidden Crew': ['fay@bevel.software'] }, files: FILES, ...seed });
   const kb = testKbContext({ kbDirName: KB });
+  // One workflow and two tickets of it: nodes outside any space.
+  const deploy = world.rules.putNodeOutside('workflow', 'deploy');
+  const tickets = new Map(['open', 'private'].map((name) => [name, world.rules.putNodeOutside('ticket', name)]));
   let caller = STRANGER;
   const resolve = async (auth: { scope: 'read' | 'write'; source: 'internal' | 'external' }, signal: AbortSignal, sessionId?: string): Promise<ToolContext> =>
     ({
@@ -118,7 +121,14 @@ async function toolWorld(seed: RoutesWorldSeed = {}): Promise<ToolWorld> {
       mutation: world.mutation,
       rules: world.rules,
       kbDirName: KB,
-      kinds: (kind) => kind === 'role' || kind === 'group',
+      kinds: (kind) => kind === 'role' || kind === 'group' || kind === 'workflow' || kind === 'ticket',
+      // Tickets follow their workflow, as a distribution registers its kinds.
+      chainOf: (kind) =>
+        kind === 'ticket'
+          ? async (name) => (tickets.has(name) ? { kind: 'workflow', nodeIds: [deploy, tickets.get(name)!] } : null)
+          : kind === 'workflow'
+            ? async (name) => (name === 'deploy' ? { kind: 'workflow', nodeIds: [deploy] } : null)
+            : null,
     }),
   );
   const app = express();
@@ -199,13 +209,12 @@ describe('get_access and set_access', () => {
     expect(await t.world.access.canWrite(primaryBranch('main'), BOB_EMAIL, 'Sales')).toBe(false);
   });
 
-  it('spells a person whose name is not known as an access.md does: the part of the address before the @, in the holders and the denials', async () => {
+  it('spells a person as an access.md does: by the name they were granted under, in the holders and the denials', async () => {
     t = await toolWorld();
     await set(OLIVE, `${KB}/Sales`, 'grant', 'write', BOB);
     await set(OLIVE, `${KB}/Sales/Deal.md`, 'deny', 'read', BOB);
-    // Nobody in this deployment carries Bob's name, so the address names him.
-    const bob = `bob <${BOB_EMAIL}>`;
-    expect((await get(OLIVE, `${KB}/Sales`)).body.write).toContainEqual({ principal: bob, from: 'this item' });
+    expect((await get(OLIVE, `${KB}/Sales`)).body.write).toContainEqual({ principal: BOB, from: 'this item' });
+    expect((await get(OLIVE, `${KB}/Sales/Deal.md`)).body.denied).toContain(`deny ${BOB}`);
     // Never an empty name before the address.
     expect(JSON.stringify((await get(OLIVE, `${KB}/Sales`)).body)).not.toContain('" <');
     expect(JSON.stringify((await get(OLIVE, `${KB}/Sales/Deal.md`)).body.denied)).not.toMatch(/deny\s+</);
@@ -326,6 +335,30 @@ describe('get_access and set_access', () => {
     expect(res.status).toBe(403);
     expect(await t.world.allRules()).toBe(before);
     expect(await t.world.access.canWrite(primaryBranch('main'), STRANGER, 'Sales')).toBe(false);
+  });
+
+  it('a node that follows another is read by whoever may read that one, until its own rules say otherwise', async () => {
+    t = await toolWorld();
+    const [workflow, open, secret] = [`${KB}/Nodes/workflow/deploy`, `${KB}/Nodes/ticket/open`, `${KB}/Nodes/ticket/private`];
+    // With no rule anywhere, only an Admin reads it, and nobody else is told whether it is there.
+    expect((await get(ENG, open)).body.kind).toBe('not-readable');
+    expect((await get(ENG, `${KB}/Nodes/ticket/none`)).body.kind).toBe('not-readable');
+
+    expect((await set(ADMIN, workflow, 'grant', 'read', 'Engineer')).body).toMatchObject({ changed: true, target: 'node' });
+    expect((await get(ENG, open)).body).toMatchObject({
+      target: 'node',
+      read: [{ principal: 'role/Engineer', from: 'followed item', path: workflow }],
+      mayChange: false,
+    });
+
+    // A private ticket: everyone is denied on it and its owner named. The workflow's readers and an Admin are out.
+    expect((await set(ADMIN, secret, 'grant', 'owner', BOB)).status).toBe(200);
+    expect((await set(BOB_EMAIL, secret, 'deny', 'read', 'everyone')).status).toBe(200);
+    expect((await get(BOB_EMAIL, secret)).body).toMatchObject({ mayChange: true, denied: ['deny everyone'] });
+    expect((await get(ENG, secret)).body.kind).toBe('not-readable');
+    expect((await get(ADMIN, secret)).body.kind).toBe('not-readable');
+    // The other ticket is as it was.
+    expect((await get(ENG, open)).status).toBe(200);
   });
 
   it('records every change, with who made it and what it was', async () => {

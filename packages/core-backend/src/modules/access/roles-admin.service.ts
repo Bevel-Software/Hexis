@@ -18,7 +18,7 @@
 
 import type { AuthUser } from '@bevel-software/platform-shared';
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
-import { KIND_NODE_KIND, SPACE_KIND, distinctWords, type IAccessRules, type RuleNode, type RuleTarget } from '../access-index/index.js';
+import { distinctWords, type IAccessRules } from '../access-index/index.js';
 import type { IAccessControl } from './access-control.interface.js';
 import {
   ADMIN_CANONICAL,
@@ -403,16 +403,10 @@ export class RolesAdminService {
       groupName = role.name;
     });
     if (held.length > 0) {
-      const targetOf = (node: RuleNode): RuleTarget =>
-        node.kind === KIND_NODE_KIND
-          ? { kind: node.name }
-          : node.kind === SPACE_KIND
-            ? { spaceId: node.id, path: '' }
-            : { spaceId: node.spaceId ?? '', path: node.path ?? '' };
       const { nodeIds } = await this.rules.write({ userId: actor.id }, async (writer) => {
         for (const rule of held) {
           await writer.edit({
-            target: targetOf(rule.node),
+            target: { nodeId: rule.node.id },
             principal: { kind: 'group', name: groupName },
             next: (now) => distinctWords([...now, { verb: rule.verb, deny: rule.deny }]),
             action: 'convert',

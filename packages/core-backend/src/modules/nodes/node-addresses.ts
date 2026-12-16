@@ -53,6 +53,18 @@ export interface NodeCaller {
   readonly user: AuthUser;
 }
 
+/**
+ * A node outside any space, as its access is judged: its kind, and the nodes
+ * whose rules bear on it, outermost first, ending with the node itself. A
+ * node that stands alone names itself only. A ticket that follows its
+ * workflow is judged by the workflow's kind, then the workflow's rules, then
+ * its own; the nearest rule that says anything of the person decides.
+ */
+export interface NodeChain {
+  readonly kind: string;
+  readonly nodeIds: readonly string[];
+}
+
 /** One node in a listing of its kind. */
 export interface ListedNode {
   readonly id: string;
@@ -88,6 +100,13 @@ export interface AddressableKind {
   write(id: string, content: string, caller: NodeCaller): Promise<{ created: boolean; id: string }>;
   /** Remove the node. */
   remove?(id: string, caller: NodeCaller): Promise<void>;
+  /**
+   * How the access of one node is judged, or null when there is no such
+   * node. A kind that leaves this out has access set on the whole kind only;
+   * one that has it answers in `list` and `read` only what the caller may
+   * read (`IAccessControl.canOnNodes`).
+   */
+  chainOf?(id: string): Promise<NodeChain | null>;
 }
 
 /** The kinds that can be addressed, by name. */

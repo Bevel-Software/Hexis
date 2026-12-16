@@ -36,6 +36,7 @@ import {
   type RulePrincipal,
   type StoredRule,
 } from '../access-index/index.js';
+import type { NodeChain } from '../nodes/index.js';
 import { activeGroups, type RolesGroupsSnapshot } from '../roles-groups/index.js';
 import { roleKnown, type AccessModel, type FolderRules } from './access-resolver.js';
 
@@ -51,6 +52,8 @@ export interface RulesModel {
   readonly bySpace: ReadonlyMap<string, AccessModel>;
   /** The rules on the node of each kind that has some, at the top (`''`) of a tree of its own. */
   readonly byKind: ReadonlyMap<string, AccessModel>;
+  /** The own rules of each node outside any space that has some, by node id. */
+  readonly byNode: ReadonlyMap<string, OwnEntries>;
   /** Every plugin whose folder is live. */
   readonly plugins: readonly PluginFolder[];
   /** The name each person was granted under, by address. */
@@ -146,17 +149,26 @@ function treeOf(trees: Map<string, Tree>, key: string): Tree {
   return tree;
 }
 
-function place(rule: StoredRule, spaces: Map<string, Tree>, kinds: Map<string, Tree>): Record<Verb, ParsedEntry[]> | null {
+function place(
+  rule: StoredRule,
+  spaces: Map<string, Tree>,
+  kinds: Map<string, Tree>,
+  outside: Map<string, OwnEntries>,
+): Record<Verb, ParsedEntry[]> {
   const node = rule.node;
   if (node.kind === KIND_NODE_KIND) return folderEntries(treeOf(kinds, node.name), '');
   if (node.kind === SPACE_KIND) return folderEntries(treeOf(spaces, node.id), '');
-  if (node.spaceId === null || node.path === null) return null;
+  if (node.spaceId === null || node.path === null) return ownEntries(outside, node.id);
   const tree = treeOf(spaces, node.spaceId);
   if (node.kind === FOLDER_KIND) return folderEntries(tree, node.path);
-  let own = tree.own.get(node.path);
+  return ownEntries(tree.own, node.path);
+}
+
+function ownEntries(held: Map<string, OwnEntries>, key: string): OwnEntries {
+  let own = held.get(key);
   if (!own) {
     own = emptyEntries();
-    tree.own.set(node.path, own);
+    held.set(key, own);
   }
   return own;
 }
@@ -185,14 +197,13 @@ export function buildRulesModel(
   const roles = principalIndexOf(principals);
   const spaces = new Map<string, Tree>();
   const kinds = new Map<string, Tree>();
+  const outside = new Map<string, OwnEntries>();
   const peopleNames = new Map<string, string>();
 
   for (const rule of snapshot.rules) {
     const entry = entryOf(rule.principal, rule.deny);
     if (!entry) continue;
-    const entries = place(rule, spaces, kinds);
-    if (!entries) continue;
-    entries[rule.verb].push(entry);
+    place(rule, spaces, kinds, outside)[rule.verb].push(entry);
     if (entry.kind === 'user' && rule.principal.displayName && !peopleNames.has(entry.email)) {
       peopleNames.set(entry.email, rule.principal.displayName);
     }
@@ -225,13 +236,38 @@ export function buildRulesModel(
   for (const [id, tree] of spaces) bySpace.set(id, modelOf(tree));
   const byKind = new Map<string, AccessModel>();
   for (const [kind, tree] of kinds) byKind.set(kind, modelOf(tree));
+  for (const own of outside.values()) sweep(own);
 
   return {
     principals,
     base: { roles, accessFilesByDir: new Map(), ownByPath: new Map(), deploymentOwners, bots },
     bySpace,
     byKind,
+    byNode: outside,
     plugins: snapshot.plugins,
     peopleNames,
+  };
+}
+
+/**
+ * `chain` as a tree of its own, for the one verdict every path gets: the
+ * rules of the kind at the top, then each node a folder in the one before,
+ * the last one a file. The nodes start one folder down, because what stands
+ * directly in the top is under the Admin floor, and a node's own rules may
+ * keep an Admin out (a private run is its starter's alone).
+ */
+export function chainSide(rules: RulesModel, chain: NodeChain): { model: AccessModel; path: string; own: OwnEntries | null } {
+  const top = rules.byKind.get(chain.kind)?.accessFilesByDir.get('');
+  const folders = new Map<string, FolderRules>(top ? [['', top]] : []);
+  let dir = 'nodes';
+  for (const [i, id] of chain.nodeIds.slice(0, -1).entries()) {
+    dir = `${dir}/${i}`;
+    const entries = rules.byNode.get(id);
+    if (entries) folders.set(dir, { dir, entries });
+  }
+  return {
+    model: { ...rules.base, accessFilesByDir: folders },
+    path: `${dir}/node`,
+    own: rules.byNode.get(chain.nodeIds[chain.nodeIds.length - 1] ?? '') ?? null,
   };
 }

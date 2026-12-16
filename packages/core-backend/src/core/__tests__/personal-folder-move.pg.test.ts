@@ -477,13 +477,9 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
     }, PG_TEST_TIMEOUT);
   });
 
-  // PIN (found here, cause not found): the rules of a folder are written naming
-  // their owner "Lu Named" (seedFolderRules, as the removed route and a starter
-  // pack write them), and the folder's access.md says so; get_access on the same
-  // folder, by its owner, names her "lu <lu@example.com>", the local part of her
-  // address. Later the access.md is written again with "lu" too, at a moment of
-  // its own: that is the commit "a file that is not text" saw.
-  it.fails('PIN: get_access names a person by the name their folder\'s rules were written with, as its access.md does', async () => {
+  // Was pinned: making a person's space wrote the local part of their address
+  // over the one name all their rules share.
+  it('get_access names a person by the name their folder\'s rules were written with, as its access.md does', async () => {
     const lu = await person('lu@example.com', 'Lu Named');
     const folder = await oldPlugin(lu, { 'skills/lu-skill/SKILL.md': SKILL('lu-skill', 'Lu keeps it') });
     expect(await git('show', `HEAD:${folder}/access.md`)).toContain('Lu Named <lu@example.com>');

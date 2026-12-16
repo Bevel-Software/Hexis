@@ -15,7 +15,7 @@ import type { AuthUser } from '@bevel-software/platform-shared';
 import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { FOLDER_KIND, KIND_NODE_KIND, SPACE_KIND, ruleHolderText, type IAccessRules } from '../access-index/index.js';
 import { KNOWN_VERBS, canonicalRoleName, isBuiltInPrincipal, toKbRelative, type Verb } from '../access-model/index.js';
-import { parseNodeAddress } from '../nodes/index.js';
+import { NODE_ADDRESS_ROOT, nodeAddress, parseNodeAddress, type NodeChain } from '../nodes/index.js';
 import { assertGrantable, assertMayChangeRules, changeBy, principalFromEntry, storedPrincipal } from './access-change.js';
 import type { IAccessControl } from './access-control.interface.js';
 import { AccessMutationError, PUBLISH_FIRST_MESSAGE, mayChangeRules, type AccessMutationService, type TargetKind } from './access-mutation.service.js';
@@ -23,25 +23,27 @@ import { accessRoster, resolveAccessView, type RosterEntry } from './access-view
 
 export interface AccessToolsDeps {
   readonly accessControl: IAccessControl;
-  readonly mutation: Pick<AccessMutationService, 'nodeAt' | 'grant' | 'revoke' | 'denyHere' | 'changeOnKind'>;
+  readonly mutation: Pick<AccessMutationService, 'nodeAt' | 'grant' | 'revoke' | 'denyHere' | 'changeOnKind' | 'changeOnNode'>;
   readonly rules: Pick<IAccessRules, 'snapshot'>;
   readonly kbDirName: string;
   /** The kinds addressed as `Nodes/<Kind>`. A kind not here is answered as one the caller may not read. */
   readonly kinds: (kind: string) => boolean;
+  /** How the access of one node of a kind is judged, for a kind whose nodes have rules of their own; null when it has none (`AddressableKind.chainOf`). */
+  readonly chainOf?: (kind: string) => ((id: string) => Promise<NodeChain | null>) | null;
 }
 
 /** One holder of one verb, as the tools answer it. */
 export interface AccessHolder {
   /** As an `access.md` spells it: `role/<Name>`, `group/<Name>`, `Name <email>`, `plugin/<id>/<verb>`, `everyone`, `Agents`. */
   readonly principal: string;
-  /** `this item`, `folder above` (with `path`), or `implied` when no rule names it here. */
-  readonly from: 'this item' | 'folder above' | 'implied';
+  /** `this item`, `folder above` (with `path`), `followed item` (the node this one follows, or its whole kind, with `path`), or `implied` when no rule names it here. */
+  readonly from: 'this item' | 'folder above' | 'followed item' | 'implied';
   readonly path?: string;
 }
 
 export interface AccessAnswer {
   readonly path: string;
-  readonly target: 'folder' | 'file' | 'kind';
+  readonly target: 'folder' | 'file' | 'kind' | 'node';
   readonly read: AccessHolder[];
   readonly write: AccessHolder[];
   readonly download: AccessHolder[];
@@ -78,13 +80,18 @@ export function createAccessTools(deps: AccessToolsDeps) {
   const { accessControl, mutation, rules, kbDirName } = deps;
   const toWs = (rel: string): string => (rel ? `${kbDirName}/${rel}` : kbDirName);
 
-  /** The kind a `Nodes/<Kind>` address names; null for any other path. A single node's address is refused. */
-  const kindOf = (path: string): string | null => {
+  /**
+   * What a path under `Nodes` names: a kind, or one node of a kind whose
+   * nodes have rules of their own. Null for any other path. A single node of
+   * any other kind is refused.
+   */
+  const outsideSpaces = (path: string): { kind: string; id: string | null } | null => {
     const rel = toKbRelative(path, kbDirName);
     if (rel === null) return null;
     const address = parseNodeAddress(rel);
     if (address === null) return null;
-    if (address.level === 'kind') return address.kind;
+    if (address.level === 'kind') return { kind: address.kind, id: null };
+    if (address.level === 'node' && deps.chainOf?.(address.kind)) return { kind: address.kind, id: address.id };
     throw new AccessMutationError(`Access is set on a whole kind of node: name "${kbDirName}/Nodes/<Kind>", such as "${kbDirName}/Nodes/role".`, 400, { kind: 'not-a-kind', path });
   };
 
@@ -121,26 +128,71 @@ export function createAccessTools(deps: AccessToolsDeps) {
     return { path, target: 'kind', ...lists, denied: [...new Set(denied)].sort(), mayChange: await mayChangeKind(email, kind) };
   }
 
+  /** How one node's access is judged, refused when the caller may not read it: the same words whether it exists or not. */
+  async function readableChain(path: string, at: { kind: string; id: string }, email: string): Promise<NodeChain> {
+    const chain = (await deps.chainOf?.(at.kind)?.(at.id)) ?? null;
+    if (!chain || !(await accessControl.canOnNodes(email, 'read', [chain]))[0]) throw notReadable(path);
+    return chain;
+  }
+
+  /** Who may change the rules of a node: whoever may write it, and an Admin who may read it. The caller has checked the read. */
+  const mayChangeNode = async (email: string, chain: NodeChain): Promise<boolean> =>
+    (await accessControl.isAdmin(email)) || (await accessControl.canOnNodes(email, 'write', [chain]))[0] === true;
+
+  /** The rules that bear on a node, nearest first. A principal a nearer rule of the same verb names is answered once, from there. */
+  async function nodeAnswer(path: string, chain: NodeChain, email: string): Promise<AccessAnswer> {
+    const { rules: all } = await rules.snapshot();
+    const own = chain.nodeIds[chain.nodeIds.length - 1];
+    const layers = [
+      ...[...chain.nodeIds].reverse().map((id) => all.filter((rule) => rule.node.id === id)),
+      all.filter((rule) => rule.node.kind === KIND_NODE_KIND && rule.node.name === chain.kind),
+    ];
+    const lists = verbLists();
+    const denied: string[] = [];
+    const said = new Set<string>();
+    for (const layer of layers) {
+      const here: string[] = [];
+      for (const rule of layer) {
+        const who = ruleHolderText(rule.principal);
+        if (who === null) continue;
+        const key = `${rule.verb}\n${who}`;
+        here.push(key);
+        if (said.has(key)) continue;
+        if (rule.deny) {
+          if (rule.node.id === own) denied.push(`deny ${who}`);
+          continue;
+        }
+        const { kind, name } = rule.node;
+        lists[rule.verb].push(
+          rule.node.id === own
+            ? { principal: who, from: 'this item' }
+            : { principal: who, from: 'followed item', path: toWs(kind === KIND_NODE_KIND ? `${NODE_ADDRESS_ROOT}/${name}` : nodeAddress(kind, name)) },
+        );
+      }
+      for (const key of here) said.add(key);
+    }
+    return { path, target: 'node', ...lists, denied: [...new Set(denied)].sort(), mayChange: await mayChangeNode(email, chain) };
+  }
+
   /** `get_access`: `args.path` is a workspace path of the default branch `args.branch`. */
   async function getAccess(args: { path: string; branch: string }, user: AuthUser): Promise<AccessAnswer> {
-    const kind = kindOf(args.path);
-    if (kind !== null) return kindAnswer(args.path, kind, user.email);
+    const outside = outsideSpaces(args.path);
+    if (outside?.id) return nodeAnswer(args.path, await readableChain(args.path, { kind: outside.kind, id: outside.id }, user.email), user.email);
+    if (outside) return kindAnswer(args.path, outside.kind, user.email);
     const rel = repoPath(args.path);
     const workspaceId = workspaceIdForBranch(args.branch);
     if (!(await accessControl.canRead(workspaceId, user.email, rel))) throw notReadable(args.path);
     const target = await targetKindOf(workspaceId, rel);
     const view = await resolveAccessView(accessControl, workspaceId, rel, user.email, target);
     const roster = accessRoster(view, target, rel);
-    // One spelling per person: the directory's name, as the holder lists carry
-    // it. A deny line carries only the name that was typed, which another
-    // answer would spell otherwise.
-    const names = new Map<string, string>();
-    for (const verb of KNOWN_VERBS) for (const e of roster[verb]) if (e.kind === 'person' && e.email && e.name) names.set(e.email, e.name);
+    // One spelling per person, in every list: the name their rules hold, as
+    // an `access.md` writes it. The lists of holders carry the address alone.
+    const names = new Map((await accessControl.principals()).people.map((person) => [person.email, person.name] as const));
     const lists = verbLists();
     for (const verb of KNOWN_VERBS) {
       for (const entry of roster[verb]) {
         const nearest = entry.sources[0];
-        const principal = rosterPrincipal(entry);
+        const principal = entry.kind === 'person' ? personText(names.get(entry.email ?? ''), entry.email ?? '') : rosterPrincipal(entry);
         lists[verb].push(
           !nearest
             ? { principal, from: 'implied' }
@@ -171,8 +223,18 @@ export function createAccessTools(deps: AccessToolsDeps) {
     const { action, verb } = args;
     const named = principalFromEntry(args.principal);
     const by = changeBy(accessControl, user);
-    const kind = kindOf(args.path);
-    if (kind !== null) {
+    const outside = outsideSpaces(args.path);
+    if (outside?.id) {
+      const chain = await readableChain(args.path, { kind: outside.kind, id: outside.id }, user.email);
+      if (!(await mayChangeNode(user.email, chain))) {
+        throw new AccessMutationError(`Only an Admin, or whoever may write ${args.path}, changes its access.`, 403, { kind: 'access-denied', path: args.path });
+      }
+      if (action === 'grant') await assertGrantable(accessControl, workspaceIdForBranch(args.branch), user.email, named, verb);
+      const { changed } = await mutation.changeOnNode(chain, action, verb, storedPrincipal(named), by);
+      return { ...(await nodeAnswer(args.path, chain, user.email)), changed };
+    }
+    if (outside) {
+      const { kind } = outside;
       if (!(await mayReadKind(user.email, kind))) throw notReadable(args.path);
       if (!(await mayChangeKind(user.email, kind))) {
         throw new AccessMutationError(`Only an Admin, or whoever may write ${args.path}, changes its access.`, 403, { kind: 'access-denied', path: args.path });

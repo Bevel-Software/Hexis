@@ -2781,14 +2781,14 @@ export function registerWorkspaceTools(
   if (accessTools) {
     const accessPath = str(
       `A file or folder under \`${kbDirName}/<Space>/\`, or \`${kbDirName}/Nodes/<Kind>\` (such as \`${kbDirName}/Nodes/role\`) for every node of a kind. ` +
-        'Access is the same on every branch, so no branch is named. A path only a draft has has no access of its own yet: publish it first.',
+        'A kind whose nodes have access of their own takes `Nodes/<Kind>/<id>` too. Access is the same on every branch, so no branch is named. A path only a draft has has no access of its own yet: publish it first.',
     );
     const holders = { type: 'array', items: { type: 'object' } } as JsonSchema;
     const accessOutputs: JsonSchema = {
       type: 'object',
       properties: {
         path: str('The path asked about.'),
-        target: str('`folder`, `file` or `kind`.'),
+        target: str('`folder`, `file`, `kind` or `node`.'),
         read: holders,
         write: holders,
         download: holders,
@@ -2804,7 +2804,7 @@ export function registerWorkspaceTools(
       everyBranch: true,
       description:
         'Who may read, write, download and own a file, a folder, or every node of a kind (`Nodes/<Kind>`). ' +
-        'Each holder is `{ principal, from, path? }`: `from` is `this item`, `folder above` (with its `path`) or `implied`. ' +
+        'Each holder is `{ principal, from, path? }`: `from` is `this item`, `folder above` (with its `path`), `followed item` (what a node follows) or `implied`. ' +
         '`mayChange` says whether you may change it with `set_access`.',
       inputs: {
         type: 'object',

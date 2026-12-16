@@ -30,6 +30,7 @@ export {
   type ListedNode,
   type NodeAddress,
   type NodeCaller,
+  type NodeChain,
 } from './node-addresses.js';
 export { DbNodeStore } from './node.store.js';
 export { DbNodeVersionStore } from './node-version.store.js';

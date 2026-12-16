@@ -29,6 +29,7 @@ import {
   type RuleTarget,
   type RuleWord,
 } from '../access-index/index.js';
+import type { NodeChain } from '../nodes/index.js';
 import {
   ADMIN_CANONICAL,
   KNOWN_VERBS,
@@ -140,14 +141,32 @@ export class AccessMutationService {
    * an Admin, who keeps it through the floor.
    */
   async changeOnKind(kind: string, action: 'grant' | 'revoke' | 'deny', verb: Verb, principal: Principal, by: RuleChangeBy): Promise<AccessMutationResult> {
+    return this.changeOutside({ kind }, (email) => this.deps.accessControl.canOnKind(email, kind, verb), action, verb, principal, by);
+  }
+
+  /** The same on one node outside any space (`Nodes/<Kind>/<id>`): the last of `chain`, whose rules come before those of what it follows. */
+  async changeOnNode(chain: NodeChain, action: 'grant' | 'revoke' | 'deny', verb: Verb, principal: Principal, by: RuleChangeBy): Promise<AccessMutationResult> {
+    const nodeId = chain.nodeIds[chain.nodeIds.length - 1] ?? '';
+    const holds = async (email: string): Promise<boolean> => (await this.deps.accessControl.canOnNodes(email, verb, [chain]))[0] === true;
+    return this.changeOutside({ nodeId }, holds, action, verb, principal, by);
+  }
+
+  private async changeOutside(
+    target: RuleTarget,
+    holds: (email: string) => Promise<boolean>,
+    action: 'grant' | 'revoke' | 'deny',
+    verb: Verb,
+    principal: Principal,
+    by: RuleChangeBy,
+  ): Promise<AccessMutationResult> {
     const who = await this.principalOf(principal);
-    const done = await this.edit(by, { kind }, who, action, verb, (now) => {
+    const done = await this.edit(by, target, who, action, verb, (now) => {
       const others = now.filter((word) => word.verb !== verb);
       return action === 'revoke' ? others : [...others, { verb, deny: action === 'deny' }];
     });
-    if (action === 'deny' && done.changed && principal.kind === 'user' && (await this.deps.accessControl.canOnKind(principal.email, kind, verb))) {
+    if (action === 'deny' && done.changed && principal.kind === 'user' && (await holds(principal.email))) {
       const before = done.before;
-      await this.edit(by, { kind }, who, 'revoke', verb, () => before);
+      await this.edit(by, target, who, 'revoke', verb, () => before);
       throw new AccessMutationError('The restriction had no effect: this person still has access here.', 409, { kind: 'deny-ineffective' });
     }
     return { changed: done.changed, nodeId: done.nodeId };

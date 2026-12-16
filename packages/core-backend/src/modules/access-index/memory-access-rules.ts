@@ -71,6 +71,13 @@ export class MemoryAccessRules implements IAccessRules {
     return id;
   }
 
+  /** Say that a node of `kind` is there, outside any space. Answers its id. */
+  putNodeOutside(kind: string, name: string): string {
+    const id = `node-${++this.made}`;
+    this.nodes.set(id, { id, kind, spaceId: null, path: null, name });
+    return id;
+  }
+
   /** Take the node at a path away, with everything below it. Their rules go with them. */
   removeNode(spaceId: string, path: string): void {
     for (const node of [...this.nodes.values()]) {
@@ -262,6 +269,7 @@ export class MemoryAccessRules implements IAccessRules {
 
   private labelOf(node: RuleNode): string {
     if (node.kind === KIND_NODE_KIND) return `Nodes/${node.name}`;
+    if (node.kind !== SPACE_KIND && node.spaceId === null) return `Nodes/${node.kind}/${node.name}`;
     const name = this.spaceNames.get(node.kind === SPACE_KIND ? node.id : (node.spaceId ?? '')) ?? '';
     return node.path ? `${name}/${node.path}` : name;
   }
@@ -273,6 +281,7 @@ export class MemoryAccessRules implements IAccessRules {
   }
 
   private resolve(target: RuleTarget, make: boolean): RuleNode | null {
+    if ('nodeId' in target) return this.nodes.get(target.nodeId) ?? null;
     if (!('kind' in target)) return this.at(target.spaceId, target.path);
     for (const node of this.nodes.values()) if (node.kind === KIND_NODE_KIND && node.name === target.kind) return node;
     if (!make) return null;

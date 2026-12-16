@@ -17,6 +17,7 @@ import {
   type ParsedEntry,
   type Verb,
 } from '../access-model/index.js';
+import type { NodeChain } from '../nodes/index.js';
 import type { IRolesGroupsSource } from '../roles-groups/index.js';
 import { spaceHolding, type SpaceView } from '../spaces/index.js';
 import type {
@@ -58,7 +59,7 @@ import {
   type AccessModel,
   type MoveSide,
 } from './access-resolver.js';
-import { buildRulesModel, type RulesModel } from './access-rules-model.js';
+import { buildRulesModel, chainSide, type RulesModel } from './access-rules-model.js';
 import { declarationsUnder, type AccessDeclaration } from './access-declarations.js';
 import { rolesWithCapability, type Capability } from './capability-registry.js';
 
@@ -337,6 +338,14 @@ export class AccessControlService implements IAccessControl {
     const rules = await this.rules();
     // The node of a kind is the top of a tree of its own, so the Admin floor holds there.
     return hasPermissionResolved(rules.byKind.get(kind) ?? rules.base, verb, userEmail, '', null);
+  }
+
+  async canOnNodes(userEmail: string, verb: Verb, chains: readonly NodeChain[]): Promise<boolean[]> {
+    const rules = await this.rules();
+    return chains.map((chain) => {
+      const { model, path, own } = chainSide(rules, chain);
+      return hasPermissionResolved(model, verb, userEmail, path, own);
+    });
   }
 
   async groupsOfUser(userEmail: string): Promise<string[]> {
