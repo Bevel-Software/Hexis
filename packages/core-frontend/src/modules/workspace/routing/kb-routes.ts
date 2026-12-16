@@ -462,11 +462,18 @@ export type KbHref =
 /**
  * The address a link's destination opens at. A path written from the root
  * whose first part names a space leads into that space (D31); any other is a
- * path of the repository the reader is in. Null for a file in no space.
+ * path of the repository the reader is in. Null for a file in no space. A
+ * path from the root can name a node in no space too (`/Nodes/ticket/…`):
+ * the distribution that has pages for those says where (`outsideSpaces`).
  */
 export function linkedFileUrl(target: Extract<KbHref, { kind: 'workspace' }>, onBranch: string): string | null {
-  const across = target.rooted && target.branch === null ? addressOfSpacePath(target.path, onBranch) : null;
-  return across ?? kbFileUrl(onBranch, target.path);
+  if (target.rooted && target.branch === null) {
+    const { kbDirName, outside } = currentSpaceAddresses();
+    const written = target.path.startsWith(`${kbDirName}/`) ? target.path.slice(kbDirName.length + 1) : target.path;
+    const there = addressOfSpacePath(target.path, onBranch) ?? outside?.(written);
+    if (there) return there;
+  }
+  return kbFileUrl(onBranch, target.path);
 }
 
 /**

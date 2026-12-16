@@ -67,6 +67,8 @@ export interface SpaceAddresses {
   personal: readonly PersonalSpace[];
   /** The folder of a workspace that holds the repository: the first segment of a workspace path. */
   kbDirName: string;
+  /** The page of a node in no space, from how a file writes it (`Nodes/ticket/login-slow`). Only a distribution has such pages. */
+  outside?: (path: string) => string | null;
 }
 
 /**
@@ -81,8 +83,9 @@ export function configureSpaceAddresses(next: Partial<SpaceAddresses>): void {
   const kbDirName = next.kbDirName || current.kbDirName;
   const spaces = next.spaces ?? current.spaces;
   const personal = next.personal ?? current.personal;
-  if (kbDirName === current.kbDirName && spaces === current.spaces && personal === current.personal) return;
-  current = { spaces, personal, kbDirName };
+  const outside = next.outside ?? current.outside;
+  if (kbDirName === current.kbDirName && spaces === current.spaces && personal === current.personal && outside === current.outside) return;
+  current = { spaces, personal, kbDirName, ...(outside ? { outside } : {}) };
 }
 
 export function currentSpaceAddresses(): SpaceAddresses {

@@ -729,6 +729,25 @@ export interface AppRegistry {
    * issue panel as it draws in the app.
    */
   kbGraphSource?: KbGraphSource;
+  /** The pages of nodes in no space, so a link in a file leads to one. Absent: such a link has no target. */
+  outsideSpaces?: OutsideSpaces;
+}
+
+/**
+ * See {@link AppRegistry.outsideSpaces}. A distribution keeps nodes in no
+ * space (tickets, workflows) and has pages for them; core knows only how a
+ * file names one.
+ */
+export interface OutsideSpaces {
+  /** The page of `Nodes/<kind>/<id>`, or of a path from the root whose first part names no space; null when there is none. */
+  addressOf(path: string): string | null;
+  /**
+   * Where what `path` names is, asked when an address finds no file. `path`
+   * starts with the space's name, as the address does: a file that became a
+   * node keeps being linked to by its old path, and a node by its id. Null
+   * when nothing is known of it.
+   */
+  find(path: string): Promise<string | null>;
 }
 
 /** See {@link AppRegistry.kbGraphSource}. What the graph is, is the distribution's; core carries it as is. */

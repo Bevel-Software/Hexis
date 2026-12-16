@@ -15,7 +15,7 @@ import {
 } from '../routing/kb-routes';
 import { Banner, Button, Surface, useLatestRef } from '../../../shared/components';
 import { FileViewer } from './FileViewer';
-import { appHostingPath, useRootClaims } from '../../../core/registry';
+import { appHostingPath, useAppRegistry, useRootClaims } from '../../../core/registry';
 import { ErrorScreen } from './ErrorScreen';
 import { DeletedFileNotice } from './DeletedFileNotice';
 import { addressInSpace, branchLabel, isIdSegment, useSpaceLocation } from '../../spaces';
@@ -28,6 +28,26 @@ type SyncError =
   | { kind: 'file-denied'; path: string }
   | { kind: 'file-load-failed'; path: string; message: string }
   | null;
+
+/** Goes on to where `path` is now, when the distribution knows it as a node in no space (`AppRegistry.outsideSpaces`). Draws nothing. */
+function LeadElsewhere({ path }: { path: string }) {
+  const navigate = useNavigate();
+  const { outsideSpaces } = useAppRegistry();
+  useEffect(() => {
+    if (!outsideSpaces) return;
+    let cancelled = false;
+    outsideSpaces.find(path).then(
+      (to) => {
+        if (to && !cancelled) navigate(to, { replace: true });
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [outsideSpaces, path, navigate]);
+  return null;
+}
 
 /**
  * The file an address names, in the viewer: `/knowledge/<Space>/<id>` for a
@@ -657,15 +677,18 @@ export function FileRoute() {
 
   if (error?.kind === 'file-missing') {
     return (
-      <ErrorScreen title="File not found">
-        <p className="text-ui text-ink-muted">
-          <span className="font-mono text-ink">{error.path}</span> doesn't exist on{' '}
-          <span className="font-mono text-ink">{branchFromUrl}</span>.
-        </p>
-        <p className="text-meta text-ink-faint">
-          It may have been renamed or removed, or this link may be from a different branch.
-        </p>
-      </ErrorScreen>
+      <>
+        <LeadElsewhere path={`${here.space.name}/${here.inside}`} />
+        <ErrorScreen title="File not found">
+          <p className="text-ui text-ink-muted">
+            <span className="font-mono text-ink">{error.path}</span> doesn't exist on{' '}
+            <span className="font-mono text-ink">{branchFromUrl}</span>.
+          </p>
+          <p className="text-meta text-ink-faint">
+            It may have been renamed or removed, or this link may be from a different branch.
+          </p>
+        </ErrorScreen>
+      </>
     );
   }
 

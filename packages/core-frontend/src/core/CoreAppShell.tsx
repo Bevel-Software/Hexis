@@ -82,6 +82,7 @@ import { EmbedLinkPage } from '../modules/embed/components/EmbedLinkPage';
 import { ConfirmProvider } from '../shared/components';
 import {
   addressOfOldLink,
+  configureSpaceAddresses,
   defaultBranchOfEachRepository,
   idOfOldLink,
   spaceSettingsIdOf,
@@ -668,6 +669,8 @@ export function CoreAppShell({ registry }: { registry: AppRegistry }) {
     const apps = [...CORE_APPS, ...registry.apps];
     // A root claimed twice fails here, when the shell mounts.
     rootClaims(apps);
+    // Read by whatever draws a link, like the spaces themselves.
+    if (registry.outsideSpaces) configureSpaceAddresses({ outside: registry.outsideSpaces.addressOf });
     return { ...withCoreModuleContributions(registry), apps };
   }, [registry]);
   // BrowserRouter wraps both auth and authenticated views so the address bar URL
