@@ -123,6 +123,15 @@ describe('useGitState: no branch poll, refresh on triggers', () => {
     expect(requests()).toEqual({ branches: 1, status: 2 });
   });
 
+  it('focus after exactly 30 s refreshes once', async () => {
+    await mount();
+    await advance(30_000);
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await advance(0);
+    await settle();
+    expect(requests()).toEqual({ branches: 2, status: 4 });
+  });
+
   it('the tab becoming visible after more than 30 s refreshes once; a hidden tab sends nothing', async () => {
     await mount();
     setVisibility('hidden');

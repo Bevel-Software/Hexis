@@ -93,6 +93,32 @@ describe('useGitState: what one refresh costs', () => {
     expect(mockFetchStatus).toHaveBeenCalledTimes(2);
   });
 
+  it('a coalesced refreshRemote resolves only after its follow-up lands', async () => {
+    // The mount's listing is held back; a later listing carries a teammate's
+    // branch. The second call must not resolve before that listing is in.
+    let releaseFirst!: (bs: BranchInfo[]) => void;
+    mockFetchBranches.mockImplementationOnce(
+      () => new Promise<BranchInfo[]>((res) => { releaseFirst = res; }),
+    );
+    mockFetchBranches.mockResolvedValue([branch(), branch({ name: 'bob/other' })]);
+    mockFetchStatus.mockResolvedValue(status(false));
+    const { result } = renderHook(() => useGitState(WS));
+
+    let coalesced!: Promise<void>;
+    let callsAtResolve = 0;
+    await act(async () => {
+      coalesced = result.current.refreshRemote();
+      queueMicrotask(() => releaseFirst([branch()]));
+      await coalesced;
+      callsAtResolve = mockFetchBranches.mock.calls.length;
+    });
+    // At resolution the queued follow-up has run: two listings, and the
+    // teammate's branch is in the state the caller reads after it settles.
+    expect(callsAtResolve).toBe(2);
+    await settle();
+    expect(result.current.branches.map((b) => b.name)).toContain('bob/other');
+  });
+
   it('a focus and a visibility change that arrive together still cost one refresh', async () => {
     mockFetchStatus.mockResolvedValue(status(false));
     mockFetchBranches.mockResolvedValue([branch()]);
