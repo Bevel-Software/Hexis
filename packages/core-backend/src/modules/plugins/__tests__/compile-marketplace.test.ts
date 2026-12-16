@@ -625,6 +625,18 @@ describe('compileMarketplace', () => {
       expect(index.plugins.find((p: { name: string }) => p.name === 'gtm').extras).toEqual(['commands', 'hooks']);
     });
 
+    it('leaves a skill the content interface cannot address out of the index, and says so', async () => {
+      // A skill folder name may carry a backslash on POSIX, but the delivery
+      // protocol refuses backslashes in request paths, so an indexed entry
+      // would be content no request can ever fetch.
+      await write('Plugins/GTM/skills/bad\\name/SKILL.md', '---\ndescription: Broken.\n---\n');
+      const tree = await compiler.compileFor({ userEmail: 'sam@x.io' });
+      const index = json(tree, 'marketplace-index.json');
+      const gtm = index.plugins.find((p: { name: string }) => p.name === 'gtm');
+      expect(gtm.skills.map((s: { name: string }) => s.name)).toEqual(['deploy', 'outreach']);
+      expect(tree.warnings.some((w: string) => w.includes('bad\\name') && w.includes('index'))).toBe(true);
+    });
+
     it('describes a plugin from what shipped: a caller who may not read the manifest finds no entry', async () => {
       // A stranger to GTM gets the leftovers plugin only, and no gtm anywhere.
       const tree = await compiler.compileFor({ userEmail: 'nobody@x.io' });
