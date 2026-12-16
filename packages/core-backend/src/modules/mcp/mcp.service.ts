@@ -1084,19 +1084,29 @@ export class McpService {
         }
       }
       const started = performance.now();
-      const skill = await this.skillOf(loopbackBearer, request.params.name);
-      // A prompt IS a skill read — the same event `get_skill` produces.
+      const read = await this.skillOf(loopbackBearer, request.params.name);
+      const served = read !== null && 'skill' in read ? read.skill : null;
+      // A prompt IS a skill read — the same event `get_skill` produces. A
+      // refusal (an invalid skill) is recorded here too, before the MCP
+      // error leaves: a failed read is still a read.
       audit?.emit(
-        { kind: 'skill', manual: skill?.path ?? null, name: request.params.name },
-        skill ? 'ok' : 'error',
+        { kind: 'skill', manual: served?.path ?? null, name: request.params.name },
+        served ? 'ok' : 'error',
         Math.round(performance.now() - started),
       );
-      if (!skill) {
+      if (read === null) {
         throw new McpError(ErrorCode.InvalidParams, `Unknown skill "${request.params.name}".`);
       }
+      if ('invalid' in read) {
+        const rules = read.invalid.map((d) => `${d.field}: ${d.message}`).join('; ');
+        throw new McpError(
+          ErrorCode.InvalidParams,
+          `Skill "${request.params.name}" fails the Agent Skills validation: ${rules}`,
+        );
+      }
       return {
-        description: skill.description,
-        messages: [{ role: 'user', content: { type: 'text', text: skillPromptText(skill) } }],
+        description: read.skill.description,
+        messages: [{ role: 'user', content: { type: 'text', text: skillPromptText(read.skill) } }],
       };
     });
 
@@ -1344,18 +1354,20 @@ export class McpService {
     return Array.isArray(skills) ? skills : [];
   }
 
-  /** One skill's body (the `get_skill` tool's answer); null if unavailable. */
-  private async skillOf(bearer: string, name: string): Promise<LoadedSkill | null> {
+  /** One skill's body (the `get_skill` tool's answer): served, refused as invalid, or unavailable. */
+  private async skillOf(
+    bearer: string,
+    name: string,
+  ): Promise<{ skill: LoadedSkill } | { invalid: { field: string; message: string }[] } | null> {
     const res = (await this.skillRead(bearer, 'get_skill', { name }, (reads) => reads.get(bearer, name))) as
       | { ok?: boolean; kind?: string; skill?: LoadedSkill; error?: string; skillValidation?: { field: string; message: string }[] }
       | null;
-    if (res?.ok && res.kind === 'skill' && res.skill) return res.skill;
+    if (res?.ok && res.kind === 'skill' && res.skill) return { skill: res.skill };
     // An invalid skill is NOT an unknown one: the prompt surface says what is
-    // wrong, the failed rules, instead of denying the skill exists.
-    if (res?.error === 'skill_invalid' && Array.isArray(res.skillValidation)) {
-      const rules = res.skillValidation.map((d) => `${d.field}: ${d.message}`).join('; ');
-      throw new McpError(ErrorCode.InvalidParams, `Skill "${name}" fails the Agent Skills validation: ${rules}`);
-    }
+    // wrong, the failed rules, instead of denying the skill exists. The
+    // refusal is returned, not thrown, so the caller records its audit event
+    // before the MCP error leaves.
+    if (res?.error === 'skill_invalid' && Array.isArray(res.skillValidation)) return { invalid: res.skillValidation };
     return null;
   }
 

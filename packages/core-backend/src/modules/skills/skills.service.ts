@@ -371,6 +371,11 @@ export class SkillService implements ISkillService {
         allowedTools: fm.allowedTools,
         files,
       };
+      // The historical copy is judged on its own bytes, never on the live
+      // one's: an agent load reaches this line through an older revision
+      // exactly when the live copy is invalid, and those diagnostics are not
+      // this copy's to answer for.
+      delete skill.skillValidation;
       return { ok: true, kind: 'skill', skill };
     }
     return { ok: false, error: 'version_not_found', versions };

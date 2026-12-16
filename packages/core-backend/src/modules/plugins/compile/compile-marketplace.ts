@@ -169,6 +169,10 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
   // is a cache, and an external push can invalidate it under the TTL, so only
   // the bytes being shipped are the bytes judged.
   const portable = new Map<string, SkillSummary>();
+  // The skill folders the standard refused (a read error, non-UTF-8 bytes, a
+  // failed rule). Their files must reach no bundle through ANY path — the
+  // plugin folder copy below is the one that could still carry them.
+  const withheld = new Set<string>();
   for (const s of skills) {
     if (!(await readable(`${s.path}/SKILL.md`))) continue;
     const storedPath = `${s.path}/SKILL.md`;
@@ -176,11 +180,13 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
     try {
       stored = await fs.readFile(path.join(kbRoot, s.path, 'SKILL.md'));
     } catch (err) {
+      withheld.add(s.path);
       skillValidation.push(withheldDiagnostic(s, `its SKILL.md could not be read: ${detailOf(err)}`));
       continue;
     }
     const decoded = decodeSkillText(stored, storedPath);
     if (!decoded.ok) {
+      withheld.add(s.path);
       skillValidation.push(decoded.error, withheldDiagnostic(s, 'its SKILL.md is not valid UTF-8 text'));
       continue;
     }
@@ -190,6 +196,7 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
       path: storedPath,
     });
     if (!checked.valid) {
+      withheld.add(s.path);
       skillValidation.push(...checked.errors, withheldDiagnostic(s, 'its stored SKILL.md fails the Agent Skills validation'));
       continue;
     }
@@ -323,7 +330,18 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
     // the platform's own files (rules, the source manifests, `mcp.json`, all
     // rewritten below), the inline skills (copied by name below), and the
     // hexis-only `.tool` manuals under their extension folder.
-    if (p.folder) await copyReadable(p.folder, base, isPluginOwnFile);
+    if (p.folder) {
+      // The catalog scans the whole plugins root, so an inline skill need not
+      // sit in `skills/` — and the folder copy below would ship its files
+      // whatever the validation said. A folder the standard refused is
+      // excluded here, so a withheld skill reaches no bundle by any path.
+      const refused = [...withheld].filter((w) => w.startsWith(`${p.folder}/`));
+      await copyReadable(p.folder, base, (rel) => {
+        if (!isPluginOwnFile(rel)) return false;
+        const inner = `${p.folder}/${rel}`;
+        return !refused.some((w) => inner === w || inner.startsWith(`${w}/`));
+      });
+    }
     for (const s of p.skills) {
       await copyReadable(s.path, `${base}/skills/${s.name}`);
     }

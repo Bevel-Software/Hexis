@@ -136,7 +136,12 @@ export function createCatalogRevisionReader(deps: CatalogRevisionSources): Catal
     const [manuals, skills] = email
       ? await Promise.all([
           connectors ? deps.toolManuals.catalogFingerprints(email, connectors) : deps.toolManuals.catalogFingerprints(email),
-          within ? deps.skills.listSkills(email, { within }) : deps.skills.listSkills(email),
+          // The deliverable listing: the tool descriptions a cached client
+          // holds name deliverable skills only, so a skill that turns invalid
+          // in place — its line unchanged — must still move the revision.
+          within
+            ? deps.skills.listSkills(email, { agentDelivery: true, within })
+            : deps.skills.listSkills(email, { agentDelivery: true }),
         ])
       : [[], []];
     // A manifest that cannot be read counts as no views, which is also what
