@@ -4897,7 +4897,7 @@ export class GitService implements IGitService {
     await this.fetchPublished(cwd, [baseBranch, headBranch]).then(
       () => void this.prFetchFailureLoggedAt.delete(cwd),
       (err: unknown) => {
-        this.notePrFetchFailure(cwd, err);
+        this.notePrFetchFailure(cwd, err, strict);
         if (strict) throw err;
       },
     );
@@ -4928,7 +4928,7 @@ export class GitService implements IGitService {
    * Logged once a minute per working copy at most: the list asks once per open
    * request, and the reason is the same for all of them.
    */
-  private notePrFetchFailure(cwd: string, err: unknown): void {
+  private notePrFetchFailure(cwd: string, err: unknown, strict = false): void {
     const message = err instanceof Error ? err.message : String(err);
     if (isMissingRemoteBranchFailure(message)) {
       // The remote answered, and said the branch is not there: this working
@@ -4939,9 +4939,12 @@ export class GitService implements IGitService {
     const now = Date.now();
     if (now - (this.prFetchFailureLoggedAt.get(cwd) ?? 0) < 60_000) return;
     this.prFetchFailureLoggedAt.set(cwd, now);
+    const consequence = strict
+      ? 'the strict check that asked for the fetch will refuse.'
+      : 'a branch it has not seen will be reported as unknown, though it may be on the remote.';
     log.warn(
       `could not fetch change-request branches in the working copy "${path.basename(path.dirname(cwd))}": ` +
-        'a branch it has not seen will be reported as unknown, though it may be on the remote.',
+        consequence,
       { detail: redactGitToken(message, this.credentials.token()) },
     );
   }
