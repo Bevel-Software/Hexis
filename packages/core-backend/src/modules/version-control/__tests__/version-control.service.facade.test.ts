@@ -2044,6 +2044,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
       owners: [],
       unresolvedOwners: 0,
       pushPending: false,
+      conflict: false,
     });
     // No public address: no `url` at all, not a relative one.
     expect(event).not.toHaveProperty('url');
@@ -2107,6 +2108,12 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
     const h = makeNotifyHarness();
     h.run.mockResolvedValue([]);
     await expect(h.svc.openChangeRequest(primaryWorkspaceId('ali/x'), makeUser(), INPUT)).resolves.toMatchObject({ number: 12, notified: [] });
+  });
+
+  it('says when the platform opened the request for changes that conflict with the host\'s', async () => {
+    const h = makeNotifyHarness();
+    await h.svc.openChangeRequest(primaryWorkspaceId('ali/x'), makeUser(), INPUT, { conflict: true });
+    expect(h.run.mock.calls[0]![0]).toMatchObject({ number: 12, conflict: true });
   });
 
   it('tells the listeners even when the host refused the push, and says so: the request exists, its commits are still to land', async () => {

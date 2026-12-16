@@ -12,6 +12,7 @@ const EVENT: ChangeRequestOpenedEvent = {
   owners: [{ id: 'u-dana', email: 'dana@acme.test', name: 'Dana' }],
   unresolvedOwners: 0,
   pushPending: false,
+  conflict: false,
 };
 
 describe('ChangeRequestHooks: a change request was opened', () => {

@@ -2551,6 +2551,8 @@ export class VersionControlService implements IVersionControlService {
     workspaceId: string,
     user: AuthUser,
     given: OpenChangeRequestInput,
+    /** `conflict`: the platform opens it for changes that conflict with the host's (`ChangeRequestOpenedEvent.conflict`). */
+    opts: { conflict?: boolean } = {},
   ): Promise<ChangeRequestDetail & { notified: string[] } & ChangeRequestOwnership> {
     if (!given.sourceBranch) throw new VersionControlValidationError('sourceBranch is required');
     if (!given.targetBranch) throw new VersionControlValidationError('targetBranch is required');
@@ -2815,6 +2817,7 @@ export class VersionControlService implements IVersionControlService {
     // then is the refusal or the failed read the caller's answer.
     const notified = await this.notifyOpened(
       outcome.number, input, user, outcome.eligible, outcome.owners, outcome.pushRefused !== null,
+      opts.conflict ?? false,
     );
     if (outcome.pushRefused) throw outcome.pushRefused;
     if (outcome.detailError) throw outcome.detailError;
@@ -2834,6 +2837,7 @@ export class VersionControlService implements IVersionControlService {
     eligible: EligibleHoldersAtRef,
     owners: EligibleHoldersAtRef,
     pushPending: boolean,
+    conflict: boolean,
   ): Promise<string[]> {
     // An `owner: everyone` grant names nobody to tell: its path adds no one
     // to the owners, however many people the access model would expand it to.
@@ -2859,6 +2863,7 @@ export class VersionControlService implements IVersionControlService {
       unresolvedOwners: ownedBy.unresolved,
       ...(link.urlNote === undefined ? { url: link.url } : {}),
       pushPending,
+      conflict,
     });
   }
 

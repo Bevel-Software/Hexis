@@ -2099,6 +2099,7 @@ async function buildCoreServices(
             `compare the two first, and edit the draft so it keeps what both changed.\n\n${shown}` +
             (paths.length > 20 ? `\n- and ${paths.length - 20} more` : ''),
         },
+        { conflict: true },
       );
       return typeof opened?.number === 'number' ? opened.number : null;
     } catch (err) {
