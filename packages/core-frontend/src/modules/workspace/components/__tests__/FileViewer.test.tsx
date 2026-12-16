@@ -318,11 +318,15 @@ function ViewerHarness({
 
   const effectiveSaved = captureTyped ? savedContent : openFileContent;
   // What the real workspace derives per tab: the on-screen tab is dirty when
-  // its live content drifted from the saved bytes.
+  // its live content drifted from the saved bytes, and the workspace reports
+  // EVERY dirty tab. Both lists stand together, so a combined case can assert
+  // the whole set and a dropped background name cannot hide behind the
+  // visible one.
   const typedDirty = filePath != null && captureTyped && openFileContent !== effectiveSaved;
-  const dirtyTabFilenames: string[] = typedDirty
-    ? [filePath.split('/').pop() ?? filePath]
-    : (backgroundDirtyFilenames ?? []);
+  const dirtyTabFilenames: string[] = [
+    ...(typedDirty ? [filePath.split('/').pop() ?? filePath] : []),
+    ...(backgroundDirtyFilenames ?? []),
+  ];
   const tab = filePath
     ? {
         path: filePath,
