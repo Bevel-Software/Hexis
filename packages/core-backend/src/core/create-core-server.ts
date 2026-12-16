@@ -757,6 +757,7 @@ export async function createCoreServer(
         new LockingFilesystem({ basePath: await core.workspaceService.getWorkspacePath(workspaceId), contained: true }, lock)
       );
     },
+    core.skillWriteGate,
   ));
   // Version control is the only branches / changes / change-request surface. The
   // former /git/*, /pr/*, /pr/:n/* routes are gone — every consumer goes

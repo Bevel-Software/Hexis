@@ -7,6 +7,8 @@ export { registerSkillsTools } from './skills.tools.js';
 export { createSkillsRoutes } from './skills.routes.js';
 export { AllowedToolsChecker } from './allowed-tools-check.js';
 export type { IAllowedToolsChecker, AllowedToolWarning } from './allowed-tools-check.js';
+export { SkillWriteGate, SkillValidationError, skillMoveRefusal } from './skill-write-validator.js';
+export type { SkillTextSource, SkillReadScope } from './skill-write-validator.js';
 export { createSkillAccessRequestRoutes } from './skill-access-requests.routes.js';
 export type {
   ISkillService,
