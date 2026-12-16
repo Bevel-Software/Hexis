@@ -315,7 +315,10 @@ Backend tests can also run as parallel shards. Run the backend suite twice with
 `--shard=1/2` and `--shard=2/2` (for example `pnpm --filter
 @bevel-software/platform-core-backend exec vitest run --shard=1/2`), in two
 terminals or two CI jobs. Give each shard its own report directory under one
-manifest root, for example `reports/first` and `reports/second`. A shard writes
+manifest root, for example `HEXIS_TEST_REPORT_DIR=$PWD/reports/first` and
+`$PWD/reports/second`. The variable must be absolute: vitest resolves it
+against the package directory, while the `collect` commands below run from the
+repository root. A shard writes
 a fixed `backend.json` into its `HEXIS_TEST_REPORT_DIR`, so shards that share
 one directory overwrite each other. Collect each report with
 `node scripts/test-manifest.mjs <revision> collect reports/first first` and
