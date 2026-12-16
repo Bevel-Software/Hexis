@@ -205,7 +205,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner meeting a change that reached git',
     expect(r.differs).not.toHaveBeenCalled();
   }, PG_TEST_TIMEOUT);
 
-  it('merges a text whose file changed elsewhere in git: one commit by the author holding both, remember with the text, differs once after the commit', async () => {
+  it('merges a text whose file changed elsewhere in git: one commit by the author holding both, remember with the text', async () => {
     const r = newRepo();
     r.commitInGit({ 'p.md': BASE });
     r.commitInGit({ 'p.md': THEIRS });
@@ -221,9 +221,8 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner meeting a change that reached git',
     expect(r.remember).toHaveBeenCalledTimes(1);
     expect(r.remember.mock.calls[0]![1]).toBe(OURS);
     expect(r.conflict).not.toHaveBeenCalled();
-    expect(r.differs).toHaveBeenCalledTimes(1);
-    expect((r.differs.mock.calls[0] as unknown[])[0]).toMatchObject({ id });
-    expect(r.order).toEqual(['commit', 'differs']);
+    // The commit itself makes the nodes read the branch.
+    expect(r.order).toEqual(['commit']);
   }, PG_TEST_TIMEOUT);
 
   it('leaves git\'s text and calls conflict when both changed the same line: applied with no commit, and the next entry is applied', async () => {
@@ -248,7 +247,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner meeting a change that reached git',
     expect(await queue.pendingCount(r.workspaceId)).toBe(0);
   }, PG_TEST_TIMEOUT);
 
-  it('two items in one entry, one merged and one in conflict: one commit with the first only, conflict once, differs once', async () => {
+  it('two items in one entry, one merged and one in conflict: one commit with the first only, conflict once', async () => {
     const r = newRepo();
     r.commitInGit({ 'a.md': BASE, 'b.md': BASE });
     r.commitInGit({ 'a.md': THEIRS, 'b.md': THEIRS });
@@ -267,8 +266,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner meeting a change that reached git',
     expect(r.log()).toHaveLength(3);
     expect(r.conflict).toHaveBeenCalledTimes(1);
     expect((r.conflict.mock.calls[0] as unknown[])[1]).toMatchObject({ path: 'b.md' });
-    expect(r.differs).toHaveBeenCalledTimes(1);
-    expect(r.order).toEqual(['conflict', 'commit', 'differs']);
+    expect(r.order).toEqual(['conflict', 'commit']);
     expect(await queue.byId(id)).toMatchObject({ status: 'applied', commitSha: git(r.work, 'rev-parse', 'HEAD') });
   }, PG_TEST_TIMEOUT);
 

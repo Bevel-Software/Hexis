@@ -65,7 +65,11 @@ export interface ChangeRunnerDeps {
      * pass: the entry is settled either way, and the queue goes on (C11).
      */
     conflict: (entry: ChangeQueueEntry, item: ChangeQueueItem & { content: string }, theirs: string) => Promise<void>;
-    /** Told, once the entry is settled, when what the branch holds is not what the entry said: the nodes read it again. */
+    /**
+     * Told, once an entry is settled with no commit of its own, when what the
+     * branch holds is not what it said: the nodes read the branch again. With
+     * a commit, `committed` is told, and that reads it.
+     */
     differs: (entry: ChangeQueueEntry) => Promise<void>;
     /**
      * Keep a text in the repository's objects under its content id. A text
@@ -151,9 +155,9 @@ export class ChangeRunner {
       try {
         const { commit, differs } = await this.apply(entry);
         await this.deps.queue.markApplied(entry.id, { commitSha: commit });
-        // Only now: the nodes do not read the branch while an entry waits for it.
-        if (differs) await this.deps.meeting!.differs(entry);
+        // Only now, either way: the nodes do not read the branch while an entry waits for it.
         if (commit) await this.deps.committed?.(entry, commit);
+        else if (differs) await this.deps.meeting!.differs(entry);
       } catch (err) {
         if (err instanceof ClaimLost) {
           // Nothing is settled: the entry is another runner's now, and so is what follows it.
