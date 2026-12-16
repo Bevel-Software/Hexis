@@ -55,7 +55,7 @@ Per tenant:
 | `slug` | yes | Stable name: lowercase letters, digits and hyphens, at most 40 characters. It names the tenant's schema, folders and loopback path, so pick it once |
 | `hosts` | yes | Host names whose requests belong to this tenant (a port is ignored). The first is the tenant's public address |
 | `adminEmail` | yes | The tenant's owner, as `ADMIN_EMAIL` is for a single-tenant deployment |
-| `adminPassword` | no | The bootstrap password. Absent, password login is off for this tenant (`loginPassword` forces it either way) |
+| `adminPassword` | no | The bootstrap password. Absent, password login is off for this tenant (`loginPassword` forces it either way; `"hidden"` is `LOGIN_PASSWORD=hidden`) |
 | `kbRepoUrl`, `gitToken`, `gitUsername` | no | The repository and its credential. Absent, the tenant's admin enters them on its setup screen, exactly as on a single-tenant deployment |
 | `defaultBranch`, `protectedBranches` | no | The branch model (`protectedBranches` as a list or a comma-separated string). Absent, entered on the setup screen |
 | `kbSyncSecret` | no | The bearer a git host's webhook presents to the tenant's `POST /api/sync` |

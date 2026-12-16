@@ -30,12 +30,12 @@ afterEach(() => {
   server?.close();
 });
 
-async function listen(options?: Partial<AuthRoutesOptions>): Promise<string> {
+async function listen(options?: Partial<AuthRoutesOptions>, passwordLoginEnabled = true): Promise<string> {
   const app = express();
   app.use(express.json());
   app.use(
     '/api',
-    createAuthRoutes(authService, fakeAuthMiddleware, [], true, {
+    createAuthRoutes(authService, fakeAuthMiddleware, [], passwordLoginEnabled, {
       shared: new MemorySharedState(),
       attemptKeySecret: 'a-secret',
       ...options,
@@ -56,6 +56,31 @@ function postLogin(base: string, email: string, password = 'wrong') {
     body: JSON.stringify({ email, password }),
   });
 }
+
+describe('auth routes — a hidden password form', () => {
+  const probe = async (base: string) => (await fetch(`${base}/api/auth/providers`)).json();
+
+  it('is reported by the capability probe only where it is so', async () => {
+    expect(await probe(await listen({ passwordLoginHidden: true }))).toEqual({
+      password: true,
+      passwordHidden: true,
+      sso: [],
+    });
+    server.close();
+    expect(await probe(await listen())).toEqual({ password: true, sso: [] });
+    server.close();
+    expect(await probe(await listen({ passwordLoginHidden: true }, false))).toEqual({ password: false, sso: [] });
+  });
+
+  it('still accepts a password sign-in', async () => {
+    const base = await listen({ passwordLoginHidden: true });
+    vi.mocked(authService.loginWithPassword).mockResolvedValueOnce({
+      token: 'jwt',
+      user: { id: 'user-1', email: 'root@example.com', name: 'Root' },
+    });
+    expect((await postLogin(base, 'root@example.com', 'right')).status).toBe(200);
+  });
+});
 
 describe('auth routes — rate limiting', () => {
   it('429s login for an (ip, email) pair after repeated failures; other emails unaffected', async () => {

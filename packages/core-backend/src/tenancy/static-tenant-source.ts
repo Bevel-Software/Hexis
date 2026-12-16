@@ -47,8 +47,11 @@ export interface TenantRecord {
   adminEmail: string;
   /** The bootstrap password; omitted, password login is off for this tenant. */
   adminPassword?: string;
-  /** Force password login on or off; default: on exactly when `adminPassword` is set. */
-  loginPassword?: boolean;
+  /**
+   * Force password login on or off, or `"hidden"`: on, with its form out of
+   * sight (see `LOGIN_PASSWORD`). Default: on exactly when `adminPassword` is set.
+   */
+  loginPassword?: boolean | 'hidden';
   kbRepoUrl?: string;
   gitToken?: string;
   gitUsername?: string;
@@ -116,7 +119,9 @@ export function tenantConfigFrom(record: TenantRecord, settings: TenantHostSetti
     throw new Error(`Tenant "${slug}": dbSchema must not be "${DEFAULT_DB_SCHEMA}"; a tenant needs a schema of its own`);
   }
   const adminPassword = record.adminPassword ?? '';
-  const loginPasswordEnabled = record.loginPassword ?? adminPassword !== '';
+  const loginPasswordHidden = record.loginPassword === 'hidden';
+  const loginPasswordEnabled =
+    record.loginPassword === 'hidden' || (record.loginPassword ?? adminPassword !== '');
   if (loginPasswordEnabled && !adminPassword) {
     throw new Error(`Tenant "${slug}": loginPassword is on but no adminPassword is set`);
   }
@@ -185,6 +190,7 @@ export function tenantConfigFrom(record: TenantRecord, settings: TenantHostSetti
     adminEmail,
     adminPassword,
     loginPasswordEnabled,
+    loginPasswordHidden,
     oidcIssuerUrl: (record.oidc?.issuerUrl ?? '').trim().replace(/\/+$/, ''),
     oidcClientId: (record.oidc?.clientId ?? '').trim(),
     oidcClientSecret: (record.oidc?.clientSecret ?? '').trim(),

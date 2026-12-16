@@ -23,6 +23,12 @@ export interface AuthRoutesOptions {
    */
   cookieSecure?: boolean;
   /**
+   * `LOGIN_PASSWORD=hidden`: the capability probe tells the login screen to
+   * keep the password form out of sight until asked for it. `/auth/login`
+   * itself is unchanged. Absent means shown.
+   */
+  passwordLoginHidden?: boolean;
+  /**
    * The deployment's shared state (`contracts/state`): where the attempt
    * limits of the password endpoints are counted, so the limit is one limit
    * across every server-worker. Required: a limiter that counted in one
@@ -173,6 +179,8 @@ export function createAuthRoutes(
   router.get('/auth/providers', (_req, res) => {
     res.json({
       password: passwordLoginEnabled,
+      // Said only when it is so: an answer without it reads as shown.
+      ...(passwordLoginEnabled && options.passwordLoginHidden ? { passwordHidden: true } : {}),
       sso: providers
         .filter((p) => p.isEnabled?.() ?? true)
         .map((p) => ({ key: p.key, label: p.label, startPath: p.startPath })),

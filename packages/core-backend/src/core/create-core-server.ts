@@ -400,6 +400,7 @@ export async function createCoreServer(
       // attempt limits are counted in the deployment's shared state.
       {
         cookieSecure: authCookieSecure(core.config.publicBackendUrl),
+        passwordLoginHidden: core.config.loginPasswordHidden,
         shared: core.state.shared,
         // A secret of its own, made from the deployment's: the same on every
         // server-worker, and of no use for forging a session.

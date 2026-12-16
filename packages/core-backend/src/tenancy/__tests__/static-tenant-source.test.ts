@@ -104,6 +104,13 @@ describe('tenantConfigFrom', () => {
     expect(() => tenantConfigFrom({ ...acme, loginPassword: true }, settings)).toThrow(/adminPassword/);
   });
 
+  it('takes a hidden password form: on, and still needing the bootstrap password', () => {
+    const hidden = tenantConfigFrom({ ...acme, adminPassword: 'pw', loginPassword: 'hidden' }, settings);
+    expect([hidden.loginPasswordEnabled, hidden.loginPasswordHidden]).toEqual([true, true]);
+    expect(tenantConfigFrom({ ...acme, adminPassword: 'pw' }, settings).loginPasswordHidden).toBe(false);
+    expect(() => tenantConfigFrom({ ...acme, loginPassword: 'hidden' }, settings)).toThrow(/adminPassword/);
+  });
+
   it('refuses a record that would name something wrong', () => {
     expect(() => tenantConfigFrom({ ...acme, slug: 'Acme' }, settings)).toThrow(/slug/);
     expect(() => tenantConfigFrom({ ...acme, hosts: [] }, settings)).toThrow(/host/);

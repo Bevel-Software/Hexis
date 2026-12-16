@@ -8,6 +8,7 @@ import {
   OAUTH_ERROR_KEY,
   type SsoProvider,
 } from '../services/sso';
+import { askedForPasswordForm } from '../services/password-form';
 
 const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   state: 'Sign-in could not be verified. Please try again.',
@@ -43,9 +44,13 @@ export function LoginScreen() {
   // which is why the stored error is cleared in the effect, not here.
   const [error, setError] = useState<string | null>(storedOAuthError);
   const [submitting, setSubmitting] = useState(false);
-  // Default to password-only until the probe resolves, matching fetchLoginProviders'
-  // failure fallback so we never flash a button the backend can't service.
+  // Until the probe answers, neither a button the backend can't service nor a
+  // form the deployment hides is shown. A failed probe answers password-only
+  // (see fetchLoginProviders), so the form still comes.
+  const [probed, setProbed] = useState(false);
   const [passwordEnabled, setPasswordEnabled] = useState(true);
+  const [passwordHidden, setPasswordHidden] = useState(false);
+  const [askedForPassword] = useState(askedForPasswordForm);
   const [ssoProviders, setSsoProviders] = useState<SsoProvider[]>([]);
 
   // Clear the SSO callback's error once shown, so it is not shown again on a
@@ -58,13 +63,23 @@ export function LoginScreen() {
       .then((providers) => {
         if (!mounted) return;
         setPasswordEnabled(providers.password);
+        setPasswordHidden(providers.passwordHidden ?? false);
         setSsoProviders(providers.sso);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (mounted) setProbed(true);
+      });
     return () => {
       mounted = false;
     };
   }, []);
+
+  // Asked for by address, the form does not wait for the probe: it is the way
+  // in when something is wrong. Hidden, it still shows when no single sign-on
+  // is offered, so hiding it never leaves the screen with no way in.
+  const showPasswordForm =
+    passwordEnabled && (askedForPassword || (probed && (!passwordHidden || ssoProviders.length === 0)));
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -96,7 +111,7 @@ export function LoginScreen() {
             <p className="text-sm text-ink-muted">Sign in to continue</p>
           </div>
 
-          {passwordEnabled && (
+          {showPasswordForm && (
             <>
               <div className="space-y-3">
                 <label className="block space-y-1">
@@ -139,7 +154,7 @@ export function LoginScreen() {
             </div>
           )}
 
-          {passwordEnabled && ssoProviders.length > 0 && (
+          {showPasswordForm && ssoProviders.length > 0 && (
             <div className="flex items-center gap-3 text-xs text-ink-faint">
               <span className="h-px flex-1 bg-line" />
               or

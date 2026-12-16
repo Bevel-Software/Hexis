@@ -656,6 +656,29 @@ describe('InviteDialog: a starting password', () => {
     expect(document.body.textContent).not.toContain(SECRET);
   });
 
+  it('where the password form is hidden, sends people who were given a password to the address that shows it', async () => {
+    providersMock.mockResolvedValue({ ...SSO_AND_PASSWORD, passwordHidden: true });
+    const { input } = await mountDialog();
+    await userEvent.type(input, 'ana@bevel.software{Enter}');
+    await userEvent.click(screen.getByLabelText('Also give them a password'));
+    await userEvent.type(passwordField(), SECRET);
+    await userEvent.click(screen.getByRole('button', { name: 'Invite 1 person' }));
+    await screen.findByRole('dialog', { name: '1 person is invited' });
+    const formUrl = `${window.location.origin}/?signin=password`;
+    expect(screen.getByText(formUrl)).toBeInTheDocument();
+    expect(screen.getByText(/Sign in at/)).toHaveTextContent(`Sign in at ${formUrl} with Duende Demo`);
+  });
+
+  it('where the password form is hidden, sends people without a password to the plain address', async () => {
+    providersMock.mockResolvedValue({ ...SSO_AND_PASSWORD, passwordHidden: true });
+    const { input } = await mountDialog();
+    await userEvent.type(input, 'ana@bevel.software{Enter}');
+    await userEvent.click(screen.getByRole('button', { name: 'Invite 1 person' }));
+    await screen.findByRole('dialog', { name: '1 person is invited' });
+    expect(screen.getByText(window.location.origin)).toBeInTheDocument();
+    expect(screen.queryByText(/signin=password/)).not.toBeInTheDocument();
+  });
+
   it('without a password, gives nobody one — new or existing', async () => {
     listAccountsMock.mockResolvedValue([account('priya@acme.com')]);
     const { input } = await mountDialog();

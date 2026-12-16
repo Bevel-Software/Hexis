@@ -26,6 +26,11 @@ export interface SsoProvider {
 /** Which login methods this deployment offers. */
 export interface LoginProviders {
   password: boolean;
+  /**
+   * Password sign-in works, but its form shows only when asked for
+   * (`LOGIN_PASSWORD=hidden`). Absent means shown.
+   */
+  passwordHidden?: boolean;
   sso: SsoProvider[];
 }
 
@@ -104,7 +109,7 @@ export async function fetchLoginProviders(): Promise<LoginProviders> {
 export async function fetchLoginProvidersStrict(): Promise<LoginProviders> {
   const res = await fetch('/api/auth/providers');
   if (!res.ok) throw new Error(`Couldn't read the sign-in methods (${res.status})`);
-  const body = (await res.json()) as { password?: unknown; sso?: unknown } | null;
+  const body = (await res.json()) as { password?: unknown; passwordHidden?: unknown; sso?: unknown } | null;
   const sso = body?.sso;
   if (
     typeof body?.password !== 'boolean' ||
@@ -116,7 +121,11 @@ export async function fetchLoginProvidersStrict(): Promise<LoginProviders> {
   ) {
     throw new Error("Couldn't read the sign-in methods");
   }
-  return { password: body.password, sso: sso as SsoProvider[] };
+  return {
+    password: body.password,
+    ...(body.passwordHidden === true ? { passwordHidden: true } : {}),
+    sso: sso as SsoProvider[],
+  };
 }
 
 /**
