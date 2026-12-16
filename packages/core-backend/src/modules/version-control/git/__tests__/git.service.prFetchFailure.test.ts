@@ -172,6 +172,20 @@ describe('a change request whose branches cannot be fetched', () => {
     expect(said[0]).not.toContain('reported as unknown');
   });
 
+  it('logs each wording once when a strict and a best-effort fetch fail in the same minute', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await runGit(repo, ['remote', 'set-url', 'origin', path.join(root, 'no-such-remote.git')]);
+    const git = service();
+
+    await git.resolvePrShas(WORKSPACE, TRUNK, 'alice/feature', { strict: true }).catch(() => undefined);
+    await git.changedPathsForPr(WORKSPACE, TRUNK, 'alice/feature').catch(() => undefined);
+
+    const said = warnings(warn).filter((line) => line.includes('could not fetch change-request branches'));
+    expect(said).toHaveLength(2);
+    expect(said[0]).toContain('will refuse');
+    expect(said[1]).toContain('reported as unknown');
+  });
+
   it('says nothing when the fetch works, and finds the branch the working copy had never seen', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
