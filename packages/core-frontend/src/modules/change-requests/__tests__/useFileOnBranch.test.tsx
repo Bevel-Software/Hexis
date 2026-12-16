@@ -140,4 +140,22 @@ describe('useFileOnBranchRead', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(result.current.content).toBe('content of a/SKILL.md');
   });
+
+  it('keys the read to the resolved location: a late answer for one kb never lands in another', async () => {
+    let finish!: (value: string) => void;
+    api.readFileOnBranch.mockImplementationOnce(() => new Promise<string>((resolve) => { finish = resolve; }));
+    const { result, rerender } = renderHook(
+      ({ location }) => useFileOnBranchRead('main', 'a/SKILL.md', 1, location),
+      {
+        initialProps: { location: { id: 'main', kbDirName: 'kb-first', actor: 'same' } },
+      },
+    );
+    rerender({ location: { id: 'main', kbDirName: 'kb-second', actor: 'same' } });
+    await waitFor(() => expect(result.current.content).toBe('content of a/SKILL.md'));
+    // The first location's late answer lands under its own key: the page on
+    // the second location's key never shows it.
+    finish('old');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(result.current.content).toBe('content of a/SKILL.md');
+  });
 });

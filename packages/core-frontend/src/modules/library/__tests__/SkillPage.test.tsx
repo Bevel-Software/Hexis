@@ -536,10 +536,13 @@ async function answerChangeRequestReads(url: URL): Promise<Response | null> {
     return json({ content: await serverMock.fileOnBranch(branchOfWorkspace(read[1]), repoRelativePath) });
   } catch (err) {
     // The read's own status, when the rejection names one (a refusal stays a
-    // refusal); everything else is the 404 a missing file answers.
+    // refusal); everything else is the 404 a missing file answers. The
+    // message is derived safely, so even a nullish rejection answers instead
+    // of crashing the mock.
     const status = (err as { status?: unknown } | null)?.status;
     const code = typeof status === 'number' ? status : 404;
-    return new Response(JSON.stringify({ error: (err as Error).message }), { status: code });
+    const message = err instanceof Error ? err.message : String(err ?? '');
+    return new Response(JSON.stringify({ error: message }), { status: code });
   }
 }
 
@@ -622,6 +625,11 @@ describe('SkillPage direct read', () => {
     renderPage(false);
     expect((await screen.findByTestId('md-view')).textContent).toContain('name: newsletter');
     expect(apiMock.getOrCreateWorkspace).not.toHaveBeenCalled();
+    // The read itself went to the workspace the skill payload named — not to
+    // whatever default workspace a fallback might pick.
+    expect(
+      resolvePathSpy.mock.calls.some(([input]) => String(input).includes(`/api/workspace/${location.id}/file?path=`)),
+    ).toBe(true);
     expect(screen.getByRole('tabpanel')).not.toHaveAttribute('aria-busy');
   });
 
