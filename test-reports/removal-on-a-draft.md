@@ -35,3 +35,13 @@ File `packages/core-backend/src/core/__tests__/new-deployment-leftovers.pg.test.
 - `GET /workspace/<id>/files` is 404 for `main`, `~nope~main` and `no-such-workspace` (the hunt saw 500 for `main`; already 404 at the head).
 
 Also moved: `no-deployment-default-branch.pg.test.ts` pins on `open_page` (old deployment). 'path in no space' was stale (body passes since `becfa1dfb`), now a test. 'personal page reads it, branch ''' asserted a behaviour `becfa1dfb` decided against; now a test of the 400. File 15/15.
+
+## Job 3: links on a move (B1, `links-by-space-move.pg.test.ts`)
+
+- Turned as asked, B1 passed for **a space with its own repository** only. For **a folder space whose name differs from its folder** it still failed after `becfa1dfb`: `move_file` on main left `[repo](/knowledge-base/KnowledgeBase/Old/Plan.md)` where the draft writes `[repo](/knowledge-base/Wiki/New/Plan.md)`.
+- Cause: the space was renamed `KnowledgeBase` → `Wiki`. `spaces.resolve` matches a **former** name (`spaceNamed`, `viaFormerName`), so in `planLinksOf` (`database-space-tools.ts`) `rooted.read` took the link as a space path and returned it untouched; it never matched the moved folder.
+- Pinned in `8b0ea20eb`, then fixed alone in the next commit (`fix:`, 8 lines): a link through a former name is read as the same file by the space's current name. B1 turned, both kinds.
+- Also turned: `move-links-on-nodes.pg.test.ts` A3 for a space of its own repository (the pin was stale since `becfa1dfb`; 'Expect test to fail' at the head).
+- Link and move suites (17 files, 272 tests) with the fix: everything else passed except two failures that are there without it:
+  - `md-links-rooted.test.ts` 'an image root link in the space form is followed too' (`/knowledge-base/Sales/img/a.png` not rewritten). Already noted by the hunt as red since `8e7dc4f5d`. Not touched.
+  - `personal-folder-move.pg.test.ts`: once 401 "Invalid or expired token" inside the 17-file run; alone 2/2 green. A flake under load.

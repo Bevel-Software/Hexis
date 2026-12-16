@@ -82,16 +82,11 @@ describe.skipIf(!PG_ADMIN_URL)('move_file writes root links by their space, on a
       expect(after[k.space].main).toContain('[rel](../New/Plan.md)');
     });
 
-    // B1: a root link in the repository form is followed on the default
-    // branch as on the draft (becfa1dfb), in a space of its own repository.
-    // PIN B1, a folder space renamed (`KnowledgeBase` → `Wiki`): still open
-    // after becfa1dfb. move_file on main leaves
-    // `[repo](/knowledge-base/KnowledgeBase/Old/Plan.md)` as it was, where the
-    // draft writes `[repo](/knowledge-base/Wiki/New/Plan.md)`. The link's first
-    // part is the space's FORMER name, so `spaces.resolve` finds a space
-    // (viaFormerName) and the move's `rooted.read` returns the path untouched
-    // (`database-space-tools.ts`, `planLinksOf`): it never matches the moved folder.
-    (k === SHARED ? it.fails : it)(`B1 ${k.how}: the draft and the default branch write the same text`, () => {
+    // Was PIN B1: a root link in the repository form is followed on the default
+    // branch as on the draft. In a space of its own repository since becfa1dfb;
+    // in a folder space renamed (`KnowledgeBase` → `Wiki`), whose former name
+    // is the link's first part, since the fix after this branch's 8b0ea20eb.
+    it(`B1 ${k.how}: the draft and the default branch write the same text`, () => {
       expect(after[k.space].draft).toBe(after[k.space].main);
     });
 
