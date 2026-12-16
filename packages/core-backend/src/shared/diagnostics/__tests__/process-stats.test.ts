@@ -69,11 +69,11 @@ describe('ProcessStats with an injected clock', () => {
     expect(stats.snapshot().cpuPercent.last5s).toBe(50);
     expect(stats.snapshot().cpuPercent.last60s).toBe(50);
 
-    micros = 60_000_000;
+    micros = 57_500_000;
     at = 61_000;
-    stats.tick(); // sample 3: 60 s cpu over a 60 s wall, the 5 s window is empty
-    expect(stats.snapshot().cpuPercent.last5s).toBe(0);
-    expect(stats.snapshot().cpuPercent.last60s).toBe(100);
+    stats.tick(); // sample 3: no sample pair fits the 5 s window, so it falls back to the last interval
+    expect(stats.snapshot().cpuPercent.last5s).toBe(100); // 55 s cpu over the 55 s to sample 2
+    expect(stats.snapshot().cpuPercent.last60s).toBe(95.8); // 57.5 s cpu over the 60 s to sample 1
   });
 
   it('falls back to the previous sample when a late tick empties the 5 s window', () => {
