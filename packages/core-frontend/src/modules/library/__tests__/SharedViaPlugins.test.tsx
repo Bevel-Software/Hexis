@@ -51,6 +51,7 @@ function lib(items: LibraryItem[]): LibraryContextValue {
     teamsLoading: false,
     teamsError: null,
     reloadPlugins: vi.fn(),
+    skillUsageLoading: false,
   };
 }
 

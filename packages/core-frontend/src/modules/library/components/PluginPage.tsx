@@ -24,7 +24,7 @@ import { ManifestButton, ClientExtensionsSection, ManifestSection } from './Plug
 import { ManageAccessDialog } from '../../access/components/ManageAccessDialog';
 import { AddToPluginDialog } from './AddToPluginDialog';
 import { BandControls, EmptySkillsNudge, PluginBreadcrumb, PluginItemSections, PageNote,
-  RemoveLibraryItemDialog,
+  RemoveLibraryItemDialog, SkillUsageRetentionNote,
 } from './plugin-page-parts';
 import { DeletePluginDialog } from './DeletePluginDialog';
 import { PageActions } from './PageActions';
@@ -515,6 +515,7 @@ export function PluginPage() {
             : `${summary.skillCount - releasedSkillItems.length} skills in this plugin are not shared with you.`}
         </p>
       )}
+      {shownSkills.length > 0 && <SkillUsageRetentionNote />}
       <PluginItemSections
         skillItems={shownSkills}
         toolItems={toolItems}

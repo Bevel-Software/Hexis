@@ -7,6 +7,15 @@ import { NameWithBadges } from './NameWithBadges';
 export interface PluginIndexRowProps {
   label: string;
   /**
+   * The usage counts, as a `UsageCounts` node, rendered under the
+   * description's sentence. `UsageCounts` spells itself out in an `sr-only`
+   * summary, so the counters are part of the row's accessible name, after
+   * the sentence about the plugin: the row reads "GTM Run by …, 8 people
+   * used it, 12 uses in total". They are never in `meta`, which the skill
+   * and tool counts and the state chips already share.
+   */
+  usage?: ReactNode;
+  /**
    * The `Owner` and `Private` chips — LEADING the row's trailing group, on
    * the counts' line.
    *
@@ -46,7 +55,9 @@ export interface PluginIndexRowProps {
  * with a link inside it: every row here means exactly one thing, "go there".
  * Counts live in `meta` as plain text so the row's accessible name reads as the
  * sentence it looks like ("GTM Run by Olga Ivanova Owner 4 skills · 2 tools") —
- * the chips are in that group too, and read in the order they are shown.
+ * the chips are in that group too, and read in the order they are shown. When
+ * the row also carries usage, its `sr-only` summary joins the accessible name
+ * through the description, after the sentence (see the `usage` prop).
  *
  * The row's right edge is ONE line: chips, counts and the `…`, centred against
  * the row however tall the title block is. `ListRow` already spaces and
@@ -65,6 +76,7 @@ export interface PluginIndexRowProps {
  */
 export function PluginIndexRow({
   label,
+  usage,
   badge,
   description,
   meta,
@@ -84,7 +96,12 @@ export function PluginIndexRow({
       // that a bare string cannot: the name carries its full self in `title`,
       // so a plugin whose name does not fit can still be read.
       label={<NameWithBadges name={label} />}
-      description={description}
+      description={usage ? (
+        <>
+          {description && <span className="block truncate">{description}</span>}
+          <span className="mt-0.5 block">{usage}</span>
+        </>
+      ) : description}
       // One line at the row's right edge, in reading order: what this plugin
       // is to you, then how much is in it, then the state of your access.
       // `ListRow` centres the group against the row, so a two-line title

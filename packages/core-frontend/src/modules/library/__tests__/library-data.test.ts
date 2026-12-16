@@ -49,6 +49,7 @@ function lib(over: Partial<LibraryContextValue> = {}): LibraryContextValue {
     teamsLoading: false,
     teamsError: null,
     reloadPlugins: vi.fn(),
+    skillUsageLoading: false,
     ...over,
   };
 }

@@ -27,6 +27,7 @@ function isSharedPath(path: string): boolean {
 import { useLibraryData, type LibraryData } from '../hooks/useLibraryData';
 import { listPlugins, type PluginSummary } from '../services/plugins.api';
 import { listTeams } from '../services/teams.api';
+import { listSkillUsage, type SkillUsage } from '../services/library.api';
 import {
   isInPlugin,
   neededToolsFor,
@@ -110,6 +111,10 @@ export interface LibraryItem {
 
 export interface LibraryContextValue extends LibraryData {
   items: LibraryItem[];
+  skillUsage?: SkillUsage;
+  skillUsageLoading: boolean;
+  /** Late counts can label rows but must not change catalog order. */
+  skillUsageTimedOut?: true;
   /** `[]` until loaded, and on error. */
   pluginSummaries: PluginSummary[];
   pluginsLoading: boolean;
@@ -141,6 +146,46 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const [teamsLoading, setTeamsLoading] = useState(true);
   const [teamsError, setTeamsError] = useState<string | null>(null);
   const [pluginsRevision, setPluginsRevision] = useState(0);
+  const [usageAnswer, setUsageAnswer] = useState<{ usage?: SkillUsage; timedOut?: true } | undefined>(undefined);
+  const skillUsage = usageAnswer?.usage;
+  const skillUsageLoading = !usageAnswer;
+  const skillUsageTimedOut = usageAnswer?.timedOut;
+
+  // The usage answer is allowed one second before the page stops waiting for
+  // it: a first load that has not come back by then keeps the catalog order
+  // (the page must not blank its ranking behind a slow count), and a LATE
+  // answer still labels the rows without re-sorting them (unless a fast
+  // refresh had already ranked the lists, which a slow refresh then keeps.
+  // Reloads with the plugin index: both answers are judged by the same access
+  // rules, so an access edit that changes one can change the other.
+  useEffect(() => {
+    const request = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      setUsageAnswer((previous) => previous ?? { timedOut: true });
+    }, 1000);
+    listSkillUsage(request.signal)
+      .then((usage) => {
+        if (!request.signal.aborted) setUsageAnswer((previous) => {
+          // A slow refresh must not undo a ranking already on screen: its
+          // answer is kept whole (order and labels), the way the timeout
+          // keeps a first load that never came back. Only a FAST refresh's
+          // counts rank the page again.
+          const alreadyRanked = !!previous?.usage && !previous.timedOut;
+          if (alreadyRanked && timedOut) return previous;
+          return { usage, timedOut: timedOut ? true : undefined };
+        });
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setUsageAnswer((previous) => previous ?? {});
+      })
+      .finally(() => clearTimeout(timer));
+    return () => {
+      clearTimeout(timer);
+      request.abort();
+    };
+  }, [pluginsRevision]);
 
   useEffect(() => {
     let cancelled = false;
@@ -361,6 +406,9 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       ...data,
       reload: reloadAll,
       items,
+      skillUsage,
+      skillUsageLoading,
+      skillUsageTimedOut,
       pluginSummaries,
       pluginsLoading,
       pluginsError,
@@ -369,7 +417,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       teamsError,
       reloadPlugins,
     }),
-    [data, reloadAll, items, pluginSummaries, pluginsLoading, pluginsError, teams, teamsLoading, teamsError, reloadPlugins],
+    [data, reloadAll, items, skillUsage, skillUsageLoading, skillUsageTimedOut, pluginSummaries, pluginsLoading, pluginsError, teams, teamsLoading, teamsError, reloadPlugins],
   );
 
   return <LibraryContext.Provider value={value}>{children}</LibraryContext.Provider>;

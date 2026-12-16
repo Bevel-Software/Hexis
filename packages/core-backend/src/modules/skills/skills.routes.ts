@@ -9,6 +9,12 @@ export interface SkillMembershipSource {
   membership(): Promise<{
     bySkill: Map<string, PluginMembership[]>;
     byPlugin: Map<string, { folder: string }>;
+    /**
+     * The read could not see the real links (a degraded build served empty
+     * maps). A reader that must not mistake the stand-in for an empty catalog
+     * checks this flag; absent means the read succeeded.
+     */
+    degraded?: boolean;
   }>;
 }
 

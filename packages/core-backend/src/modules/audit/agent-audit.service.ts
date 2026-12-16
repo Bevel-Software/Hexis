@@ -1,10 +1,11 @@
-import { and, count, desc, eq, inArray, isNotNull, isNull, lt, max, min, or, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, max, min, or, type SQL } from 'drizzle-orm';
 import { parseRetentionWindow } from '@bevel-software/platform-shared';
 import { logger } from '../../shared/logging.js';
 import type { Database } from '../database/index.js';
 import { agentConnections, agentEvents, externalApiKeys, oauthTokens, users } from '../database/index.js';
 import type { IExternalApiKeyService } from '../tool-auth/index.js';
 import { describeConnectionChoices, type ConnectedAs, type IBots } from '../bots/index.js';
+import type { SkillEventRow } from './skill-usage.js';
 import {
   AuditPrincipalNotFoundError,
   InvalidCursorError,
@@ -103,6 +104,42 @@ export class AgentAuditService
     } catch (err) {
       log.warn('agent-event prune failed (non-fatal):', { err });
     }
+  }
+
+  /**
+   * The skill events of one window `[from, to]`, oldest first: the rows the
+   * skill-usage counts are built from. Both ends are asked for and both are
+   * kept: an event recorded after the caller pinned `to` must not change the
+   * counts of the window the answer reports. Only ok loads
+   * with a skill folder: an error, a denial or a folderless capability is not
+   * a skill use. The `by_at` index serves the time filter; the six selected
+   * columns are all the counting reads, and none of them names a person
+   * outside `user_id`, which the counting folds into a number.
+   */
+  async skillEventsSince(from: Date, to: Date): Promise<SkillEventRow[]> {
+    const rows = await this.db
+      .select({
+        manual: agentEvents.manual,
+        userId: agentEvents.userId,
+        keyId: agentEvents.keyId,
+        connectionId: agentEvents.connectionId,
+        pagePath: agentEvents.pagePath,
+        at: agentEvents.at,
+      })
+      .from(agentEvents)
+      .where(
+        and(
+          eq(agentEvents.kind, 'skill'),
+          eq(agentEvents.outcome, 'ok'),
+          isNotNull(agentEvents.manual),
+          gte(agentEvents.at, from),
+          lte(agentEvents.at, to),
+        ),
+      )
+      .orderBy(asc(agentEvents.at));
+    // The `manual IS NOT NULL` predicate above is what keeps every row here;
+    // the guard only carries that fact into the type.
+    return rows.filter((r): r is SkillEventRow => r.manual !== null);
   }
 
   async listPrincipals(scope: AuditScope): Promise<AuditPrincipal[]> {

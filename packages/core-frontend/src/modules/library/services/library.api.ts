@@ -137,6 +137,55 @@ export async function listSkills(): Promise<LibrarySkillSummary[]> {
   return data.skills;
 }
 
+/** The usage counts one skill or plugin carries: people, and inferred uses. */
+export interface SkillUsageCounts {
+  people: number;
+  uses: number;
+}
+
+export interface SkillUsage {
+  days: number;
+  retentionDays: number | null;
+  countsByPath: ReadonlyMap<string, SkillUsageCounts>;
+  /** Absent from an older server, or when the link index could not be read. */
+  countsByPlugin?: ReadonlyMap<string, SkillUsageCounts>;
+}
+
+// Mirrors `SKILL_USAGE_RESPONSE_HEADER` in the backend's skill-usage routes.
+const SKILL_USAGE_RESPONSE_HEADER = 'x-hexis-skill-usage';
+const SKILL_USAGE_RESPONSE_MARKER = 'result';
+
+export async function listSkillUsage(signal: AbortSignal): Promise<SkillUsage> {
+  const { days, retentionDays, skills, plugins } = await handleApiResponse<{
+    days: number;
+    retentionDays: number | null;
+    skills: ({ path: string } & SkillUsageCounts)[];
+    plugins?: ({ name: string } & SkillUsageCounts)[];
+  }>(
+    await authFetch(
+      '/api/skill-usage',
+      { signal },
+      {
+        // The endpoint answers 503 when the audit catalog or the plugin link
+        // index cannot be read, which is an ordinary result here, not the
+        // backend being down. It marks every response it writes with the
+        // header above, which a reverse proxy answering for a dead backend
+        // never sets, so only a marked 503 is exempt from the
+        // maintenance-overlay signal. A proxy 503, a 502/504 or a network
+        // failure still signals.
+        isApplicationResponse: (r) =>
+          r.headers.get(SKILL_USAGE_RESPONSE_HEADER) === SKILL_USAGE_RESPONSE_MARKER,
+      },
+    ),
+  );
+  return {
+    days,
+    retentionDays,
+    countsByPath: new Map(skills.map(({ path, people, uses }) => [path, { people, uses }])),
+    countsByPlugin: plugins && new Map(plugins.map(({ name, people, uses }) => [name, { people, uses }])),
+  };
+}
+
 export async function getSkill(name: string): Promise<LibrarySkill> {
   const data = await handleApiResponse<GetSkillPayload>(
     await authFetch(`/api/skills/${encodeURIComponent(name)}`),

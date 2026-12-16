@@ -22,6 +22,9 @@ export * from './workspace/access-verbs.js';
 // Audit
 export * from './audit/retention-window.js';
 
+// Skill usage: the one number the Library's usage counts turn events into.
+export * from './skills/skill-usage.js';
+
 // Hashing
 export * from './hash/sha256.js';
 export * from './hash/sha384.js';
