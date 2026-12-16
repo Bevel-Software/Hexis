@@ -1,4 +1,3 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   isPersonalPluginDir,
@@ -6,7 +5,7 @@ import {
   pluginManifestName,
   type KbLayout,
 } from '@bevel-software/platform-shared';
-import { isAbsence } from '../../../../shared/fs.contract.js';
+import { isAbsence, type IFsProbe } from '../../../../shared/fs.contract.js';
 import type { DiscoveredPlugin } from '../plugin-source.js';
 import { expandProfile, parseRegistry, type McpRegistry } from './registry.js';
 
@@ -47,10 +46,10 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 /** The registry, when the repository has one; a missing file is null, a broken one warns. */
-export async function loadRegistry(kbRoot: string, warnings: string[]): Promise<McpRegistry | null> {
+export async function loadRegistry(disk: Pick<IFsProbe, 'readTextFile'>, kbRoot: string, warnings: string[]): Promise<McpRegistry | null> {
   let text: string;
   try {
-    text = await fs.readFile(path.join(kbRoot, DEFAULT_REGISTRY_PATH), 'utf-8');
+    text = await disk.readTextFile(path.join(kbRoot, DEFAULT_REGISTRY_PATH));
   } catch (err) {
     // No registry is a valid state: bundles without a profile are still
     // plugins. A registry that exists but cannot be read is not.
@@ -66,6 +65,8 @@ export async function loadRegistry(kbRoot: string, warnings: string[]): Promise<
 }
 
 export async function readBundlePlugin(
+  /** What reads the tree the plugin was found in: the nodes over the working copy, or the repository. */
+  disk: Pick<IFsProbe, 'readTextFile'>,
   dir: string,
   folder: string,
   relFolder: string,
@@ -80,7 +81,7 @@ export async function readBundlePlugin(
   // refuse); a file that is not a bundle is a plugin that is not there.
   let text: string;
   try {
-    text = await fs.readFile(path.join(dir, BUNDLE_FILE), 'utf-8');
+    text = await disk.readTextFile(path.join(dir, BUNDLE_FILE));
   } catch (err) {
     if (!isAbsence(err)) {
       warnings.push(`${folder}/${BUNDLE_FILE} could not be read — ${err instanceof Error ? err.message : String(err)}`);

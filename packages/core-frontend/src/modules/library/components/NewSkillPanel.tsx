@@ -115,12 +115,16 @@ export function NewSkillPanel({
       onBusyChange?.(false);
       onCreated();
       if (created.direct) {
-        // Straight into the new skill's page, editor open: an empty SKILL.md
-        // is an invitation to write, not a page to admire.
         toast(`Created ${trimmed}: opening it.`, 'ok');
-        // A personal skill has the personal space's address; the space may have been made just now, so the list is read again.
-        if (created.address) void refreshSpaces();
-        navigate(created.address ?? urlForWorkspaceFile(created.workspacePath, created.branch), { state: { startEditing: true } });
+        if (created.address) {
+          // A personal skill has the personal space's address; the space may have been made just now, so the list is read again.
+          void refreshSpaces();
+          navigate(created.address);
+        } else {
+          // Straight into the new skill's page, editor open: an empty SKILL.md
+          // is an invitation to write, not a page to admire.
+          navigate(urlForWorkspaceFile(created.workspacePath, created.branch), { state: { startEditing: true } });
+        }
       } else {
         // A proposal has no page yet — the skill exists only on the author's
         // branch. It appears right here as an "In review" card (the pending

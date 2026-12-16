@@ -26,11 +26,23 @@ export interface IdRepairDeps {
   taken(id: string, file: { readonly spaceId: string; readonly path: string }): Promise<boolean>;
   /** The file's text on its space's default branch; null when it is gone. */
   read(spaceId: string, path: string): Promise<string | null>;
-  /**
-   * Write the file on its space's default branch and commit it, as the
-   * platform. `push` false leaves the push to the last file of the space.
-   */
-  write(spaceId: string, path: string, text: string, push: boolean): Promise<void>;
+  /** Write the file on its space's default branch, as the platform. Git follows. */
+  write(spaceId: string, path: string, text: string): Promise<void>;
+}
+
+/**
+ * `id` in the grammar a file's id is read back with (`extractFrontmatterId`):
+ * accents go with their letters kept, and every other run of characters
+ * becomes a hyphen. A name with no letter or digit left is a `page`.
+ */
+function readableId(id: string): string {
+  const kept = id
+    .normalize('NFD')
+    .replace(/\p{M}+/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return kept === '' ? 'page' : kept;
 }
 
 /** Past this many numbers a clash is left as it is and said in the log. */
@@ -47,8 +59,7 @@ const MAX_SUFFIX = 1000;
  *
  * The projection finds both (a later file cannot take an id a node already
  * has; a file without one is kept without one); this writes them, a commit
- * each and one push per space, and the next projection reads them like any
- * other.
+ * each, and the next projection reads them like any other.
  */
 export class IdRepair {
   constructor(private readonly deps: IdRepairDeps) {}
@@ -56,25 +67,25 @@ export class IdRepair {
   async repair(files: readonly TakenId[]): Promise<void> {
     // Ids handed out in this pass: the projection has not read them yet.
     const given = new Set<string>();
-    const lastOfSpace = new Map(files.map((file, i) => [file.spaceId, i]));
-    for (const [i, file] of files.entries()) {
+    for (const file of files) {
       try {
-        await this.repairOne(file, given, lastOfSpace.get(file.spaceId) === i);
+        await this.repairOne(file, given);
       } catch (err) {
         log.warn(`the id of ${file.path} could not be written; it is tried again at the next read:`, { err });
       }
     }
   }
 
-  private async repairOne(file: TakenId, given: Set<string>, push: boolean): Promise<void> {
+  private async repairOne(file: TakenId, given: Set<string>): Promise<void> {
     const text = await this.deps.read(file.spaceId, file.path);
     // Changed or gone since: the next projection judges it again.
     if (text === null || extractFrontmatterId(text) !== (file.missing ? null : file.id)) return;
+    const base = readableId(file.id);
     for (let n = file.missing ? 1 : 2; n <= MAX_SUFFIX; n++) {
-      const candidate = n === 1 ? file.id : `${file.id}${n}`;
+      const candidate = n === 1 ? base : `${base}${n}`;
       if (given.has(candidate) || (await this.deps.taken(candidate, file))) continue;
       given.add(candidate);
-      await this.deps.write(file.spaceId, file.path, setFrontmatterField(text, 'id', candidate), push);
+      await this.deps.write(file.spaceId, file.path, setFrontmatterField(text, 'id', candidate));
       log.info(file.missing ? `${file.path}: given the id "${candidate}"` : `${file.path}: the id "${file.id}" was taken, so it is now "${candidate}"`);
       return;
     }

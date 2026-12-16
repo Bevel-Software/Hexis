@@ -547,7 +547,7 @@ export async function createCoreServer(
     embedService: core.embedService,
     kb: core.kb,
     readForTool: workspaceTools.readForTool,
-    branchOf: (repoRelative) => {
+    placeOf: (repoRelative) => {
       // Refuses a path in no space, in the words `read_file` refuses it.
       const { space, repositoryKey } = core.spaces.directory.resolve(core.kb.defaultBranchName, repoRelative);
       // A page shown in a chat is a page of a branch, with an address anyone
@@ -555,7 +555,8 @@ export async function createCoreServer(
       if (space !== null && repositoryKey === null) {
         throw new ToolError('A page of a personal space is not shown in a chat. Read it with read_file.', 400);
       }
-      return core.spaces.released.of(repoRelative).branch;
+      const { branch, path } = core.spaces.released.of(repoRelative);
+      return { branch, path };
     },
     // A host's https sandbox cannot load from a plain-http deployment, so
     // the tool answers the text and the app address and says so.

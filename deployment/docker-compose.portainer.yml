@@ -46,6 +46,8 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3001
+      - GIT_MODE
+      - GITHUB_APP_REPOSITORY
       - GIT_TOKEN
       - GIT_USERNAME
       - JWT_SECRET=${JWT_SECRET}

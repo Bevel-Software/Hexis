@@ -11,11 +11,15 @@ export class NodeRefusedError extends VersionControlDomainError {
 /**
  * What is wrong with `path` as a path inside a space or a repository, or
  * null when nothing is: parts separated by `/`, no leading or trailing
- * slash, no backslash, no empty, `.` or `..` part. The same grammar git has
- * for a file in a tree.
+ * slash, no backslash or control character, no empty, `.`, `..` or `.git`
+ * part. What git, and the commit of a change, would refuse is refused here:
+ * a queued change that can never be committed holds up the ones behind it.
  */
 export function nodePathProblem(path: string): string | null {
   if (path === '') return 'it is empty';
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x1f\x7f]/.test(path)) return 'it has a control character';
+  if (path.split('/').some((part) => part.toLowerCase() === '.git')) return 'it has a ".git" part';
   if (path.includes('\\')) return 'it has a backslash';
   if (path.startsWith('/')) return 'it starts with a slash';
   if (path.endsWith('/')) return 'it ends with a slash';

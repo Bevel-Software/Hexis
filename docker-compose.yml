@@ -100,6 +100,8 @@ services:
       # first start on this version, into the database, then ignored (see
       # .env.example). They stay passed through so that an upgrade keeps its
       # repository. A new deployment sets none of them.
+      - GIT_MODE
+      - GITHUB_APP_REPOSITORY
       - GIT_TOKEN
       - GIT_USERNAME
       - JWT_SECRET=${JWT_SECRET}
@@ -141,13 +143,13 @@ services:
       - KB_REPO_URL
       - KB_DIR_NAME
       - DEFAULT_BRANCH
-      # The rest of what the Deployment page holds. Pass-throughs, so a value
-      # pinned in .env reaches the app and wins over the page, as the
-      # configuration reference promises — without a line here the container
-      # never sees it. The sync secret lets a git host's webhook or a pipeline
-      # tell this deployment the repository changed (docs/git-sync.md); the
-      # three folder names read a repository laid out by someone else.
+      # Lets a git host's webhook or a pipeline tell this deployment the
+      # repository changed (docs/git-sync.md). A pass-through, so a value
+      # pinned in .env reaches the app and wins over the Deployment page.
       - KB_SYNC_SECRET
+      # Retired: the folder names are entered on the Deployment page. Passed
+      # through so the first start after an upgrade can copy a value that is
+      # still set; ignored after that.
       - KB_KNOWLEDGE_BASE_DIR
       - KB_SKILLS_DIR
       - KB_PLUGINS_DIR

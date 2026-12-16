@@ -188,9 +188,9 @@ export interface IChangeRequestReviewService {
     approvals: FileApprovalState[],
     state: PullRequestState,
     prTitle: string,
-    /** The PR's base branch — used to resolve admin status at `origin/<base>` for bypass. */
+    /** The PR's base branch: what the merge lands on, and what its gate is asked for. */
     baseBranch: string,
-    /** Workspace clone — used for the access-tree lookup that gates bypass. */
+    /** A workspace of the request's repository, which the merge is made through. Who is an admin does not depend on it. */
     workspaceId: string,
     /**
      * When true, proceed even if missing approvals (files of any type with an
@@ -228,9 +228,9 @@ export interface IChangeRequestReviewService {
     state: PullRequestState,
     /** Hash of the PR-author email from the body marker — null when absent. */
     authorIdHash: string | null,
-    /** The PR's base branch — used to resolve admin authority at `origin/<base>`. */
+    /** The PR's base branch. Who is an admin does not depend on it. */
     baseBranch: string,
-    /** Workspace clone — used for the access-tree lookup that gates admin authority. */
+    /** A workspace of the request's repository. */
     workspaceId: string,
   ): Promise<CancelPrResult>;
 }

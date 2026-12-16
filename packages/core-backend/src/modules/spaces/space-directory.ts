@@ -36,8 +36,8 @@ export interface ISpaceDirectory {
   spaceHolding(repositoryKey: string, path: string): SpaceView | null;
   /** Say that a space or a repository changed: this worker reads now, the others as soon as they hear. */
   changed(): Promise<void>;
-  /** Be told after every read of the tables, on this worker. */
-  onLoaded(listener: () => void): void;
+  /** Be told after every read of the tables, on this worker. Answers how to stop. */
+  onLoaded(listener: () => void): () => void;
 }
 
 export interface SpaceDirectoryOptions {
@@ -123,7 +123,8 @@ export class SpaceDirectory implements ISpaceDirectory {
     this.relay.announce(null);
   }
 
-  onLoaded(listener: () => void): void {
+  onLoaded(listener: () => void): () => void {
     this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
   }
 }

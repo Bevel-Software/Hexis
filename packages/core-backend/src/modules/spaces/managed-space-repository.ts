@@ -44,6 +44,11 @@ export async function ensureManagedSpaceRepository(
     GIT_COMMITTER_EMAIL: author.email,
   };
   const commit = (await runner.run(dir, ['commit-tree', tree, '-m', 'Start the space'], { env })).stdout.trim();
-  // Only when the branch is still not there: two requests at once make one first commit.
-  await runner.run(dir, ['update-ref', ref, commit, '']);
+  // Only when the branch is still not there: two requests at once make one
+  // first commit, and the one that comes second finds the branch made.
+  await runner.run(dir, ['update-ref', ref, commit, '']).catch(async (err: unknown) => {
+    await runner.run(dir, ['rev-parse', '--verify', '--quiet', ref]).catch(() => {
+      throw err;
+    });
+  });
 }

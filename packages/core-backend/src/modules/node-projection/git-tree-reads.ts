@@ -1,4 +1,8 @@
 import type { IGitRunner } from '../../shared/git.contract.js';
+import { logger } from '../../shared/logging.js';
+import { nodePathProblem } from '../nodes/index.js';
+
+const log = logger('node-projection');
 
 /** One file of a commit's tree. */
 export interface TreeFile {
@@ -25,6 +29,17 @@ function fields(out: Buffer): string[] {
   const parts = out.toString('utf-8').split('\0');
   if (parts[parts.length - 1] === '') parts.pop();
   return parts;
+}
+
+/**
+ * Whether a node can have this path. Git allows names that no node can (a
+ * backslash, a line break): such a file stays in git and is left out here,
+ * so it keeps no other file of its space from being read.
+ */
+function canBeNode(path: string): boolean {
+  const problem = nodePathProblem(path);
+  if (problem) log.warn(`${JSON.stringify(path)} is not shown: ${problem}. Rename it in git.`);
+  return problem === null;
 }
 
 /** A pathspec that names exactly this folder, whatever characters its name has. */
@@ -64,7 +79,9 @@ export async function filesAt(git: IGitRunner, dir: string, commit: string, fold
     const tab = entry.indexOf('\t');
     const [mode, type, blobId, size] = entry.slice(0, tab).split(/ +/);
     if (type !== 'blob' || mode === SUBMODULE_MODE) continue;
-    files.push({ path: entry.slice(tab + 1), mode: mode!, blobId: blobId!, size: size === '-' ? null : Number(size) });
+    const path = entry.slice(tab + 1);
+    if (!canBeNode(path)) continue;
+    files.push({ path, mode: mode!, blobId: blobId!, size: size === '-' ? null : Number(size) });
   }
   return files;
 }
@@ -89,12 +106,16 @@ export async function changesBetween(git: IGitRunner, dir: string, from: string,
       i += 3;
       if (mode === SUBMODULE_MODE) continue;
       const file = { path, mode: mode!, blobId: blobId!, size: null };
-      // A copy leaves the first file where it was.
-      changes.push(letter === 'R' ? { kind: 'moved', from, file } : { kind: 'written', file });
+      // A copy leaves the first file where it was, and a file whose name no node could have had no node to move.
+      const moved = letter === 'R' && canBeNode(from);
+      if (!canBeNode(path)) {
+        if (moved) changes.push({ kind: 'removed', path: from });
+      } else changes.push(moved ? { kind: 'moved', from, file } : { kind: 'written', file });
       continue;
     }
     const path = parts[i + 1]!;
     i += 2;
+    if (!canBeNode(path)) continue;
     if (letter === 'D') changes.push({ kind: 'removed', path });
     else if (mode !== SUBMODULE_MODE) changes.push({ kind: 'written', file: { path, mode: mode!, blobId: blobId!, size: null } });
     // A file that became a submodule is no longer a file.

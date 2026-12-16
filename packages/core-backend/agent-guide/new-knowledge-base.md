@@ -19,7 +19,8 @@ once real pages exist.
   Glossary, How we work. Say where each fact came from (see `conventions`).
 - **Write them with the normal tools** (`write_file`, `write_files`) as
   markdown in the space the note names, one page per subject. Fill in a
-  starter page in place; leave the starter guide as it is. A write you are refused says whether you
-  may propose it as a change instead; propose it only when it says you may.
+  starter page in place (pass `mode: update`); leave the starter guide as it
+  is. A write you are refused says whether you may propose it as a change
+  instead; propose it only when it says you may.
 - **Tell them where the pages are:** in the knowledge base in the app, where
   they can read, edit or delete them, and every version stays in the history.

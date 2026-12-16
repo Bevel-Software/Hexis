@@ -162,6 +162,31 @@ describe.skipIf(!PG_ADMIN_URL)('NodeProjection', () => {
     expect((await nodes.byPath(space.id, 'keep.md'))!.version).toBe(kept!.version);
   });
 
+  it('leaves out a file whose name no node can have, and reads every other file of the space', async () => {
+    // Made as git objects: not every file system can hold these names.
+    const commitOf = async (files: Record<string, string>, parent?: string) => {
+      const entries: string[] = [];
+      for (const [name, content] of Object.entries(files)) {
+        const blob = (await git.run(repo, ['hash-object', '-w', '--stdin'], { input: content })).stdout.trim();
+        entries.push(`100644 blob ${blob}\t${name}\0`);
+      }
+      const tree = (await git.run(repo, ['mktree', '-z'], { input: entries.sort().join('') })).stdout.trim();
+      const made = (await run('-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', 'x')).stdout.trim();
+      await run('update-ref', 'refs/heads/main', made);
+      return made;
+    };
+    const first = await commitOf({ 'plain.md': 'plain\n', 'a\\b.md': 'odd\n', 'moves.md': 'moves away\n' });
+    const space = await spaceOn('');
+    const { projection } = build();
+    expect((await projection.projectAll())[0]).toMatchObject({ read: 'whole', commit: first });
+    expect(await shape(space.id)).toEqual(['moves.md page', 'plain.md page']);
+
+    // One appears, one is renamed to a name that can be a node, and one away from such a name.
+    const second = await commitOf({ 'plain.md': 'changed\n', 'ab.md': 'odd\n', 'line\nbreak.md': 'moves away\n', 'c\\d.md': 'new\n' }, first);
+    expect((await projection.projectAll())[0]).toMatchObject({ read: 'changes', commit: second });
+    expect(await shape(space.id)).toEqual(['ab.md page', 'plain.md page']);
+  });
+
   it('keeps a file its node when it moves: by its content, and a Markdown file that also changed by its id', async () => {
     await write('Plans/q3.md', '---\nid: q3-plan\n---\nDraft\n');
     await write('Plans/chart.bin', Buffer.from([0, 1, 2, 3, 4, 5, 6, 7]));
@@ -247,7 +272,7 @@ describe.skipIf(!PG_ADMIN_URL)('NodeProjection', () => {
     expect((await nodes.byPath(later.spaceId, 'fix.md'))!.content).toContain('id: fix-login2');
   });
 
-  it('notes every Markdown file with no id, and the repair writes one: the name, a number on a clash, a skill its known id; one push per space', async () => {
+  it('notes every Markdown file with no id, and the repair writes one: the name, a number on a clash, a skill its known id', async () => {
     await write('Ops/Meeting Notes.md', '# Notes\n');
     await write('Ops/sub/meeting-notes.md', '# Other notes\n');
     await write('Ops/pdf-reader/SKILL.md', '---\nname: pdf\n---\nRead PDFs.\n');
@@ -281,7 +306,7 @@ describe.skipIf(!PG_ADMIN_URL)('NodeProjection', () => {
     await nodes.upsertFile(page('release-plan'));
     await nodes.upsertFile(page('renamed'));
 
-    const pushes: string[] = [];
+    const written: string[] = [];
     await new IdRepair({
       // As the composition root asks: another node's id, not the file's own node's (b9c99e07e).
       taken: async (id, file) => {
@@ -289,19 +314,14 @@ describe.skipIf(!PG_ADMIN_URL)('NodeProjection', () => {
         return holder !== null && !(holder.spaceId === file.spaceId && holder.path === file.path);
       },
       read: async (spaceId, file) => fs.readFile(path.join(repo, folderOf.get(spaceId)!, file), 'utf-8').catch(() => null),
-      write: async (spaceId, file, text, push) => {
+      write: async (spaceId, file, text) => {
         await write(`${folderOf.get(spaceId)}/${file}`, text);
         await commit(`Give ${file} an id`);
-        pushes.push(`${folderOf.get(spaceId)}/${file} ${push}`);
+        written.push(`${folderOf.get(spaceId)}/${file}`);
       },
     }).repair(noted);
-    // Each written once; the last file of each space pushes, the others do not.
-    const lastOf = new Map(noted.map((t) => [t.spaceId, `${folderOf.get(t.spaceId)}/${t.path}`]));
-    expect(pushes).toHaveLength(4);
-    for (const line of pushes) {
-      const [file, push] = [line.slice(0, line.lastIndexOf(' ')), line.slice(line.lastIndexOf(' ') + 1)];
-      expect(push, file).toBe(String([...lastOf.values()].includes(file)));
-    }
+    // Each written once.
+    expect(written.sort()).toEqual(noted.map((t) => `${folderOf.get(t.spaceId)}/${t.path}`).sort());
 
     await projection.projectAll();
     const idOf = async (spaceId: string, file: string) => (await nodes.byPath(spaceId, file))?.publicId;

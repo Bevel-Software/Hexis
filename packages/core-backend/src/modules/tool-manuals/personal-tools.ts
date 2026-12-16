@@ -90,7 +90,8 @@ export class PersonalTools {
     for (const [k, summary] of versions.entries()) {
       const earlier = summary.deleted ? null : await this.deps.versions.get(node.id, summary.version);
       if (!earlier || earlier.content === null || !holds(earlier.content)) break;
-      since = versions[k + 1]?.savedAt ?? node.createdAt;
+      // Before the oldest version kept, only the file's first is known to have been there since the file was made.
+      since = versions[k + 1]?.savedAt ?? (summary.version === 1 ? node.createdAt : summary.savedAt);
     }
     return since.getTime();
   }

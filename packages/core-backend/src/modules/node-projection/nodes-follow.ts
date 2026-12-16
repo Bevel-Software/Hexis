@@ -74,7 +74,8 @@ export class NodesFollow {
         } else {
           for (const key of keys) {
             if (this.stopped) return;
-            await this.deps.projectRepository(key);
+            // Each on its own: one repository that cannot be read keeps no other waiting.
+            await this.deps.projectRepository(key).catch((err: unknown) => log.warn(`the nodes could not be brought up to the repository "${key}":`, { err }));
           }
         }
       } catch (err) {

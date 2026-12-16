@@ -349,9 +349,14 @@ export function createAccountRoutes(
     }
     const accountId = erasedAccountId(erasureId);
     try {
-      const result = await accessRemoval!.remove(actor, email, accountId);
-      log.info('erasure audit:', { action: 'remove-from-access', actorUserId: req.userId, account: accountId, files: result.removedFrom.length });
-      res.json({ erased: true, accessRemoval: { ok: true, ...result } });
+      const { principalsFailed, ...result } = await accessRemoval!.remove(actor, email, accountId);
+      log.info('erasure audit:', { action: 'remove-from-access', actorUserId: req.userId, account: accountId, files: result.removedFrom.length, complete: !principalsFailed });
+      res.json({
+        erased: true,
+        accessRemoval: principalsFailed
+          ? { ok: false, error: 'Their access rules were removed. The change to roles and groups could not be saved.', ...result }
+          : { ok: true, ...result },
+      });
     } catch (err) {
       // `remove` throws only before its commit lands, so nothing was removed.
       log.error(`removing erased account ${accountId} from access files failed: ${errorText(err)}`);

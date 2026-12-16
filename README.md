@@ -147,10 +147,9 @@ in. Write to **[ali.raza@bevel.software](mailto:ali.raza@bevel.software)**.
 ## Deploy it in 5 minutes (Docker)
 
 You need: [Docker](https://docs.docker.com/get-docker/) with Compose on a
-server (or your laptop; one extra line below), and an
-**empty git repository** on any host (GitHub, GitLab, Bitbucket, Azure DevOps,
-self-hosted) to hold your knowledge base. The app seeds it with a starter
-template on first run.
+server (or your laptop; one extra line below). A git repository is optional:
+you can connect one, on any host (GitHub, GitLab, Bitbucket, Azure DevOps,
+self-hosted), to each space you make in the app.
 
 Grab the two deployment files — no clone needed:
 

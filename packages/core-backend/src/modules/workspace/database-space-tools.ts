@@ -714,8 +714,10 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
       return (async () => {
         // Somebody else's personal space answers as nothing does: with the
         // tool's own words for a missing place, or the answer says it is there.
+        // The tool's opening clause is about what it acts on, never about a destination.
+        const destination = of('dest');
         for (const at of placed.values()) {
-          if (at !== null && at.inRepository === null && !isOwn(at.space, ctx)) throw notFound(at.value, MISSING_LEAD[tool]);
+          if (at !== null && at.inRepository === null && !isOwn(at.space, ctx)) throw notFound(at.value, at === destination ? undefined : MISSING_LEAD[tool]);
         }
         if (batch) return writeMany(args, batch as Placed[], ctx);
         const at = of('path');

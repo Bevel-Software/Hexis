@@ -80,6 +80,9 @@ export function useFileAccess(
   const lookedUp = useRef<string | null>(null);
 
   useEffect(() => {
+    // Every answer below without a lookup is for another file: coming back is a new file.
+    const before = lookedUp.current;
+    lookedUp.current = null;
     if (!workspacePath || !kbDirName || !workspaceId) {
       setState({ canWrite: null, canDownload: null, eligible: EMPTY_ELIGIBLE, owners: EMPTY_ELIGIBLE, loading: false, error: null });
       return;
@@ -123,7 +126,7 @@ export function useFileAccess(
     // file asked again keeps its verdict until the new one lands, so an open
     // editor does not blink.
     const file = `${workspaceId}\n${branch}\n${workspacePath}`;
-    const sameFile = lookedUp.current === file;
+    const sameFile = before === file;
     lookedUp.current = file;
     setState((s) => (sameFile ? { ...s, loading: true } : { ...s, canWrite: null, canDownload: null, loading: true, error: null }));
     // Strip kbDirName/ so the backend resolver receives the repo-relative

@@ -16,6 +16,7 @@ export interface AgentDescriptionSettings {
   reload(key: string): Promise<string>;
   record(entries: Record<string, string>, updatedBy: string | null): Promise<void>;
   recordIfAbsent(key: string, value: string, updatedBy: string | null): Promise<boolean>;
+  clear(key: string): Promise<void>;
 }
 
 /**
@@ -74,7 +75,13 @@ export class AgentDescription {
       return null;
     });
     if (!text?.trim()) return;
-    await this.settings.record({ [AGENT_DESCRIPTION_SETTING]: text }, null);
+    try {
+      await this.settings.record({ [AGENT_DESCRIPTION_SETTING]: text }, null);
+    } catch (err) {
+      // The claim is given back: the next start tries the copy again.
+      await this.settings.clear(AGENT_DESCRIPTION_IMPORTED_SETTING);
+      throw err;
+    }
     log.info('copied the agent description from mcp-description.md into the deployment settings; the file is no longer read');
   }
 }

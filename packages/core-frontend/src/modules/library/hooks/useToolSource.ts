@@ -17,7 +17,7 @@ import { cataloguePlaceOf } from '../../spaces';
  * repo-relative path — so the endpoint is the authority, and a refusal simply
  * lands as the error state.
  *
- * Not `useDefaultBranchFile`, which reads the same file from the same branch:
+ * Not `useFileOnBranch`, which would read the same file from the same branch:
  * that hook collapses "still reading" and "could not read" into one `null`,
  * because its callers (a diff, an editor seed) render nothing either way. A
  * disclosure must tell them apart — it owes the reader a visible answer when

@@ -1748,7 +1748,8 @@ async function buildCoreServices(
         (writer) =>
           writer.edit({
             target: { spaceId, path: '' },
-            principal: { kind: 'person', email: creator.email, displayName: creator.email.split('@')[0] },
+            // No name given: the one their other rules hold stays (it is one per person).
+            principal: { kind: 'person', email: creator.email },
             next: () => [{ verb: 'owner', deny: false }],
             action: 'create',
             verb: 'owner',
@@ -2474,6 +2475,8 @@ async function buildCoreServices(
     kb,
     catalogs: [toolManualService, skillService, pluginIndexService, pluginLinkIndex],
     spaces: spaceDirectory,
+    repositories: repositoryRegistry,
+    holdsSkillsSpace: (branch) => spaceDirectory.spaces('skills').some((space) => space.repositoryKey === repositoryKeyOfBranch(branch)),
     inSkillsSpace: (branch, workspacePath) => {
       const below = workspacePath.startsWith(`${kbDirName}/`) ? workspacePath.slice(kbDirName.length + 1) : null;
       return below !== null && spaceDirectory.spaceHolding(repositoryKeyOfBranch(branch), below)?.app === 'skills';

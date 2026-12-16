@@ -461,8 +461,8 @@ export class CoreConfig implements TenantConfig, ProcessConfig {
     if (!this.adminEmail) {
       throw new Error(
         'ADMIN_EMAIL is required — the address that owns this deployment. It is ' +
-          'always treated as an admin (whatever the sign-in method) and is written ' +
-          'as the initial Admin when an empty knowledge-base repo is seeded.',
+          'always treated as an admin (whatever the sign-in method) and is the ' +
+          'first member of the Admin role on a new deployment.',
       );
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(this.adminEmail)) {

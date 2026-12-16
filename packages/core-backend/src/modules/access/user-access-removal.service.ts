@@ -73,6 +73,8 @@ export interface UserAccessRemovalResult {
   removedFrom: string[];
   /** The places that still name the address afterwards; null when they could not be checked, never read as "none". */
   stillNamedIn: string[] | null;
+  /** True when the rules went and the change to roles and groups failed. */
+  principalsFailed?: boolean;
 }
 
 /** The addresses of the roles and groups that name `email`, and which of them the directory sync owns. */
@@ -180,9 +182,11 @@ export class UserAccessRemovalService {
     const nodeIds = await this.rules.erasePerson(email, { userId: actor.id });
     this.accessControl.rulesChanged(nodeIds);
     let removedFrom = before.files.filter((place) => !place.startsWith('Nodes/role/') && !place.startsWith('Nodes/group/'));
+    let principalsFailed = false;
     try {
       removedFrom = [...removedFrom, ...(await this.removeFromRolesAndGroups(actor, email))];
     } catch (err) {
+      principalsFailed = true;
       log.warn(`erased account ${printable(erasedId)}: their rules were removed, but removing them from roles and groups failed: ${printable(err instanceof Error ? err.message : String(err))}`);
     }
     let stillNamedIn: string[] | null = null;
@@ -191,7 +195,7 @@ export class UserAccessRemovalService {
     } catch (err) {
       log.warn(`could not check what still names erased account ${printable(erasedId)}: ${printable(err instanceof Error ? err.message : String(err))}`);
     }
-    return { removedFrom, stillNamedIn };
+    return { removedFrom, stillNamedIn, ...(principalsFailed ? { principalsFailed } : {}) };
   }
 
   /**

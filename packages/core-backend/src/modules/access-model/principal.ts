@@ -30,7 +30,7 @@ export function validatePrincipal(p: Principal): Principal {
     const displayName = p.displayName.trim();
     const email = canonicalEmail(p.email);
     if (!displayName) throw new PrincipalError('person grant needs a display name');
-    if (CONTROL_CHARS.test(displayName) || displayName.includes('<') || displayName.includes('>') || displayName.includes('#')) {
+    if (CONTROL_CHARS.test(displayName) || displayName.includes('<') || displayName.includes('>') || displayName.includes('#') || displayName.includes(':')) {
       throw new PrincipalError(`invalid display name: ${JSON.stringify(p.displayName)}`);
     }
     if (!/^[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+$/.test(email)) {

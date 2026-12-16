@@ -39,8 +39,8 @@ export interface IRepositoryRegistry {
   credentialsOf(repositoryKey: string): GitCredentials;
   /** Say that the table changed: this worker reads it now, the others as soon as they hear. */
   changed(): Promise<void>;
-  /** Be told after every read of the table, on this worker. */
-  onLoaded(listener: () => void): void;
+  /** Be told after every read of the table, on this worker. Answers how to stop. */
+  onLoaded(listener: () => void): () => void;
 }
 
 export interface RepositoryRegistryOptions {
@@ -163,7 +163,8 @@ export class RepositoryRegistry implements IRepositoryRegistry {
     this.relay.announce(null);
   }
 
-  onLoaded(listener: () => void): void {
+  onLoaded(listener: () => void): () => void {
     this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
   }
 }

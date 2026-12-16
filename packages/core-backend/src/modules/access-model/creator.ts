@@ -32,6 +32,6 @@ export function creatorPrincipal(creator: Creator): Principal {
 function safeDisplayName(creator: Creator): string {
   const strip = (s: string) =>
     // eslint-disable-next-line no-control-regex -- the same control-char guard `validatePrincipal` has
-    s.replace(/[<>#\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+    s.replace(/[<>#:\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
   return strip(creator.name) || strip(creator.email.split('@')[0] ?? '') || 'KB user';
 }

@@ -33,9 +33,7 @@ request before its graph is stopped; it starts again on the next request.
       "slug": "acme",
       "hosts": ["acme.hexis.example.com"],
       "adminEmail": "owner@acme.com",
-      "adminPassword": "a bootstrap password",
-      "kbRepoUrl": "https://github.com/acme/knowledge-base.git",
-      "gitToken": "ghp_..."
+      "adminPassword": "a bootstrap password"
     },
     {
       "slug": "globex",

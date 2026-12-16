@@ -771,17 +771,18 @@ export class KbStartupRunner {
 
     if (heads.size === 0) {
       const seededByOther = await withTempDir(async (dir) => {
-        await git(this.opts.gitRunner, dir, ['init', '-b', defaultBranch]);
+        // Git's own names from here on: a branch reference names its repository too.
+        await git(this.opts.gitRunner, dir, ['init', '-b', gitBranchOf(defaultBranch)]);
         await stampIdentity(this.opts.gitRunner, dir);
         // An empty repository gets its default branch, and no file: a
         // repository holds what its spaces hold.
         await git(this.opts.gitRunner, dir, ['commit', '--allow-empty', '-m', 'Start the repository']);
         for (const b of protectedBranches) {
-          if (b !== defaultBranch) await git(this.opts.gitRunner, dir, ['branch', b]);
+          if (b !== defaultBranch) await git(this.opts.gitRunner, dir, ['branch', gitBranchOf(b)]);
         }
         await git(this.opts.gitRunner, dir, ['remote', 'add', 'origin', url]);
         try {
-          await git(this.opts.gitRunner, dir, ['push', '-u', 'origin', ...protectedBranches]);
+          await git(this.opts.gitRunner, dir, ['push', '-u', 'origin', ...protectedBranches.map(gitBranchOf)]);
           return null;
         } catch (err) {
           // Two replicas racing to seed the same empty remote: both saw it
@@ -815,8 +816,8 @@ export class KbStartupRunner {
     for (const b of protectedBranches) {
       if (heads.has(b)) continue;
       await withTempDir(async (dir) => {
-        await git(this.opts.gitRunner, dir, ['clone', '--depth', '1', '-b', base, url, 'seed']);
-        await git(this.opts.gitRunner, path.join(dir, 'seed'), ['push', 'origin', `HEAD:refs/heads/${b}`]);
+        await git(this.opts.gitRunner, dir, ['clone', '--depth', '1', '-b', gitBranchOf(base), url, 'seed']);
+        await git(this.opts.gitRunner, path.join(dir, 'seed'), ['push', 'origin', `HEAD:refs/heads/${gitBranchOf(b)}`]);
       });
       heads.add(b);
       startupLog.info(`created missing protected branch "${b}" from "${base}"`);

@@ -51,13 +51,23 @@ function setup() {
     { invalidateLocal: vi.fn(), invalidate: vi.fn() },
   ];
   const kb = testKbContext({ kbDirName: KB_DIR });
-  kb.applyRepositories(new Map([['docs', 'trunk']]));
+  kb.applyRepositories(new Map([['docs', 'trunk'], ['notes', 'trunk']]));
+  let learned = () => {};
   const off = registerCatalogCacheInvalidation({
     eventBus,
     fileChangeNotifier,
     kb,
     catalogs,
     inSkillsSpace,
+    holdsSkillsSpace: (branch) => SPACES.some((space) => space.app === 'skills' && space.repositoryKey === repositoryKeyOfBranch(branch)),
+    repositories: {
+      onLoaded: (listener) => {
+        learned = listener;
+        return () => {
+          learned = () => {};
+        };
+      },
+    },
   });
   /** How many times EVERY catalog was dropped — they are only ever dropped together. */
   const drops = () => {
@@ -66,7 +76,7 @@ function setup() {
     expect(new Set(counts).size).toBe(1);
     return counts[0];
   };
-  return { eventBus, fileChangeNotifier, drops, off };
+  return { eventBus, fileChangeNotifier, drops, off, repositoriesLoaded: () => learned() };
 }
 
 describe('registerCatalogCacheInvalidation', () => {
@@ -188,6 +198,23 @@ describe('registerCatalogCacheInvalidation', () => {
     it('drops the catalogs when the default tree changes (write or post-merge pull alike)', () => {
       const { eventBus, drops } = setup();
       eventBus.emit({ kind: 'fs-tree-changed', workspaceId: 'ws', branch: DEFAULT_BRANCH });
+      expect(drops()).toBe(1);
+    });
+
+    it('keeps them when the tree that changed belongs to a repository with no Skills & Tools space', () => {
+      const { eventBus, drops } = setup();
+      eventBus.emit({ kind: 'fs-tree-changed', workspaceId: 'ws', branch: '~notes~trunk' });
+      expect(drops()).toBe(0);
+      eventBus.emit({ kind: 'fs-tree-changed', workspaceId: 'ws', branch: '~docs~trunk' });
+      expect(drops()).toBe(1);
+    });
+
+    it('drops them when the repositories are read again, until it is switched off', () => {
+      const { repositoriesLoaded, drops, off } = setup();
+      repositoriesLoaded();
+      expect(drops()).toBe(1);
+      off();
+      repositoriesLoaded();
       expect(drops()).toBe(1);
     });
 

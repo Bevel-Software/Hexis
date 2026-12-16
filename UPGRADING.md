@@ -25,6 +25,23 @@ compose file, take the release's.
 Database migrations run automatically while the app boots — no manual
 steps, but the first start after an upgrade can take a little longer.
 
+### Before you upgrade to spaces (next release)
+
+- **Stop the old version before the new one starts.** The old version cannot
+  save a file against the new database: a rolling update, which keeps the
+  old container running until the new one is healthy, makes every save on it
+  fail. The normal `docker compose pull app && up -d` flow already replaces
+  the container.
+- **Answer the open requests to join a plugin.** Requests that are still
+  waiting are removed by the upgrade, and so are the access level and the
+  note on an access request made through a change request. The change
+  request itself stays. Whoever still needs access asks again.
+- **A GitHub App you connected earlier needs one more permission.** In the
+  App's settings on GitHub, set *Pull requests* to *Read and write*, and
+  accept the new permission where the App is installed. Without it, Hexis
+  cannot mirror a change request as a pull request on GitHub. An App
+  made from the Deployment page after the upgrade has it.
+
 ### No repository is the default one (next release)
 
 A deployment set up before spaces has one repository that everything used

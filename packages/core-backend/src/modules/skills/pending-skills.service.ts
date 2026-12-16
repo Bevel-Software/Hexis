@@ -73,7 +73,7 @@ export class PendingSkillsService implements IPendingSkillService {
       (p) => isSkillDoc(p) && !released.has(folderOf(p)),
     );
 
-    const out: PendingSkill[] = proposed.filter(({ cr, listed }) => !isOldPluginFolderDoc(listed, layout, this.kb.reservedRootsOf(cr.base))).map(({ cr, listed, content, isAuthor }) => {
+    const out: PendingSkill[] = proposed.filter(({ cr, path }) => !isOldPluginFolderDoc(path, layout, this.kb.reservedRootsOf(cr.base))).map(({ cr, listed, content, isAuthor }) => {
       const folder = folderOf(listed);
       const fm = parseSkillFrontmatter(content);
       const folderName = folder.split('/').pop() ?? folder;
@@ -107,11 +107,13 @@ function isSkillDoc(listedPath: string): boolean {
 /**
  * `Plugins/<plugin>/SKILL.md` in the plugins folder of the repository from
  * before spaces (`reservedRoots`, that repository's reserved top folders):
- * the folder directly below is a plugin, which is no skill itself. A space of
- * any other repository may be called `Plugins` and keep a skill at its top.
+ * the folder directly below is a plugin, which is no skill itself. Asked of
+ * the path in the repository: the space over that folder may have any name,
+ * and a space of any other repository may be called `Plugins` and keep a
+ * skill at its top.
  */
-function isOldPluginFolderDoc(listedPath: string, layout: KbLayout, reservedRoots: ReadonlySet<string>): boolean {
-  const segments = listedPath.split('/');
+function isOldPluginFolderDoc(repositoryPath: string, layout: KbLayout, reservedRoots: ReadonlySet<string>): boolean {
+  const segments = repositoryPath.split('/');
   return segments[0] === layout.pluginsDir && reservedRoots.has(layout.pluginsDir) && segments.length < 4;
 }
 

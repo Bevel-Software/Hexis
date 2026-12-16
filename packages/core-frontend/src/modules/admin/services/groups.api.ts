@@ -81,8 +81,8 @@ export async function createGroup(displayName: string): Promise<GroupsRoster> {
 }
 
 /**
- * Rename a group. Canonical-changing renames rewrite every grant reference
- * (and the roles' assignments of the group) atomically server-side.
+ * Rename a group. Its access rules follow the group whatever it is called;
+ * the server rewrites the roles' assignments of it in the same change.
  */
 export async function renameGroup(
   canonical: string,

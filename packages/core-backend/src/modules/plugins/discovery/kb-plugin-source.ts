@@ -48,7 +48,7 @@ export class KbPluginSource implements PluginSource {
     // The space's folder is the root, read through whatever reads that tree.
     const disk = space.files ?? this.disk;
     const warnings: string[] = [];
-    const registry = await loadRegistry(kbRoot, warnings);
+    const registry = await loadRegistry(disk, kbRoot, warnings);
     const found = pluginListener(disk, kbRoot, this.kb.layout, registry, warnings, space.folder);
     // The walk starts at the space's folder. The listener takes paths from the repository's root.
     const fromRoot = (rel: string) => (space.folder === '' ? rel : rel === '' ? space.folder : `${space.folder}/${rel}`);
@@ -110,7 +110,7 @@ function pluginListener(
           if (native) claim(native);
         } else if (has(BUNDLE_FILE)) {
           claimed.push(rel);
-          const bundle = await readBundlePlugin(dir, rel, relFolder, registry, warnings, unreadable, layout);
+          const bundle = await readBundlePlugin(disk, dir, rel, relFolder, registry, warnings, unreadable, layout);
           if (bundle) claim(bundle);
         }
       },

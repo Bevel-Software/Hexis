@@ -122,16 +122,18 @@ export function AdminRolesPage() {
         Roles are defined by the app — what each one unlocks is fixed. Manage
         who holds them: add people by email, or assign a group.
       </p>
+      {/* Above the roster, which stays: a reload that failed takes nothing off the page. */}
+      {error && (
+        <div className="mb-3 p-3 text-sm text-danger bg-danger-soft border border-danger/30 rounded-sm">
+          {error}
+        </div>
+      )}
       {loading && roster.length === 0 ? (
         <div className="flex items-center gap-2 p-2 text-sm text-ink-muted">
           <Loader2 size={14} className="animate-spin" /> Loading…
         </div>
-      ) : error ? (
-        <div className="p-3 text-sm text-danger bg-danger-soft border border-danger/30 rounded-sm">
-          {error}
-        </div>
       ) : roster.length === 0 ? (
-        <div className="p-2 text-sm text-ink-muted">No roles.</div>
+        !error && <div className="p-2 text-sm text-ink-muted">No roles.</div>
       ) : (
         <div className="flex flex-col gap-3">
           {roster.map((role) => (

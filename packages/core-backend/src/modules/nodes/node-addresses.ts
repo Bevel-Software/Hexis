@@ -61,11 +61,12 @@ export interface ListedNode {
 }
 
 /**
- * One kind of node that can be addressed `Nodes/<kind>/<id>`. Every method
- * decides for itself who may: it answers nothing (an empty list, null) to a
- * caller who may not read, and refuses a write with a sentence that says
- * what to do. A kind that leaves `remove` out cannot have its nodes deleted
- * through the file tools.
+ * One kind of node that can be addressed `Nodes/<kind>/<id>`. Who may is
+ * asked first, of `mayRead` and `mayWrite`, by whoever serves the address
+ * (`node-address-tools.ts`): `list` and `read` are called only for a caller
+ * who may read. A write checks for itself what it may do, and refuses with a
+ * sentence that says what to do. A kind that leaves `remove` out cannot have
+ * its nodes deleted through the file tools.
  */
 export interface AddressableKind {
   readonly kind: string;

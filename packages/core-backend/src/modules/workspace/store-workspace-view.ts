@@ -183,7 +183,8 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
     // goes down into the repository's folders and the disk's alike.
     const rules = BevelIgnoreStack.empty((file) => {
       const inRepo = this.inRepository(file);
-      if (this.spaces && inRepo !== null && !this.spaces.inSpace(inRepo)) {
+      // An ignore file counts inside a space only: not at the repository's root, nor beside the repository.
+      if (this.spaces && (inRepo === null || !this.spaces.inSpace(inRepo))) {
         return Promise.reject(Object.assign(new Error(`ENOENT: no such file or directory, open '${file}'`), { code: 'ENOENT' }));
       }
       return this.readTextFile(file);

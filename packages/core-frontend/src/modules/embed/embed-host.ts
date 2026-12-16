@@ -87,12 +87,11 @@ export function openThroughHost(
  * NOT a file's address as the app shows it. That address names the file's
  * space, and the embed cannot know the spaces: it has no session, only a
  * token minted for one file, and `GET /api/embed/load` answers a branch and
- * a path. So the embed names a file the way the server's own `appUrl` for
- * the embedded page does, by branch and workspace path, and the app sends
- * whoever opens it on to the file's address (the shell's `oldFileLink`
- * route). That route knows the spaces: it finds the space that holds the
- * path on that branch's repository, or the node an id names, wherever it
- * lies.
+ * a path. So the embed names a file by branch and workspace path, the form
+ * of an address from before spaces, and the app sends whoever opens it on to
+ * the file's address (the shell's `oldFileLink` route). That route
+ * knows the spaces: it finds the space that holds the path on that branch's
+ * repository, or the node an id names, wherever it lies.
  */
 export function embedAppPath(branch: string, pathOrId: string): string {
   return `/workspace/${encodeURIComponent(branch)}/${pathOrId.split('/').map(encodeURIComponent).join('/')}`;
@@ -126,7 +125,7 @@ export function resolveToAppUrl(
   // A file's own address, written out in the page (`/knowledge/<Space>/…`):
   // already what the app reads, and the embed has no spaces to read it with.
   const written = normalizeHref(href);
-  if (Object.values(SPACE_APP_ROOT).some((root) => written.startsWith(`${root}/`))) {
+  if (Object.values(SPACE_APP_ROOT).some((root) => written === root || written.startsWith(`${root}/`))) {
     return `${embedBaseUrl()}${written}`;
   }
   const target = resolveKbHref(href, { basePath, kbDirName: kb.kbDirName });

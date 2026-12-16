@@ -81,9 +81,9 @@ async function serve(opts: Opts = {}) {
     embedService: embedService as never,
     kb: testKbContext({ kbDirName: KB }),
     // As the composition root wires it: the page's space's repository's default branch.
-    branchOf: (repoRelative) => {
+    placeOf: (repoRelative) => {
       const place = embedPlaces(testKbContext({ kbDirName: KB })).of(repoRelative);
-      return place.space?.repositoryKey === null ? '' : place.branch;
+      return { branch: place.space?.repositoryKey === null ? '' : place.branch, path: place.path };
     },
     readForTool,
     canBeReached: () => opts.canBeReached ?? true,

@@ -47,7 +47,15 @@ export function registerCatalogCacheInvalidation(deps: {
    * loads its own copy, and a space added, renamed, moved or archived changes
    * which folders the catalogs read and what their paths are called.
    */
-  spaces?: { onLoaded(listener: () => void): void };
+  spaces?: { onLoaded(listener: () => void): () => void };
+  /**
+   * The repositories, when the deployment keeps them in its database. A
+   * catalog leaves out a space whose repository has no default branch known
+   * yet, so learning one is a change to what the catalogs read.
+   */
+  repositories?: { onLoaded(listener: () => void): () => void };
+  /** Whether the repository of this default branch holds a Skills & Tools space. Absent: any of them counts. */
+  holdsSkillsSpace?: (branch: string) => boolean;
 }): () => void {
   const { eventBus, fileChangeNotifier, kb, catalogs } = deps;
   // Both listeners below have the `every-worker` audience: each server-worker
@@ -106,18 +114,17 @@ export function registerCatalogCacheInvalidation(deps: {
     // Any repository's default branch: the catalogues read each one that
     // holds a Skills & Tools space.
     if (!kb.isDefaultBranch(event.branch)) return;
+    if (deps.holdsSkillsSpace && !deps.holdsSkillsSpace(event.branch)) return;
     invalidateAll();
   }, 'every-worker');
 
-  // Subscriber C: the spaces themselves changed. The directory has no way to
-  // take a listener back, so this one is switched off instead.
-  let listening = true;
-  deps.spaces?.onLoaded(() => {
-    if (listening) invalidateAll();
-  });
+  // Subscriber C: the spaces themselves changed, or where they are kept.
+  const offSpaces = deps.spaces?.onLoaded(invalidateAll);
+  const offRepositories = deps.repositories?.onLoaded(invalidateAll);
 
   return () => {
-    listening = false;
+    offSpaces?.();
+    offRepositories?.();
     offFiles();
     offEmit();
   };

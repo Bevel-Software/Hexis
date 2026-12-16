@@ -38,7 +38,7 @@ export function unsafeNameReason(displayName: string): string | null {
   if (!trimmed) return 'empty name';
   if (/[:#<>]/.test(trimmed)) return "contains ':', '#', '<', or '>'";
   // eslint-disable-next-line no-control-regex
-  if (/[\x00-\x1f]/.test(trimmed)) return 'contains control characters';
+  if (/[\x00-\x1f\x7f]/.test(trimmed)) return 'contains control characters';
   if (trimmed.startsWith('-')) return "starts with '-'";
   if (canonicalRoleName(trimmed).startsWith(ROLE_TOKEN_PREFIX)) {
     return `starts with the reserved '${ROLE_TOKEN_PREFIX}' prefix (the explicit role token in access entries)`;

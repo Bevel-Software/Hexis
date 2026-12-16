@@ -29,10 +29,11 @@ export interface BranchFileRead {
 const PENDING: BranchFileRead = { content: null, failed: false };
 
 /**
- * WHY THE RAW TEXT of a file on a branch is read here, and
- * not `skill.body`, which is what the skills API returns for SKILL.md: that has
- * already had the frontmatter parsed off. Two things here need the bytes as
- * they sit in git, and both break quietly on the parsed body —
+ * The raw text of a file on a branch; a `null` branch means "don't fetch".
+ *
+ * WHY THE RAW TEXT and not `skill.body`, which is what the skills API returns
+ * for SKILL.md: that has already had the frontmatter parsed off. Two callers
+ * need the bytes as they sit in git, and both break quietly on the parsed body —
  *
  *  - the DIFF, whose other side is a raw branch read. Body-vs-raw makes the
  *    frontmatter look like a deletion and marks the entire file as changed.
@@ -43,11 +44,8 @@ const PENDING: BranchFileRead = { content: null, failed: false };
  * Keyed by path + revision, so a tab switch cannot show the previous file.
  * The branch is always the caller's to name: a file's default branch is its
  * repository's, and no branch is the deployment's.
- */
-
-/**
- * The same read against ANY branch — `null` branch means "don't fetch". The
- * skill page uses it to seed an incremental proposal: when the caller already
+ *
+ * The skill page uses it to seed an incremental proposal: when the caller already
  * has an open change request, the editor's base is the file as it reads on
  * THEIR suggestions branch, so a second round of edits stacks on the first
  * instead of silently starting over from the default branch.

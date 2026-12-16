@@ -60,8 +60,9 @@ export async function rejectPathsLocked(
   if (total === 0) return;
   const lock: LockingFilesystemContext = { versionControl: versionControlService, workspaceId, branch, user, kbDirName };
   const lockingFs = await draftWriter(workspaceId, lock);
-  // Only a draft has a plan, and a draft has a writer: with none, there is nothing to put back.
-  if (!lockingFs) return;
+  // Only a draft has a plan, and a draft has a writer. With none nothing can
+  // be put back, and saying nothing would read as done.
+  if (!lockingFs) throw new VersionControlValidationError("Couldn't revert: this branch cannot be written here. No changes were made.");
   try {
     await lockingFs.writeFiles(
       plan.writes,

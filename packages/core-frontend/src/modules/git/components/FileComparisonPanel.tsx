@@ -307,7 +307,7 @@ function BranchPicker({ label, value, branches, onChange }: BranchPickerProps) {
   const valueIsProtected = !!value && (
     branches.find((b) => b.name === value)?.isProtected ?? false
   );
-  const valueDisplay = value ? protectedBranchDisplayName(currentBranchModel(), value) ?? value : 'Select…';
+  const valueDisplay = value ? protectedBranchDisplayName(currentBranchModel(), value) ?? branchLabel(value) : 'Select…';
 
   return (
     <div ref={ref} className="relative flex-1 min-w-0">

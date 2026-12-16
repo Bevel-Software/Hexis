@@ -6,9 +6,11 @@
  */
 export function idFromName(name: string, fallback: string): string {
   const id = name
+    .normalize('NFC')
     .trim()
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    // A combining mark belongs to its letter: a vowel sign in Hindi, say.
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
     .replace(/^-+|-+$/g, '');
   return id === '' ? fallback : id;
 }

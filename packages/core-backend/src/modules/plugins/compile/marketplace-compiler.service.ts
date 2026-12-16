@@ -72,10 +72,14 @@ export class MarketplaceCompilerService {
     this.personal = personal;
   }
 
-  /** The audience's own skills. None for everyone, and none when they cannot be read: the shared tree still compiles. */
+  /**
+   * The audience's own skills; none for everyone. Throws when they cannot be
+   * read: a tree without them would take them away from the person's agents
+   * until the next fetch, where a refused fetch leaves what they have.
+   */
   private async ownSkills(audience: CompileAudience | undefined): Promise<PersonalSkill[]> {
     if (!this.personal || !audience || !('userEmail' in audience)) return [];
-    return this.personal.of(audience.userEmail).catch(() => []);
+    return this.personal.of(audience.userEmail);
   }
 
   /**

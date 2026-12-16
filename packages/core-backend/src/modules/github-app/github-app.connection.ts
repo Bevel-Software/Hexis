@@ -30,7 +30,7 @@ export function githubRepositoryNameOf(url: string): string | null {
     return null;
   }
   if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'github.com') return null;
-  const parts = parsed.pathname.replace(/\.git$/i, '').split('/').filter(Boolean);
+  const parts = parsed.pathname.replace(/\/+$/, '').replace(/\.git$/i, '').split('/').filter(Boolean);
   return parts.length === 2 ? `${parts[0]}/${parts[1]}` : null;
 }
 

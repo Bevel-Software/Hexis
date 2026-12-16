@@ -71,7 +71,7 @@ export interface ISpaceStore {
    * overlaps the folder of another live space of the same repository.
    */
   create(input: CreateSpaceInput, tx?: DbExecutor): Promise<SpaceRecord>;
-  /** Give a live space a new name; the old one stays as a former name. Null when there is no live space. */
+  /** Give a live space a new name; the old one stays as a former name. Refuses a reserved, malformed or taken name. Null when there is no live space. */
   rename(id: string, name: string, tx?: DbExecutor): Promise<SpaceRecord | null>;
   /** Change what a live space says about itself: its description, the app it is shown in. Null when there is no live space. */
   describe(id: string, patch: { description?: string; app?: SpaceApp }, tx?: DbExecutor): Promise<SpaceRecord | null>;
