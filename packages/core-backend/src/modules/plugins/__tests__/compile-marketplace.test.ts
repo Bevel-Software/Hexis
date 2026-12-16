@@ -200,7 +200,23 @@ describe('compileMarketplace', () => {
     expect(tree.skillValidation.map((d) => d.code)).toContain('description.length');
     const withheld = tree.skillValidation.find((d) => d.code === 'export.withheld');
     expect(withheld?.message).toContain('Skills/Sales/broken');
-    expect(tree.warnings.join('\n')).not.toContain('Agent Skills');
+    expect(tree.warnings).toEqual([]);
+  });
+
+  it('withholds an inline skill that lives outside skills/ from the plugin folder copy too', async () => {
+    // The catalog scans the whole plugins root, so a skill folder need not sit
+    // in `skills/`: `Plugins/GTM/handbook` is an inline skill. Its files would
+    // reach the tree through the plugin's own-files copy, which never
+    // consulted the validation verdict — the one path a withheld skill could
+    // still take into a bundle.
+    await write('Plugins/GTM/handbook/SKILL.md', `---\nname: handbook\ndescription: ${'B'.repeat(1087)}\n---\n\n# Handbook\n`);
+    await write('Plugins/GTM/handbook/scripts/run.py', 'print(1)\n');
+
+    const tree = await compiler.compileFor({ userEmail: 'sam@x.io' });
+    const paths = [...tree.files.keys()];
+    expect(paths.some((p) => p.includes('/handbook/'))).toBe(false);
+    expect(tree.skillValidation.map((d) => d.code)).toContain('description.length');
+    expect(tree.warnings).toEqual([]);
   });
 
   it('ships a skill whose frontmatter carries a lifecycle, and lists it over MCP like any other', async () => {

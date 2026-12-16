@@ -1009,10 +1009,15 @@ describe('McpService — the Audit log records what an agent calls', () => {
   /** A prompt IS a skill load, so an invalid skill is not silently served and
    * not silently unknown: the failed rules name what to correct. */
   it('a prompt for an invalid skill names the failed rules instead of serving it', async () => {
-    const client = await setup();
+    const recorder = spyRecorder();
+    const client = await setup({ auditRecorder: recorder });
     await expect(client.getPrompt({ name: 'broken' })).rejects.toThrow(
       /fails the Agent Skills validation: description: The description must be at most 1,024 characters/,
     );
+    await settle();
+    // The refusal is a read all the same: it is recorded as an error, like the
+    // unknown-name case, and not lost to the error the read answers with.
+    expect(recorder.events[0]).toMatchObject({ kind: 'skill', name: 'broken', outcome: 'error' });
   });
 
   /**

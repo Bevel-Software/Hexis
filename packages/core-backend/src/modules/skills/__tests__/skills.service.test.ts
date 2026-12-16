@@ -535,6 +535,9 @@ describe('SkillService', () => {
 
       const old = await versioned().getSkill('user@x.eu', 'rfi', undefined, { version: '1.0.0', agentDelivery: true });
       expect(old.ok && old.kind === 'skill' && old.skill.version).toBe('1.0.0');
+      // The live copy's diagnostics never travel onto the older copy: 1.0.0
+      // is judged on its own bytes, and it has none to answer for.
+      expect(old.ok && old.kind === 'skill' && old.skill.skillValidation).toBeUndefined();
 
       const broken = await versioned().getSkill('user@x.eu', 'rfi', undefined, { version: '2.0.0', agentDelivery: true });
       expect(broken).toMatchObject({ ok: false, error: 'skill_invalid' });
