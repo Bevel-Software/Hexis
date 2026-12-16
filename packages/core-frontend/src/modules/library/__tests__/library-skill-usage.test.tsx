@@ -583,6 +583,32 @@ describe('Library skill usage', () => {
     expect(screen.getByRole('button', { name: 'Show all 8 skills' })).toBeVisible();
   });
 
+  it('keeps the ranking when a refresh answers after the wait', async () => {
+    vi.useFakeTimers();
+    const fetchUsage = await renderLibrary(
+      Response.json(largeCatalog), [...skills, ...extraSkills], <Gallery />, [...plugins, ...extraPlugins],
+    );
+    const rankedPlugins = pluginOrder();
+    expect(rankedPlugins[0]).toBe('e-winner');
+
+    // The refresh's answer is slower than the page's one-second wait, and it
+    // names a different ranking. Only a FAST refresh's counts rank the page
+    // again, so the lists keep the ranking on screen, marker and all.
+    let respond!: (response: Response) => void;
+    fetchUsage.mockReturnValue(new Promise<Response>((resolve) => { respond = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    await act(async () =>
+      respond(Response.json({
+        ...largeCatalog,
+        days: 45,
+        plugins: [{ name: 'locked', uses: 999, people: 4 }, ...largeCatalog.plugins],
+      })),
+    );
+    expect(pluginOrder()).toEqual(rankedPlugins);
+    expect(screen.getByText(/numbers for the last 30 days/)).toBeVisible();
+  });
+
   it('keeps both lists ranked after a failed refresh', async () => {
     const fetchUsage = await renderLibrary(skillUsageResponse());
     const rankedPlugins = pluginOrder();
