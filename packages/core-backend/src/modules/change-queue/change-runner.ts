@@ -124,13 +124,13 @@ export class ChangeRunner {
     if (this.deps.handles && !this.deps.handles(workspaceId)) return Promise.resolve();
     // Asked for from inside this queue's own drain (an entry that conflicts
     // makes a draft of the branch, and making a branch waits for the queue):
-    // that drain is the caller, and waiting for it would never end.
-    if (this.inside.getStore() === workspaceId) return Promise.resolve();
+    // that drain is the caller, and waiting for it would never end. Work the
+    // drain left behind, still running after it ended, asks like anyone else.
     const running = this.draining.get(workspaceId);
     if (running) {
       // The running drain may already have found the queue empty: it looks once more before it ends.
       this.again.add(workspaceId);
-      return running;
+      return this.inside.getStore() === workspaceId ? Promise.resolve() : running;
     }
     const run = this.inside
       .run(workspaceId, async () => {

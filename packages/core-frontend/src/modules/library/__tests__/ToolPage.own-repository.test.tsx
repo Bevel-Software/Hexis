@@ -165,11 +165,13 @@ describe('ToolPage in a space of its own repository', () => {
     await waitFor(() => expect(screen.getByLabelText('pathname').textContent).toBe('/skills-and-tools/plugins/gtm'));
   });
 
-  // FAULT. A space a person named "Plugins" in a new deployment: catalogue
-  // paths start `Plugins/`, so `pluginOfPath` takes its first folder for a
-  // plugin. Rendered: "‹ notes", to `/skills-and-tools/plugins/notes`, the
-  // page of a plugin that does not exist. No plugin is listed here.
-  it.fails('a tool in a folder of a space named "Plugins" is in no plugin', async () => {
+  // Was a FAULT (fixed in "fix: read a plugin from a folder name only in the
+  // old shared layout"). A space a person named "Plugins" in a new
+  // deployment: catalogue paths start `Plugins/`, and `pluginOfPath` took its
+  // first folder for a plugin. Rendered: "‹ notes", to
+  // `/skills-and-tools/plugins/notes`, the page of a plugin that does not
+  // exist. No plugin is listed here.
+  it('a tool in a folder of a space named "Plugins" is in no plugin', async () => {
     configureSpaces([NOTES, { ...TOOLS, name: 'Plugins' }]);
     renderPage('Plugins/notes/heyreach.tool');
     await screen.findByRole('heading', { name: 'heyreach', level: 1 });

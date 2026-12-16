@@ -1,7 +1,3 @@
-import {
-  currentKbLayout,
-  pluginOfPath,
-} from '@bevel-software/platform-shared';
 import { matchPath } from 'react-router-dom';
 import { kbFileUrl } from '../../workspace';
 import {
@@ -15,6 +11,7 @@ import {
   withAddressParam,
   type ReachableSpace,
 } from '../../spaces';
+import { oldLayoutPluginFolder } from '../utils/plugin-summary';
 import type { LibraryFilter } from '../utils/status';
 
 /**
@@ -254,7 +251,9 @@ export function libraryHomeForItemPath(
   /**
    * The plugin's IDENTITY, resolved by the caller through the catalog. Both
    * `undefined` (not resolved) and `null` (resolved to no plugin) fall back
-   * to the folder, an old personal folder named like any other.
+   * to the folder in the old layout only (`oldLayoutPluginFolder`), an old
+   * personal folder named like any other; in a space that is its whole
+   * repository the plugins list alone decides.
    */
   pluginName?: string | null,
   /** The label for that identity; identity by default. */
@@ -263,7 +262,7 @@ export function libraryHomeForItemPath(
   label: string;
   path: string;
 } {
-  const folder = pluginOfPath(repoRelativePath, currentKbLayout());
+  const folder = oldLayoutPluginFolder(repoRelativePath);
   const plugin = pluginName ?? folder;
   if (plugin !== null) {
     return { label: labelOf(plugin), path: pathForPlugin(plugin) };
