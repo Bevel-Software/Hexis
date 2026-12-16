@@ -652,7 +652,11 @@ describe('SkillPage direct read', () => {
       .mockRejectedValueOnce(Object.assign(new Error('read failed'), { status: 500 }))
       .mockResolvedValueOnce(RAW_MAIN);
     renderPage(false);
-    expect(await screen.findByRole('alert')).toHaveTextContent('HTTP 500');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('HTTP 500');
+    // The alert announces the message alone; the retry stays reachable as its
+    // sibling, since an alert role is not meant to hold focusable content.
+    expect(within(alert).queryByRole('button')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByTestId('md-view')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
