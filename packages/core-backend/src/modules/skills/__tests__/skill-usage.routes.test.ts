@@ -159,10 +159,14 @@ describe('skill usage routes: the skill list', () => {
   it('counts usage end to end: close loads of one credential are one use, with a long gap two', async () => {
     const deps = makeDeps({
       skills: [skill({ name: 'a', path: 'P/a' })],
+      // One credential throughout, so only the merge gap can separate the
+      // uses: the two close loads are one use, the load two hours before is
+      // the second. A different credential would start a use on its own and
+      // answer two even with the gap check broken.
       events: [
+        load('P/a', NOW - 2 * 60 * 60_000),
         load('P/a', NOW - 3000),
         load('P/a', NOW - 2999),
-        load('P/a', NOW - 1000, 'u-1', 'k-other'),
       ],
     });
     const base = await listen(makeApp(deps, { as: 'alice@example.com' }));
