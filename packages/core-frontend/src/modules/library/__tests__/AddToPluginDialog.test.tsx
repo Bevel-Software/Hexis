@@ -224,6 +224,17 @@ describe('AddToPluginDialog: starting an empty SKILL.md', () => {
     await waitFor(() => expect(apiMock.createEmptySkill).toHaveBeenCalled());
   });
 
+  it('does not create on the Enter that commits an IME composition', () => {
+    const { field, description } = renderDialog();
+    fireEvent.change(field(), { target: { value: 'weekly-report' } });
+    fireEvent.change(description(), { target: { value: 'Drafts the weekly report.' } });
+    // A CJK author presses Enter to commit the composed text; that keydown
+    // carries isComposing and is not a submit, from either field.
+    fireEvent.keyDown(field(), { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(description(), { key: 'Enter', isComposing: true });
+    expect(apiMock.createEmptySkill).not.toHaveBeenCalled();
+  });
+
   it('creates it in the plugin folder, opens the file, and closes', async () => {
     const { field, description, create, onClose, href } = renderDialog();
     fireEvent.change(field(), { target: { value: '  weekly-report  ' } });
