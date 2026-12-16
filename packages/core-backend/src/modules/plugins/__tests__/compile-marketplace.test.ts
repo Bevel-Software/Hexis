@@ -239,6 +239,22 @@ describe('compileMarketplace', () => {
     expect(tree.warnings).toEqual([]);
   });
 
+  it('withholds a same-named inline skill the catalog deduped away from the plugin folder copy too', async () => {
+    // `handbook` shares its name with the shared `pitch` skill, so the catalog
+    // lists only the shared one and the compile's verdict loop never sees the
+    // inline copy. The folder sits outside `skills/`, so the plugin's own-files
+    // copy would ship it with bytes nobody judged — the one path a name clash
+    // left open.
+    await write('Plugins/GTM/handbook/SKILL.md', `---\nname: pitch\ndescription: ${'B'.repeat(1087)}\n---\n\n# Handbook\n`);
+    await write('Plugins/GTM/handbook/scripts/run.py', 'print(1)\n');
+
+    const tree = await compiler.compileFor({ userEmail: 'sam@x.io' });
+    const paths = [...tree.files.keys()];
+    expect(paths.some((p) => p.includes('/handbook/'))).toBe(false);
+    expect(tree.skillValidation.map((d) => d.code)).toContain('description.length');
+    expect(tree.warnings).toEqual([]);
+  });
+
   it('ships a skill whose frontmatter carries a lifecycle, and lists it over MCP like any other', async () => {
     // `metadata.lifecycle` is not a field this platform reads any more. A
     // SKILL.md that still carries one is an ordinary readable skill: it
