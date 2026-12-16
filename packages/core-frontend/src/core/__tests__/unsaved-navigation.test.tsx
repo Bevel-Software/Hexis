@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useNavigate, type Location } from 'react-router-dom';
+import { render, screen, fireEvent, cleanup, within, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, type Location } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { ConfirmProvider } from '../../shared/components';
 import { UnsavedNavigationProvider } from '../unsaved-navigation';
@@ -75,14 +75,27 @@ function RemovableEditorPage() {
 function tree(routes: React.ReactNode) {
   // The same shape the app shell renders: the provider's route location feeds
   // <Routes> directly, and a probe span reads out the pathname under test.
+  // The address probe sits OUTSIDE <Routes>, so it reads the router's live
+  // location, the one the decline's homing navigation moves.
   return (routeLocation: Location) => (
     <>
       <span data-testid="route-location">{routeLocation.pathname}</span>
       <span data-testid="route-tail">
         {routeLocation.hash} {routeLocation.state ? JSON.stringify(routeLocation.state) : ''}
       </span>
+      <LiveAddress />
       <Routes location={routeLocation}>{routes}</Routes>
     </>
+  );
+}
+
+/** The live router address: the URL as the browser (or memory history) holds
+    it, held route or not. The decline's restore lands HERE, not on the held
+    route the provider renders. */
+function LiveAddress() {
+  const location = useLocation();
+  return (
+    <span data-testid="live-address">{`${location.pathname}?${location.search}#${location.hash}`}</span>
   );
 }
 
@@ -149,7 +162,7 @@ describe('UnsavedNavigationProvider', () => {
     // typed text are exactly as they were, and nothing is held anymore.
     expect(screen.getByTestId('page-a')).toBeInTheDocument();
     expect(screen.getByLabelText('draft-a')).toHaveValue('typed words');
-    await waitForTracked(() => expect(screen.getByTestId('route-location').textContent).toBe('/a'));
+    await waitForLiveAddress('/a?#');
 
     // Regression (a real-browser catch): the router's location update and the
     // answer's state updates are not one batch in a running app, so a render
@@ -282,7 +295,7 @@ describe('UnsavedNavigationProvider', () => {
     fireEvent.click(screen.getByRole('button', { name: 'history-back' }));
     expect(await question()).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await waitForTracked(() => expect(screen.getByTestId('route-location').textContent).toBe('/a'));
+    await waitForLiveAddress('/a?#');
     await new Promise((resolve) => setTimeout(resolve, 30));
 
     // The declined step must not have rewritten history: back again reaches
@@ -305,13 +318,15 @@ describe('UnsavedNavigationProvider', () => {
     expect(await question()).toBeInTheDocument();
     expect(screen.getByTestId('route-tail').textContent).toContain('rerender');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await waitForTracked(() => expect(screen.getByTestId('route-location').textContent).toBe('/a'));
+    await waitForLiveAddress('/a?#');
 
     // A hash-only step (an in-page anchor) is the same page: it never asks,
-    // the address adopts the fragment, and the draft survives.
+    // the address adopts the fragment, and the draft survives. The click
+    // waits for the declined navigation's address to be back first: a hash
+    // step fired mid-restore would race the restoration, not the guard.
     fireEvent.click(screen.getByRole('button', { name: 'hash-step' }));
     expect(screen.queryByText(/are not saved/)).toBeNull();
-    await waitForTracked(() => expect(screen.getByTestId('route-tail').textContent).toContain('#docs'));
+    await waitFor(() => expect(screen.getByTestId('route-tail').textContent).toContain('#docs'));
     expect(screen.getByTestId('page-a')).toBeInTheDocument();
     expect(screen.getByLabelText('draft-a')).toHaveValue('typed words');
   });
@@ -400,21 +415,12 @@ describe('UnsavedNavigationProvider', () => {
 });
 
 /**
- * Wait out the provider's post-answer settle before asserting on the tracked
- * location: the decline navigates asynchronously after the dialog answers.
+ * Wait until the live router address is back where the decline sent it, and
+ * fail the test if it never gets there: the held route the provider renders
+ * never moves, so only the live address shows the homing navigation landing.
  */
-function waitForTracked(assert: () => void): Promise<void> {
-  return new Promise((resolve) => {
-    const start = Date.now();
-    const tick = () => {
-      try {
-        assert();
-        resolve();
-      } catch {
-        if (Date.now() - start > 1000) resolve();
-        else setTimeout(tick, 10);
-      }
-    };
-    setTimeout(tick, 10);
-  });
+function waitForLiveAddress(expected: string): Promise<void> {
+  return waitFor(() =>
+    expect(screen.getByTestId('live-address').textContent).toBe(expected),
+  );
 }
