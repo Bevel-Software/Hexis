@@ -250,8 +250,12 @@ describe('Library skill usage', () => {
   it('ranks plugins by their aggregate uses, keeps ties in order, and omits usage from Personal and locked rows', async () => {
     await renderLibrary(Response.json(skillUsage));
     expect(pluginOrder()).toEqual(['beta', 'alpha', 'charlie', 'empty', 'locked']);
-    // The Personal shortcut keeps its catalog place, ahead of the named rows.
-    expect(row('beta').compareDocumentPosition(row('Personal plugin')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The Personal shortcut carries no plugin counts, so it ranks as a zero:
+    // behind the counted rows, and in its catalog place among the zero-count
+    // rows, between `empty` and `locked`.
+    const personal = row('Personal plugin');
+    expect(row('charlie').compareDocumentPosition(personal) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(personal.compareDocumentPosition(row('empty')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const usage = within(row('alpha')).getByTitle(/8 people used it, 12 uses in total/);
     expect(within(usage).getByText('8')).toBeVisible();
     expect(within(usage).getByText('12')).toBeVisible();
@@ -518,7 +522,19 @@ describe('Library skill usage', () => {
   });
 
   it('does not rank or label a denied plugin even when the catalog links a readable skill to it', async () => {
-    await renderLibrary(Response.json(largeCatalog));
+    // A readable skill linked to `locked` proves the plugin exists and even
+    // carries usage through it, and the answer names counts for the plugin:
+    // the row must still show and rank as nothing, because the caller
+    // cannot read the plugin the counts belong to.
+    const linkedSkill = {
+      name: 'linked-skill', description: '', path: 'Skills/FieldOps/linked-skill',
+      plugins: [{ name: 'locked', linked: true, granted: false }],
+    };
+    await renderLibrary(Response.json({
+      ...largeCatalog,
+      skills: [...largeCatalog.skills, { path: linkedSkill.path, uses: 80, people: 4 }],
+      plugins: [...largeCatalog.plugins, { name: 'locked', uses: 80, people: 4 }],
+    }), [...skills, linkedSkill]);
     expect(within(row('locked')).queryByTitle(usageTitle)).not.toBeInTheDocument();
     // The denied plugin sits last: without counts of its own it keeps the
     // alphabetical base order the ranking starts from.
