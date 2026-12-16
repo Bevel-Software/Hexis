@@ -4,15 +4,35 @@ import {
   pluginOfPath,
   skillUnderRoot,
 } from '@bevel-software/platform-shared';
+import { currentSpaceAddresses } from '../../spaces';
 import type { PluginMembership } from '../services/library.api';
 import type { PluginPrincipals, PluginSummary } from '../services/plugins.api';
 
 /**
+ * The folder under the old top `Plugins/` a catalogue path sits in, read as
+ * a plugin's name, only where that layout is real: the path lies in a
+ * Skills & Tools space kept in a folder of a repository it shares (the old
+ * `Plugins` space). In a space that is its whole repository the plugins
+ * list alone decides, so null there, whatever the space or its folders are
+ * called. While no space is known yet, the old reading stands.
+ */
+export function oldLayoutPluginFolder(cataloguePath: string): string | null {
+  const { spaces } = currentSpaceAddresses();
+  if (spaces.length > 0) {
+    const space = spaces.find(
+      (s) => s.app === 'skills' && (cataloguePath === s.name || cataloguePath.startsWith(`${s.name}/`)),
+    );
+    if (!space || space.folder === '') return null;
+  }
+  return pluginOfPath(cataloguePath, currentKbLayout());
+}
+
+/**
  * The plugin a repository path sits in, by IDENTITY: the summary whose
  * folder holds the path (deepest wins, so a nested plugin beats the scope
- * around it). Before the summaries have loaded — or for a path under a
- * folder the catalog does not list — the folder name stands in, which is
- * what every plugin was called before the manifest became the identity. A
+ * around it). In the old layout, before the summaries have loaded or for
+ * a path under a folder the catalog does not list, the folder name stands
+ * in, which is what every plugin was called before the manifest became the identity. A
  * personal folder is a place, not a plugin: null.
  */
 export function pluginNameForPath(
@@ -22,11 +42,12 @@ export function pluginNameForPath(
   // The catalog is the authority: whatever folder it lists as holding the
   // path names the plugin — under the old `Plugins/` root or in a space of
   // its own repository (`<Space>/<folder>`), which has no such root. Only a
-  // path no listed folder holds falls back to the folder name — and a
-  // personal shelf, which the catalog never lists, to null.
+  // path no listed folder holds, in the old layout only, falls back to the
+  // folder name (see `oldLayoutPluginFolder`), and a personal shelf, which
+  // the catalog never lists, to null.
   const held = pluginHoldingPath(repoPath, summaries);
   if (held) return held.name;
-  const folder = pluginOfPath(repoPath, currentKbLayout());
+  const folder = oldLayoutPluginFolder(repoPath);
   if (folder === null) return null;
   return isPersonalPluginFolder(folder) ? null : folder;
 }
