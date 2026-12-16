@@ -264,6 +264,7 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
             entries={plugins}
             showCreate={filter.kind === 'all'}
             sort={effectiveSort}
+            previewEnabled={!query.trim()}
             onShare={kbDirName ? shareFolder : undefined}
           />
           {visible.length === 0 && plugins.length === 0 ? (

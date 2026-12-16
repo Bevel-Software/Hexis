@@ -42,12 +42,18 @@ export function PluginRows({
   entries,
   showCreate = false,
   sort = 'name',
+  previewEnabled = true,
   onShare,
 }: {
   entries: PluginEntry[];
   showCreate?: boolean;
   /** See `PluginItemSections`: the page's one sort, shared by both bands. */
   sort?: LibrarySort;
+  /**
+   * See `PluginItemSections`: the gallery turns this off while a search
+   * holds the page, since a top list under a query is noise.
+   */
+  previewEnabled?: boolean;
   /**
    * Open Manage access on a plugin's primary folder, repo-relative — the
    * plugin page's `Share`, offered from its row. The dialog itself belongs to
@@ -81,11 +87,17 @@ export function PluginRows({
 
   /**
    * The band's preview, deferred while the ranking is: a collapsed list would
-   * hide exactly the rows the answer will move. `useListPreview` keys on the
-   * location, so the deferral ends when usage settles and the reader sees the
-   * ranked top at once, never a top that reshuffles after expanding.
+   * hide exactly the rows the answer will move. It also stays off while the
+   * plugin index is still loading with no summaries in hand — the rows the
+   * catalog already proves are on screen, and the loading note sits under
+   * all of them — and while a search holds the page. `useListPreview` keys
+   * on the location, so the deferral ends when usage settles and the reader
+   * sees the ranked top at once, never a top that reshuffles after expanding.
    */
-  const preview = useListPreview(!waitingForUsage, entries.filter((entry) => entry.name !== null).length);
+  const preview = useListPreview(
+    previewEnabled && !(pluginsLoading && pluginSummaries.length === 0) && !waitingForUsage,
+    entries.filter((entry) => entry.name !== null).length,
+  );
   const sortedEntries = rankByUsage && skillUsage?.countsByPlugin
     ? [...entries].sort((a, b) => (skillUsage.countsByPlugin!.get(b.name ?? '')?.uses ?? 0) - (skillUsage.countsByPlugin!.get(a.name ?? '')?.uses ?? 0))
     : entries;
