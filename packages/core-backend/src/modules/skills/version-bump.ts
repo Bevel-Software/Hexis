@@ -93,13 +93,16 @@ interface VersionLine {
 }
 
 /**
- * The first `version:` line inside the `metadata:` mapping, read line by
- * line so the SAME scan reads the value and places its replacement. A
- * version at the top level or under another key is not the platform's and
- * is left alone.
+ * The first `version:` line that is a DIRECT child of the `metadata:`
+ * mapping, read line by line so the SAME scan reads the value and places
+ * its replacement. The direct children all sit at the mapping's own indent
+ * (the first child line sets it); a `version:` deeper inside, under an
+ * author note or any other key, is not the platform's and is left alone,
+ * as is a version at the top level.
  */
 function findMetadataVersion(block: string): VersionLine | null {
   let inMetadata = false;
+  let childIndent: string | null = null;
   let offset = 0;
   for (const raw of block.split(/(?<=\n)/)) {
     const ending = /\r?\n$/.exec(raw)?.[0] ?? '';
@@ -108,11 +111,13 @@ function findMetadataVersion(block: string): VersionLine | null {
       inMetadata = true;
     } else if (inMetadata && line.trim() !== '' && !/^\s/.test(line)) {
       break; // a column-0 key ends the metadata mapping
-    } else if (inMetadata) {
-      const match = /^(\s+version:[ \t]*)(.*)$/.exec(line);
-      const value = match === null ? null : unquote(match[2]!);
-      if (match !== null && value !== null) {
-        return { value, offset, text: line, ending, tail: match[2]! };
+    } else if (inMetadata && line.trim() !== '') {
+      if (childIndent === null && !/^\s*#/.test(line)) childIndent = /^ */.exec(line)![0];
+      const head = `${childIndent ?? ''}version:`;
+      if (line.startsWith(head)) {
+        const tail = line.slice(head.length).replace(/^[ \t]+/, '');
+        const value = unquote(tail);
+        if (value !== null) return { value, offset, text: line, ending, tail };
       }
     }
     offset += raw.length;
@@ -131,10 +136,13 @@ function replaceSkillVersion(content: string, nextVersion: string): string | nul
   if (line === null) return null;
   const quote = /^(["'])/.exec(line.tail.trim())?.[1] ?? '';
   const comment = /(\s+#.*)$/.exec(line.tail)?.[1] ?? '';
+  // Without a comment the tail's trailing whitespace is what is left of it,
+  // and stays: only the version value is replaced.
+  const trailing = comment !== '' ? comment : line.tail.slice(line.tail.trimEnd().length);
   const value = quote !== '' ? `${quote}${nextVersion}${quote}` : nextVersion;
   // The frontmatter block starts right after the opening fence's line break.
   const blockStart = content.indexOf('\n') + 1;
-  const replaced = line.text.slice(0, line.text.length - line.tail.length) + value + comment;
+  const replaced = line.text.slice(0, line.text.length - line.tail.length) + value + trailing;
   return (
     content.slice(0, blockStart + line.offset) +
     replaced + line.ending +
