@@ -347,7 +347,7 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
     // hexis-only `.tool` manuals under their extension folder.
     if (p.folder) {
       // The catalog dedupes same-named skills, so a plugin folder can hold a
-      // SKILL.md no catalog entry names — and outside `skills/` the folder
+      // SKILL.md no catalog entry names, and outside `skills/` the folder
       // copy below would ship its files whatever the validation said. Judge
       // every SKILL.md folder this copy could carry (a skill folder is a
       // leaf, as the catalog scans them) before the copy: the same verdict,

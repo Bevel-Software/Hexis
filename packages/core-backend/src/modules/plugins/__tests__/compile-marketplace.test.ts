@@ -243,7 +243,7 @@ describe('compileMarketplace', () => {
     // `handbook` shares its name with the shared `pitch` skill, so the catalog
     // lists only the shared one and the compile's verdict loop never sees the
     // inline copy. The folder sits outside `skills/`, so the plugin's own-files
-    // copy would ship it with bytes nobody judged — the one path a name clash
+    // copy would ship it with bytes nobody judged, the one path a name clash
     // left open.
     await write('Plugins/GTM/handbook/SKILL.md', `---\nname: pitch\ndescription: ${'B'.repeat(1087)}\n---\n\n# Handbook\n`);
     await write('Plugins/GTM/handbook/scripts/run.py', 'print(1)\n');
