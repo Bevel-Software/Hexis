@@ -8,7 +8,7 @@ import { urlForLibraryItem } from '../routes/library-paths';
 import { useWorkspace } from '../../workspace';
 import { personalPluginName } from '../utils/personal-plugin';
 import { EmptySkillsNudge, PluginBreadcrumb, PluginItemSections, PageNote,
-  RemoveLibraryItemDialog,
+  RemoveLibraryItemDialog, SkillUsageRetentionNote,
 } from './plugin-page-parts';
 import { PageActions } from './PageActions';
 import { PendingItemReview } from './PendingItemReview';
@@ -137,6 +137,7 @@ export function PersonalPluginPage() {
         </div>
       </div>
 
+      {(skillItems.length > 0) && <SkillUsageRetentionNote />}
       <PluginItemSections
         skillItems={skillItems}
         toolItems={toolItems}

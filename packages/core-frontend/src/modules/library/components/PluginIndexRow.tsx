@@ -7,6 +7,12 @@ import { NameWithBadges } from './NameWithBadges';
 export interface PluginIndexRowProps {
   label: string;
   /**
+   * The usage counts, as a `UsageCounts` node, rendered under the
+   * description, never in `meta`, so the row's accessible name stays a
+   * sentence about the plugin and not about its counters.
+   */
+  usage?: ReactNode;
+  /**
    * The `Owner` and `Private` chips — LEADING the row's trailing group, on
    * the counts' line.
    *
@@ -65,6 +71,7 @@ export interface PluginIndexRowProps {
  */
 export function PluginIndexRow({
   label,
+  usage,
   badge,
   description,
   meta,
@@ -84,7 +91,12 @@ export function PluginIndexRow({
       // that a bare string cannot: the name carries its full self in `title`,
       // so a plugin whose name does not fit can still be read.
       label={<NameWithBadges name={label} />}
-      description={description}
+      description={usage ? (
+        <>
+          {description && <span className="block truncate">{description}</span>}
+          <span className="mt-0.5 block">{usage}</span>
+        </>
+      ) : description}
       // One line at the row's right edge, in reading order: what this plugin
       // is to you, then how much is in it, then the state of your access.
       // `ListRow` centres the group against the row, so a two-line title

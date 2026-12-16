@@ -1,6 +1,7 @@
 import { ExternalLink, Users } from 'lucide-react';
 import { Badge, Surface } from '../../../shared/components';
 import { cn } from '../../../lib/utils';
+import type { ReactNode } from 'react';
 import { ItemMenuFrame } from './ItemActionsMenu';
 import { NameWithBadges } from './NameWithBadges';
 import { StatusDot } from './StatusDot';
@@ -17,6 +18,12 @@ export type LibraryCardProps = LibraryCardCommonProps &
     | {
         kind: 'skill';
         flavor?: never;
+        /**
+         * The usage counts, as a `UsageCounts` node. Absent when the surface
+         * has no usage answer, or the item is a proposal (a proposal has no
+         * released folder for events to name.
+         */
+        usage?: ReactNode;
         /**
          * Open Manage access on the skill's own folder — the skill page's
          * `Share`, offered from the card. Absent when the surface the card is
@@ -40,6 +47,8 @@ export type LibraryCardProps = LibraryCardCommonProps &
          * on the card beside `In review`.
          */
         flavor: 'mcp' | 'utcp';
+        /** Never. Tools carry no usage of their own (see the skill variant). */
+        usage?: never;
         /**
          * Never. Access to a tool is decided at the plugin that carries it, so
          * a tool card has nothing of its own to share. Stated in the type, so a
@@ -122,6 +131,7 @@ export function LibraryCard({
   owned,
   status,
   version,
+  usage,
   pending,
   linkedHome,
   onOpen,
@@ -238,16 +248,14 @@ export function LibraryCard({
         <span className="line-clamp-2 text-detail text-ink-muted">{description}</span>
       )}
 
-      {/* The foot exists only when it has something to say. An empty strip
-          still costs the two lines of description their room, so a healthy
-          skill with no version simply ends after its description — which is
-          what makes the cards that DO carry a note stand out at a glance. */}
+      {/* Do not reserve foot space on cards with no usage, status, version or proposal. */}
       {/* A proposal's foot names the person the decision is between. "Waiting
           on approval" to its author and "waiting on you" to whoever can give
           it are the same fact told to the two people who can act on it — and
           neither is served by the generic status line above. */}
-      {(footNote || version || pending) && (
-        <span className="mt-auto flex items-center gap-1.5 pt-2 text-meta text-ink-faint">
+      {(usage || footNote || version || pending) && (
+        <span className={cn('mt-auto flex items-center gap-1.5 pt-2 text-meta text-ink-faint', usage && 'flex-wrap')}>
+          {usage}
           {pending && (
             <span className="truncate font-semibold text-wait">
               {pending.mine

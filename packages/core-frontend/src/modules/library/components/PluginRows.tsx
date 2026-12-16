@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ExternalLink, UserPlus, Users } from 'lucide-react';
-import { Badge, Banner } from '../../../shared/components';
+import { ChevronDown, ChevronUp, ExternalLink, UserPlus, Users } from 'lucide-react';
+import { Badge, Banner, Button } from '../../../shared/components';
+import { cn } from '../../../lib/utils';
 import { useAdmin } from '../../admin';
 import { useLibrary, workspaceHasNoPlugins } from '../state/library-data';
 import { LIBRARY_ROOT, pathForPlugin } from '../routes/library-paths';
@@ -10,6 +11,9 @@ import { AlreadyReadableError, requestPluginAccess } from '../services/plugins.a
 import { useLibraryToast } from '../state/toast.context';
 import { firstNames, joinNames } from '../utils/names';
 import type { PluginEntry } from '../utils/plugin-entries';
+import { useListPreview } from '../hooks/useListPreview';
+import type { LibrarySort } from '../utils/skill-usage';
+import { UsageCounts } from './UsageCounts';
 import type { ItemAction } from './ItemActionsMenu';
 import { EmptyStateAction } from './plugin-page-parts';
 import { PluginIndexRow } from './PluginIndexRow';
@@ -37,10 +41,13 @@ import { NewPluginDialog } from './NewPluginDialog';
 export function PluginRows({
   entries,
   showCreate = false,
+  sort = 'name',
   onShare,
 }: {
   entries: PluginEntry[];
   showCreate?: boolean;
+  /** See `PluginItemSections`: the page's one sort, shared by both bands. */
+  sort?: LibrarySort;
   /**
    * Open Manage access on a plugin's primary folder, repo-relative — the
    * plugin page's `Share`, offered from its row. The dialog itself belongs to
@@ -52,13 +59,49 @@ export function PluginRows({
   onShare?(folder: string): void;
 }) {
   const lib = useLibrary();
-  const { pluginsLoading, pluginsError, pluginSummaries, reload, reloadPlugins } = lib;
+  const { pluginsLoading, pluginsError, pluginSummaries, reload, reloadPlugins, skillUsage, skillUsageLoading, skillUsageTimedOut } = lib;
   const { isAdmin } = useAdmin();
   const navigate = useNavigate();
   const toast = useLibraryToast();
   const [newPluginOpen, setNewPluginOpen] = useState(false);
+  const listId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
   /** Plugins this reader has asked to join since the page loaded. */
   const [justRequested, setJustRequested] = useState<readonly string[]>([]);
+
+  /**
+   * Ranking, not sorting-by-default: with counts in hand the band orders
+   * itself by uses, ties in the alphabetical order `pluginEntriesFor` built.
+   * A band still waiting for its answer, or answered late, keeps the catalog
+   * order (a count that arrived after one second is a LABEL, not permission
+   * to move rows the reader already read.
+   */
+  const rankByUsage = sort === 'most-used' && !!skillUsage?.countsByPlugin && !skillUsageTimedOut;
+  const waitingForUsage = sort === 'most-used' && skillUsageLoading && entries.length > 0;
+
+  /**
+   * The band's preview, deferred while the ranking is: a collapsed list would
+   * hide exactly the rows the answer will move. `useListPreview` keys on the
+   * location, so the deferral ends when usage settles and the reader sees the
+   * ranked top at once, never a top that reshuffles after expanding.
+   */
+  const preview = useListPreview(!waitingForUsage, entries.filter((entry) => entry.name !== null).length);
+  const sortedEntries = rankByUsage && skillUsage?.countsByPlugin
+    ? [...entries].sort((a, b) => (skillUsage.countsByPlugin!.get(b.name ?? '')?.uses ?? 0) - (skillUsage.countsByPlugin!.get(a.name ?? '')?.uses ?? 0))
+    : entries;
+  const shownEntries = preview && !preview.expanded
+    ? sortedEntries.filter((entry) => entry.name !== null).slice(0, preview.limit)
+    : sortedEntries;
+
+  /** Usage belongs only on a row the reader can open: a member row, or a
+   * catalog row the listing vouched for with `canRead`. A row the caller
+   * cannot read gets no counts (what it is used for is not their business,
+   * and the server never sent a number for it anyway. */
+  function usageOf(entry: PluginEntry) {
+    if (!skillUsage?.countsByPlugin || entry.name === null) return undefined;
+    if (entry.summary ? entry.summary.canRead !== true : !entry.member) return undefined;
+    return skillUsage.countsByPlugin.get(entry.name);
+  }
 
   /**
    * The locked page's button, as a menu item. Identical wiring on purpose —
@@ -149,13 +192,42 @@ export function PluginRows({
   const loading = pluginsLoading && pluginSummaries.length === 0;
   if (!offerCreate && !pluginsError && !loading && entries.length === 0) return null;
 
+  function disclosure(atTop: boolean) {
+    if (!preview) return null;
+    return (
+      <Button
+        variant="quiet"
+        size="sm"
+        aria-expanded={preview.expanded}
+        aria-controls={listId}
+        trailingIcon={preview.expanded ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
+        onClick={() => {
+          if (atTop) headingRef.current?.focus({ preventScroll: true });
+          preview.toggle();
+        }}
+      >
+        {preview.expanded ? 'Show fewer plugins' : `Show all ${entries.filter((entry) => entry.name !== null).length} plugins`}
+      </Button>
+    );
+  }
+
   return (
     <section className="mt-7">
-      <div className="mb-2.5 flex items-baseline gap-2">
-        <h2 className="text-label uppercase text-ink-faint">Plugins</h2>
+      <div className="group/band mb-2.5 flex items-baseline gap-2">
+        <h2 ref={headingRef} tabIndex={preview ? -1 : undefined} className="text-label uppercase text-ink-faint">Plugins</h2>
         {entries.length > 0 && (
-          <span className="text-meta tabular-nums text-ink-faint">{entries.length}</span>
+          <span
+            className={cn(
+              'text-meta tabular-nums text-ink-faint',
+              !preview && 'opacity-0 transition-opacity group-hover/band:opacity-100 group-focus-within/band:opacity-100',
+            )}
+          >
+            {preview && !preview.expanded
+              ? `${preview.limit} of ${entries.filter((entry) => entry.name !== null).length}`
+              : entries.filter((entry) => entry.name !== null).length}
+          </span>
         )}
+        {preview?.expanded && <div className="ml-auto">{disclosure(true)}</div>}
       </div>
 
       {pluginsError && (
@@ -178,24 +250,29 @@ export function PluginRows({
       )}
 
       {loading && <p className="mb-2 text-ui text-ink-faint">Loading plugins…</p>}
-      {entries.length > 0 && (
-        <div className="flex flex-col gap-1.5">
-          {entries.map((entry) => (
-            <PluginIndexRow
-              key={entry.name ?? ':yours'}
-              label={entry.label}
-              badge={badgesOf(entry)}
-              {...describe(entry)}
-              trailing={trailingOf(
-                entry,
-                entry.name !== null && justRequested.includes(entry.name),
-              )}
-              actions={actionsOf(entry)}
-              onOpen={() => openEntry(entry)}
-            />
-          ))}
+      {shownEntries.length > 0 && (
+        <div id={listId} className="flex flex-col gap-1.5">
+          {shownEntries.map((entry) => {
+            const usage = usageOf(entry);
+            return (
+              <PluginIndexRow
+                key={entry.name ?? ':yours'}
+                label={entry.label}
+                usage={usage && skillUsage ? <UsageCounts days={skillUsage.days} {...usage} /> : undefined}
+                badge={badgesOf(entry)}
+                {...describe(entry)}
+                trailing={trailingOf(
+                  entry,
+                  entry.name !== null && justRequested.includes(entry.name),
+                )}
+                actions={actionsOf(entry)}
+                onOpen={() => openEntry(entry)}
+              />
+            );
+          })}
         </div>
       )}
+      {preview && <div className="mt-2 flex justify-center">{disclosure(false)}</div>}
 
       {newPluginOpen && (
         <NewPluginDialog

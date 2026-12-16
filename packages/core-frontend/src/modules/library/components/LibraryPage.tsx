@@ -8,17 +8,23 @@ import { useWorkspace } from '../../workspace';
 import { EVERYONE_TEAM, emptyMessageFor, filterLibraryItems, type LibraryFilter } from '../utils/status';
 import { pluginEntriesFor } from '../utils/plugin-entries';
 import { personalPluginName } from '../utils/personal-plugin';
-import { Banner, TextField } from '../../../shared/components';
+import { Banner, Button, TextField } from '../../../shared/components';
 import { cn } from '../../../lib/utils';
 import { HEADER_BAND, PAGE_HEADER_TESTID, TITLE_INK_ROOM } from '../../../shared/theme/header';
 import { ManageAccessDialog } from '../../access/components/ManageAccessDialog';
 import { offersManageAccess } from '../../access';
 import { useAdmin } from '../../admin';
 import { CreatorWelcomePage } from '../../onboarding/components/CreatorWelcomePage';
-import { PluginItemSections } from './plugin-page-parts';
+import { PluginItemSections, SkillUsageRetentionNote } from './plugin-page-parts';
 import { PluginRows } from './PluginRows';
 import { ManagedPluginRequests } from './ManagedPluginRequests';
 import { PendingItemReview } from './PendingItemReview';
+import type { LibrarySort } from '../utils/skill-usage';
+
+const SORT_OPTIONS = [
+  { value: 'most-used', label: 'Most used' },
+  { value: 'name', label: 'A–Z' },
+] as const;
 
 /**
  * The Library gallery — Everything (the root), Owned by me, and a team's
@@ -78,6 +84,8 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
    * can be open anyway.
    */
   const [manageTarget, setManageTarget] = useState<FileTreeEntry | null>(null);
+  /** The gallery's one sort, both bands. Catalog order until the reader asks. */
+  const [sort, setSort] = useState<LibrarySort>('most-used');
 
   /**
    * A repo-relative folder as the access dialog addresses it — the same entry
@@ -174,9 +182,31 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
           onChange={(e) => setQuery(e.target.value)}
         />
       </div>
-      <p className="mt-0.5 text-ui text-ink-muted">
-        {data.loading ? '…' : `${count} ${count === 1 ? 'item' : 'items'}`}
-      </p>
+      <div className="mt-0.5 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-ui text-ink-muted">
+          {data.loading ? '…' : `${count} ${count === 1 ? 'item' : 'items'}`}
+          {/* Only when usage is here: before the answer the cards say nothing
+              about use, so the line would promise what the page does not show. */}
+          {data.skillUsage && ` · numbers for the last ${data.skillUsage.days} ${data.skillUsage.days === 1 ? 'day' : 'days'}`}
+        </p>
+        <div role="group" aria-label="Sort by" className="ml-auto flex items-center gap-2">
+          <span aria-hidden="true" className="text-meta text-ink-muted">Sort by:</span>
+          <div className="flex gap-0.5 rounded-full bg-sunken p-0.5">
+            {SORT_OPTIONS.map(({ value, label }) => (
+              <Button
+                key={value}
+                variant="quiet"
+                size="tiny"
+                className={cn('px-2.5', sort === value && 'bg-surface text-ink shadow-card')}
+                aria-pressed={sort === value}
+                onClick={() => setSort(value)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+        </div>
+      </div>
       {/* Everyone is not a group but the organisation: say what the page
           holds, because the name alone reads like one more team. Only
           once the list has settled and names it — while it loads, or
@@ -222,9 +252,11 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
         </div>
       ) : (
         <div className="pb-14">
+          {(plugins.length > 0 || visible.some((item) => item.kind === 'skill')) && <SkillUsageRetentionNote />}
           <PluginRows
             entries={plugins}
             showCreate={filter.kind === 'all'}
+            sort={query.trim() ? 'name' : sort}
             onShare={kbDirName ? shareFolder : undefined}
           />
           {visible.length === 0 && plugins.length === 0 ? (
@@ -247,6 +279,8 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
               onShare={kbDirName ? (item) => shareFolder(item.path) : undefined}
               hideEmpty
               emptySkills=""
+              sort={query.trim() ? 'name' : sort}
+              previewEnabled={!query.trim()}
             />
           )}
         </div>

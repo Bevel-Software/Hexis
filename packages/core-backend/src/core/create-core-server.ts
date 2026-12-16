@@ -50,8 +50,10 @@ import {
   registerSkillsTools,
   createSkillsRoutes,
   createSkillAccessRequestRoutes,
+  createSkillUsageRoutes,
   AllowedToolsChecker,
 } from '../modules/skills/index.js';
+import { retentionDaysFrom } from '../modules/audit/index.js';
 import {
   createPluginCreationRoutes,
   createPluginsRoutes,
@@ -826,6 +828,26 @@ export async function createCoreServer(
     '/api',
     core.authMiddleware,
     createSkillsRoutes(core.skillService, core.kb, core.pendingSkillsService, core.pluginLinkIndex, core.accessControl, allowedToolsChecker),
+  );
+  // Skill usage for the Library's most-used sort: per-skill and per-plugin
+  // counts, read from the audit log's ok skill events. Its own path (a path
+  // under /api/skills/ would collide with GET /api/skills/:name. Counts name
+  // only what the caller can read: the skills come from the same filtered
+  // catalog `GET /api/skills` answers from, and the plugin totals use the
+  // same read verdict `GET /api/plugins` answers with.
+  app.use(
+    '/api',
+    core.authMiddleware,
+    createSkillUsageRoutes({
+      skills: core.skillService,
+      audit: core.agentAuditService,
+      pluginMembership: {
+        links: core.pluginLinkIndex,
+        gate: core.accessControl,
+        workspaceId: () => core.kb.defaultWorkspaceId(),
+      },
+      retentionDays: () => retentionDaysFrom(core.settings.resolve('auditRetentionDays')),
+    }),
   );
   // Asking for write on a shared skill — the join-request machinery pointed
   // at a skill folder. Same JWT gate, same fail-closed shape.

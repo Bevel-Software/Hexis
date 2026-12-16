@@ -1,15 +1,19 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useContext, useId, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Funnel, RotateCw, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Funnel, RotateCw, Trash2 } from 'lucide-react';
 import { useAdmin } from '../../admin';
 import { cn } from '../../../lib/utils';
 import { Banner, Button, Dialog, IconButton } from '../../../shared/components';
 import { pathForPluginsIndex } from '../routes/library-paths';
+import { LibraryContext } from '../state/library-context';
 import type { LibraryItem } from '../state/library-data';
+import { skillUsageCounts, skillUses, type LibrarySort } from '../utils/skill-usage';
+import { useListPreview } from '../hooks/useListPreview';
 import { linkedHomeOf } from '../utils/status';
 import { removeLibraryItem } from '../services/library.api';
 import { unlinkSkill } from '../services/plugins.api';
 import { LibraryCard } from './LibraryCard';
+import { UsageCounts } from './UsageCounts';
 
 /**
  * The furniture a plugin page is made of, shared by the two pages that are one.
@@ -69,12 +73,18 @@ export function PluginBreadcrumb() {
 export function PluginSection({
   title,
   count,
+  countVisible = false,
+  preview,
   controls,
   controlsActive = false,
   children,
 }: {
   title: string;
   count: number;
+  /** Keep the count visible without hover or focus (for a band a preview truncates). */
+  countVisible?: boolean;
+  /** The band's collapsed preview (see {@link useListPreview}). Absent: no preview. */
+  preview?: ReturnType<typeof useListPreview>;
   /** Filter / refresh, right of the count. Fades with it. */
   controls?: ReactNode;
   /**
@@ -85,17 +95,51 @@ export function PluginSection({
   controlsActive?: boolean;
   children: ReactNode;
 }) {
+  const listId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  function disclosure(atTop: boolean) {
+    if (!preview) return null;
+    const Chevron = preview.expanded ? ChevronUp : ChevronDown;
+    const name = title.toLowerCase();
+    return (
+      <Button
+        variant="quiet"
+        size="sm"
+        className="scroll-m-1 bg-surface text-ink"
+        aria-expanded={preview.expanded}
+        aria-controls={listId}
+        trailingIcon={<Chevron size={13} aria-hidden="true" />}
+        onClick={({ currentTarget, detail }) => {
+          if (atTop) headingRef.current?.focus({ preventScroll: true });
+          const keepInView = !preview.expanded && detail === 0;
+          preview.toggle();
+          if (keepInView) {
+            // The new rows can move the focused control out of view.
+            requestAnimationFrame(() => {
+              if (document.activeElement === currentTarget) currentTarget.scrollIntoView({ block: 'nearest' });
+            });
+          }
+        }}
+      >
+        {preview.expanded ? `Show fewer ${name}` : `Show all ${count} ${name}`}
+      </Button>
+    );
+  }
+
   return (
     <section className="mt-7">
-      <div className="group/band mb-2.5 flex items-center gap-2">
-        <h2 className="text-label uppercase text-ink-faint">{title}</h2>
+      <div className="group/band mb-2.5 flex flex-wrap items-center gap-2">
+        <h2 ref={headingRef} tabIndex={preview ? -1 : undefined} className="text-label uppercase text-ink-faint">
+          {title}
+        </h2>
         <span
           className={cn(
-            'text-meta tabular-nums text-ink-faint opacity-0 transition-opacity',
-            'group-hover/band:opacity-100 group-focus-within/band:opacity-100',
+            'text-meta tabular-nums text-ink-faint',
+            !countVisible && !preview && 'opacity-0 transition-opacity group-hover/band:opacity-100 group-focus-within/band:opacity-100',
           )}
         >
-          {count}
+          {preview && !preview.expanded ? `${preview.limit} of ${count}` : count}
         </span>
         {controls && (
           <span
@@ -109,8 +153,10 @@ export function PluginSection({
             {controls}
           </span>
         )}
+        {preview?.expanded && <div className="ml-auto">{disclosure(true)}</div>}
       </div>
-      {children}
+      <div id={listId}>{children}</div>
+      {preview && <div className="mt-2 flex justify-center">{disclosure(false)}</div>}
     </section>
   );
 }
@@ -124,6 +170,7 @@ export function PluginSection({
  */
 export function CardGrid({
   items,
+  skillUsage,
   onOpen,
   onShare,
   onRemove,
@@ -132,6 +179,8 @@ export function CardGrid({
   linkedRoots,
 }: {
   items: LibraryItem[];
+  /** The usage counts the skill cards label themselves with. Absent: no card carries counts. */
+  skillUsage?: import('../services/library.api').SkillUsage;
   onOpen(item: LibraryItem): void;
   /**
    * Open Manage access on a SKILL's own folder — the skill page's `Share`,
@@ -200,6 +249,7 @@ export function CardGrid({
         // to know: both are corner controls on the same card, and two things
         // pinned to the same corner is one thing you cannot click.
         const menued = item.kind === 'skill' && !!onShare && !item.pending;
+        const counts = skillUsageCounts(item, skillUsage);
         const kindProps =
           item.kind === 'integration'
             ? ({
@@ -208,6 +258,7 @@ export function CardGrid({
               } as const)
             : ({
                 kind: 'skill',
+                usage: skillUsage && counts ? <UsageCounts days={skillUsage.days} {...counts} /> : undefined,
                 onShare: menued ? () => onShare!(item) : undefined,
               } as const);
         const card = (
@@ -365,6 +416,8 @@ export function PluginItemSections({
   hideEmpty = false,
   skillControls,
   skillControlsActive = false,
+  sort,
+  previewEnabled = true,
   linkedIn,
   linkedRoots,
 }: {
@@ -399,6 +452,13 @@ export function PluginItemSections({
   /** One of `skillControls` is mid-act — keep the row visible. See `PluginSection`. */
   skillControlsActive?: boolean;
   /**
+   * The page's skill sort: `most-used` keeps the usage ranking, `name` the
+   * alphabetical order. Absent (plugin page): catalog order only.
+   */
+  sort?: LibrarySort;
+  /** The collapsed preview, off while a search result (a top list under a query is noise). */
+  previewEnabled?: boolean;
+  /**
    * Drop a band with nothing in it instead of showing its empty state.
    *
    * A PLUGIN says "No skills yet" because the absence is a fact about that
@@ -407,12 +467,26 @@ export function PluginItemSections({
    */
   hideEmpty?: boolean;
 }) {
+  const { skillUsage, skillUsageLoading, skillUsageTimedOut } = useContext(LibraryContext) ?? {};
+  // A late answer labels rows but must not re-rank: the timed-out page shows
+  // catalog order, and only a fast refresh's counts rank it again.
+  const rankedUsage = skillUsageTimedOut ? undefined : skillUsage;
+  const waitingForUsage = sort === 'most-used' && skillUsageLoading;
+  const preview = useListPreview(previewEnabled && !waitingForUsage, skillItems.length);
+  const sortedSkills = sort === 'name'
+    ? [...skillItems].sort((a, b) => a.name.localeCompare(b.name))
+    : rankedUsage
+      ? [...skillItems].sort((a, b) => skillUses(b, rankedUsage) - skillUses(a, rankedUsage))
+      : skillItems;
+  const visibleSkills = preview && !preview.expanded ? sortedSkills.slice(0, preview.limit) : sortedSkills;
   return (
     <>
       {!(hideEmpty && skillItems.length === 0) && (
         <PluginSection
           title="Skills"
           count={skillItems.length}
+          countVisible={skillUsageLoading || !!preview}
+          preview={preview}
           controls={skillControls}
           controlsActive={skillControlsActive}
         >
@@ -424,7 +498,8 @@ export function PluginItemSections({
             )
           ) : (
             <CardGrid
-              items={skillItems}
+              items={visibleSkills}
+              skillUsage={skillUsage}
               onOpen={onOpen}
               onShare={onShare}
               onRemove={onRemove}
@@ -452,6 +527,7 @@ export function PluginItemSections({
           )}
         </PluginSection>
       )}
+
     </>
   );
 }
@@ -715,5 +791,22 @@ export function BandControls({
         </IconButton>
       )}
     </>
+  );
+}
+
+/**
+ * One sentence, once per page, when the audit keeps fewer days than the
+ * usage window asks for: the numbers may understate the past. The note sits
+ * at the top of the page (before the bands it qualifies) and never on a
+ * card or row, where it would repeat a fact the page already owns.
+ */
+export function SkillUsageRetentionNote() {
+  const usage = useContext(LibraryContext)?.skillUsage;
+  if (!usage || usage.retentionDays == null || usage.retentionDays >= usage.days) return null;
+  return (
+    <Banner tone="neutral" role="status" className="mb-6">
+      Audit retention is set to {usage.retentionDays} {usage.retentionDays === 1 ? 'day' : 'days'}. Counts may
+      omit older uses of the last {usage.days} {usage.days === 1 ? 'day' : 'days'}.
+    </Banner>
   );
 }

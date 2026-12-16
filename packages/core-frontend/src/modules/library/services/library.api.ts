@@ -137,6 +137,35 @@ export async function listSkills(): Promise<LibrarySkillSummary[]> {
   return data.skills;
 }
 
+/** The usage counts one skill or plugin carries: people, and inferred uses. */
+export interface SkillUsageCounts {
+  people: number;
+  uses: number;
+}
+
+export interface SkillUsage {
+  days: number;
+  retentionDays: number | null;
+  countsByPath: ReadonlyMap<string, SkillUsageCounts>;
+  /** Absent from an older server, or when the link index could not be read. */
+  countsByPlugin?: ReadonlyMap<string, SkillUsageCounts>;
+}
+
+export async function listSkillUsage(signal: AbortSignal): Promise<SkillUsage> {
+  const { days, retentionDays, skills, plugins } = await handleApiResponse<{
+    days: number;
+    retentionDays: number | null;
+    skills: ({ path: string } & SkillUsageCounts)[];
+    plugins?: ({ name: string } & SkillUsageCounts)[];
+  }>(await authFetch('/api/skill-usage', { signal }));
+  return {
+    days,
+    retentionDays,
+    countsByPath: new Map(skills.map(({ path, people, uses }) => [path, { people, uses }])),
+    countsByPlugin: plugins && new Map(plugins.map(({ name, people, uses }) => [name, { people, uses }])),
+  };
+}
+
 export async function getSkill(name: string): Promise<LibrarySkill> {
   const data = await handleApiResponse<GetSkillPayload>(
     await authFetch(`/api/skills/${encodeURIComponent(name)}`),
