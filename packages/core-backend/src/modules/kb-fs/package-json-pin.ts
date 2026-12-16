@@ -131,7 +131,14 @@ export function pinManifest(
     const deps = manifest[field];
     if (deps === null || typeof deps !== 'object' || Array.isArray(deps)) continue;
     for (const [dep, specifier] of Object.entries(deps as Record<string, unknown>)) {
-      if (typeof specifier !== 'string' || EXACT_SEMVER.test(specifier)) continue;
+      // A specifier that is not a string is a manifest npm itself refuses to
+      // install, so it can never be given an exact version: refuse it like a
+      // range no lockfile resolves.
+      if (typeof specifier !== 'string') {
+        unpinned.push({ field, dep, specifier: String(specifier) });
+        continue;
+      }
+      if (EXACT_SEMVER.test(specifier)) continue;
       const version = isRegistryRange(specifier) ? lockedVersion(lock, dep, specifier) : null;
       if (version === null) {
         unpinned.push({ field, dep, specifier });
@@ -142,7 +149,9 @@ export function pinManifest(
     }
   }
   if (pinned.length === 0) return { text: null, pinned, unpinned };
-  const indent = /^([ \t]+)"/m.exec(manifestText)?.[1] ?? '  ';
+  // No indentation found: the manifest is minified, and JSON.stringify with
+  // no indent keeps it that way.
+  const indent = /^([ \t]+)"/m.exec(manifestText)?.[1] ?? undefined;
   const eol = manifestText.includes('\r\n') ? '\r\n' : '\n';
   let text = JSON.stringify(manifest, null, indent).replace(/\n/g, eol);
   if (/\r?\n$/.test(manifestText)) text += eol;
