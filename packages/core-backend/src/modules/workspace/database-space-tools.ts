@@ -567,11 +567,13 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
           const key = from.space.repositoryKey;
           if (key === null || !path.startsWith(`${kbDirName}/`)) return path;
           const below = path.slice(kbDirName.length + 1);
+          let namesSpace = false;
           try {
-            if (spaces.resolve(branch, below).space !== null) return path;
+            namesSpace = spaces.resolve(branch, below).space !== null;
           } catch {
-            return path;
+            // Its first part is no space's name: a path from the repository's root, translated below.
           }
+          if (namesSpace) return path;
           const bySpace = spaces.spacePathOf(key, below);
           return bySpace === null ? path : `${kbDirName}/${bySpace}`;
         },

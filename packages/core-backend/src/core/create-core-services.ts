@@ -2724,16 +2724,22 @@ async function buildCoreServices(
   // save applies lands without a restart, and the distribution's hook sees
   // every composition.
   // A deployment from before spaces has spaces called after its layout's
-  // folders, and the guide's examples name them. One made since has no such
-  // folders: there an example names a space by its kind.
-  const agentGuideSectionsReader: AgentGuideSectionsReader = () =>
-    agentGuideSections(kb.layout, ports.agentGuide, {
+  // folders, and the guide's examples name them. Where no space of that name
+  // exists (a deployment made since, or one whose first spaces were renamed
+  // or removed) an example names a space by its kind.
+  const agentGuideSectionsReader: AgentGuideSectionsReader = () => {
+    const there = new Set(spaceDirectory.spaces().map((space) => space.name));
+    const named = (folder: string, kind: string): string => (there.has(folder) ? folder : kind);
+    return agentGuideSections(kb.layout, ports.agentGuide, {
       kbDirName,
       defaultBranch: kb.defaultBranchName,
-      ...(firstRepository === null
-        ? { namedAs: { knowledgeBaseDir: '<Knowledge space>', skillsDir: '<Skills & Tools space>', pluginsDir: '<Skills & Tools space>' } }
-        : {}),
+      namedAs: {
+        knowledgeBaseDir: named(kb.layout.knowledgeBaseDir, '<Knowledge space>'),
+        skillsDir: named(kb.layout.skillsDir, '<Skills & Tools space>'),
+        pluginsDir: named(kb.layout.pluginsDir, '<Skills & Tools space>'),
+      },
     });
+  };
   const agentGuide: AgentGuideReader = async () => joinGuideSections(await agentGuideSectionsReader());
   // The Audit log. Records through the proxy below (every call an external
   // agent makes), reads keys through the key service so their shape is

@@ -45,6 +45,7 @@ import {
 import { registerVersionControlTools } from '../modules/version-control/agent-tools/version-control.tools.js';
 import { changeRequestScope, registerChangeRequestReadTools } from '../modules/version-control/agent-tools/change-request-read.tools.js';
 import { createOnboardingRoutes } from '../modules/onboarding/onboarding.routes.js';
+import { ToolError } from '../modules/tool-helpers/index.js';
 import { registerWorkspaceTools } from '../modules/workspace/workspace.tools.js';
 import { registerAgentGuideTool } from '../modules/agent-guide/index.js';
 import { RECOVERY_BOT_EMAIL } from '../modules/version-control/recovery-bot.js';
@@ -546,10 +547,15 @@ export async function createCoreServer(
     embedService: core.embedService,
     kb: core.kb,
     readForTool: workspaceTools.readForTool,
-    // A space kept in the database has no branch.
     branchOf: (repoRelative) => {
-      const place = core.spaces.released.of(repoRelative);
-      return place.space?.repositoryKey === null ? '' : place.branch;
+      // Refuses a path in no space, in the words `read_file` refuses it.
+      const { space, repositoryKey } = core.spaces.directory.resolve(core.kb.defaultBranchName, repoRelative);
+      // A page shown in a chat is a page of a branch, with an address anyone
+      // the chat is shared with could open: a personal space has neither.
+      if (space !== null && repositoryKey === null) {
+        throw new ToolError('A page of a personal space is not shown in a chat. Read it with read_file.', 400);
+      }
+      return core.spaces.released.of(repoRelative).branch;
     },
     // A host's https sandbox cannot load from a plain-http deployment, so
     // the tool answers the text and the app address and says so.

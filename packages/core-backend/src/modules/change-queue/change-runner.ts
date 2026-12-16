@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { JobDeclaration } from '../../contracts/state/index.js';
@@ -108,6 +109,8 @@ export class ChangeRunner {
   private readonly draining = new Map<string, Promise<void>>();
   // eslint-disable-next-line bevel/no-worker-local-state -- the drains of this worker that were asked for while running; the queue is the shared state
   private readonly again = new Set<string>();
+  /** The workspace whose queue the current chain of calls is draining; none outside a drain. */
+  private readonly inside = new AsyncLocalStorage<string>();
 
   constructor(private readonly deps: ChangeRunnerDeps) {}
 
@@ -119,18 +122,24 @@ export class ChangeRunner {
   /** Apply the workspace's waiting entries, in order, until none is left or one fails for good. */
   drain(workspaceId: string): Promise<void> {
     if (this.deps.handles && !this.deps.handles(workspaceId)) return Promise.resolve();
+    // Asked for from inside this queue's own drain (an entry that conflicts
+    // makes a draft of the branch, and making a branch waits for the queue):
+    // that drain is the caller, and waiting for it would never end.
+    if (this.inside.getStore() === workspaceId) return Promise.resolve();
     const running = this.draining.get(workspaceId);
     if (running) {
       // The running drain may already have found the queue empty: it looks once more before it ends.
       this.again.add(workspaceId);
       return running;
     }
-    const run = (async () => {
-      do {
-        this.again.delete(workspaceId);
-        await this.drainNow(workspaceId).catch((err: unknown) => log.error(`the queue of workspace=${workspaceId} could not be read:`, { err }));
-      } while (this.again.has(workspaceId));
-    })().finally(() => this.draining.delete(workspaceId));
+    const run = this.inside
+      .run(workspaceId, async () => {
+        do {
+          this.again.delete(workspaceId);
+          await this.drainNow(workspaceId).catch((err: unknown) => log.error(`the queue of workspace=${workspaceId} could not be read:`, { err }));
+        } while (this.again.has(workspaceId));
+      })
+      .finally(() => this.draining.delete(workspaceId));
     this.draining.set(workspaceId, run);
     return run;
   }

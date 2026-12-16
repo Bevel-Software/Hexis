@@ -27,7 +27,11 @@ export interface EmbedToolsDeps {
   kb: KbContext;
   /** `read_file`'s own read — see {@link ReadForTool}. */
   readForTool: ReadForTool;
-  /** The branch a page is shown from: the default branch of the repository its space is in. `''` for a path in no space. */
+  /**
+   * The branch a page is shown from: the default branch of the repository its
+   * space is in. Throws for a path in no space, and for a page of a personal
+   * space, which no chat may be shown.
+   */
   branchOf: (repoRelative: string) => string;
   /** Whether a chat host's sandbox can load from this deployment's public address at all (https). */
   canBeReached: () => boolean;
@@ -167,10 +171,9 @@ export function registerEmbedTools(
       // may not read, or one that is not there, is refused here in the words
       // `read_file` refuses it — and no token is minted, because the mint is
       // below this line.
-      // A page with no branch of its own (a space kept in the database, or a
-      // path in no space) is read as `read_file` reads it on the default
-      // branch, so it is answered, or refused, in `read_file`'s words.
-      const result = await deps.readForTool(branch || deps.kb.defaultBranchName, wsPath, ctx);
+      // `branchOf` has refused a path in no space and a personal page: what
+      // is left is a page of a repository's default branch.
+      const result = await deps.readForTool(branch, wsPath, ctx);
       const content =
         result.kind === 'text' ? result.text : result.kind === 'image' ? result.note : result.message;
 
