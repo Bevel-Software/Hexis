@@ -1,4 +1,10 @@
-import { DEFAULT_BRANCH, PLUGINS_DIR, type PullRequestSummary } from '@bevel-software/platform-shared';
+import {
+  DEFAULT_BRANCH,
+  PLUGINS_DIR,
+  validateSkillMarkdown,
+  type PullRequestSummary,
+  type SkillValidationDiagnostic,
+} from '@bevel-software/platform-shared';
 import { authFetch } from '../../../lib/api';
 import { handleApiResponse, createBranch } from '../../git';
 import {
@@ -257,22 +263,27 @@ export async function proposeChange(
  * description and version straight out of this frontmatter (`skills.service.ts`
  * `parseSkillFrontmatter`), so a file with no fence at all lists as a card with
  * a blank subtitle and no visible hint that a description is a thing it could
- * have. The fence is the shape of the thing; the emptiness of `description` is
- * the point. `name` is the folder's name, which is what the catalog would fall
- * back to anyway — written out because the Agent Skills format expects it, and
- * so a copy of the file carried elsewhere still says what it is. `version`
- * starts at `1.0.0`: `get_skill` can load a skill by version, and a skill
- * that never declared one has no history to load by.
+ * have. The fence is the shape of the thing. `name` is the folder's name, which
+ * is what the catalog would fall back to anyway, written out because the Agent
+ * Skills format expects it, and so a copy of the file carried elsewhere still
+ * says what it is. `version` starts at `1.0.0`: `get_skill` can load a skill by
+ * version, and a skill that never declared one has no history to load by.
  */
-export function newSkillMarkdown(name: string): string {
+export function newSkillMarkdown(name: string, description: string): string {
   // Quoted: a folder name is free text short of `/` and `\`, and a bare
-  // `#draft` or `a: b` would parse as a comment or a nested mapping.
-  return `---\nname: ${JSON.stringify(name)}\ndescription:\nmetadata:\n  version: "1.0.0"\n---\n\n`;
+  // `#draft` or `a: b` would parse as a comment or a nested mapping. The same
+  // quoting keeps a multi-line description one valid YAML scalar.
+  return `---\nname: ${JSON.stringify(name)}\ndescription: ${JSON.stringify(description)}\nmetadata:\n  version: "1.0.0"\n---\n\n`;
 }
 
 export type CreateSkillInput = {
   /** The skill's name, which becomes its folder name. */
   name: string;
+  /**
+   * The author's description, required: no skill is created without one the
+   * standard accepts, and none is invented on the author's behalf.
+   */
+  description: string;
   userEmail: string;
   userName: string;
 } & (
@@ -309,6 +320,25 @@ export interface CreatedSkill {
 }
 
 /**
+ * The refusal an invalid creation candidate draws, before anything is
+ * provisioned or proposed: the failed rules with their corrections, and the
+ * outcome.
+ */
+export class SkillCreationRefusal extends Error {
+  readonly diagnostics: readonly SkillValidationDiagnostic[];
+  constructor(diagnostics: readonly SkillValidationDiagnostic[]) {
+    super(
+      `This skill cannot be created yet:\n${[
+        ...diagnostics.map((d) => [d.message, d.correction].filter(Boolean).join(' ')),
+        'Nothing was created.',
+      ].join('\n')}`,
+    );
+    this.name = 'SkillCreationRefusal';
+    this.diagnostics = diagnostics;
+  }
+}
+
+/**
  * Make a new, empty skill: `<parentPath>/<name>/SKILL.md`.
  *
  * The folder is not created separately — `writeFile` mkdir's the parents — so
@@ -322,12 +352,21 @@ export interface CreatedSkill {
  * back so they can say which of the two happened rather than guess.
  */
 export async function createEmptySkill(input: CreateSkillInput): Promise<CreatedSkill> {
+  const content = newSkillMarkdown(input.name, input.description);
+  // The folder the file will sit in is named after the skill, so the
+  // name-matching rule is judged against the name itself. The eventual path
+  // is not known yet (a personal folder is provisioned below); diagnostics
+  // name no file. The gate runs BEFORE anything happens: not before the personal
+  // folder is provisioned, before the suggestion branch, before any write:
+  // so an invalid candidate creates nothing at all.
+  const check = validateSkillMarkdown({ text: content, expectedDirectoryName: input.name });
+  if (!check.valid) throw new SkillCreationRefusal(check.errors);
+
   const parentPath =
     'personal' in input
       ? `${PLUGINS_DIR}/${(await ensurePersonalPlugin()).folder}`
       : input.parentPath;
   const repoRelativePath = `${parentPath}/${input.name}/SKILL.md`;
-  const content = newSkillMarkdown(input.name);
 
   if (!('personal' in input) && !input.canWrite) {
     const { branch, kbDirName } = await proposeChange({

@@ -80,6 +80,10 @@ export { useCreatePage } from './hooks/useCreatePage';
 export { useDeletedElsewhere } from './hooks/useDeletedElsewhere';
 export { useMergedWorkspaceTree } from './hooks/useMergedWorkspaceTree';
 export { useOpenChangeRequests } from './hooks/useOpenChangeRequests';
+// Live SKILL.md validation while an editor holds the file open: the page-side
+// half of THE shared validator. The utils file carries the governed-path rule.
+export { useSkillValidation } from './hooks/useSkillValidation';
+export { validateSkillFile } from './utils/skill-validation';
 export { useWorkspaceImageResolver } from './hooks/useWorkspaceImageResolver';
 // What the explorer's `lead` (a hosting app's navigation) may be: a node
 // that renders something. The shell's folder surface narrows its `nav` to it.

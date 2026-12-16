@@ -1,5 +1,30 @@
-import type { WorkspaceInfo, FileTreeEntry } from '@bevel-software/platform-shared';
+import type { WorkspaceInfo, FileTreeEntry, SkillValidationDiagnostic } from '@bevel-software/platform-shared';
 import { authFetch } from '../../../lib/api';
+
+/**
+ * The skill-validation diagnostics a 422 refusal carried, read defensively:
+ * only entries with the three fields every diagnostic must name are kept, so
+ * a malformed body degrades to prose instead of crashing the caller.
+ */
+function readSkillDiagnostics(value: unknown): SkillValidationDiagnostic[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: SkillValidationDiagnostic[] = [];
+  for (const entry of value) {
+    if (
+      typeof entry === 'object'
+      && entry !== null
+      && 'field' in entry
+      && 'code' in entry
+      && 'message' in entry
+      && typeof entry.field === 'string'
+      && typeof entry.code === 'string'
+      && typeof entry.message === 'string'
+    ) {
+      out.push(entry as unknown as SkillValidationDiagnostic);
+    }
+  }
+  return out;
+}
 
 /**
  * Thrown by the workspace HTTP surface so callers can discriminate between
@@ -11,10 +36,22 @@ import { authFetch } from '../../../lib/api';
  */
 export class WorkspaceApiError extends Error {
   readonly status: number;
-  constructor(status: number, message?: string) {
+  /**
+   * The structured skill errors a refused skill write carried (a 422 whose
+   * body has `kind: 'skill-validation'`): field, rule code, safe actual and
+   * maximum counts. The message alone summarizes; these name every
+   * independently checkable error and its correction.
+   */
+  readonly skillValidation?: readonly SkillValidationDiagnostic[];
+  constructor(
+    status: number,
+    message?: string,
+    skillValidation?: readonly SkillValidationDiagnostic[],
+  ) {
     super(message ?? `HTTP ${status}`);
     this.name = 'WorkspaceApiError';
     this.status = status;
+    this.skillValidation = skillValidation;
   }
 }
 
@@ -160,16 +197,21 @@ export async function writeFile(
  * reason (e.g. "You don't have permission to write to …"). Shared by every
  * mutating route so the whole workspace API surfaces the backend message
  * uniformly.
+ *
+ * A skill-validation refusal (422, `kind: 'skill-validation'`) also carries
+ * its structured diagnostics, preserved on the error.
  */
 async function toApiError(res: Response): Promise<WorkspaceApiError> {
   let msg = `HTTP ${res.status}`;
+  let skillValidation: readonly SkillValidationDiagnostic[] | undefined;
   try {
     const body = await res.json();
     if (body?.error) msg = body.error;
+    if (body?.kind === 'skill-validation') skillValidation = readSkillDiagnostics(body.skillValidation);
   } catch {
     // body wasn't JSON — fall through with the HTTP status message
   }
-  return new WorkspaceApiError(res.status, msg);
+  return new WorkspaceApiError(res.status, msg, skillValidation);
 }
 
 export async function createDirectory(

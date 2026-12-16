@@ -68,15 +68,19 @@ function renderMarkdown(
   hooks: {
     onDirtyChange?: (dirty: boolean) => void;
     onSaveStateChange?: (state: 'idle' | 'saving' | 'error') => void;
+    /** Overrides the rendered file's path, the skill tests point it at a SKILL.md. */
+    filePath?: string;
+    content?: string;
   } = {},
 ) {
+  const { filePath = 'Knowledge/Foo.md', content = 'hello' } = hooks;
   return render(
     <MemoryRouter>
       <WorkspaceContext.Provider value={makeWorkspace()}>
         <GitContext.Provider value={makeGit()}>
           <MarkdownRenderer
-            content="hello"
-            filePath="Knowledge/Foo.md"
+            content={content}
+            filePath={filePath}
             onSave={onSave}
             onDirtyChange={hooks.onDirtyChange}
             onSaveStateChange={hooks.onSaveStateChange}
@@ -588,5 +592,78 @@ describe('MarkdownRenderer', () => {
     expect(onSaveStateChange).toHaveBeenLastCalledWith('idle');
     // Error live region should NOT render after a successful save.
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+/**
+ * The renderer's Ctrl/Cmd+S save gate for a governed SKILL.md, against the
+ * real shared validator through the same `useSkillValidation` hook the app
+ * runs. The renderer's only save affordance is the keyboard shortcut, so the
+ * gate lives entirely in `save()`: pending (the typing pause has not judged
+ * the text) and invalid (it judged and refused) both refuse to send.
+ */
+describe('MarkdownRenderer: the skill save gate', () => {
+  const SKILL_PATH = 'knowledge-base/Skills/newsletter/SKILL.md';
+  const VALID_SKILL = [
+    '---',
+    'name: newsletter',
+    'description: Drafts the Friday newsletter for review.',
+    'allowed-tools: slack_post_message',
+    '---',
+    '# Newsletter drafter',
+  ].join('\n');
+  const INVALID_SKILL = VALID_SKILL.replace('description: Drafts the Friday newsletter for review.\n', '');
+
+  async function settle() {
+    // One debounce period (300 ms) plus a margin.
+    await new Promise((r) => setTimeout(r, 380));
+  }
+
+  it('does not save on Ctrl+S while validation is pending', async () => {
+    const onSave = vi.fn(async () => {});
+    renderMarkdown(onSave, { filePath: SKILL_PATH, content: VALID_SKILL });
+    const textarea = screen.getByRole('textbox');
+
+    // The description is struck (invalid) but the typing pause has not run:
+    // the save fires in the same tick as the keystroke that made it invalid.
+    fireEvent.change(textarea, { target: { value: INVALID_SKILL } });
+    fireEvent.keyDown(textarea, { key: 's', ctrlKey: true });
+    expect(onSave).not.toHaveBeenCalled();
+
+    // The settled verdict keeps the gate shut, with the rules named.
+    await settle();
+    fireEvent.keyDown(textarea, { key: 's', ctrlKey: true });
+    expect(onSave).not.toHaveBeenCalled();
+    // The rules the settled validator refused are named beside the text.
+    expect(screen.getAllByRole('alert').some((a) => a.textContent?.includes('description'))).toBe(true);
+  });
+
+  it('does not save on Ctrl+S when the settled verdict refuses the text', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn(async () => {});
+    renderMarkdown(onSave, { filePath: SKILL_PATH, content: INVALID_SKILL });
+    const textarea = screen.getByRole('textbox');
+    await settle();
+
+    await user.type(textarea, 'still no description');
+    await settle();
+    fireEvent.keyDown(textarea, { key: 's', ctrlKey: true });
+    expect(onSave).not.toHaveBeenCalled();
+    // The rules the settled validator refused are named beside the text.
+    expect(screen.getAllByRole('alert').some((a) => a.textContent?.includes('description'))).toBe(true);
+  });
+
+  it('saves a settled valid skill on Ctrl+S', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn(async () => {});
+    renderMarkdown(onSave, { filePath: SKILL_PATH, content: VALID_SKILL });
+    const textarea = screen.getByRole('textbox');
+    await settle();
+
+    await user.type(textarea, ' and ship it');
+    await settle();
+    fireEvent.keyDown(textarea, { key: 's', ctrlKey: true });
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave).toHaveBeenCalledWith(VALID_SKILL + ' and ship it');
   });
 });

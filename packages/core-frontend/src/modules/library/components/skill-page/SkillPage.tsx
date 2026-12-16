@@ -894,6 +894,7 @@ export function SkillPage({
           base={editorBase}
           mode={canEditDirectly ? 'edit' : 'propose'}
           owner={ownerName}
+          repoPath={fileRepoPath}
           onCancel={() => setEditing(false)}
           onSubmit={canEditDirectly ? saveDirect : submitProposal}
           onDraftChange={setDraft}

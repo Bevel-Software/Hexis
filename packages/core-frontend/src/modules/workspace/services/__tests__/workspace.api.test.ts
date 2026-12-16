@@ -95,6 +95,73 @@ describe('rawFileUrl', () => {
   });
 });
 
+/**
+ * A skill-validation refusal (422, `kind: 'skill-validation'`) carries its
+ * structured diagnostics next to the prose. The editor and the viewer render
+ * them per rule, so the client has to keep them on the error and degrade
+ * to prose alone on a malformed body, never crash on one.
+ */
+describe('skill-validation 422 parsing', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const body = {
+    error: 'The name is 70 characters; the standard allows 64. (name.length) The save was blocked; nothing changed.',
+    kind: 'skill-validation',
+    skillValidation: [
+      {
+        field: 'name',
+        code: 'name.length',
+        message: 'The name is 70 characters; the standard allows 64.',
+        correction: 'Shorten the name to 64 characters or fewer.',
+        actual: '70',
+        maximum: 64,
+        line: 2,
+      },
+    ],
+  };
+
+  it('writeFile keeps the structured diagnostics on the thrown error', async () => {
+    mockedFetch.mockResolvedValueOnce(notOk(422, body));
+    const err = await writeFile('ws', 'kb/Skills/a/SKILL.md', 'x').catch((e) => e);
+    expect(err).toBeInstanceOf(WorkspaceApiError);
+    expect(err.status).toBe(422);
+    expect(err.message).toBe(body.error);
+    expect(err.skillValidation).toHaveLength(1);
+    expect(err.skillValidation?.[0]).toMatchObject({ field: 'name', code: 'name.length', maximum: 64 });
+  });
+
+  it('uploadFile keeps the structured diagnostics on the thrown error', async () => {
+    mockedFetch.mockResolvedValueOnce(notOk(422, body));
+    const err = await uploadFile('ws', 'kb/Skills/a/SKILL.md', new File(['x'], 'SKILL.md')).catch((e) => e);
+    expect(err.skillValidation).toHaveLength(1);
+  });
+
+  it('drops malformed diagnostic entries instead of passing them through', async () => {
+    mockedFetch.mockResolvedValueOnce(
+      notOk(422, {
+        error: 'broken',
+        kind: 'skill-validation',
+        skillValidation: [
+          { field: 'name', code: 'name.length', message: 'kept' },
+          'a string',
+          null,
+          { no: 'fields that count' },
+        ],
+      }),
+    );
+    const err = await writeFile('ws', 'kb/Skills/a/SKILL.md', 'x').catch((e) => e);
+    expect(err.skillValidation).toEqual([{ field: 'name', code: 'name.length', message: 'kept' }]);
+  });
+
+  it('leaves skillValidation unset when the refusal is not a skill-validation one', async () => {
+    mockedFetch.mockResolvedValueOnce(notOk(403, { error: 'You do not have permission.' }));
+    const err = await writeFile('ws', 'kb/Skills/a/SKILL.md', 'x').catch((e) => e);
+    expect(err.skillValidation).toBeUndefined();
+  });
+});
+
 describe('writeFile', () => {
   beforeEach(() => mockedFetch.mockReset());
 

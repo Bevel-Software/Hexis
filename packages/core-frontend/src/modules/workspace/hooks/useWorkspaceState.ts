@@ -41,6 +41,11 @@ import {
   WorkspaceApiError,
 } from '../services/workspace.api';
 import { contentChanged } from '../utils/diff';
+import {
+  describeSkillErrors,
+  isGovernedSkillPath,
+  preflightSkillUpload,
+} from '../utils/skill-validation';
 import { isUploadNoise, walkEntries, type DroppedItem } from '../utils/readDroppedEntries';
 import { tabsKey, type PersistedTabState } from '../utils/tab-persistence';
 import { traceFiles } from '../utils/file-trace';
@@ -1000,6 +1005,33 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     let total: number | null = null;
     let abort = false;
     let firstError: UploadError | null = null;
+
+    /**
+     * The preflight: a governed SKILL.md is read and run through the shared
+     * validator IN THE BROWSER before any upload starts. The backend still
+     * validates independently, so this pass promises nothing about the
+     * upload's outcome; it only stops the certain refusals before they cost
+     * a round-trip, and names the rules while the person is still looking at
+     * the drop. Returns true when the file was refused.
+     */
+    const preflightEnqueue = async (file: File, relativePath: string): Promise<boolean> => {
+      if (!kbDirName) return false;
+      const wsPath = fullPath(relativePath);
+      const prefix = `${kbDirName}/`;
+      if (!wsPath.startsWith(prefix)) return false;
+      const repoPath = wsPath.slice(prefix.length);
+      if (!isGovernedSkillPath(repoPath)) return false;
+      const check = await preflightSkillUpload(file, repoPath);
+      if (check.valid) return false;
+      abort = true;
+      firstError = {
+        filename: fileNameOf(file.name),
+        reason: describeSkillErrors(check.errors, 'The upload was blocked; nothing was uploaded.'),
+        status: 422,
+        validation: check.errors,
+      };
+      return true;
+    };
     // Tracks whether any deferred `createDirectory` (empty-dir preservation)
     // commits landed. Without this, a folder drop containing only empty
     // subdirectories would skip `flushBatch` (`uploaded === 0`) and leave
@@ -1020,7 +1052,17 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       // The NAME, not the workspace path: the banner's first line is what the
       // user dropped. A path is what produced "Couldn't add knowledge-base/K…"
       // — a line so long the reason behind it never fitted on screen.
-      firstError = { filename: fileNameOf(filename), reason, status };
+      firstError = {
+        filename: fileNameOf(filename),
+        reason,
+        status,
+        // A skill-validation refusal names every failed rule and its
+        // correction; the banner renders them per rule. The prose fallback
+        // stays for refusals that name nothing structured.
+        ...(err instanceof WorkspaceApiError && err.skillValidation && err.skillValidation.length > 0
+          ? { validation: err.skillValidation }
+          : {}),
+      };
       abort = true;
     };
 
@@ -1094,6 +1136,9 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       if (total === null) total = 1; else total += 1;
       setProgress();
       recordFileAncestors(item.relativePath);
+      // The lazy walk cannot preflight the whole drop up front: each file is
+      // judged as the walk yields it, and a refusal stops the walk.
+      if (await preflightEnqueue(item.file, item.relativePath)) return;
       await runWithCap(item.file, item.relativePath);
     };
 
@@ -1108,6 +1153,12 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       }
       if (input.kind === 'files') {
         const files = input.files.filter((f) => !isUploadNoise(f.name));
+        // The whole drop is known here, so every governed SKILL.md is judged
+        // BEFORE any byte moves: the backend refuses such an upload whole,
+        // and a half-landed drop is two operations for one gesture.
+        for (const file of files) {
+          if (await preflightEnqueue(file, file.name)) break;
+        }
         total = files.length;
         setProgress();
         for (const file of files) {
@@ -1116,6 +1167,9 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
         }
       } else if (input.kind === 'paths') {
         const items = input.items.filter((it) => !isUploadNoise(it.relativePath));
+        for (const it of items) {
+          if (await preflightEnqueue(it.file, it.relativePath)) break;
+        }
         total = items.length;
         setProgress();
         for (const it of items) {
@@ -1265,7 +1319,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       }
     }
   }, [
-    workspaceId, refreshFileTree, bumpFs,
+    workspaceId, kbDirName, refreshFileTree, bumpFs,
     addPending, removePending, clearPendingMatching,
     resolveSuggestionRouting, authUser, clearProgressNotice,
   ]);

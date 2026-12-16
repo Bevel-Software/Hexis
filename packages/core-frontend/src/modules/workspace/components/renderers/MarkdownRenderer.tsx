@@ -1,7 +1,9 @@
-import { useState, useCallback, useContext, useEffect, useRef } from 'react';
+import { useState, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { KbMarkdownView } from './KbMarkdownView';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
+import { useSkillValidation } from '../../hooks/useSkillValidation';
+import { isGovernedSkillPath } from '../../utils/skill-validation';
 import {
   useFileNav,
   useNodeIdNav,
@@ -63,6 +65,24 @@ export function MarkdownRenderer({
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const dirty = !readOnly && value !== savedValue;
+
+  //
+  // Live skill validation for the file in the box. Only a SKILL.md under the
+  // skills root draws rules, and then with the same shared validator the
+  // backend's write gate runs, so what is blocked here is exactly what the
+  // server would refuse. Editing only: the reading view renders what exists.
+  //
+  const kbDirNameForSkill = useContext(WorkspaceContext)?.kbDirName ?? null;
+  const skillRepoPath = useMemo(() => {
+    if (!kbDirNameForSkill || !filePath.startsWith(`${kbDirNameForSkill}/`)) return null;
+    const repoPath = filePath.slice(kbDirNameForSkill.length + 1);
+    return isGovernedSkillPath(repoPath) ? repoPath : null;
+  }, [kbDirNameForSkill, filePath]);
+  const validation = useSkillValidation(skillRepoPath, readOnly ? null : value);
+  // While the typing pause is still running, nothing has validated the
+  // current text, a save (the renderer's only save is the keyboard) waits
+  // for it to settle. The check below still re-validates the exact text.
+  const skillBlocked = validation !== null && (!validation.valid || validation.pending);
 
   // On-disk baseline for the dirty flag. Runs even mid-edit so an autosave
   // checkpoint that advances `savedContent` clears the "Unsaved" indicator.
@@ -167,6 +187,14 @@ export function MarkdownRenderer({
 
   const save = useCallback(async (): Promise<boolean> => {
     if (readOnly || value === savedValue) return true;
+    if (skillBlocked) {
+      // The gate, before the network: pending means the debounce has not
+      // judged this text yet, and invalid means it judged and refused. Either
+      // way nothing is sent; the strip above/below names the rules.
+      setSaveState('error');
+      setSaveError('Fix the skill errors before saving.');
+      return false;
+    }
     setSaveState('saving');
     setSaveError(null);
     try {
@@ -182,7 +210,7 @@ export function MarkdownRenderer({
       setSaveError(err instanceof Error ? err.message : String(err));
       return false;
     }
-  }, [readOnly, value, savedValue, onSave]);
+  }, [readOnly, value, savedValue, onSave, skillBlocked]);
 
   const handleChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const next = e.target.value;
@@ -255,6 +283,38 @@ export function MarkdownRenderer({
             </span>
           )}
         </div>
+      )}
+
+      {/*
+        Why a save is blocked, beside the text it is blocked on: one line per
+        failed rule with its concrete correction, and the decoded counters for
+        the bounded fields. Feedback, not an interruption, nothing is
+        rewritten, and the counter follows every keystroke.
+      */}
+      {validation && validation.errors.length > 0 && (
+        <div role="alert" className="mb-2 rounded-md border border-line-strong bg-danger-soft px-2.5 py-2">
+          <p className="text-xs font-semibold text-danger">
+            This skill does not pass validation; saving is blocked until it does.
+          </p>
+          <ul className="mt-1 list-disc pl-4 text-xs text-danger">
+            {validation.errors.map((d, i) => (
+              <li key={`${d.code}-${i}`}>
+                {d.field}
+                {d.line !== undefined ? ` (line ${d.line})` : ''}
+                {': '}
+                {[d.message, d.correction].filter(Boolean).join(' ')}
+              </li>
+            ))}
+          </ul>
+          {validation.pending ? <p className="mt-1 text-xs text-ink-muted">Checking…</p> : null}
+        </div>
+      )}
+      {validation && validation.counters.length > 0 && (
+        <p className="mb-2 text-xs text-ink-muted">
+          {validation.counters
+            .map((c) => `${c.label} ${c.count.toLocaleString()}/${c.maximum.toLocaleString()} characters`)
+            .join(' · ')}
+        </p>
       )}
 
       {readOnly ? (

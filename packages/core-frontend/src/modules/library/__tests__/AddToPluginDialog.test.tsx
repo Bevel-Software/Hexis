@@ -96,6 +96,7 @@ function renderDialog(
   return {
     onClose,
     field: () => screen.getByRole('textbox', { name: 'Skill name' }),
+    description: () => screen.getByRole('textbox', { name: 'Skill description' }),
     create: () => screen.getByRole('button', { name: /^Create|Creating/ }),
     href: () => screen.getByLabelText('href').textContent,
   };
@@ -184,8 +185,10 @@ describe('AddToPluginDialog: starting an empty SKILL.md', () => {
   });
 
   it('creates it in the plugin folder, opens the file, and closes', async () => {
-    const { field, create, onClose, href } = renderDialog();
+    const { field, description, create, onClose, href } = renderDialog();
     fireEvent.change(field(), { target: { value: '  weekly-report  ' } });
+    // The description is a required field of the standard, so Create waits for it.
+    fireEvent.change(description(), { target: { value: 'Drafts the weekly report.' } });
     fireEvent.click(create());
 
     // Trimmed, addressed at the plugin's own folder, and carrying the writer
@@ -234,8 +237,9 @@ describe('AddToPluginDialog: starting an empty SKILL.md', () => {
     apiMock.createEmptySkill.mockRejectedValue(
       new Error("You don't have permission to write to Plugins/GTM"),
     );
-    const { field, create, onClose } = renderDialog();
+    const { field, description, create, onClose } = renderDialog();
     fireEvent.change(field(), { target: { value: 'weekly-report' } });
+    fireEvent.change(description(), { target: { value: 'Drafts the weekly report.' } });
     fireEvent.click(create());
 
     expect(await screen.findByText(/don't have permission to write to Plugins\/GTM/)).toBeInTheDocument();
@@ -273,8 +277,9 @@ describe('AddToPluginDialog for an admin non-writer', () => {
       branch: 'suggestions/juan/weekly-report',
       direct: false,
     });
-    const { field, create, href } = renderDialog('knowledge-base', false);
+    const { field, description, create, href } = renderDialog('knowledge-base', false);
     fireEvent.change(field(), { target: { value: 'weekly-report' } });
+    fireEvent.change(description(), { target: { value: 'Drafts the weekly report.' } });
     fireEvent.click(create());
 
     await waitFor(() =>

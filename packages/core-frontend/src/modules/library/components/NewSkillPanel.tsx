@@ -1,10 +1,15 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Surface, TextField } from '../../../shared/components';
 import { useAuth } from '../../auth';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+import {
+  DEFAULT_BRANCH,
+  skillCodePointCount,
+  validateSkillMarkdown,
+  SKILL_DESCRIPTION_MAX_LENGTH,
+} from '@bevel-software/platform-shared';
 import { kbFileUrl } from '../../workspace';
-import { createEmptySkill } from '../services/library.api';
+import { createEmptySkill, newSkillMarkdown } from '../services/library.api';
 import { useLibraryReload } from '../state/library-context';
 import { useLibraryToast } from '../state/toast.context';
 
@@ -52,7 +57,12 @@ export interface NewSkillPanelProps {
  * The name field is not ceremony. A skill's folder name IS its identity (see
  * `resolveDeclaredId` in the backend scan), so there is no correct name to
  * invent on someone's behalf, and a generated one would have to be renamed
- * before the skill was worth anything.
+ * before the skill was worth anything. Neither is the description field: the
+ * description tells an agent what the skill does and when to use it, it is
+ * the one field the standard requires to be non-empty, and a scaffolded
+ * placeholder would either fail validation or ship a lie to agents. The
+ * author writes both, the panel validates both live, and nothing is created
+ * until both pass.
  */
 export function NewSkillPanel({
   destination,
@@ -65,6 +75,7 @@ export function NewSkillPanel({
   const navigate = useNavigate();
   const toast = useLibraryToast();
   const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
   const [busy, setBusy] = useState(false);
 
   const trimmed = name.trim();
@@ -86,7 +97,28 @@ export function NewSkillPanel({
     : illegal
       ? 'A skill name can\'t contain / or \\, or be "." or "..".'
       : null;
-  const canCreate = trimmed.length > 0 && !error && !busy && Boolean(user);
+  /**
+   * The candidate, validated live with THE shared skill validator, the same
+   * rules the create call runs, so the panel never lets a person build a
+   * skill that would be refused: name and description are judged against the
+   * Agent Skills standard while they type.
+   */
+  const check = useMemo(
+    () =>
+      validateSkillMarkdown({
+        text: newSkillMarkdown(trimmed, description),
+        expectedDirectoryName: trimmed,
+      }),
+    [trimmed, description],
+  );
+
+  const canCreate =
+    trimmed.length > 0
+    && description.trim().length > 0
+    && !error
+    && check.valid
+    && !busy
+    && Boolean(user);
 
   async function create() {
     if (!canCreate || !user) return;
@@ -98,6 +130,7 @@ export function NewSkillPanel({
           ? { personal: true as const }
           : { parentPath: destination.parentPath, canWrite: destination.canWrite === true }),
         name: trimmed,
+        description,
         userEmail: user.email,
         userName: user.name,
       });
@@ -149,13 +182,31 @@ export function NewSkillPanel({
           disabled={busy}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') void create();
+            if (e.key === 'Enter' && description.trim().length > 0) void create();
           }}
         />
         <Button variant="primary" onClick={() => void create()} disabled={!canCreate}>
           {busy ? 'Creating…' : 'Create'}
         </Button>
       </div>
+
+      {/*
+        The description is the author's own words, carried verbatim into the
+        frontmatter, never invented, never trimmed down. A skill without one
+        cannot pass the standard, so Create stays disabled until there is one;
+        the counter shows how much of the limit the words take.
+      */}
+      <TextField
+        className="mt-2.5"
+        aria-label="Skill description"
+        placeholder="What does this skill do, and when should an agent reach for it?"
+        value={description}
+        disabled={busy}
+        onChange={(e) => setDescription(e.target.value)}
+      />
+      <p className="mt-1 text-detail text-ink-muted">
+        {skillCodePointCount(description).toLocaleString()} of {SKILL_DESCRIPTION_MAX_LENGTH.toLocaleString()} characters · one to three sentences, saying what the skill does and when to use it
+      </p>
 
       {/* Only once they have typed something: an error under an empty field is
           a complaint about a form nobody has filled in yet. */}
@@ -164,6 +215,14 @@ export function NewSkillPanel({
           {error}
         </p>
       )}
+      {trimmed.length > 0
+        && !error
+        && !check.valid
+        && check.errors.map((d, i) => (
+          <p key={`${d.code}-${i}`} role="alert" className="mt-1.5 text-detail text-danger">
+            {[d.message, d.correction].filter(Boolean).join(' ')}
+          </p>
+        ))}
     </Surface>
   );
 }

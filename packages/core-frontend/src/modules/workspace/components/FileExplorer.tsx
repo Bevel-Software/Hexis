@@ -2461,6 +2461,24 @@ export function UploadNotices() {
           <div className="flex-1 min-w-0 space-y-0.5 whitespace-pre-wrap break-words">
             <div className="font-medium">Couldn't add {error.filename}</div>
             <div>{error.reason}</div>
+            {/* The structured skill errors, when the refusal carried them:
+                one line per failed rule (field, rule, correction), the same
+                detail a refused save shows in the editor. The prose `reason`
+                above stays the headline for refusals that name nothing
+                structured. */}
+            {error.validation && error.validation.length > 0 && (
+              <ul className="list-disc pl-4">
+                {error.validation.map((d, i) => (
+                  <li key={`${d.code}-${i}`}>
+                    {d.path ? `${d.path}: ` : ''}
+                    {d.field}
+                    {d.line !== undefined ? ` (line ${d.line})` : ''}
+                    {': '}
+                    {[d.message, d.correction].filter(Boolean).join(' ')}
+                  </li>
+                ))}
+              </ul>
+            )}
             <div className="text-ink-muted">{uploadErrorNextStep(error.status)}</div>
           </div>
           <IconButton
