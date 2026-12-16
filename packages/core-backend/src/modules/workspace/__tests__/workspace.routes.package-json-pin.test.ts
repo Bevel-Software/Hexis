@@ -11,6 +11,7 @@ import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import type { IAccessControl } from '../../access/index.js';
 import type { ICreatorAccess } from '../../access-model/index.js';
+import { AccessDeniedError, toKbRelative } from '../../access-model/index.js';
 import type { IAdminAccessService } from '../../admin/index.js';
 import type { AuthService } from '../../auth/index.js';
 import type { VersionControlEventBus } from '../../version-control/index.js';
@@ -38,6 +39,8 @@ describe.each(['editor', 'upload'] as const)('%s package.json pinning', (surface
   const planForCreate = vi.fn();
   const releaseLockNoCommit = vi.fn();
   const releaseLockUntouched = vi.fn();
+  /** The at-ref write verdicts the route's preflight gate and the lock's write rule both ask. */
+  const canWriteBatchAtRef = vi.fn(async () => null);
   const absolute = (p: string) => path.join(root, WS, p);
 
   const save = (content: string, file = MANIFEST) => {
@@ -67,6 +70,15 @@ describe.each(['editor', 'upload'] as const)('%s package.json pinning', (surface
     });
     const acquireLock = vi.fn(async (_w: string, _b: string, p: string) => {
       await beforeAcquire?.();
+      // The lock's write rule, as the real `acquireLock` applies it: the
+      // at-ref verdict `acquireLock` itself consults, refused with its own
+      // 403. `canWriteBatchAtRef` answers null (no rules) unless a test says
+      // otherwise, so the tests below are about ordering, not about access.
+      const rel = toKbRelative(p, KB) ?? p;
+      const verdicts = await canWriteBatchAtRef(WS, 'HEAD', USER.email, [rel]);
+      if (verdicts && verdicts.get(rel) !== true) {
+        throw new AccessDeniedError({ path: p, eligibleRoles: ['Admin'], eligibleUsers: [] });
+      }
       held.add(p);
       return { acquired: true, lock: { holderUserId: USER.id, holderName: USER.name, acquiredAt: '', expiresAt: '' } };
     });
@@ -102,7 +114,7 @@ describe.each(['editor', 'upload'] as const)('%s package.json pinning', (surface
       { getUserById: async () => USER } as unknown as AuthService,
       versionControl,
       { emit: vi.fn() } as unknown as VersionControlEventBus,
-      { canRead: async () => true } as unknown as IAccessControl,
+      { canRead: async () => true, canWriteBatchAtRef } as unknown as IAccessControl,
       testKbContext({ kbDirName: KB }),
       { planForCreate, noteAccessFileWritten: vi.fn() } as unknown as ICreatorAccess,
       { isAdmin: async () => true } as unknown as IAdminAccessService,
@@ -173,5 +185,19 @@ describe.each(['editor', 'upload'] as const)('%s package.json pinning', (surface
     await expect(fs.access(absolute(folder))).rejects.toMatchObject({ code: 'ENOENT' });
     expect(pending.size).toBe(0);
     expect(held.size).toBe(0);
+  });
+
+  it('answers a caller the at-ref write rule refuses with the lock\'s 403, before any pin verdict', async () => {
+    // Given: this caller may not write the manifest at all. The pin preflight
+    // must not answer them: its 422 says what the branch's lockfile resolves,
+    // and that is not a question a caller who cannot write gets to ask.
+    canWriteBatchAtRef.mockResolvedValue(new Map([['scripts/package.json', false]]));
+
+    // When
+    const refused = await save(RANGE);
+
+    // Then: the authorization refusal, not `package-json-unpinned`.
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ access: { path: MANIFEST } });
   });
 });
