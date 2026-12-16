@@ -22,7 +22,7 @@ import type {
   WorkingTreeStatus,
 } from '@bevel-software/platform-shared';
 import { PLUGIN_MANIFEST_FILE, isFolderPlaceholder, isOwnBranch } from '@bevel-software/platform-shared';
-import { planVersionBumps } from '../../skills/version-bump.js';
+import { planVersionBumps } from '../../skills/index.js';
 import { mergeCommitMessageNames } from './merge-commit.js';
 import type { FetchOptions, WorkspaceService } from '../../workspace/index.js';
 import type { VersionControlHooks, CommitValidationContext } from '../version-control-hooks.js';
