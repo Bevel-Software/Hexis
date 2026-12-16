@@ -99,9 +99,16 @@ describe('validateSkillMarkdown : name', () => {
     expect(r65.errors.find((e) => e.code === SkillErrorCode.nameLength)?.maximum).toBe(SKILL_NAME_MAX_LENGTH);
   });
 
-  test('rejects uppercase letters, spaces, and broken hyphen placement', () => {
-    const r = validate('name: My_Skill -x-\ndescription: x\n');
-    expect(codes(r.errors)).toContain(SkillErrorCode.namePattern);
+  test('rejects uppercase letters in the name', () => {
+    expect(codes(validate('name: My-Skill\ndescription: x\n'))).toContain(SkillErrorCode.namePattern);
+  });
+
+  test('rejects whitespace in the name', () => {
+    expect(codes(validate('name: my skill\ndescription: x\n'))).toContain(SkillErrorCode.namePattern);
+  });
+
+  test('rejects an underscore in the name', () => {
+    expect(codes(validate('name: my_skill\ndescription: x\n'))).toContain(SkillErrorCode.namePattern);
   });
 
   test('rejects consecutive, leading, and trailing hyphens', () => {
@@ -207,6 +214,16 @@ describe('validateSkillMarkdown : other standard fields', () => {
   test('rejects an explicit null metadata instead of reading no metadata', () => {
     expect(codes(validate('name: a\ndescription: x\nmetadata: null\n'))).toEqual([SkillErrorCode.metadataType]);
     expect(codes(validate('name: a\ndescription: x\nmetadata:\n'))).toEqual([SkillErrorCode.metadataType]);
+  });
+
+  test('accepts an alias key that resolves to a string', () => {
+    // The field values resolve aliases; a key is a value too. `*k` below
+    // resolves to the anchored `my-key` before the type check.
+    const r = validate(
+      'name: a\ndescription: x\nanchors:\n  k: &metakey my-key\nmetadata:\n  *metakey : "1.0.0"\n',
+    );
+    expect(r.valid).toBe(true);
+    expect(r.values?.metadata).toEqual({ 'my-key': '1.0.0' });
   });
 
   test('accepts a 500-character compatibility and rejects 501', () => {
@@ -347,11 +364,16 @@ describe('validateSkillMarkdown : safety and extensions', () => {
   });
 
   test('blocks a duplicate key nested deeper than the naming walk reaches', () => {
-    const deep = ['a:', ' b:', '  c:', '   d:', '    e:', '     f:', '      g:', '       h:', '        i: 1', '        i: 2'].join('\n');
+    // One mapping deeper than the walk's bound: the walk finds nothing, and
+    // the parser's own duplicate-key error reports the fallback sentence.
+    const deep = [
+      'a:', ' b:', '  c:', '   d:', '    e:', '     f:', '      g:', '       h:', '        i:', '         j: 1', '         j: 2',
+    ].join('\n');
     const r = validate(`${VALID}${deep}\n`);
     expect(r.valid).toBe(false);
     expect(r.values).toBeNull();
     expect(codes(r.errors)).toContain(SkillErrorCode.yamlDuplicateKey);
+    expect(r.errors[0]?.message).toContain('deeper than the walk that names keys reaches');
   });
 
   test('accepts Hexis access declarations and unknown extension fields unchanged', () => {

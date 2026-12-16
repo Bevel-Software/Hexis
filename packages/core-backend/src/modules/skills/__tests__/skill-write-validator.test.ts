@@ -218,6 +218,12 @@ describe('SkillWriteGate : the batch candidate tree', () => {
         ),
       ).resolves.toBe('ran');
     }
+    // A later batch WITHOUT the SKILL.md write must not see a leaked
+    // candidate: its resource write is judged against the invalid disk.
+    const v = gate.writeValidator(root);
+    await expect(
+      v.runBatch?.(writes({ path: `${KB}/Skills/shared/probe/other.txt`, content: 'resource' }), [], noop),
+    ).rejects.toBeInstanceOf(SkillValidationError);
   });
 
   test('concurrent operations never see each other\'s candidates', async () => {
@@ -225,20 +231,27 @@ describe('SkillWriteGate : the batch candidate tree', () => {
     // operation B, running at the same time, writes a resource into `a` too.
     // Each operation runs inside its own batch scope: B does not share A's
     // candidates, so B's write is judged against the disk and refused, while
-    // A's own resource write passes : even interleaved on one caller chain.
+    // A's own resource write passes. B judges only once A is inside its
+    // batch, so a candidate store shared across operations cannot hide here.
     await seed(`${KB}/Skills/Sales/a/SKILL.md`, BAD);
+    let markAEntered: (() => void) | undefined;
+    const aEntered = new Promise<void>((resolve) => {
+      markAEntered = resolve;
+    });
     const runA = (async () => {
       const v = gate.writeValidator(root);
       await v.runBatch?.(
         writes({ path: `${KB}/Skills/Sales/a/SKILL.md`, content: '---\nname: a\ndescription: Does one thing well.\n---\nbody\n' }),
         [],
         async () => {
+          markAEntered?.();
           await expect(v(`${KB}/Skills/Sales/a/scripts/a.sh`, 'echo a')).resolves.toBeUndefined();
           return 'a';
         },
       );
     })();
     const runB = (async () => {
+      await aEntered;
       const v = gate.writeValidator(root);
       await expect(v(`${KB}/Skills/Sales/a/scripts/b.sh`, 'echo b')).rejects.toBeInstanceOf(
         SkillValidationError,
@@ -267,10 +280,6 @@ describe('SkillWriteGate : the batch candidate tree', () => {
 });
 
 describe('SkillWriteGate : the move gate', () => {
-  beforeEach(async () => {
-    root = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-skill-move-'));
-  });
-
   test('refuses a move that lands a SKILL.md under a folder its name does not match', async () => {
     const folder = path.join(root, KB, 'Skills/Sales/my-skill');
     await fs.mkdir(folder, { recursive: true });
@@ -298,13 +307,44 @@ describe('SkillWriteGate : the move gate', () => {
     const base = path.join(root, KB, 'Skills/Sales/other-name');
     await fs.mkdir(path.join(base, 'nested'), { recursive: true });
     await fs.writeFile(path.join(base, 'SKILL.md'), MISNAMED);
-    await fs.writeFile(path.join(base, 'nested', 'SKILL.md'), GOOD);
+    // The nested skill is VALID for its own folder: only the outer one can
+    // fail, so the first diagnostic cannot depend on directory order.
+    await fs.writeFile(path.join(base, 'nested', 'SKILL.md'), '---\nname: nested\ndescription: Fine text.\n---\nbody\n');
     const err = await gate
       .assertMoveAllowed(root, `${KB}/Skills/Sales/other-name`, `${KB}/Skills/Sales/proposals`)
       .then(() => null, (e: unknown) => e);
-    // The nested skill (`name: my-skill`) now sits in `proposals/nested`, which
+    // The nested skill (`name: nested`) now sits in `proposals/nested`, which
     // matches; the outer one does not. Paths are KB-relative, like the catalog's.
     expect((err as SkillValidationError | null)?.diagnostics[0]?.path).toBe('Skills/Sales/proposals/SKILL.md');
+  });
+
+  test('judges a SKILL.md the move carries as a FILE, not only folder moves', async () => {
+    // Moving the SKILL.md file itself under a folder its `name` does not
+    // match is refused like the folder move is.
+    const folder = path.join(root, KB, 'Skills/Sales/my-skill');
+    await fs.mkdir(folder, { recursive: true });
+    await fs.writeFile(path.join(folder, 'SKILL.md'), MISNAMED);
+    const err = await gate
+      .assertMoveAllowed(root, `${KB}/Skills/Sales/my-skill/SKILL.md`, `${KB}/Skills/Sales/proposals/SKILL.md`)
+      .then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(SkillValidationError);
+    expect((err as SkillValidationError).diagnostics[0]?.code).toBe('name.directory-mismatch');
+    // A file move whose destination matches passes.
+    await fs.writeFile(path.join(folder, 'SKILL.md'), '---\nname: proposals\ndescription: Fine text.\n---\nbody\n');
+    await expect(
+      gate.assertMoveAllowed(root, `${KB}/Skills/Sales/my-skill/SKILL.md`, `${KB}/Skills/Sales/proposals/SKILL.md`),
+    ).resolves.toBeUndefined();
+  });
+
+  test('a move whose carried skill cannot be read stays generic for a denied caller', async () => {
+    // A directory named SKILL.md cannot be read: with the read verdict asked
+    // first, a denied caller gets the generic 403, never the path.
+    await fs.mkdir(path.join(root, KB, 'Skills/Sales/hidden/SKILL.md'), { recursive: true });
+    const denied = await gate
+      .assertMoveAllowed(root, `${KB}/Skills/Sales/hidden`, `${KB}/Skills/Sales/renamed`, deny)
+      .then(() => null, (e: unknown) => e);
+    expect(denied).toBeInstanceOf(SkillReadDeniedError);
+    expect(JSON.stringify((denied as SkillReadDeniedError).payload)).not.toContain('operational.read-failed');
   });
 
   test('gates nothing outside the skills root', async () => {
@@ -389,9 +429,12 @@ describe('SkillWriteGate : the move gate', () => {
   });
 
   test('skillMoveRefusal honours the moved-file list over the direct-SKILL.md default', async () => {
-    // A file move of a non-SKILL.md path carries nothing to judge.
+    // The listed move carries only a non-SKILL.md file, and the reader holds
+    // INVALID bytes for the direct SKILL.md path: judged by the list, the
+    // move passes. A reader-fallback to the direct path would read those
+    // bytes and refuse, so the test pins the list, not the default.
     expect(
-      await skillMoveRefusal(KB, DEFAULT_KB_LAYOUT, reader({}), 'Skills/Sales/my-skill/SKILL.md', 'Skills/Sales/proposals/SKILL.md', [
+      await skillMoveRefusal(KB, DEFAULT_KB_LAYOUT, reader({ 'knowledge-base/Skills/Sales/my-skill/SKILL.md': MISNAMED }), 'Skills/Sales/my-skill/SKILL.md', 'Skills/Sales/proposals/SKILL.md', [
         'Skills/Sales/my-skill/notes.md',
       ]),
     ).toBeNull();
