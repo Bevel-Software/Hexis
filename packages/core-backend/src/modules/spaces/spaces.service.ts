@@ -389,7 +389,8 @@ export class SpacesService {
         { app: 'skills', folder: folders.skills },
         { app: 'skills', folder: folders.plugins },
         { app: 'knowledge', folder: folders.dashboards },
-        ...(this.deps.first.moreFolders ?? []).map((folder) => ({ app: 'knowledge' as const, folder })),
+        // A deployment may have given one of its own roots such a name: it is that space already.
+        ...(this.deps.first.moreFolders ?? []).filter((folder) => !Object.values(folders).includes(folder)).map((folder) => ({ app: 'knowledge' as const, folder })),
       ] satisfies Array<{ app: SpaceApp; folder: string }>
     ).filter(({ folder }) => rootNames.has(folder));
     if (wanted.length === 0) {

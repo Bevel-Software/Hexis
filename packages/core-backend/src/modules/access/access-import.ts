@@ -196,7 +196,8 @@ export function rulesOfFile(text: string, above: readonly string[], known: Roles
     entries[verb].flatMap((entry) => {
       const principal = rulePrincipalOf(entry, known, new Set());
       if (principal) return [{ principal, verb, deny: entry.deny }];
-      skipped.push(`'${entry.kind === 'user' ? entry.email : entry.displayRole}' names no role or group, so its rule is not kept`);
+      const ofPlugin = entry.kind !== 'user' && parsePluginPrincipalKey(entry.role) !== null;
+      skipped.push(`'${entry.kind === 'user' ? entry.email : entry.displayRole}' names ${ofPlugin ? "a plugin's group" : 'no role or group'}, so its rule is not kept`);
       return [];
     }),
   );

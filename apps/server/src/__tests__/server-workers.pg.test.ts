@@ -171,8 +171,12 @@ function deployment(env: Record<string, string>) {
     }
   }
 
-  /** No save is waiting to be committed: what a person sees as "saved". */
-  async function queueDrained(): Promise<void> {
+  /**
+   * No save is waiting to be committed. After a worker was killed it may take
+   * longer (`withinMs`): a change it had half-taken is taken back only once
+   * the claim is two minutes old, at the next look of the queue's job.
+   */
+  async function queueDrained(withinMs = 60_000): Promise<void> {
     let quiet = 0;
     await until(
       async () => {
@@ -182,7 +186,7 @@ function deployment(env: Record<string, string>) {
         quiet = queue && queue.oldestPendingSeconds === null ? quiet + 1 : 0;
         return quiet >= 2;
       },
-      60_000,
+      withinMs,
       'the commit queue did not drain',
     );
   }
@@ -295,7 +299,7 @@ const skipped = !ADMIN_URL || process.platform === 'win32';
 
 // Each step waits on real processes (a commit, a lease taken over, a worker
 // started again), so each gets minutes, not the default five seconds.
-describe.skipIf(skipped)('several server-workers, as real processes', { timeout: 180_000 }, () => {
+describe.skipIf(skipped)('several server-workers, as real processes', { timeout: 360_000 }, () => {
   const d = deployment({ GIT_MODE: 'managed', DEFAULT_BRANCH: 'main', PROTECTED_BRANCHES: 'main' });
   const { request, tool, logLines, askedOfEveryWorker, until, queueDrained } = d;
 
@@ -431,7 +435,7 @@ describe.skipIf(skipped)('several server-workers, as real processes', { timeout:
       content: '# After\n',
     });
     expect(written.status, written.text).toBe(200);
-    await queueDrained();
+    await queueDrained(220_000);
     // The worker that was started again answers too.
     await askedOfEveryWorker(() => request('GET', '/api/health'));
   });
