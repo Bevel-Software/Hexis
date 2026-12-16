@@ -409,3 +409,23 @@ describe('FileExplorer: the spaces of Knowledge', () => {
     expect(screen.getByRole('button', { name: /KnowledgeBase/ })).toBeInTheDocument();
   });
 });
+
+/**
+ * Old-layout hunt, by space: `treeHasVisibleEntries` (utils/fileTree.ts) does
+ * not count a top folder named like an old root (`KB_ROOT_DIRS`). CLEARED: it
+ * is read only by `EmptyTreeNotice`, which only the old `Skills/` tree draws
+ * (`SkillsTree`), and there with `rootPath` null only when the checkout is
+ * missing, where it answers before `KB_ROOT_DIRS` is asked. The Knowledge
+ * sidebar of a space draws no such notice: proven here on "Sales Playbook",
+ * a space that is its whole repository, with only a folder called Skills.
+ */
+describe('FileExplorer: the empty-tree notice in a space of its own repository', () => {
+  beforeEach(() => mockAuthFetch.mockReset());
+
+  it('draws the folder a person called Skills, empty, and no empty-tree notice', async () => {
+    serveSpaces(() => json({ spaces: [SALES], mayManage: false }));
+    await renderSidebar({ branch: SALES.defaultBranch!, tree: workspaceTree([dir('Skills')]) });
+    expect(document.querySelector(`[data-tree-path="${KB_DIR}/Skills"]`)).not.toBeNull();
+    expect(screen.queryByTestId('tree-empty-notice')).toBeNull();
+  });
+});

@@ -458,7 +458,8 @@ describe('SearchPalette: commands', () => {
     await user.type(input(), 'on');
     const groups = within(screen.getByRole('listbox')).getAllByRole('group');
     expect(groups[0]).toHaveAccessibleName('Actions');
-    expect(groupRows('Pages')).toContain('OnboardingKnowledge');
+    // A page at the top of its space says the space's name (here the first space, `KnowledgeBase`).
+    expect(groupRows('Pages')).toContain('OnboardingKnowledgeBase');
   });
 
   it('keeps admin-only commands from members', async () => {

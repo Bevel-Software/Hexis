@@ -1428,19 +1428,21 @@ describe('FileExplorer rows: the prototype tree', () => {
     expect(writeText).toHaveBeenCalledWith(`/${kbPath('Everything/docs/a.md')}`);
   });
 
-  // The root row is the CHECKOUT folder — copying its path hands over the
-  // repository, which is not a destination anything links to.
-  // PIN: the row of a space that is the whole repository is the checkout
-  // (the tree's root), as the flat root row was, which offered no Copy path.
-  // The space's row is drawn without `root`, so it offers Copy path of the
-  // checkout folder (and Pin to top). Unsure whether that is meant: reported.
-  it.fails('does not offer Copy path on the row of a space that is the whole repository', () => {
+  // The row of a space that is the whole repository is the checkout (the
+  // tree's root), but it names the space: Copy path is meant to be offered
+  // there and to give the space's path, as agents and links name it (D31).
+  it('offers Copy path on the row of a space that is the whole repository, as the space', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
     renderExplorer({ fileTree: TREE });
-    fireEvent.contextMenu(screen.getByText('reports'));
-    expect(screen.getByRole('menuitem', { name: /Copy path/i })).toBeInTheDocument();
-    fireEvent.keyDown(document, { key: 'Escape' });
     fireEvent.contextMenu(screen.getByText(WHOLE_REPOSITORY.name));
-    expect(screen.queryByRole('menuitem', { name: /Copy path/i })).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: /Copy path/i }));
+    });
+    expect(writeText).toHaveBeenCalledWith(`/${kbPath(WHOLE_REPOSITORY.name)}`);
   });
 
   it('offers Copy path on a folder row too', () => {
@@ -2300,11 +2302,13 @@ describe('FileExplorer: delete and move ask first', () => {
       }
     });
 
-    it('warns when the move crosses from one root into another', async () => {
+    it('warns when the move crosses from one space of the repository into another', async () => {
+      // Before spaces, `Data/` was a root of its own; here it is a space of the repository.
+      configureSpaces([...firstSpaces(), spaceFixture({ id: 'sp-data', name: 'Data' })]);
       renderExplorer({ fileTree: TREE });
       await openMoveDialog('Data', CONTRACT);
       expect(screen.getByRole('note')).toHaveTextContent(
-        'This moves it out of KnowledgeBase/ into Data/ — the two roots are handled differently.',
+        'This moves it out of KnowledgeBase into Data — the two spaces are handled differently.',
       );
     });
 
@@ -2369,13 +2373,14 @@ describe('FileExplorer: delete and move ask first', () => {
         expect(screen.queryAllByRole('note')).toHaveLength(0);
       });
 
-      // FAULT. Rendered: the move dialog carries the note "This moves it out
-      // of Skills/ into Data/ — the two roots are handled differently."
-      // `rootOf` (utils/treeConfirm.ts:98) reads any top folder named like a
-      // reserved root of the old layout as such a root. In a space of its own
+      // Was a FAULT (fixed in "fix: warn of a move between two spaces, not two
+      // folders named like roots"). Rendered: the move dialog carried the note
+      // "This moves it out of Skills/ into Data/ — the two roots are handled
+      // differently." `rootOf` (utils/treeConfirm.ts) read any top folder named
+      // like a reserved root of the old layout as such a root. In a space of its own
       // repository `Skills` and `Data` are two folders the person made, and
       // nothing handles them differently: the warning is false.
-      it.fails('moves a page out of a folder called Skills with no warning', async () => {
+      it('moves a page out of a folder called Skills with no warning', async () => {
         own();
         await openMoveDialog('Data', `${KB}/Skills/interviewing.md`);
         expect(screen.getByRole('dialog')).toHaveTextContent('Move interviewing.md to Data?');

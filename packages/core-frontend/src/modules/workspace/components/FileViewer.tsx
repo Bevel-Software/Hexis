@@ -1319,7 +1319,7 @@ export function FileViewer() {
   // because the bar is the technical label (`SKILL.md`, `How to get
   // started.md`) exactly as the skill page's file bar renders it. A platform
   // file is the exception: it reads by its plain name, its real one on hover.
-  const fileBaseName = displayFileName(openFilePath, kbDirName);
+  const fileBaseName = displayFileName(openFilePath, kbDirName, workspaceBranch);
 
   // The repo-relative path (kbDirName stripped) — what the change-request
   // machinery speaks. Null for files outside the KB clone, which cannot have
@@ -1838,7 +1838,7 @@ export function FileViewer() {
               <>
                 <FilePaneCard
                   file={fileBaseName}
-                  fileTitle={fileNameTooltip(openFilePath, kbDirName)}
+                  fileTitle={fileNameTooltip(openFilePath, kbDirName, workspaceBranch)}
                   actions={paneActions}
                   chromeless={filling}
                   className={filling ? DOCUMENT_COLUMN_CONTENT : undefined}

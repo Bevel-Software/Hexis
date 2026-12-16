@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { DEFAULT_KB_LAYOUT, configureKbLayout } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH, DEFAULT_KB_LAYOUT, configureKbLayout } from '@bevel-software/platform-shared';
+import { configureSpaces, firstSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
 import type { AccessPrincipalRef, HolderChangeRef, HolderChanges } from '../../../access';
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import {
@@ -272,23 +273,26 @@ describe('moveWarnings', () => {
         targetDir: `${KB}/KnowledgeBase/Sales`,
         destinationLabel: 'Sales',
         kbDirName: KB,
+        branch: DEFAULT_BRANCH,
         canWrite: null,
       }),
     ).toEqual([]);
   });
 
-  it('still says what it alone knows: a denied destination and a change of root', () => {
+  it('still says what it alone knows: a denied destination and a change of space', () => {
+    configureSpaces([...firstSpaces(), spaceFixture({ id: 'sp-data', name: 'Data' })]);
     expect(
       moveWarnings({
         sourcePath: `${KB}/KnowledgeBase/Legal/contract.pdf`,
         targetDir: `${KB}/Data`,
         destinationLabel: 'Data',
         kbDirName: KB,
+        branch: DEFAULT_BRANCH,
         canWrite: false,
       }),
     ).toEqual([
       "You can't write to Data — the move will be refused.",
-      'This moves it out of KnowledgeBase/ into Data/ — the two roots are handled differently.',
+      'This moves it out of KnowledgeBase into Data — the two spaces are handled differently.',
     ]);
   });
 
@@ -300,6 +304,7 @@ describe('moveWarnings', () => {
         targetDir: KB,
         destinationLabel: 'the top level',
         kbDirName: KB,
+        branch: DEFAULT_BRANCH,
         canWrite: false,
       }),
     ).toEqual(["You can't write to the top level — the move will be refused."]);

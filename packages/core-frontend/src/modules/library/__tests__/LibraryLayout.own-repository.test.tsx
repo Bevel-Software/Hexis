@@ -120,7 +120,7 @@ describe('Skills & Tools in a space of its own repository: New plugin', () => {
     await waitFor(() => expect(within(menu).getByRole('menuitem', { name: 'New plugin' })).toBeInTheDocument());
   });
 
-  // FAULT. Rendered: the folder's menu has no "New plugin". `isGroupingFolder`
+  // ACCEPTED by the lead, no fix: the pin stays. FAULT. Rendered: the folder's menu has no "New plugin". `isGroupingFolder`
   // (components/LibraryLayout.tsx:161) refuses any folder at any depth whose
   // name `isPersonalPluginFolder` matches (`personal`, `personal-…`): the
   // personal shelves of the old `Plugins/` root. A space of its own

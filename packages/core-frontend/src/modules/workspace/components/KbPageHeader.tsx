@@ -41,8 +41,8 @@ const KNOWN_EXTENSIONS =
   /\.(md|markdown|txt|csv|tsv|json|yaml|yml|html|htm|pdf|docx|xlsx|pptx|doc|ppt|xls|odt|odp|ods|eml|msg|tool|png|jpe?g|gif|webp|svg)$/i;
 
 /** A platform file keeps its plain name whole: "Plugin settings", not a stripped file name. */
-function titleOf(path: string, kbDirName: string | null): string {
-  if (fileNameTooltip(path, kbDirName) !== undefined) return displayFileName(path, kbDirName);
+function titleOf(path: string, kbDirName: string | null, branch: string | null): string {
+  if (fileNameTooltip(path, kbDirName, branch) !== undefined) return displayFileName(path, kbDirName, branch);
   const base = path.slice(path.lastIndexOf('/') + 1);
   return base.replace(KNOWN_EXTENSIONS, '');
 }
@@ -195,6 +195,7 @@ export function KbPageHeader({
   const [shareOpen, setShareOpen] = useState(false);
   const [copied, setCopied] = useState<Record<string, CopyState>>({});
   const here = useSpaceLocation();
+  const branch = here?.branch ?? null;
   const shareTriggerRef = useRef<HTMLButtonElement>(null);
 
   const closeShare = useCallback(() => setShareOpen(false), []);
@@ -273,10 +274,10 @@ export function KbPageHeader({
           // `title` because `truncate` hides the rest of a long file name, and
           // a heading you cannot finish reading needs somewhere to say it. A
           // platform file shown by its plain name hovers its real one.
-          title={fileNameTooltip(path, kbDirName) ?? titleOf(path, kbDirName)}
+          title={fileNameTooltip(path, kbDirName, branch) ?? titleOf(path, kbDirName, branch)}
           className={`min-w-0 truncate text-display font-semibold text-ink focus:outline-none ${TITLE_INK_ROOM}`}
         >
-          {titleOf(path, kbDirName)}
+          {titleOf(path, kbDirName, branch)}
         </h1>
 
         {/* The three chips the deleted strip used to carry. */}

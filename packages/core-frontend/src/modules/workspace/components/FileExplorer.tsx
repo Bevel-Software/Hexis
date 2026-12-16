@@ -428,8 +428,8 @@ function useDownloadVerdict(entry: FileTreeEntry | null): boolean | null {
 // ── Context Menu ──
 
 /** The proposed row's hover text, with the real file name when the row shows a plain one. */
-function proposedRowTitle(path: string, kbDirName: string | null): string {
-  const real = fileNameTooltip(path, kbDirName);
+function proposedRowTitle(path: string, kbDirName: string | null, branch: string | null): string {
+  const real = fileNameTooltip(path, kbDirName, branch);
   return real ? `Proposed by you: opens the change request (${real})` : 'Proposed by you: opens the change request';
 }
 
@@ -1143,7 +1143,7 @@ export function FileTreeNode({
    */
   root?: boolean;
 }) {
-  const { createFile, createDirectory, dispatchUpload, isUploading, moveEntry, workspaceId, kbDirName, pendingUploads } = useWorkspace();
+  const { createFile, createDirectory, dispatchUpload, isUploading, moveEntry, workspaceId, kbDirName, workspaceBranch, pendingUploads } = useWorkspace();
   const nav = useTreeNav();
   /**
    * Why this row cannot be renamed or dragged, or null when it can. An
@@ -1701,7 +1701,7 @@ export function FileTreeNode({
             x={contextMenu.x}
             y={contextMenu.y}
             entry={entry}
-            label={entry.type === 'directory' ? entry.name : displayFileName(entry.relativePath, kbDirName)}
+            label={entry.type === 'directory' ? entry.name : displayFileName(entry.relativePath, kbDirName, workspaceBranch)}
             isRoot={isRoot}
             onClose={() => setContextMenu(null)}
             onCreateFile={() => { setUserIntent(true); setCreating('file'); }}
@@ -1787,10 +1787,10 @@ export function FileTreeNode({
           style={{ paddingLeft }}
           onClick={() => suggestions.open(entry.relativePath, suggestedCr)}
           onContextMenu={handleContextMenu}
-          title={proposedRowTitle(entry.relativePath, kbDirName)}
+          title={proposedRowTitle(entry.relativePath, kbDirName, workspaceBranch)}
         >
           <CaretSlot show={false} />
-          <FileName name={displayFileName(entry.relativePath, kbDirName)} />
+          <FileName name={displayFileName(entry.relativePath, kbDirName, workspaceBranch)} />
           <span
             aria-hidden
             className="ml-auto h-1.5 w-1.5 flex-none rounded-full bg-accent"
@@ -1801,7 +1801,7 @@ export function FileTreeNode({
             x={contextMenu.x}
             y={contextMenu.y}
             entry={entry}
-            label={displayFileName(entry.relativePath, kbDirName)}
+            label={displayFileName(entry.relativePath, kbDirName, workspaceBranch)}
             isRoot={false}
             proposed
             deletable={false}
@@ -1836,7 +1836,7 @@ export function FileTreeNode({
         onClick={() => { if (!renaming && !isPending) nav.open(entry.relativePath); }}
         onContextMenu={handleContextMenu}
         // A platform file shows its plain name; hovering gives the real one.
-        title={isPending ? 'Adding…' : fileNameTooltip(entry.relativePath, kbDirName)}
+        title={isPending ? 'Adding…' : fileNameTooltip(entry.relativePath, kbDirName, workspaceBranch)}
       >
         {/* The pending spinner is the one glyph that survives the icon cull,
             because it says something no other part of the row says. It takes
@@ -1857,7 +1857,7 @@ export function FileTreeNode({
             onCancel={() => setRenaming(false)}
           />
         ) : (
-          <FileName name={displayFileName(entry.relativePath, kbDirName)} />
+          <FileName name={displayFileName(entry.relativePath, kbDirName, workspaceBranch)} />
         )}
         {/* News about a file you are not looking at (proto:692). Amber, not
             the tab dot's accent: on a tab the dot marks the file you have
@@ -1877,7 +1877,7 @@ export function FileTreeNode({
           x={contextMenu.x}
           y={contextMenu.y}
           entry={entry}
-          label={displayFileName(entry.relativePath, kbDirName)}
+          label={displayFileName(entry.relativePath, kbDirName, workspaceBranch)}
           isRoot={false}
           onClose={() => setContextMenu(null)}
           onRename={() => setRenaming(true)}
@@ -1922,7 +1922,7 @@ export function TreeChrome({
   children: ReactNode;
 }) {
   const openChangeRequests = useOpenChangeRequests();
-  const { workspaceId, kbDirName } = useWorkspace();
+  const { workspaceId, kbDirName, workspaceBranch } = useWorkspace();
   /**
    * A clicked suggestion row opens the SHARED change-request dialog on the
    * request the path belongs to, AT that file — the row is a link to the
@@ -2182,7 +2182,7 @@ export function TreeChrome({
           request={confirmRequest}
           warnings={
             confirmRequest.kind === 'move'
-              ? moveWarnings({ ...confirmRequest, kbDirName, canWrite: destinationWritable })
+              ? moveWarnings({ ...confirmRequest, kbDirName, branch: workspaceBranch, canWrite: destinationWritable })
               : []
           }
           accessChange={moveAccessChange}

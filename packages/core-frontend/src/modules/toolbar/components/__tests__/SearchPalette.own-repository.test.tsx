@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import { SearchPalette } from '../SearchPalette';
+import { listSkills } from '../../../library/services/library.api';
 import { GitContext, type GitContextValue } from '../../../git/state/git.context';
 import { WorkspaceContext } from '../../../workspace/state/workspace.context';
 import { makeWorkspaceFixture } from '../../../workspace/__tests__/testFixtures';
@@ -133,6 +134,18 @@ describe('SearchPalette in a space of its own repository', () => {
     expect((await search(PLAIN, 'welcome', [inNotes('Welcome.md')])).some((r) => r.startsWith('Welcome'))).toBe(true);
   });
 
+  // Was said "Knowledge" (`pageLocation`, toolbar/search/sources.ts), where a
+  // hit of another space says its space. Fixed in "fix: locate a page at the
+  // top of its space by the space's name".
+  it("locates the page at the top of the space by the space's name", async () => {
+    expect(await search(PLAIN, 'welcome', [])).toContain('WelcomeField Notes');
+  });
+
+  it('locates a page in a folder the person called KnowledgeBase by that folder', async () => {
+    const tree = dir('', [dir(KB, [dir(`${KB}/KnowledgeBase`, [file(`${KB}/KnowledgeBase/Plan.md`)])])]);
+    expect(await search(tree, 'plan', [])).toContain('PlanKnowledgeBase');
+  });
+
   it('finds a page in a folder of the space', async () => {
     expect((await search(PLAIN, 'acme', [inNotes('Clients/Acme.md')])).some((r) => r.startsWith('Acme'))).toBe(true);
   });
@@ -157,5 +170,36 @@ describe('SearchPalette in a space of its own repository', () => {
     expect(
       (await search(WITH_A_SKILLS_FOLDER, 'interviewing', [inNotes('Skills/Interviewing.md')])).some((r) => r.startsWith('Interviewing')),
     ).toBe(true);
+  });
+});
+
+/**
+ * Old-layout hunt, by space: an item's location in the palette
+ * (`itemLocation`, toolbar/search/sources.ts) says "Skills" for a path under
+ * a top `Skills/`, the old shared root. CLEARED: a catalogue path starts with
+ * its space's name, so in a new deployment only a space named "Skills"
+ * matches, and then "Skills" is that space's name; a folder called Skills
+ * inside another space is not matched.
+ */
+describe('SearchPalette: where a skill of a space lies', () => {
+  async function itemRows(skills: { name: string; description: string; path: string }[], text: string) {
+    vi.mocked(listSkills).mockResolvedValue(skills as Awaited<ReturnType<typeof listSkills>>);
+    const user = userEvent.setup();
+    renderPalette(PLAIN);
+    await user.click(screen.getByRole('button', { name: /search every space/i }));
+    await user.type(input(), text);
+    const g = await screen.findByRole('group', { name: 'Skills, tools & plugins' });
+    return within(g).getAllByRole('option').map((o) => o.textContent ?? '');
+  }
+
+  it('says Skills & Tools for a skill under a folder called Skills in a space', async () => {
+    const rows = await itemRows([{ name: 'interviewing', description: '', path: 'Team Tools/Skills/interviewing' }], 'interviewing');
+    expect(rows.some((r) => r.startsWith('interviewing') && r.includes('Skills & Tools'))).toBe(true);
+  });
+
+  it('says Skills, the space name, for a skill of a space named Skills', async () => {
+    configureSpaceAddresses({ spaces: [NOTES, { ...TOOLS, name: 'Skills' }], personal: [] });
+    const rows = await itemRows([{ name: 'deploy', description: '', path: 'Skills/deploy' }], 'deploy');
+    expect(rows.some((r) => r.startsWith('deploy') && r.endsWith('Skills'))).toBe(true);
   });
 });
