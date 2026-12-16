@@ -228,10 +228,17 @@ async function start(options: StartOptions = {}): Promise<string> {
     let locked = writes;
     // The content transform, where the real batch runs it: before any lock,
     // with the whole batch in hand, so a manifest and the lockfile uploaded
-    // beside it are pinned together. Its read of the disk sees this test's
-    // files; a test that uploads the lockfile beside the manifest never asks.
+    // beside it are pinned together. Its disk read answers this test's files,
+    // so a manifest beside a lockfile already on disk is pinned from that one.
     if (writeTransform) {
-      locked = await writeTransform(locked, async () => null);
+      locked = await writeTransform(locked, async (wsPath) => {
+        try {
+          return await readFile(join(tempDir, wsPath));
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+          throw err;
+        }
+      });
     }
     for (const w of [...writes].sort((x, y) => (x.path < y.path ? -1 : 1))) {
       const refusal = await lockRefusal(w.path);
@@ -917,6 +924,27 @@ describe('apply_file_upload', () => {
     expect(answer.count).toBe(2);
     expect(outcomeAt(answer, `${KB_DIR}/pkg/package.json`)).toMatchObject({ outcome: 'created' });
     expect(outcomeAt(answer, `${KB_DIR}/pkg/package-lock.json`)).toMatchObject({ outcome: 'created' });
+    expect(await readFile(join(tempDir, KB_DIR, 'pkg/package.json'), 'utf8')).toBe(
+      '{"dependencies":{"left-pad":"1.3.0"}}',
+    );
+  });
+
+  it('pins a manifest from the lockfile the destination already holds on disk', async () => {
+    // The manifest arrives alone; the version it is pinned to comes from the
+    // lockfile already beside it, through the batch's disk read.
+    const base = await start({ writeTransform: makePackageJsonPinTransform() });
+    await mkdir(join(tempDir, KB_DIR, 'pkg'), { recursive: true });
+    await writeFile(
+      join(tempDir, KB_DIR, 'pkg/package-lock.json'),
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: { '': {}, 'node_modules/left-pad': { version: '1.3.0' } },
+      }),
+    );
+    const { token } = await request(base);
+    await send(base, token, 'package.json', Buffer.from('{"dependencies":{"left-pad":"^1.3.0"}}'));
+    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/pkg` });
+    expect(outcomeAt(answer, `${KB_DIR}/pkg/package.json`)).toMatchObject({ outcome: 'created' });
     expect(await readFile(join(tempDir, KB_DIR, 'pkg/package.json'), 'utf8')).toBe(
       '{"dependencies":{"left-pad":"1.3.0"}}',
     );
