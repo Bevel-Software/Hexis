@@ -38,6 +38,10 @@ afterEach(() => {
 describe('useSkillValidation', () => {
   it('parses the settled text, not every keystroke', async () => {
     vi.useFakeTimers();
+    const invalid = VALID_SKILL.replace(
+      'description: Drafts the Friday newsletter for review.\n',
+      '',
+    );
     const { result, rerender } = renderHook(
       ({ text }) => useSkillValidation('Skills/newsletter/SKILL.md', text),
       { initialProps: { text: VALID_SKILL } },
@@ -46,19 +50,22 @@ describe('useSkillValidation', () => {
     expect(parserRuns.count).toBe(1);
     expect(result.current?.valid).toBe(true);
 
-    // A keystroke moves the live text: the verdict goes stale (pending) but
-    // the parser must NOT run again until the typing settles.
-    rerender({ text: `${VALID_SKILL} more words` });
+    // An edit moves the live text to a skill that breaks the rules: the
+    // verdict goes stale (pending) but the parser must NOT run again until
+    // the typing settles.
+    rerender({ text: invalid });
     expect(parserRuns.count).toBe(1);
     expect(result.current?.pending).toBe(true);
 
-    // The debounce settles, one further parse, of the settled text.
+    // The debounce settles: one further parse, of the settled text, and the
+    // verdict must follow the edited buffer, not the one from mount.
     await act(async () => {
       vi.advanceTimersByTime(300);
     });
     expect(parserRuns.count).toBe(2);
     expect(result.current?.pending).toBe(false);
-    expect(result.current?.valid).toBe(true);
+    expect(result.current?.valid).toBe(false);
+    expect(result.current?.errors.some((d) => d.field === 'description')).toBe(true);
   });
 
   it('returns nothing for a file the skill validator does not govern', () => {
