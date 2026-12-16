@@ -20,5 +20,10 @@ All local runs: 2 workers, postgres 16.
 ## Left to their session
 app-saves-without-checkout, workspace.routes.read-gate, workspace.routes.delete.
 
-## Next
-Full core-backend pass on this branch (running).
+## Full core-backend pass (a45d363bb, 2 workers)
+608 files, 10117 tests: 6 failed, then 3 of them fixed:
+- Three it.fails pins that becfa1dfb fixed now pass, and are ordinary tests (see the commit after a45d363bb): links-by-space-move B1 (own repository), move-links-on-nodes A3 (own repository), no-deployment-default-branch open_page of a path in no space. The pin expecting open_page to read a personal page is now a test of the decided refusal. B1 for a folder space is still a pin. 60/60 in those three files.
+- Left, another session's: workspace.routes.read-gate (2), workspace.routes.delete (1).
+
+## CI
+Run 49759195765 on b1719fe88 was in progress; it predates round 2.
