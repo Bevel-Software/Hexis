@@ -23,8 +23,10 @@ export interface UnsavedNavigationGuard {
 
 export interface UnsavedNavigationContextValue {
   /**
-   * Make `guard` the one active guard, replacing any earlier one; null
-   * clears. Stable, so handlers can call it inline.
+   * Register `guard` when no guard is active; null clears. Repeated non-null
+   * registrations are no-ops: the FIRST registered guard object stays while
+   * the editor stays dirty, and `describe` reads current state by contract.
+   * Stable, so handlers can call it inline.
    */
   setGuard(guard: UnsavedNavigationGuard | null): void;
   /**

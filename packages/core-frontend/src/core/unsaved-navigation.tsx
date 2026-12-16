@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -7,8 +8,13 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { useConfirm } from '../shared/components';
+import {
+  UNSAFE_NavigationContext,
+  useLocation,
+  useNavigate,
+  useNavigationType,
+} from 'react-router-dom';
+import { ConfirmContext, type ConfirmRequest } from '../shared/components';
 import {
   UnsavedNavigationContext,
   type UnsavedNavigationContextValue,
@@ -49,6 +55,23 @@ function placeOf(location: { pathname: string; search: string; hash: string }): 
   return `${location.pathname}?${location.search}#${location.hash}`;
 }
 
+/** Two locations are the same page when pathname and search match: a
+    fragment-only step (an in-page anchor) changes nothing a page owns. */
+function addressOf(location: { pathname: string; search: string }): string {
+  return `${location.pathname}?${location.search}`;
+}
+
+/** The router's position in history, for the inverse-delta restore of a
+    declined back or forward step. The memory history of tests exposes it
+    directly; the browser history keeps it in the session entry's state
+    (react-router writes `idx` there itself). */
+function historyIndex(navigator: unknown): number | null {
+  const byMemory = (navigator as { index?: unknown }).index;
+  if (typeof byMemory === 'number') return byMemory;
+  const byBrowser = (window.history.state as { idx?: unknown } | null)?.idx;
+  return typeof byBrowser === 'number' ? byBrowser : null;
+}
+
 export function UnsavedNavigationProvider({
   children,
 }: {
@@ -58,7 +81,9 @@ export function UnsavedNavigationProvider({
 }) {
   const live = useLocation();
   const navigate = useNavigate();
-  const confirm = useConfirm();
+  const { navigator } = useContext(UNSAFE_NavigationContext);
+  const navigationType = useNavigationType();
+  const ask = useContext(ConfirmContext);
   const [guard, setGuardState] = useState<UnsavedNavigationGuard | null>(null);
   /** The location the tree renders; tracks `live` except while holding. */
   const [render, setRender] = useState(live);
@@ -79,9 +104,21 @@ export function UnsavedNavigationProvider({
   // which only ever runs as a microtask after some event's commit.
   const liveRef = useRef(live);
   const renderRef = useRef(render);
+  /** The history index of the held entry, synced while nothing is asked. */
+  const indexRef = useRef<number | null>(null);
+  /** How the navigation that opened the standing question arrived. */
+  const navTypeRef = useRef<'POP' | 'PUSH' | 'REPLACE'>('POP');
+  /** The standing ask, if any; aborting it withdraws the open dialog. */
+  const askLifeRef = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
     liveRef.current = live;
     renderRef.current = render;
+    // While a question stands, the index points at the TARGET; the held
+    // entry's index is the last one seen with no question open.
+    if (pending === null) {
+      indexRef.current = historyIndex(navigator);
+      navTypeRef.current = navigationType;
+    }
   });
   /** The ask in flight, if any. One question at a time. */
   const askingRef = useRef(false);
@@ -109,38 +146,50 @@ export function UnsavedNavigationProvider({
     setSettling(false);
     setRender(live);
     setPending(null);
-  } else if (settling && pending !== null && placeOf(live) === placeOf(render)) {
+  } else if (settling && pending !== null && addressOf(live) === addressOf(render)) {
     // The homing navigation landed: the question is answered, close it.
     setSettling(false);
     setPending(null);
   } else if (live !== render) {
     if (guard === null) {
       setRender(live);
-    } else if (placeOf(live) !== placeOf(render)) {
-      // A different address while holding. The first one asks; a newer one
+    } else if (addressOf(live) === addressOf(render)) {
+      // Same page, different entry: a same-place navigation (new state) or
+      // a hash-only step (an in-page anchor). Nothing here leaves the page.
+      // While no question stands, adopt the entry as the held baseline, so
+      // a later decline restores the newest state and address.
+      if (pending === null) setRender(live);
+      // With a question open, the standing one covers it.
+    } else if (pending === null || placeOf(pending) !== placeOf(live)) {
+      // A different page while holding. The first one asks; a newer one
       // replaces the pending target and the open ask resolves against the
       // newest (accept adopts whatever is live then). An address that is
       // already the pending target is not a new navigation: it is the
       // standing one still arriving (or the decline's homing one, under
       // `settling`), and must not clear that settle.
-      if (pending === null || placeOf(pending) !== placeOf(live)) {
-        setPending(live);
-        setSettling(false);
-      }
+      setPending(live);
+      setSettling(false);
+      navTypeRef.current = navigationType;
     }
-    // Same place while holding: the standing question covers it.
   }
 
   useEffect(() => {
-    if (pending === null || guard === null || askingRef.current) return;
+    if (pending === null || guard === null || askingRef.current || !ask) return;
     askingRef.current = true;
     const described = guard.describe();
-    confirm({
+    const life = new AbortController();
+    askLifeRef.current = life;
+    const request: ConfirmRequest = {
       title: 'Unsaved changes',
       message: `Your changes to ${described} are not saved. Leave anyway?`,
       confirmLabel: 'Leave anyway',
       destructive: true,
-    }).then(({ confirmed }) => {
+    };
+    ask(request, life.signal).then(({ confirmed }) => {
+      // A question that was withdrawn (the guard cleared while it stood) or
+      // superseded is no longer standing: its answer runs nothing.
+      if (askLifeRef.current !== life) return;
+      askLifeRef.current = null;
       askingRef.current = false;
       if (confirmed) {
         // Whatever the address says now (a redirect may have advanced the
@@ -150,24 +199,51 @@ export function UnsavedNavigationProvider({
         setPending(null);
       } else {
         // Stay: the rendered tree never changed, so only the address has
-        // to come back to it. Replacing keeps the target entry from
-        // staying in this tab's history as a page the person declined.
-        //
-        // The question stays OPEN until that address has actually landed:
-        // the router update and this promise tail are not one batch, and a
-        // render between them would see the question cleared while the
-        // address still says the target and re-ask for what was just
-        // declined. The adopt-or-hold step closes it via `settling` once
-        // the address is back on the held place.
+        // to come back to it. The question stays OPEN until that address
+        // has actually landed: the router update and this promise tail are
+        // not one batch, and a render between them would see the question
+        // cleared while the address still says the target and re-ask for
+        // what was just declined. The adopt-or-hold step closes it via
+        // `settling` once the address is back on the held place.
         setSettling(true);
         const held = renderRef.current;
+        if (navTypeRef.current === 'POP') {
+          // The answered navigation was a browser back or forward step: the
+          // router already sits on a real history entry, and replacing it
+          // would destroy it (a declined Back would erase the page behind
+          // the editor). Step back by the inverse history delta instead,
+          // which lands on the untouched held entry. Without a readable
+          // index, a plain push is the safe fallback: it adds an entry
+          // rather than rewriting one.
+          const now = historyIndex(navigator);
+          const delta =
+            now === null || indexRef.current === null ? 0 : indexRef.current - now;
+          if (delta !== 0) {
+            navigate(delta);
+            return;
+          }
+        }
+        // A push-style navigation added its own entry: replacing it keeps
+        // the declined target from staying in this tab's history as a page
+        // the person declined.
         navigate(
           { pathname: held.pathname, search: held.search, hash: held.hash },
           { replace: true, state: held.state },
         );
       }
     });
-  }, [pending, guard, confirm, navigate]);
+  }, [pending, guard, ask, navigate, navigator]);
+
+  // The guard cleared while a question stood (the editor saved or unmounted
+  // with the question open): the question is over. Withdraw the open dialog;
+  // its answer, whenever it comes, is ignored by the token check above.
+  useEffect(() => {
+    if (guard !== null || pending !== null) return;
+    askingRef.current = false;
+    const life = askLifeRef.current;
+    askLifeRef.current = null;
+    life?.abort();
+  }, [guard, pending]);
 
   const value = useMemo<UnsavedNavigationContextValue>(
     () => ({

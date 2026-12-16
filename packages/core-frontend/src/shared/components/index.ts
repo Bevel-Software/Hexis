@@ -42,7 +42,7 @@ export type { MenuPanelProps, MenuItemProps } from './Menu';
 export { Dialog } from './Dialog';
 export type { DialogSize } from './Dialog';
 export { ConfirmProvider } from './ConfirmProvider';
-export { useConfirm } from './confirm-context';
+export { useConfirm, ConfirmContext } from './confirm-context';
 export type { ConfirmAnswer, ConfirmFn, ConfirmRequest } from './confirm-context';
 export { PageShell } from './PageShell';
 export type { PageShellWidth } from './PageShell';
