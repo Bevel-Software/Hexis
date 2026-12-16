@@ -13,6 +13,7 @@ import type { ITreeWalker } from '../../../shared/fs.contract.js';
 import { containsVariableReference } from '../../../shared/variable-refs.js';
 import { judgeMcpServerEntry } from '../../tool-manuals/index.js';
 import type { SkillSummary } from '../../skills/index.js';
+import { isSafeSkillName } from '../../skills/skills.service.js';
 import type { LinkMembership } from '../plugin-links.js';
 import type { DiscoveredPlugin } from '../discovery/plugin-source.js';
 import { folderDigest } from '../../../shared/marketplace-digest.js';
@@ -416,7 +417,7 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
       {
         version: 1,
         name: options.name,
-        plugins: (bundleEmitted ? out.filter((p) => p.slug !== bundle) : out).map((p) => indexEntryFor(p, files)),
+        plugins: (bundleEmitted ? out.filter((p) => p.slug !== bundle) : out).map((p) => indexEntryFor(p, files, warnings)),
       },
       null,
       2,
@@ -438,6 +439,7 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
 function indexEntryFor(
   p: { slug: string; displayName: string; skills: SkillSummary[] },
   files: Map<string, Buffer>,
+  warnings: string[],
 ): MarketplaceIndexPlugin {
   const base = `plugins/${p.slug}`;
   const vendor = JSON.parse(files.get(`${base}/.claude-plugin/plugin.json`)!.toString('utf-8')) as {
@@ -457,11 +459,22 @@ function indexEntryFor(
     ...(typeof vendor.version === 'string' ? { version: vendor.version } : {}),
     digest: folderDigest(files, base),
     extras,
-    skills: p.skills.map((s) => ({
-      name: s.name,
-      description: s.description,
-      digest: folderDigest(files, `${base}/skills/${s.name}`),
-    })),
+    skills: p.skills
+      .filter((s) => {
+        // The delivery protocol refuses backslashes and dot segments in
+        // request paths (see resolveIndexedFolder), so a name failing the
+        // shared safe-name rule would be an indexed folder no request can
+        // ever fetch. The files stay in the tree: the plugin folder's digest
+        // still covers them, and a clone still delivers them.
+        if (isSafeSkillName(s.name)) return true;
+        warnings.push(`${p.slug}: skill "${s.name}" cannot be a request path segment — left out of the index`);
+        return false;
+      })
+      .map((s) => ({
+        name: s.name,
+        description: s.description,
+        digest: folderDigest(files, `${base}/skills/${s.name}`),
+      })),
     mcpServers,
   };
 }
