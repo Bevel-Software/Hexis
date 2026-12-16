@@ -73,6 +73,28 @@ describe('visibleProposedFiles', () => {
     expect(peak()).toBe(4);
   });
 
+  it('starts the next read while a slow read is still in flight', async () => {
+    const { sources, crs, readFileAtRef } = fixture('.md');
+    let release!: () => void;
+    const slow = new Promise<void>((resolve) => { release = resolve; });
+    readFileAtRef.mockImplementation(async (_ws: string, ref: string, path: string) => {
+      // The first candidate hangs; a stalled group would leave the other three
+      // slots idle instead of feeding them the next candidates.
+      if (path === 'Proposed/2.md' && ref === 'origin/proposal-1') await slow;
+      return `${ref}:${path}`;
+    });
+    const pending = visibleProposedFiles(sources, email, (p) => p.endsWith('.md'));
+    await delay(20);
+    expect(readFileAtRef).toHaveBeenCalledTimes(30);
+    release();
+    const expected = crs.slice(0, 10).flatMap((cr) => cr.touchedNodePaths.flatMap((path) => {
+      const isAuthor = cr.authorId === hashEmail(email);
+      const index = Number(path.split('/')[1]!.split('.')[0]);
+      return !isAuthor && index === 10 ? [] : [{ cr, path, content: `origin/${cr.branch}:${path}`, isAuthor }];
+    }));
+    expect(await pending).toEqual(expected);
+  });
+
   it('keeps author proposals when access and fetch fail, and drops reviewers', async () => {
     const { sources, crs, canWriteBatch, readFileAtRef } = fixture('.md');
     canWriteBatch.mockRejectedValue(new Error('access unavailable'));
