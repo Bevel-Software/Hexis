@@ -1,8 +1,15 @@
 import type { Server as HttpServer } from 'node:http';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSecretsVaultRoutes } from '../secrets-vault.routes.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { NodeFs } from '../../kb-fs/node-fs.js';
+import { KbPluginSource } from '../../plugins/discovery/kb-plugin-source.js';
+import { ToolManualService } from '../../tool-manuals/tool-manuals.service.js';
+import type { WorkspaceService } from '../../workspace/workspace.service.js';
 
 /**
  * THE OWNER GATE: a tool's shared (admin) secrets — plain values and OAuth
@@ -81,7 +88,10 @@ const connectionProbe = {
 
 let httpServer: HttpServer | undefined;
 
-async function baseUrlAs(email: string): Promise<string> {
+async function baseUrlAs(
+  email: string,
+  override: Partial<Parameters<typeof createSecretsVaultRoutes>[0]> = {},
+): Promise<string> {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
@@ -100,6 +110,7 @@ async function baseUrlAs(email: string): Promise<string> {
       stateSecret: 'test-secret',
       publicBackendUrl: 'http://localhost:3000',
       publicFrontendUrl: 'http://localhost:5173',
+      ...override,
     }),
   );
   httpServer = await new Promise<HttpServer>((resolve) => {
@@ -127,6 +138,48 @@ describe('tool owner gate — shared config requires WRITE on the `.tool` file',
     });
     expect(res.status).toBe(201);
     expect(putSharedStatic).toHaveBeenCalledWith(expect.objectContaining({ key: 'weather_SHARED_KEY' }));
+  });
+
+  it('checks the refreshed scope before changing a shared secret after the TTL', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'tool-owner-gate-'));
+    try {
+      const kb = testKbContext();
+      const workspace = {
+        getOrCreateForBranch: async () => ({ id: kb.defaultWorkspaceId() }),
+        getWorkspacePath: async () => root,
+      } as unknown as WorkspaceService;
+      const dir = join(root, kb.kbDirName, kb.layout.pluginsDir);
+      await mkdir(dir, { recursive: true });
+      const write = (scope: 'admin' | 'user') =>
+        writeFile(join(dir, 'weather.tool'), JSON.stringify({
+          name: 'weather', type: 'http', url: 'https://weather.example/manual',
+          variables: [{ name: 'SHARED_KEY', scope }],
+        }));
+      const gate = {
+        canReadBatch: async (_ws: string, _email: string, paths: string[]) => new Map(paths.map((p) => [p, true])),
+        canWrite: async () => true,
+      } as unknown as typeof accessControl;
+      let now = 0;
+      const disk = new NodeFs();
+      const manuals = new ToolManualService(workspace, gate, kb, disk, new KbPluginSource(disk, kb), () => now);
+      await write('admin');
+      expect((await manuals.listAccessible(WRITER))[0]?.variables?.[0]?.scope).toBe('admin');
+      await write('user');
+      now += 60_001;
+
+      const base = await baseUrlAs(WRITER, { kb, toolManualService: manuals, accessControl: gate });
+      const res = await fetch(`${base}/api/secrets/tools/weather/vars/SHARED_KEY/admin`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: 'k-123' }),
+      });
+      // The stale catalog still says the key is shared; the fresh read the
+      // write path takes says it is per-user, and the shared write is refused.
+      expect(res.status).toBe(422);
+      expect(putSharedStatic).not.toHaveBeenCalled();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('a mere READER may still set their OWN value for the same tool', async () => {

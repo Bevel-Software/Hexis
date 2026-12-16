@@ -119,6 +119,8 @@ export interface ListSkillsOptions {
    * carries `unmerged: true` and this branch name: nobody approved it.
    */
   branch?: string;
+  /** Wait for a new build when the released catalog expires. */
+  fresh?: boolean;
   /** Narrow the listing to a connection's skills — see {@link SkillScope}. */
   within?: SkillScope;
 }

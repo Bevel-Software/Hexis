@@ -168,7 +168,7 @@ describe('a malformed `.tool` is isolated, named, and forgotten the moment it is
       if (shape === 'reserved') expect(invalid[0].reason).toContain('API_URL');
     });
 
-    test('fixing the file restores it on the next listing, with no reconnect', async () => {
+    test('fixing the file restores it after the refresh, with no reconnect', async () => {
       await write('broken.tool', content);
       const service = svc();
 
@@ -180,7 +180,9 @@ describe('a malformed `.tool` is isolated, named, and forgotten the moment it is
       await write('broken.tool', JSON.stringify({ name: 'fixed', type: 'http', url: 'https://api.example.com/u' }));
       nextListing();
 
-      expect((await service.listAccessible('user@x.eu')).map((m) => m.name).sort()).toEqual([
+      // The expired listing still answers while one refresh runs.
+      expect(await invalidOf(service, 'user@x.eu')).toHaveLength(1);
+      expect((await service.listAccessible('user@x.eu', { fresh: true })).map((m) => m.name).sort()).toEqual([
         'billing',
         'fixed',
         'weather',
@@ -195,6 +197,7 @@ describe('a malformed `.tool` is isolated, named, and forgotten the moment it is
 
       await unlink(join(pluginsDir(), 'broken.tool'));
       nextListing();
+      await service.listAccessible('user@x.eu', { fresh: true });
 
       expect(await invalidOf(service, 'user@x.eu')).toEqual([]);
       expect((await service.listAccessible('user@x.eu')).map((m) => m.name).sort()).toEqual(['billing', 'weather']);
@@ -318,19 +321,17 @@ describe('a malformed `.tool` is isolated, named, and forgotten the moment it is
       await write('broken.tool', MALFORMED.yaml);
       const service = svc();
 
-      // A broken file stays broken; the catalog is re-scanned every minute on
-      // every surface. Saying so once is a finding, saying so forever buries
-      // the scan where something actually moved.
+      // A periodic refresh of an unchanged file must not repeat its warning.
       await service.listAccessible('user@x.eu');
       nextListing();
-      await service.listAccessible('user@x.eu');
+      await service.listAccessible('user@x.eu', { fresh: true });
       nextListing();
-      await service.listAccessible('user@x.eu');
+      await service.listAccessible('user@x.eu', { fresh: true });
       expect(lines.filter((l) => l.includes('Plugins/broken.tool'))).toHaveLength(1);
 
       await unlink(join(pluginsDir(), 'broken.tool'));
       nextListing();
-      await service.listAccessible('user@x.eu');
+      await service.listAccessible('user@x.eu', { fresh: true });
       expect(lines.filter((l) => l.startsWith('info') && l.includes('parses again'))).toHaveLength(1);
     } finally {
       setLogger(restore);
@@ -539,10 +540,9 @@ describe('a malformed `.tool` is isolated, named, and forgotten the moment it is
     expect(a).toEqual(b);
     expect(a.tools).toEqual(c);
 
-    // And the shared promise is released when it settles: the next listing past
-    // the TTL scans again rather than serving the first one forever.
+    // An expired catalog starts a new scan. A fresh reader waits for it.
     nextListing();
-    await service.listAccessibleCatalog('user@x.eu');
+    await service.listAccessible('user@x.eu', { fresh: true });
     expect(walks).toBe(2);
   });
 

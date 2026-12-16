@@ -180,7 +180,7 @@ export class ToolDeleteService {
    * the caller does not own is a 403 — they can already see it exists.
    */
   private async authorize(userEmail: string, slug: string): Promise<Located> {
-    const tool = (await this.toolManuals.listAccessible(userEmail)).find((t) => t.slug === slug);
+    const tool = (await this.toolManuals.listAccessible(userEmail, { fresh: true })).find((t) => t.slug === slug);
     if (!tool) throw new ToolDeleteError('No such tool.', 404);
     const source = tool.path.endsWith(`/${PLUGIN_MCP_FILE}`)
       ? 'server'
@@ -200,7 +200,7 @@ export class ToolDeleteService {
     toolPath: string,
   ): Promise<{ plugin: PluginCatalogEntry; folder: string } | null> {
     let best: { plugin: PluginCatalogEntry; folder: string } | null = null;
-    for (const plugin of await this.pluginIndex.catalog()) {
+    for (const plugin of await this.pluginIndex.catalog({ fresh: true })) {
       for (const folder of plugin.folders) {
         if (!toolPath.startsWith(`${folder}/`)) continue;
         if (!best || folder.length > best.folder.length) best = { plugin, folder };
@@ -243,7 +243,7 @@ export class ToolDeleteService {
     // The caller's readable skills only: naming a skill somebody cannot read
     // would confirm it exists. `allowed-tools` has no bulk read, so one load
     // per skill; a skill that fails to load is not a dependent we can vouch for.
-    const readable = await this.skills.listSkills(userEmail);
+    const readable = await this.skills.listSkills(userEmail, { fresh: true });
     const loaded = await Promise.all(
       readable.map(async (s) => {
         const got = await this.skills.getSkill(userEmail, s.name).catch(() => null);
@@ -289,7 +289,7 @@ export class ToolDeleteService {
         503,
       );
     }
-    const catalog = await this.pluginIndex.catalog();
+    const catalog = await this.pluginIndex.catalog({ fresh: true });
     const candidates = discovered.plugins.filter((p) => {
       if (p.folder === folder || p.name === home.name) return false;
       const links = p.linkedRoots.some((r) => tool.path === r || tool.path.startsWith(`${r.replace(/\/+$/, '')}/`));

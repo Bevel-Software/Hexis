@@ -317,9 +317,7 @@ export function registerToolManualsTools(
       const [{ tools: manuals, invalid }, pending] = await Promise.all([
         // Only the connectors the caller's connection loads: setup is counted
         // for the tools this connection can call, not every one the person can.
-        within
-          ? toolManualService.listAccessibleCatalog(ctx.user.email, within)
-          : toolManualService.listAccessibleCatalog(ctx.user.email),
+        toolManualService.listAccessibleCatalog(ctx.user.email, within, { fresh: true }),
         branch ? toolManualService.listDeclaredOnlyOnBranch(ctx.user.email, branch, within) : Promise.resolve([]),
       ]);
       const allKeys = manuals.flatMap((m) => (m.variables ?? []).map((v) => varKey(m.name, v.name)));

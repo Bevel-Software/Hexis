@@ -193,7 +193,7 @@ describe('list_tool_setup — access controls resolved for the caller', () => {
     expect(alice.tools.map((t) => t.slug).sort()).toEqual(['billing', 'weather']);
     // ...and the one file that did not make it is named, with why and where.
     expect(alice.invalid).toEqual(REFUSED);
-    expect(toolManualService.listAccessibleCatalog).toHaveBeenCalledWith(ALICE.email);
+    expect(toolManualService.listAccessibleCatalog).toHaveBeenCalledWith(ALICE.email, undefined, { fresh: true });
 
     // Bob can't read that file, so he is not told it exists — the same
     // default-deny the catalog itself applies.

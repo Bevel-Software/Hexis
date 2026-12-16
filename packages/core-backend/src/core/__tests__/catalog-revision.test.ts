@@ -180,7 +180,7 @@ describe('GET /agent/catalog-revision', () => {
     // Asked as that caller, by their email: the access filtering is the services' own.
     expect(resolveUserEmail).toHaveBeenCalledWith('u1');
     expect(catalogFingerprints).toHaveBeenCalledWith('someone@example.com');
-    expect(listSkills).toHaveBeenCalledWith('someone@example.com');
+    expect(listSkills).toHaveBeenCalledWith('someone@example.com', { fresh: true });
     // A caller nobody can resolve is an empty catalog, never a failure, and the lists are not asked.
     catalogFingerprints.mockClear();
     expect(await read({})).toEqual({ revision: catalogRevision([], [], [view]), tools: 0, skills: 0 });
@@ -228,7 +228,7 @@ describe('GET /agent/catalog-revision', () => {
     // Per-caller and ACL-filtered by the services themselves: the route adds
     // no second read model that could show a tool the listing hides.
     expect(catalogFingerprints).toHaveBeenCalledWith('someone@example.com');
-    expect(listSkills).toHaveBeenCalledWith('someone@example.com');
+    expect(listSkills).toHaveBeenCalledWith('someone@example.com', { fresh: true });
   });
 
   it('answers an unresolvable caller the empty catalog, as both listings do', async () => {
@@ -337,7 +337,7 @@ describe('GET /agent/catalog-revision, for a connection made as an .agent file',
     const { read, catalogFingerprints, listSkills } = await mount(undefined);
     expect(await read()).toEqual({ revision: catalogRevision(lines, skills), tools: 2, skills: 2 });
     expect(catalogFingerprints).toHaveBeenCalledWith('ada@example.com');
-    expect(listSkills).toHaveBeenCalledWith('ada@example.com');
+    expect(listSkills).toHaveBeenCalledWith('ada@example.com', { fresh: true });
   });
 
   it('a bot is fingerprinted over what it may read (the caller is the bot), names the bot, and moves with whom it acts as', async () => {

@@ -6,7 +6,7 @@ import type { IAllowedToolsChecker } from './allowed-tools-check.js';
 
 /** The slice of the plugin link index this surface reads — see `PluginLinkIndex`. */
 export interface SkillMembershipSource {
-  membership(): Promise<{
+  membership(options?: { fresh?: boolean }): Promise<{
     bySkill: Map<string, PluginMembership[]>;
     byPlugin: Map<string, { folder: string }>;
   }>;
@@ -61,7 +61,8 @@ export function createSkillsRoutes(
       res.status(401).json({ error: 'Unauthenticated' });
       return;
     }
-    const skills = await skillService.listSkills(email);
+    const fresh = req.query.fresh === '1';
+    const skills = await skillService.listSkills(email, { fresh });
     if (!links) {
       res.json({ skills });
       return;
@@ -70,7 +71,7 @@ export function createSkillsRoutes(
     // Fail closed: memberships without a gate to judge them by name nothing.
     let discoverable: (plugin: string) => boolean = () => false;
     try {
-      const membership = await links.membership();
+      const membership = await links.membership({ fresh });
       bySkill = membership.bySkill;
       if (gate) {
         const folders = [...membership.byPlugin.entries()];

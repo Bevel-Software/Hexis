@@ -332,6 +332,22 @@ describe('/api/plugins routes', () => {
     expect(await res.json()).toEqual({ error: 'Plugin discovery is incomplete' });
   });
 
+  it('passes fresh to the plugin catalog only when the query asks for it', async () => {
+    const index = {
+      catalog: vi.fn(async () => []),
+      invalidate: () => {},
+    } as unknown as IPluginIndexService;
+    const catalog = vi.spyOn(index, 'catalog');
+    const h = await makeHarness({ index });
+    server = h.server;
+
+    expect((await fetch(`${h.baseUrl}/api/plugins`)).status).toBe(200);
+    expect(catalog).toHaveBeenCalledExactlyOnceWith({ fresh: false });
+    catalog.mockClear();
+    expect((await fetch(`${h.baseUrl}/api/plugins?fresh=1`)).status).toBe(200);
+    expect(catalog).toHaveBeenCalledExactlyOnceWith({ fresh: true });
+  });
+
   it('lists member plugins sorted, counting by pluginOfPath', async () => {
     const h = await makeHarness({
       readable: MEMBER_OF_BOTH,

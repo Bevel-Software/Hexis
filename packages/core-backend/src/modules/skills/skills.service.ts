@@ -151,7 +151,7 @@ export class SkillService implements ISkillService {
   }
 
   async listSkills(userEmail?: string, options: ListSkillsOptions = {}): Promise<SkillSummary[]> {
-    const { catalog, branch } = await this.catalogFor(options.branch);
+    const { catalog, branch } = await this.catalogFor(options.branch, options.fresh);
     const readable = userEmail ? await this.readableSkills(catalog, userEmail) : catalog.skills;
     const within = options.within;
     const visible = within ? readable.filter((s) => within(s.summary.path)) : readable;
@@ -161,7 +161,7 @@ export class SkillService implements ISkillService {
     // takes never pays for it. The released catalog is resolved ONCE for the
     // whole listing: per skill, a cold cache would start one scan of the
     // default branch per skill.
-    const released = await this.defaultCatalog();
+    const released = await this.defaultCatalog(true);
     return Promise.all(
       visible.map(async (s) =>
         (await this.differs(released, catalog, s)) ? { ...s.summary, unmerged: true as const, branch } : s.summary,
@@ -176,7 +176,7 @@ export class SkillService implements ISkillService {
     options: GetSkillOptions = {},
   ): Promise<GetSkillResult> {
     if (!isSafeSkillName(name)) return { ok: false, error: 'not_found' };
-    const { catalog, branch } = await this.catalogFor(options.branch);
+    const { catalog, branch } = await this.catalogFor(options.branch, true);
     // Every skill of that name — one per owner at most (see `scanTree`) —
     // inside the connection's skills; outside them is not there, for this
     // connection.
@@ -222,7 +222,7 @@ export class SkillService implements ISkillService {
     // what the default branch does not already serve. A skill the branch never
     // touched IS the released one — read through a draft's clone, but the same
     // bytes — and claiming otherwise would teach agents to ignore the warning.
-    if (!(await this.differs(await this.defaultCatalog(), catalog, found))) return result;
+    if (!(await this.differs(await this.defaultCatalog(true), catalog, found))) return result;
     return asUnmerged(result, branch);
   }
 
@@ -387,27 +387,19 @@ export class SkillService implements ISkillService {
    * that names no branch is answered exactly as it was before this input
    * existed.
    */
-  private async catalogFor(branch?: string): Promise<{ catalog: Catalog; branch?: string }> {
+  private async catalogFor(branch?: string, fresh?: boolean): Promise<{ catalog: Catalog; branch?: string }> {
     const named = branch?.trim();
     // A blank branch is a missing one, and the safe reading of a missing
     // branch is the released catalog: it serves only approved skills. A name
     // that is REAL but unknown is not reinterpreted that way — it is the 404
     // `readBranch` lets through. Naming the default branch is the same answer
     // as naming nothing, mark included: there is nothing unmerged about it.
-    if (!named || named === this.kb.defaultBranch) return { catalog: await this.defaultCatalog() };
+    if (!named || named === this.kb.defaultBranch) return { catalog: await this.defaultCatalog(fresh) };
     return { catalog: await this.readBranch(named), branch: named };
   }
 
-  private async defaultCatalog(): Promise<Catalog> {
-    const cached = this.cache.get();
-    if (cached) return cached;
-    // Token first: a merge's `invalidate()` can land while the scan is still
-    // reading the pre-merge tree, and storing that read afterwards would undo
-    // the drop for a full TTL.
-    const token = this.cache.begin();
-    const catalog = await this.readDefault();
-    this.cache.set(catalog, token);
-    return catalog;
+  private async defaultCatalog(fresh?: boolean): Promise<Catalog> {
+    return this.cache.getOrLoad('skills', async () => ({ value: await this.readDefault(), store: true }), { fresh });
   }
 
   /**

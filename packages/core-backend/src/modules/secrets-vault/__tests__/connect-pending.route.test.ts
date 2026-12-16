@@ -451,7 +451,7 @@ describe('the Secrets and Connect tools routes opened for a bot (?bot=)', () => 
     expect(body.oauth).toEqual([{ id: 's-bot', key: 'ops_calendar', label: 'Ops calendar', authorized: true }]);
     expect(h.statusFor.mock.calls[0]![0]).toBe(OPS.id);
     expect(h.list.mock.calls[0]![0]).toBe(OPS.id);
-    expect(vi.mocked(oneTool.listAccessible)).toHaveBeenLastCalledWith(OPS.email);
+    expect(vi.mocked(oneTool.listAccessible)).toHaveBeenLastCalledWith(OPS.email, { fresh: true });
     expect((await fetch(`${base}/api/secrets?bot=ops`)).status).toBe(200);
     expect(h.list.mock.calls.at(-1)![0]).toBe(OPS.id);
   });

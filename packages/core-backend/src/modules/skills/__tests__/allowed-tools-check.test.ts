@@ -184,10 +184,10 @@ describe('AllowedToolsChecker', () => {
 
     expect(entries(await spying.check('alice@example.com', ['hubspot.serch']))).toEqual(['hubspot.serch']);
     expect(listExternal).toHaveBeenCalledWith({ userEmail: 'alice@example.com' });
-    expect(listAccessible).toHaveBeenCalledWith('alice@example.com');
+    expect(listAccessible).toHaveBeenCalledWith('alice@example.com', { fresh: true });
     // The per-manual detail decides which tools exist, so it is the caller's
     // view of that manual that must be read, not an ambient one.
-    expect(getDetail).toHaveBeenCalledWith('alice@example.com', 'hubspot');
+    expect(getDetail).toHaveBeenCalledWith('alice@example.com', 'hubspot', { fresh: true });
   });
 
   test('a batch of saves reads the catalog once, and answers per file in order', async () => {

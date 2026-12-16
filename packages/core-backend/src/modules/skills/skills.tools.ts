@@ -155,6 +155,7 @@ export function registerSkillsTools(
       const skills = await skillService.listSkills(ctx.user.email, {
         branch: branchArg(args),
         ...(within ? { within } : {}),
+        fresh: true,
       });
       // Judged on each skill's SKILL.md, by the default branch's rules — a
       // skill only on a draft is judged where it would land. Each verdict goes
@@ -260,7 +261,7 @@ async function availableSkillsLine(
   budget: number,
   within?: SkillScope,
 ): Promise<string> {
-  const skills = await skillService.listSkills(userEmail, within ? { within } : {});
+  const skills = await skillService.listSkills(userEmail, within ? { within, fresh: true } : { fresh: true });
   if (skills.length === 0) return 'No skills are currently available.';
   const names = skills.map((s) => `\`${s.name}\``);
   const rest = (shown: number): string =>

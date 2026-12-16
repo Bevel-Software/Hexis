@@ -426,7 +426,7 @@ export interface ToolManualHistorySource {
 
 export interface IToolManualService {
   /** The `.tool` manuals the user can read, as summaries. */
-  listAccessible(userEmail: string): Promise<ToolManualSummary[]>;
+  listAccessible(userEmail: string, options?: { fresh?: boolean }): Promise<ToolManualSummary[]>;
   /**
    * BOTH halves of what this caller may see — the manuals that parsed and the
    * files the scan refused — from ONE scan and ONE access pass.
@@ -445,14 +445,14 @@ export interface IToolManualService {
    * unparseable by definition, so the verdict comes from its folder's
    * `access.md` chain — default-deny, as everywhere else.
    */
-  listAccessibleCatalog(userEmail: string, within?: ConnectorScope): Promise<AccessibleCatalog>;
+  listAccessibleCatalog(userEmail: string, within?: ConnectorScope, options?: { fresh?: boolean }): Promise<AccessibleCatalog>;
   /**
    * One readable `.tool` by slug, with its description + capabilities, for the
    * browser tool page. `null` when no such slug exists OR the caller can't read
    * it — the two are deliberately indistinguishable (fail-closed: a 404 must not
    * confirm that a tool the caller can't see exists).
    */
-  getDetail(userEmail: string, slug: string): Promise<ToolManualDetail | null>;
+  getDetail(userEmail: string, slug: string, options?: { fresh?: boolean }): Promise<ToolManualDetail | null>;
   /**
    * One manual's declaration as its file reads on the default branch NOW, for a
    * sign-in about to start: the files are parsed afresh, never served from the
@@ -506,7 +506,7 @@ export interface IToolManualService {
    * number). Never surface a name, path or description from this to someone
    * who cannot read the file; `listAccessible` is the surface for that.
    */
-  listAllSummaries(): Promise<ToolManualSummary[]>;
+  listAllSummaries(options?: { fresh?: boolean }): Promise<ToolManualSummary[]>;
   /**
    * Validated UTCP manual call-templates for the user's accessible `.tool`s —
    * one per file, ready for a UTCP client to `registerManual`. Each is validated

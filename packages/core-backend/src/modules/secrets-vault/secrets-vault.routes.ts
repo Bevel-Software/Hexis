@@ -204,7 +204,7 @@ export function createSecretsVaultRoutes(deps: SecretsVaultRoutesDeps): express.
     slug: string,
     varName: string,
   ): Promise<{ manual: ToolManualSummary; variable: ToolVariable } | null> {
-    const manual = (await toolManualService.listAccessible(email)).find((m) => m.slug === slug);
+    const manual = (await toolManualService.listAccessible(email, { fresh: true })).find((m) => m.slug === slug);
     if (!manual) return null;
     const variable = (manual.variables ?? []).find((v) => v.name === varName);
     return variable ? { manual, variable } : null;
@@ -343,7 +343,7 @@ export function createSecretsVaultRoutes(deps: SecretsVaultRoutesDeps): express.
       // about one file gets that file's verdict, valid or not.
       // One scan, one access pass, one snapshot: `tools` and `invalid` cannot
       // disagree about which files the workspace held.
-      const { tools: allManuals, invalid: allInvalid } = await toolManualService.listAccessibleCatalog(email);
+      const { tools: allManuals, invalid: allInvalid } = await toolManualService.listAccessibleCatalog(email, undefined, { fresh: true });
       const manuals = pathFilter ? allManuals.filter((m) => m.path === pathFilter) : allManuals;
       const invalid = pathFilter ? allInvalid.filter((i) => i.path === pathFilter) : allInvalid;
 
@@ -420,7 +420,7 @@ export function createSecretsVaultRoutes(deps: SecretsVaultRoutesDeps): express.
     const email = req.userEmail;
     if (!userId || !email) return void res.status(401).json({ error: 'Not authenticated' });
     try {
-      const manuals = await toolManualService.listAccessible(email);
+      const manuals = await toolManualService.listAccessible(email, { fresh: true });
       // BOTH tiers now — the workspace values are reported as well, so their
       // stored state has to be asked for.
       const allKeys = manuals.flatMap((m) => (m.variables ?? []).map((v) => varKey(m.name, v.name)));

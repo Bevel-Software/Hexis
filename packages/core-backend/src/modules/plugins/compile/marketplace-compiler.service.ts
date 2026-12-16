@@ -89,8 +89,9 @@ export class MarketplaceCompilerService {
     // the rescan is cheap where it matters.
     this.skillService.invalidate();
     this.links.invalidate();
-    const skills = await this.skillService.listSkills(undefined);
-    const membership = await this.links.membership();
+    // The compiled tree must not store data from an expired catalog.
+    const skills = await this.skillService.listSkills(undefined, { fresh: true });
+    const membership = await this.links.membership({ fresh: true });
     const { plugins, warnings: discoveryWarnings } = await this.source.discover(kbRoot);
     const readable = await this.readPredicate(wsId, audience, skills.map((s) => `${s.path}/SKILL.md`));
     const tree = await compileMarketplace({

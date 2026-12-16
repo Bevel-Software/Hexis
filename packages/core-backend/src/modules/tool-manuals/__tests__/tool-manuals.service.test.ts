@@ -674,6 +674,43 @@ describe('ToolManualService', () => {
     expect((await s.listAccessible('user@x.eu')).map((m) => m.name).sort()).toEqual(['loc', 'pub']);
   });
 
+  test('listLocalOnly waits for a held catalog refresh before returning registrations', async () => {
+    let clock = 0;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const workspace = {
+      ...workspaceService,
+      getOrCreateForBranch: async () => {
+        if (clock > 0) await held;
+        return { id: wsId };
+      },
+    } as WorkspaceService;
+    const kb = testKbContext({ kbDirName: KB_DIR });
+    const service = new ToolManualService(workspace, allowAll, kb, disk, realPluginSource(disk, kb), () => clock);
+    expect(await service.listLocalOnly('user@x.eu')).toEqual([]);
+    await writeFile(
+      join(root, wsId, KB_DIR, 'Plugins', 'loc.tool'),
+      JSON.stringify({ name: 'loc', type: 'http', url: 'https://x/m', remote: false }),
+    );
+    clock = 60_001;
+    // The expired catalog still answers the display read while one refresh runs.
+    const display = await service.listAllSummaries();
+    let returned = false;
+    // A registration read is fresh: it waits for the held refresh.
+    const registration = service.listLocalOnly('user@x.eu').then((list) => {
+      returned = true;
+      return list;
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const returnedWhileHeld = returned;
+    release();
+
+    const [local] = await Promise.all([registration, service.listAllSummaries({ fresh: true })]);
+    expect(display.map((tool) => tool.name)).not.toContain('loc');
+    expect(returnedWhileHeld).toBe(false);
+    expect(local).toEqual([{ slug: 'loc', name: 'loc', path: 'Plugins/loc.tool' }]);
+  });
+
   test('refuses a `.tool` that reproduces a reserved built-in namespace', async () => {
     root = await mkdtemp(join(tmpdir(), 'toolsresv-'));
     const tools = join(root, wsId, KB_DIR, 'Plugins');

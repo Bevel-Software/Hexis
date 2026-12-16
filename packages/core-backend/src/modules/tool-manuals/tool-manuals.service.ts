@@ -271,9 +271,9 @@ export type McpAuthDiscoveryResult =
 /**
  * Reads `*.tool` manuals from the DEFAULT-branch workspace (never the caller's
  * branch), so the catalog is one global, released set — same discipline as
- * Skills. Results are cached briefly; drop via `invalidate()` after a merge to
- * default. Any read failure degrades to an empty catalog: the MCP/UTCP endpoint
- * must never break because a `.tool` can't be read.
+ * Skills. After the TTL, a listing can use the last catalog during a refresh.
+ * `invalidate()` drops it on a merge to the default branch. A broken `.tool`
+ * does not stop the rest of the catalog from loading.
  */
 export class ToolManualService implements IToolManualService {
   private readonly cache: TtlCache<ScanResult>;
@@ -290,19 +290,6 @@ export class ToolManualService implements IToolManualService {
    * is always reported.
    */
   private loggedInvalid: string | null = null;
-  /**
-   * The scan currently running, shared by everyone who asks while it runs.
-   *
-   * The TTL cache only holds a value once the scan RETURNS, so without this
-   * every caller arriving during the walk starts its own — and a listing that
-   * wants both halves of the catalog is exactly such a pair, as is a page that
-   * fires two requests. Sharing the promise makes one cold listing one disk
-   * walk, one MCP-discovery pass, and ONE snapshot for every reader of it.
-   * Cleared by `invalidate()` as well as on settle, so a caller arriving after
-   * a merge never inherits a scan that started on the tree it replaced — the
-   * same rule `TtlCache`'s generation token enforces for the cached value.
-   */
-  private inFlightScan: Promise<ScanResult> | null = null;
 
   constructor(
     private readonly workspaceService: WorkspaceService,
@@ -358,32 +345,33 @@ export class ToolManualService implements IToolManualService {
   /** Drop this server-worker's copy only. For a listener that already runs on every worker. */
   invalidateLocal(): void {
     this.cache.invalidate();
-    this.inFlightScan = null;
   }
 
-  async listAccessible(userEmail: string): Promise<ToolManualSummary[]> {
-    return (await this.accessibleManuals(userEmail)).map(toSummary);
+  async listAccessible(userEmail: string, options?: { fresh?: boolean }): Promise<ToolManualSummary[]> {
+    return (await this.accessibleManuals(userEmail, undefined, options)).map(toSummary);
   }
 
-  async listAccessibleCatalog(userEmail: string, within?: ConnectorScope): Promise<AccessibleCatalog> {
-    const { manuals, invalid } = await this.accessibleScan(userEmail, within);
+  async listAccessibleCatalog(
+    userEmail: string, within?: ConnectorScope, options?: { fresh?: boolean },
+  ): Promise<AccessibleCatalog> {
+    const { manuals, invalid } = await this.accessibleScan(userEmail, within, options);
     return { tools: manuals.map(toSummary), invalid };
   }
 
-  async listAllSummaries(): Promise<ToolManualSummary[]> {
-    return (await this.scan()).manuals.map(toSummary);
+  async listAllSummaries(options?: { fresh?: boolean }): Promise<ToolManualSummary[]> {
+    return (await this.scan(options)).manuals.map(toSummary);
   }
 
   async catalogFingerprints(userEmail: string, within?: ConnectorScope): Promise<string[]> {
-    return (await this.accessibleManuals(userEmail, within)).map(manualFingerprint);
+    return (await this.accessibleManuals(userEmail, within, { fresh: true })).map(manualFingerprint);
   }
 
-  async getDetail(userEmail: string, slug: string): Promise<ToolManualDetail | null> {
+  async getDetail(userEmail: string, slug: string, options?: { fresh?: boolean }): Promise<ToolManualDetail | null> {
     // Resolved through `accessibleManuals` rather than `scan()` + a canRead call
     // so the cache, the dedupe, the mcp-oauth decoration and the fail-closed
     // batch ACL all apply exactly as they do to the catalog listing — one read
     // model, no second place for the access rules to drift.
-    const found = (await this.accessibleManuals(userEmail)).find((m) => m.slug === slug);
+    const found = (await this.accessibleManuals(userEmail, undefined, options)).find((m) => m.slug === slug);
     if (!found) return null;
     // The marker is for whoever manages the server: the same per-file write
     // verdict that gates setting the tool's shared secrets. A reader sees
@@ -435,7 +423,7 @@ export class ToolManualService implements IToolManualService {
   }
 
   async listLocalOnly(userEmail: string, within?: ConnectorScope): Promise<{ slug: string; name: string; path: string }[]> {
-    const manuals = await this.accessibleManuals(userEmail, within);
+    const manuals = await this.accessibleManuals(userEmail, within, { fresh: true });
     return manuals.filter((m) => m.remote === false).map((m) => ({ slug: m.slug, name: m.name, path: m.path }));
   }
 
@@ -459,7 +447,7 @@ export class ToolManualService implements IToolManualService {
     // Compared by NAMESPACE, the catalog's own identity (see the dedupe in
     // `scanDisk`): a draft entry whose namespace the default branch already
     // serves is an edit of a live tool, not a tool missing from the catalog.
-    const released = new Set((await this.scan()).manuals.map((m) => utcpNamespacePrefix(m.name)));
+    const released = new Set((await this.scan({ fresh: true })).manuals.map((m) => utcpNamespacePrefix(m.name)));
     const pending = onBranch.filter((m) => !released.has(utcpNamespacePrefix(m.name)));
     if (pending.length === 0) return [];
     // Read-gated on the BRANCH's workspace, where the declaration lives — the
@@ -485,7 +473,7 @@ export class ToolManualService implements IToolManualService {
     // manual name doubled), so a readiness check reads the exact rows `resolve`
     // would. `oauth` lets the pre-check treat a not-yet-authorized sign-in as
     // still-missing.
-    const manual = (await this.scan()).manuals.find((m) => m.name === manualName);
+    const manual = (await this.scan({ fresh: true })).manuals.find((m) => m.name === manualName);
     return (manual?.variables ?? [])
       .filter((v) => v.scope === 'user')
       .map((v) => ({
@@ -503,7 +491,7 @@ export class ToolManualService implements IToolManualService {
   async sharedSignInKeysForManual(
     manualName: string,
   ): Promise<{ key: string; name: string; label: string | null; oauthScopes?: string[] }[]> {
-    const manual = (await this.scan()).manuals.find((m) => m.name === manualName);
+    const manual = (await this.scan({ fresh: true })).manuals.find((m) => m.name === manualName);
     return (manual?.variables ?? [])
       .filter((v) => v.scope === 'admin' && v.oauth != null)
       .map((v) => ({
@@ -520,7 +508,7 @@ export class ToolManualService implements IToolManualService {
     // the LONGEST prefix so a manual `a` can't shadow `a_b` when both exist. (A
     // plain first-underscore split would mis-parse a snake_case manual name.)
     let best: { manual: ToolManualDescriptor; varName: string; len: number } | null = null;
-    for (const m of (await this.scan()).manuals) {
+    for (const m of (await this.scan({ fresh: true })).manuals) {
       const prefix = utcpNamespacePrefix(m.name);
       if (effectiveKey.startsWith(prefix) && (!best || prefix.length > best.len)) {
         best = { manual: m, varName: effectiveKey.slice(prefix.length), len: prefix.length };
@@ -539,7 +527,7 @@ export class ToolManualService implements IToolManualService {
    * cannot become a way to learn what a `.tool` you can't see declares.
    */
   async probeTargetFor(userEmail: string, slug: string): Promise<ToolProbeTarget | null> {
-    const manuals = await this.accessibleManuals(userEmail);
+    const manuals = await this.accessibleManuals(userEmail, undefined, { fresh: true });
     const m = manuals.find((x) => x.slug === slug);
     if (!m) return null;
     // Built here, from the manual already in hand. `toManualCallTemplates`
@@ -568,7 +556,7 @@ export class ToolManualService implements IToolManualService {
     userEmail: string,
     opts?: { remoteOnly?: boolean; within?: ConnectorScope },
   ): Promise<CallTemplate[]> {
-    const manuals = await this.accessibleManuals(userEmail, opts?.within);
+    const manuals = await this.accessibleManuals(userEmail, opts?.within, { fresh: true });
     const out: CallTemplate[] = [];
     for (const m of manuals) {
       // Remote consumers (the hosted MCP proxy) don't get local-only manuals —
@@ -590,7 +578,7 @@ export class ToolManualService implements IToolManualService {
     slug: string,
     opts?: { within?: ConnectorScope },
   ): Promise<UtcpManualDict | null> {
-    const found = (await this.scan()).manuals.find((m) => m.slug === slug);
+    const found = (await this.scan({ fresh: true })).manuals.find((m) => m.slug === slug);
     if (!found || found.type !== 'inline') return null;
     const wsId = this.kb.defaultWorkspaceId();
     if (!(await this.accessControl.canRead(wsId, userEmail, found.path))) return null;
@@ -723,8 +711,10 @@ export class ToolManualService implements IToolManualService {
     };
   }
 
-  private async accessibleManuals(userEmail: string, within?: ConnectorScope): Promise<ToolManualDescriptor[]> {
-    return (await this.accessibleScan(userEmail, within)).manuals;
+  private async accessibleManuals(
+    userEmail: string, within?: ConnectorScope, options?: { fresh?: boolean },
+  ): Promise<ToolManualDescriptor[]> {
+    return (await this.accessibleScan(userEmail, within, options)).manuals;
   }
 
   /**
@@ -737,8 +727,10 @@ export class ToolManualService implements IToolManualService {
    * gate: it can take a manual out of what the caller may read, never put one
    * in. Absent, the answer is the caller's whole readable catalog.
    */
-  private async accessibleScan(userEmail: string, within?: ConnectorScope): Promise<ScanResult> {
-    return this.readableBy(await this.scan(), userEmail, within);
+  private async accessibleScan(
+    userEmail: string, within?: ConnectorScope, options?: { fresh?: boolean },
+  ): Promise<ScanResult> {
+    return this.readableBy(await this.scan(options), userEmail, within);
   }
 
   /** A scan cut to what this caller may read — see {@link accessibleScan}. */
@@ -762,35 +754,16 @@ export class ToolManualService implements IToolManualService {
     };
   }
 
-  private async scan(): Promise<ScanResult> {
-    const cached = this.cache.get();
-    if (cached) return cached;
-    // See `inFlightScan`: the cache is populated only when the walk finishes,
-    // so between the miss above and that moment, callers share this promise
-    // instead of each starting a walk of their own.
-    if (this.inFlightScan) return this.inFlightScan;
-    const started = this.runScan().finally(() => {
-      // Only if it is still OURS: an `invalidate()` during the scan already
-      // cleared the field (and may have installed a newer scan), and this
-      // settle must not undo that.
-      if (this.inFlightScan === started) this.inFlightScan = null;
-    });
-    this.inFlightScan = started;
-    return started;
-  }
-
-  private async runScan(): Promise<ScanResult> {
-    // See `TtlCache.begin`: taken before the read so an `invalidate()` that
-    // lands mid-scan discards this result instead of being overwritten by it.
-    const token = this.cache.begin();
-    const scanned = await this.scanDisk();
-    const { manuals } = scanned;
-    await this.decorateMcpOAuth(manuals);
-    // AFTER the oauth decoration, so an injected `${MCP_OAUTH}` header ref is
-    // already declared and isn't re-surfaced as a bare admin key.
-    for (const m of manuals) this.surfaceReferencedVariables(m);
-    this.cache.set(scanned, token);
-    return scanned;
+  private scan(options?: { fresh?: boolean }): Promise<ScanResult> {
+    return this.cache.getOrLoad('tools', async () => {
+      const scanned = await this.scanDisk();
+      const { manuals } = scanned;
+      await this.decorateMcpOAuth(manuals);
+      // AFTER the oauth decoration, so an injected `${MCP_OAUTH}` header ref is
+      // already declared and isn't re-surfaced as a bare admin key.
+      for (const m of manuals) this.surfaceReferencedVariables(m);
+      return { value: scanned, store: true };
+    }, options);
   }
 
   /**

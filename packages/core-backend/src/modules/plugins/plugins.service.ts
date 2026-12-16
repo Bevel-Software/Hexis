@@ -50,9 +50,8 @@ interface ScannedPlugin {
  *    the root, so it is a file, not a directory — the same ≥3-segment rule
  *    `pluginOfPath` applies, arrived at from the other side.
  *
- * Cached for {@link CACHE_TTL_MS} and dropped by `invalidate()` from the
- * file-change subscriber, so a grant committed on the default branch is
- * reflected within one round-trip rather than one TTL.
+ * After the TTL, a listing can use the last catalog during a refresh.
+ * The file-change subscriber drops the catalog so a grant is visible on the next read.
  */
 export class PluginIndexService implements IPluginIndexService {
   private readonly cache: TtlCache<PluginCatalogEntry[]>;
@@ -102,23 +101,18 @@ export class PluginIndexService implements IPluginIndexService {
     this.cache.invalidate();
   }
 
-  async catalog(): Promise<PluginCatalogEntry[]> {
-    const cached = this.cache.get();
-    if (cached) return cached;
-    // See `TtlCache.begin`: taken before the read so an `invalidate()` that
-    // lands mid-build discards this result instead of being overwritten by it.
-    const token = this.cache.begin();
-    const entries = await this.build();
-    // A failed scan and a KB with genuinely no plugin folders both serve `[]`,
-    // but only the second is a fact worth holding for the TTL. Caching the
-    // failure would hide every plugin from every user for the full 60s AFTER
-    // the cause is gone — a clone mid-creation, a readdir that raced a
-    // checkout — and `invalidate()` only fires on a file-change event that may
-    // never arrive in that window. So a degraded read is served, not stored,
-    // and the next caller retries.
-    if (entries === null) return [];
-    this.cache.set(entries, token);
-    return entries;
+  async catalog(options?: { fresh?: boolean }): Promise<PluginCatalogEntry[]> {
+    return this.cache.getOrLoad('plugins', async () => {
+      const entries = await this.build();
+      // A failed scan and a KB with genuinely no plugin folders both serve `[]`,
+      // but only the second is a fact worth holding for the TTL. Caching the
+      // failure would hide every plugin from every user for the full 60s AFTER
+      // the cause is gone (a clone mid-creation, a readdir that raced a
+      // checkout), and `invalidate()` only fires on a file-change event that may
+      // never arrive in that window. So a degraded read is served, not stored,
+      // and the next caller retries.
+      return { value: entries ?? [], store: entries !== null };
+    }, options);
   }
 
   // --- internal --------------------------------------------------------------
@@ -237,11 +231,11 @@ export class PluginIndexService implements IPluginIndexService {
       // `undefined` is the documented GLOBAL, unfiltered mode — counts are a
       // property of the plugin, not of who is asking.
       return {
-        skillCounts: bucketByFolder(await this.skillService.listSkills(undefined), folders),
+        skillCounts: bucketByFolder(await this.skillService.listSkills(undefined, { fresh: true }), folders),
         brokenLinkCounts,
       };
     }
-    for (const memberships of (await this.links.membership()).bySkill.values()) {
+    for (const memberships of (await this.links.membership({ fresh: true })).bySkill.values()) {
       for (const m of memberships) {
         skillCounts.set(m.name, (skillCounts.get(m.name) ?? 0) + 1);
         if (m.linked && !m.granted) brokenLinkCounts.set(m.name, (brokenLinkCounts.get(m.name) ?? 0) + 1);
@@ -276,7 +270,7 @@ export class PluginIndexService implements IPluginIndexService {
       roots: this.links ? p.linkedRoots : [],
     }));
     const bump = (name: string) => counts.set(name, (counts.get(name) ?? 0) + 1);
-    for (const tool of await this.toolManualService.listAllSummaries()) {
+    for (const tool of await this.toolManualService.listAllSummaries({ fresh: true })) {
       const inline = plugins.find((p) => p.folders.some((f) => tool.path.startsWith(`${f}/`)));
       if (inline) bump(inline.name);
       for (const p of plugins) {

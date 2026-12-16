@@ -21,16 +21,24 @@ export class TtlCache<T> {
     private readonly workspaceId?: () => string | undefined,
   ) {}
 
+  /** Read a fresh value without starting a load. */
   get(): T | null {
     if (this.entry && this.now() - this.entry.at < this.ttlMs) return this.entry.value;
     return null;
   }
 
-  /** Share a load until it settles. Store its value only when the loader permits it. */
-  getOrLoad(name: CacheName, loader: () => Promise<{ value: T; store: boolean }>): Promise<T> {
+  /** Return an expired value while one load refreshes it, unless the caller needs a fresh value. */
+  getOrLoad(
+    name: CacheName,
+    loader: () => Promise<{ value: T; store: boolean }>,
+    options?: { fresh?: boolean },
+  ): Promise<T> {
     const cached = this.get();
     if (cached !== null) return Promise.resolve(cached);
-    if (this.inFlight?.generation === this.generation) return this.inFlight.promise;
+    const stale = options?.fresh ? null : this.entry;
+    if (this.inFlight?.generation === this.generation) {
+      return stale ? Promise.resolve(stale.value) : this.inFlight.promise;
+    }
 
     const token = this.begin();
     // Defer the loader until the shared promise is registered, including synchronous throws.
@@ -44,7 +52,10 @@ export class TtlCache<T> {
         if (this.inFlight?.promise === promise) this.inFlight = null;
       });
     this.inFlight = { generation: token, promise };
-    return promise;
+    if (!stale) return promise;
+    // cacheBuild logs the failure. No caller waits for this promise yet.
+    void promise.catch(() => {});
+    return Promise.resolve(stale.value);
   }
 
   /**

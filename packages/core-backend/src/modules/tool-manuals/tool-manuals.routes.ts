@@ -249,7 +249,7 @@ export function createToolManualsAgentRoutes(
       let pluginRel = `${pluginsDir}/${folder}`;
       let pluginDir = path.join(wsDir, kbDirName, pluginsDir, folder);
       if (pluginIndex && (await disk.lstatOrNull(pluginDir))?.isDirectory() !== true) {
-        const byIdentity = (await pluginIndex.catalog()).find((p) => p.name === folder)?.folders[0];
+        const byIdentity = (await pluginIndex.catalog({ fresh: true })).find((p) => p.name === folder)?.folders[0];
         if (byIdentity) {
           pluginRel = byIdentity;
           pluginDir = path.join(wsDir, kbDirName, ...byIdentity.split('/'));

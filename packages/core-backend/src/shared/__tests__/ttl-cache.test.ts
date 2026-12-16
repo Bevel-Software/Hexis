@@ -139,17 +139,61 @@ describe('TtlCache.getOrLoad', () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
-  it('shares the next load after lifetime expiry', async () => {
+  it('serves expired values during one refresh and serves the new value once it completes', async () => {
     let now = 0;
-    const cache = new TtlCache<number>(1000, () => now);
-    const load = vi.fn(async () => ({ value: 0, store: true }));
-    expect(await cache.getOrLoad('skills', load)).toBe(0);
+    const cache = new TtlCache<string>(1000, () => now);
+    cache.set('old', cache.begin());
+    const held = deferred<{ value: string; store: boolean }>();
+    const load = vi.fn(() => held.promise);
     now = 999;
-    await cache.getOrLoad('skills', load);
-    expect(load).toHaveBeenCalledTimes(1);
+    expect(await cache.getOrLoad('skills', load)).toBe('old');
+    expect(load).not.toHaveBeenCalled();
     now = 1000;
-    expect(await Promise.all([cache.getOrLoad('skills', load), cache.getOrLoad('skills', load)])).toEqual([0, 0]);
+    const readers = Array.from({ length: 10 }, () => cache.getOrLoad('skills', load));
+    const fresh = cache.getOrLoad('skills', load, { fresh: true });
+    expect(await Promise.all(readers)).toEqual(Array(10).fill('old'));
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(cache.get()).toBeNull();
+    held.resolve({ value: 'new', store: true });
+    expect(await fresh).toBe('new');
+    expect(await cache.getOrLoad('skills', load)).toBe('new');
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for a fresh value after invalidate even if a refresh is still running', async () => {
+    let now = 0;
+    const cache = new TtlCache<string>(1000, () => now);
+    cache.set('old', cache.begin());
+    now = 1000;
+    const refresh = deferred<{ value: string; store: boolean }>();
+    const replacement = deferred<{ value: string; store: boolean }>();
+    expect(await cache.getOrLoad('skills', () => refresh.promise)).toBe('old');
+    cache.invalidate();
+    const settled = vi.fn();
+    const read = cache.getOrLoad('skills', () => replacement.promise);
+    void read.then(settled);
+    refresh.resolve({ value: 'old refresh', store: true });
+    await new Promise<void>((done) => setImmediate(done));
+    expect(settled).not.toHaveBeenCalled();
+    expect(cache.get()).toBeNull();
+    replacement.resolve({ value: 'new', store: true });
+    expect(await read).toBe('new');
+  });
+
+  it.each([true, false])('keeps the expired value when a refresh fails (rejects=%s)', async (rejects) => {
+    let now = 0;
+    const cache = new TtlCache<string>(1000, () => now);
+    cache.set('old', cache.begin());
+    now = 1000;
+    const load = vi.fn(async () => {
+      if (rejects) throw new Error('refresh failed');
+      return { value: 'fallback', store: false };
+    });
+    expect(await cache.getOrLoad('skills', load)).toBe('old');
+    await new Promise<void>((done) => setImmediate(done));
+    expect(await cache.getOrLoad('skills', load)).toBe('old');
     expect(load).toHaveBeenCalledTimes(2);
+    await new Promise<void>((done) => setImmediate(done));
   });
 
   it('retries after a synchronous loader throw', async () => {

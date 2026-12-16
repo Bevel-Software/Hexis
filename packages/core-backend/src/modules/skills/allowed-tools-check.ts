@@ -329,12 +329,12 @@ export class AllowedToolsChecker implements IAllowedToolsChecker {
   private async visibleTools(userEmail: string): Promise<VisibleTools> {
     const [coreTools, summaries] = await Promise.all([
       this.registry.listExternal({ userEmail }),
-      this.manuals.listAccessible(userEmail),
+      this.manuals.listAccessible(userEmail, { fresh: true }),
     ]);
     const manuals = await Promise.all(
       summaries.map(async (m) => {
         if (m.type !== 'inline') return { name: m.name, tools: null };
-        const detail = await this.manuals.getDetail(userEmail, m.slug);
+        const detail = await this.manuals.getDetail(userEmail, m.slug, { fresh: true });
         const caps = detail?.capabilities ?? [];
         // A capped list may be missing the very tool asked about.
         if (!detail || caps.length >= this.maxCapabilities) return { name: m.name, tools: null };

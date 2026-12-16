@@ -67,7 +67,7 @@ const accessControl = {
 
 const pluginsDir = () => join(root, wsId, KB_DIR, 'Plugins');
 const write = (name: string, body: string) => writeFile(join(pluginsDir(), name), body);
-/** Past the scan's TTL: "the next listing" to a process nobody restarted. */
+/** Expire the scan without invalidating the cache. */
 const nextListing = () => {
   clock += 120_000;
 };
@@ -163,25 +163,30 @@ describe('GET /api/tools — the catalog carries its refusals', () => {
     expect(body.invalid).toEqual([]);
   });
 
-  it('restores the tool on the NEXT listing once the file is fixed, with no reconnect', async () => {
-    const { base } = await baseUrlAs(OWNER);
+  it('serves the last listing during a refresh, then lists the fixed tool', async () => {
+    const { base, service } = await baseUrlAs(OWNER);
     expect(((await (await fetch(`${base}/api/tools`)).json()) as Body).invalid).toHaveLength(1);
 
-    // The same server, the same service object — nothing restarted.
     await write('broken.tool', JSON.stringify({ name: 'fixed', type: 'http', url: 'https://api.example.com/u' }));
     nextListing();
+    // The expired listing still answers while one refresh runs.
+    const stale = (await (await fetch(`${base}/api/tools`)).json()) as Body;
+    expect(stale.tools.map((t) => t.name).sort()).toEqual(['billing', 'weather']);
+    expect(stale.invalid).toHaveLength(1);
 
+    await service.listAllSummaries({ fresh: true });
     const body = (await (await fetch(`${base}/api/tools`)).json()) as Body;
     expect(body.tools.map((t) => t.name).sort()).toEqual(['billing', 'fixed', 'weather']);
     expect(body.invalid).toEqual([]);
   });
 
-  it('clears the refusal when the file is DISABLED — deleted — instead of fixed', async () => {
-    const { base } = await baseUrlAs(OWNER);
+  it('clears the refusal after a refresh when the file is deleted', async () => {
+    const { base, service } = await baseUrlAs(OWNER);
     expect(((await (await fetch(`${base}/api/tools`)).json()) as Body).invalid).toHaveLength(1);
 
     await unlink(join(pluginsDir(), 'broken.tool'));
     nextListing();
+    await service.listAllSummaries({ fresh: true });
 
     const body = (await (await fetch(`${base}/api/tools`)).json()) as Body;
     expect(body.tools.map((t) => t.name).sort()).toEqual(['billing', 'weather']);

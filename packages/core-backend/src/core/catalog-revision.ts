@@ -136,7 +136,7 @@ export function createCatalogRevisionReader(deps: CatalogRevisionSources): Catal
     const [manuals, skills] = email
       ? await Promise.all([
           connectors ? deps.toolManuals.catalogFingerprints(email, connectors) : deps.toolManuals.catalogFingerprints(email),
-          within ? deps.skills.listSkills(email, { within }) : deps.skills.listSkills(email),
+          within ? deps.skills.listSkills(email, { within, fresh: true }) : deps.skills.listSkills(email, { fresh: true }),
         ])
       : [[], []];
     // A manifest that cannot be read counts as no views, which is also what
