@@ -12,8 +12,7 @@ import {
   type HolderChanges,
   type ProspectiveAccess,
 } from '../../access';
-import { currentSpaceAddresses } from '../../spaces/utils/space-address';
-import { pathBelowKbDir, spaceHolding, type ReachableSpace } from '../../spaces/utils/space-location';
+import { currentSpaceAddresses, pathBelowKbDir, spaceHolding, type ReachableSpace } from '../../spaces';
 
 // What the tree's delete and move confirmations say — see
 // `components/TreeActionConfirm.tsx` for the dialog that says it.
