@@ -96,9 +96,11 @@ const setting = (key: string, section: string, value: string, extra: Record<stri
 /**
  * A deployment that is set up, each row showing the longer of the saved
  * statuses the Specification's table words for it: the provider still to
- * verify (with its dot), no retention, Marketplace off, and a
- * long repository address. A row is as tall as its status wraps, so this is
- * the page with nothing being edited at its tallest, short of a longer address.
+ * verify (with its dot), no retention, Marketplace off. A row is as tall as
+ * its status wraps, so this is the page with nothing being edited at its
+ * tallest. The knowledge-base settings are the ones the server still sends
+ * (a repository is connected in its space now, D114): the folder names of a
+ * deployment set up before spaces, and the hook secret.
  */
 const STATUS = {
   complete: true,
@@ -106,10 +108,12 @@ const STATUS = {
   isAdmin: true,
   oidcVerification: 'unverified',
   settings: [
-    setting('kbRepoUrl', 'knowledge-base', 'https://github.com/acme-corporation/company-knowledge-base.git'),
-    setting('gitToken', 'knowledge-base', '', { secret: true, configured: true, value: undefined, source: 'stored' }),
-    setting('defaultBranch', 'knowledge-base', 'main'),
-    setting('protectedBranches', 'knowledge-base', 'main'),
+    setting('kbDirName', 'knowledge-base', 'kb'),
+    setting('kbSyncSecret', 'knowledge-base', '', { secret: true, configured: true, value: undefined, source: 'stored' }),
+    setting('knowledgeBaseDir', 'knowledge-base', 'knowledge'),
+    setting('skillsDir', 'knowledge-base', 'skills'),
+    setting('pluginsDir', 'knowledge-base', 'plugins'),
+    setting('retireMergedBranches', 'knowledge-base', 'true'),
     setting('oidcIssuerUrl', 'sign-in', 'https://login.example.com'),
     setting('oidcClientId', 'sign-in', 'hexis'),
     setting('oidcClientSecret', 'sign-in', '', { secret: true, configured: true, value: undefined }),
@@ -143,17 +147,24 @@ const APP_REGISTRATIONS = {
   },
 };
 
+/** The GitHub connection in each of its states: no app yet, an app not installed, an app installed. */
+const GITHUB_NONE = { registeredBy: null, app: null, installation: null };
+const GITHUB_APP = { registeredBy: 'setup', app: { slug: 'acme-hexis', url: 'https://github.com/apps/acme-hexis' }, installation: null };
+const GITHUB_INSTALLED = { ...GITHUB_APP, installation: { id: '4242', account: 'acme-corporation' } };
+
 /** What the server answers, by path. Anything else is a 404, so a request nobody expected shows. */
 const ROUTES: Record<string, unknown> = {
   '/api/setup/status': STATUS,
+  '/api/setup/github-app': GITHUB_NONE,
   '/api/github-facade/registration': { registered: false },
   '/api/admin/app-registrations': APP_REGISTRATIONS,
 };
 
 const TITLES = [
-  'Knowledge, skills & tools',
+  'Folders and updates',
   'Single sign-on',
   'Audit log',
+  'GitHub connection',
   'Marketplace',
   'App registrations',
 ] as const;
@@ -161,7 +172,7 @@ const TITLES = [
 async function mount(
   page: Page,
   size: { width: number; height: number },
-  { at = '/deployment', routes = ROUTES, firstRun = false }: { at?: string; routes?: Record<string, unknown>; firstRun?: boolean } = {},
+  { at = '/deployment', routes = ROUTES }: { at?: string; routes?: Record<string, unknown> } = {},
 ) {
   await page.setViewportSize(size);
   const [script, style] = await Promise.all([bundle(), css()]);
@@ -179,11 +190,6 @@ async function mount(
   });
   await page.goto(`${ORIGIN}${at}`);
   await page.addScriptTag({ url: `${ORIGIN}/deployment.js` });
-  if (firstRun) {
-    // The same form, before the deployment is set up: no rows, every section laid open.
-    await page.evaluate(() => window.mountFirstRunSetup());
-    return;
-  }
   await page.evaluate(() => window.mountDeploymentPage());
   // Every row has said its status: the page is as it settles.
   await expect(page.getByTestId('row-status')).toHaveCount(TITLES.length);
@@ -342,14 +348,7 @@ const paragraphs = (scope: Locator) =>
       }),
   );
 
-test('an open row\'s text runs the full width it is given, at 1440: every row, and each way of connecting a repository', async ({ page }) => {
-  // A deployment that offers every way of connecting, so the Knowledge row has its tabs.
-  const routes = {
-    ...ROUTES,
-    '/api/setup/status': { ...STATUS, repository: { mode: 'token', chosen: 'token', modes: ['managed', 'github-app', 'token'] } },
-    '/api/setup/github-app': { registeredBy: null, app: null, installation: null, repository: null },
-  };
-  await mount(page, { width: 1440, height: 900 }, { routes });
+test('an open row\'s text runs the full width it is given, at 1440: every row, and the GitHub connection in each of its states', async ({ page }) => {
   const row = (title: string) => page.locator('details[name="deployment"]', { has: page.locator(`summary :text-is("${title}")`) });
   const measured: Record<string, number> = {};
   const check = async (label: string, title: string) => {
@@ -358,44 +357,24 @@ test('an open row\'s text runs the full width it is given, at 1440: every row, a
     for (const p of found) expect(Math.abs(p.room - p.width), `${label}: "${p.text}"`).toBeLessThanOrEqual(1);
   };
 
+  await mount(page, { width: 1440, height: 900 });
   for (const title of TITLES) {
     await head(page, title).click();
     expect(await isOpen(page, title)).toBe(true);
-    if (title !== TITLES[0]) {
-      await check(title, title);
-      continue;
-    }
-    const tabs = row(title).getByRole('tab');
-    const count = await tabs.count();
-    expect(count).toBe(3);
-    for (let i = 0; i < count; i++) {
-      await tabs.nth(i).click();
-      await expect(tabs.nth(i)).toHaveAttribute('aria-selected', 'true');
-      await check(`${title} / ${await tabs.nth(i).textContent()}`, title);
-    }
+    await check(title, title);
+  }
+  // The GitHub row says something else in each state: each is measured.
+  for (const [state, answer] of [
+    ['an app not installed', GITHUB_APP],
+    ['an app installed', GITHUB_INSTALLED],
+  ] as const) {
+    await mount(page, { width: 1440, height: 900 }, { routes: { ...ROUTES, '/api/setup/github-app': answer } });
+    await head(page, 'GitHub connection').click();
+    expect(await isOpen(page, 'GitHub connection')).toBe(true);
+    await check(`GitHub connection / ${state}`, 'GitHub connection');
   }
   // Each of them has an introduction to measure.
   for (const [label, count] of Object.entries(measured)) expect(count, label).toBeGreaterThan(0);
-});
-
-test('on the first-run screen, the same form, a section\'s introduction runs the full width of its section', async ({ page }) => {
-  await mount(page, { width: 1440, height: 900 }, {
-    firstRun: true,
-    routes: { ...ROUTES, '/api/setup/status': { ...STATUS, complete: false } },
-  });
-  for (const opening of ['Where everything lives', 'Optional, and you can add it later']) {
-    const intro = page.locator('p', { hasText: opening });
-    await expect(intro).toBeVisible();
-    const box = await intro.evaluate((p) => {
-      const parent = p.parentElement!;
-      const style = getComputedStyle(parent);
-      return {
-        width: p.getBoundingClientRect().width,
-        room: parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
-      };
-    });
-    expect(Math.abs(box.room - box.width), opening).toBeLessThanOrEqual(1);
-  }
 });
 
 test('each head is one Tab stop; Enter and Space open and close a row, one open at a time, focus kept on the head', async ({ page }) => {
@@ -436,30 +415,25 @@ test('each head is one Tab stop; Enter and Space open and close a row, one open 
   expect(await focusedHead(page)).toBe('App registrations');
 });
 
-test('back from GitHub, the Knowledge row arrives open and in view on its GitHub tab, saying what came of it; a reload says it no more', async ({ page }) => {
-  // A deployment on its address that also offers GitHub. At a phone's size
-  // the opened row runs past the window, and the answer inside it is on screen.
-  const routes = {
-    ...ROUTES,
-    '/api/setup/status': { ...STATUS, repository: { mode: 'token', chosen: 'token', modes: ['managed', 'github-app', 'token'] } },
-    '/api/setup/github-app': { registeredBy: null, app: null, installation: null, repository: null },
-  };
+test('back from GitHub, the GitHub connection row arrives open and in view, saying what came of it; a reload says it no more', async ({ page }) => {
+  // At a phone's size the opened row runs past the window, and the answer
+  // inside it is on screen. The row is below the form's rows, so it is
+  // brought into view, not found there.
   const said = 'GitHub did not complete the connection. Start it again from here.';
-  await mount(page, { width: 375, height: 812 }, { at: '/deployment?github=refused', routes });
+  await mount(page, { width: 375, height: 812 }, { at: '/deployment?github=refused' });
 
-  expect(await isOpen(page, 'Knowledge, skills & tools')).toBe(true);
-  for (const title of TITLES.slice(1)) expect(await isOpen(page, title)).toBe(false);
-  await expect(page.getByRole('tab', { name: 'GitHub' })).toHaveAttribute('aria-selected', 'true');
+  expect(await isOpen(page, 'GitHub connection')).toBe(true);
+  for (const title of TITLES.filter((t) => t !== 'GitHub connection')) expect(await isOpen(page, title), title).toBe(false);
   await expect(page.getByText(said)).toBeVisible();
   await expect(page.getByText(said)).toBeInViewport();
-  await expect(head(page, 'Knowledge, skills & tools')).toBeInViewport();
+  await expect(head(page, 'GitHub connection')).toBeInViewport();
   // Said once: the outcome is off the address.
   expect(new URL(page.url()).searchParams.has('github')).toBe(false);
 
   // The reload, at the address the page left.
   const { pathname, search } = new URL(page.url());
   expect(`${pathname}${search}`).toBe('/deployment');
-  await mount(page, { width: 375, height: 812 }, { at: `${pathname}${search}`, routes });
+  await mount(page, { width: 375, height: 812 }, { at: `${pathname}${search}` });
   for (const title of TITLES) expect(await isOpen(page, title)).toBe(false);
   await expect(page.getByText(said)).toHaveCount(0);
 });

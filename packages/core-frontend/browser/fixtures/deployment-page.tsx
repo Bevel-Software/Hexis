@@ -11,15 +11,11 @@ import { ConfirmProvider } from '../../src/shared/components';
 // Imported as the app shell imports it (`CoreAppShell`): this entry stands
 // where the shell does, routing `/deployment` to the page.
 import { DeploymentPage } from '../../src/modules/settings/components/DeploymentPage';
-// The first-run screen, as the app shell stands it before the application.
-import { SetupGate } from '../../src/modules/setup/components/SetupGate';
 
 declare global {
   interface Window {
     /** Mount the Deployment page on `#root`, as an admin. */
     mountDeploymentPage(): void;
-    /** Mount the first-run gate on `#root`: the setup form while the deployment is not set up. */
-    mountFirstRunSetup(): void;
   }
 }
 
@@ -40,14 +36,3 @@ window.mountDeploymentPage = () => {
   );
 };
 
-window.mountFirstRunSetup = () => {
-  const host = document.getElementById('root');
-  if (!host) throw new Error('no #root to mount on');
-  createRoot(host).render(
-    <ConfirmProvider>
-      <SetupGate>
-        <div data-testid="application" />
-      </SetupGate>
-    </ConfirmProvider>,
-  );
-};
