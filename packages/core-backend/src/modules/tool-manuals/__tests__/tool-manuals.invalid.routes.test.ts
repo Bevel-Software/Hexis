@@ -3,7 +3,7 @@ import { mkdtemp, rm, mkdir, writeFile, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import { KbPluginSource } from '../../plugins/discovery/kb-plugin-source.js';
@@ -164,7 +164,7 @@ describe('GET /api/tools — the catalog carries its refusals', () => {
   });
 
   it('serves the last listing during a refresh, then lists the fixed tool', async () => {
-    const { base, service } = await baseUrlAs(OWNER);
+    const { base } = await baseUrlAs(OWNER);
     expect(((await (await fetch(`${base}/api/tools`)).json()) as Body).invalid).toHaveLength(1);
 
     await write('broken.tool', JSON.stringify({ name: 'fixed', type: 'http', url: 'https://api.example.com/u' }));
@@ -174,23 +174,36 @@ describe('GET /api/tools — the catalog carries its refusals', () => {
     expect(stale.tools.map((t) => t.name).sort()).toEqual(['billing', 'weather']);
     expect(stale.invalid).toHaveLength(1);
 
-    await service.listAllSummaries({ fresh: true });
-    const body = (await (await fetch(`${base}/api/tools`)).json()) as Body;
-    expect(body.tools.map((t) => t.name).sort()).toEqual(['billing', 'fixed', 'weather']);
-    expect(body.invalid).toEqual([]);
+    // The route's own reads drive the refresh: each expired call serves the
+    // last listing and starts the reload, so a route that never refreshes
+    // never sees the new body here.
+    await vi.waitFor(
+      async () => {
+        const body = (await (await fetch(`${base}/api/tools`)).json()) as Body;
+        expect(body.tools.map((t) => t.name).sort()).toEqual(['billing', 'fixed', 'weather']);
+        expect(body.invalid).toEqual([]);
+      },
+      { timeout: 5_000 },
+    );
   });
 
   it('clears the refusal after a refresh when the file is deleted', async () => {
-    const { base, service } = await baseUrlAs(OWNER);
+    const { base } = await baseUrlAs(OWNER);
     expect(((await (await fetch(`${base}/api/tools`)).json()) as Body).invalid).toHaveLength(1);
 
     await unlink(join(pluginsDir(), 'broken.tool'));
     nextListing();
-    await service.listAllSummaries({ fresh: true });
-
-    const body = (await (await fetch(`${base}/api/tools`)).json()) as Body;
-    expect(body.tools.map((t) => t.name).sort()).toEqual(['billing', 'weather']);
-    expect(body.invalid).toEqual([]);
+    // The route's own reads drive the refresh, exactly as on the fixed file
+    // above: the deleted case's tools equal the stale ones, so the refusal
+    // leaving the body is what proves the reload landed.
+    await vi.waitFor(
+      async () => {
+        const body = (await (await fetch(`${base}/api/tools`)).json()) as Body;
+        expect(body.tools.map((t) => t.name).sort()).toEqual(['billing', 'weather']);
+        expect(body.invalid).toEqual([]);
+      },
+      { timeout: 5_000 },
+    );
   });
 
   it('refuses an unauthenticated call rather than listing anything', async () => {
