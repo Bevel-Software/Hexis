@@ -86,6 +86,8 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
   const [manageTarget, setManageTarget] = useState<FileTreeEntry | null>(null);
   /** The gallery's one sort, both bands. Catalog order until the reader asks. */
   const [sort, setSort] = useState<LibrarySort>('most-used');
+  /** A search forces A–Z, so the toggle and both bands answer with this. */
+  const effectiveSort: LibrarySort = query.trim() ? 'name' : sort;
 
   /**
    * A repo-relative folder as the access dialog addresses it — the same entry
@@ -197,9 +199,14 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
                 key={value}
                 variant="quiet"
                 size="tiny"
-                className={cn('px-2.5', sort === value && 'bg-surface text-ink shadow-card')}
-                aria-pressed={sort === value}
-                onClick={() => setSort(value)}
+                className={cn('px-2.5', effectiveSort === value && 'bg-surface text-ink shadow-card')}
+                aria-pressed={effectiveSort === value}
+                onClick={() => {
+                  // The search holds the order, so a click here would look
+                  // like nothing happened: take sort changes only from a
+                  // page that is not searching.
+                  if (!query.trim()) setSort(value);
+                }}
               >
                 {label}
               </Button>
@@ -256,7 +263,7 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
           <PluginRows
             entries={plugins}
             showCreate={filter.kind === 'all'}
-            sort={query.trim() ? 'name' : sort}
+            sort={effectiveSort}
             onShare={kbDirName ? shareFolder : undefined}
           />
           {visible.length === 0 && plugins.length === 0 ? (
@@ -279,7 +286,7 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
               onShare={kbDirName ? (item) => shareFolder(item.path) : undefined}
               hideEmpty
               emptySkills=""
-              sort={query.trim() ? 'name' : sort}
+              sort={effectiveSort}
               previewEnabled={!query.trim()}
             />
           )}

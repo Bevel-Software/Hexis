@@ -480,6 +480,10 @@ export function PluginItemSections({
     : rankedUsage
       ? [...skillItems].sort((a, b) => skillUses(b, rankedUsage) - skillUses(a, rankedUsage))
       : skillItems;
+  // The alphabetical order is the page's whole sort, so it covers the tools
+  // too: a search result with A–Z skills above catalog-order tools reads as
+  // two different rules on one page.
+  const sortedTools = sort === 'name' ? [...toolItems].sort((a, b) => a.name.localeCompare(b.name)) : toolItems;
   const visibleSkills = preview && !preview.expanded ? sortedSkills.slice(0, preview.limit) : sortedSkills;
   return (
     <>
@@ -519,7 +523,7 @@ export function PluginItemSections({
             <p className="text-ui text-ink-faint">{emptyTools}</p>
           ) : (
             <CardGrid
-              items={toolItems}
+              items={sortedTools}
               onOpen={onOpen}
               onRemove={onRemove}
               canRemove={canRemove}
