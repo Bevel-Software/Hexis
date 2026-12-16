@@ -250,5 +250,11 @@ function splitOnNul(bytes: Buffer): Buffer[] {
       start = i + 1;
     }
   }
+  if (start !== bytes.length) {
+    // git terminates every record with NUL, so trailing bytes mean the
+    // listing was truncated or corrupted; parsing it as-is would serve the
+    // folder with files missing.
+    throw new MarketplaceDeliveryError(500, 'git ls-tree produced a truncated listing: records must be NUL-terminated');
+  }
   return records;
 }
