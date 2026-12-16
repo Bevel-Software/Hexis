@@ -5,7 +5,7 @@ export type { SkillService } from './skills.service.js';
 export type { PendingSkillsService } from './pending-skills.service.js';
 export { registerSkillsTools } from './skills.tools.js';
 export { createSkillsRoutes } from './skills.routes.js';
-export { createSkillUsageRoutes } from './skill-usage.routes.js';
+export { createSkillUsageRoutes, SKILL_USAGE_RESPONSE_HEADER } from './skill-usage.routes.js';
 export { AllowedToolsChecker } from './allowed-tools-check.js';
 export type { IAllowedToolsChecker, AllowedToolWarning } from './allowed-tools-check.js';
 export { createSkillAccessRequestRoutes } from './skill-access-requests.routes.js';

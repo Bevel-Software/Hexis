@@ -7,6 +7,15 @@ import type { SkillMembershipGate, SkillMembershipSource } from './skills.routes
 
 const log = logger('skills');
 
+/**
+ * Marks every answer of the usage route as its own, so the browser can tell
+ * the route's deliberate 503 (a degraded source) from a reverse proxy
+ * answering for a dead backend. Same pattern as the sync route's
+ * `X-Hexis-Sync`; a proxy never sets the header.
+ */
+export const SKILL_USAGE_RESPONSE_HEADER = 'X-Hexis-Skill-Usage';
+export const SKILL_USAGE_RESPONSE_MARKER = 'result';
+
 /** The slice of the audit service the usage numbers read. */
 export interface SkillUsageAuditSource {
   /** The audit events of the window; the query holds both ends, `from` and `to`. */
@@ -98,6 +107,7 @@ export function createSkillUsageRoutes(deps: SkillUsageRouteDeps): express.Route
   const now = deps.now ?? Date.now;
 
   router.get('/skill-usage', async (req, res) => {
+    res.setHeader(SKILL_USAGE_RESPONSE_HEADER, SKILL_USAGE_RESPONSE_MARKER);
     const email = req.userEmail;
     if (!email) {
       res.status(401).json({ error: 'Unauthenticated' });

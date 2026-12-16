@@ -51,6 +51,7 @@ import {
   createSkillsRoutes,
   createSkillAccessRequestRoutes,
   createSkillUsageRoutes,
+  SKILL_USAGE_RESPONSE_HEADER,
   AllowedToolsChecker,
 } from '../modules/skills/index.js';
 import { retentionDaysFrom } from '../modules/audit/index.js';
@@ -233,9 +234,15 @@ export async function createCoreServer(
     cors({
       origin: true,
       credentials: true,
-      // `SYNC_RESPONSE_HEADER` is how the browser tells the sync endpoint's
-      // own 503 from a reverse proxy's — see `kb-sync.routes.ts`.
-      exposedHeaders: ['Mcp-Protocol-Version', 'WWW-Authenticate', SYNC_RESPONSE_HEADER],
+      // `SYNC_RESPONSE_HEADER` and `SKILL_USAGE_RESPONSE_HEADER` are how the
+      // browser tells those endpoints' own 503s from a reverse proxy's —
+      // see `kb-sync.routes.ts` and `skill-usage.routes.ts`.
+      exposedHeaders: [
+        'Mcp-Protocol-Version',
+        'WWW-Authenticate',
+        SYNC_RESPONSE_HEADER,
+        SKILL_USAGE_RESPONSE_HEADER,
+      ],
     }),
   );
   // Global JSON body parser. Some overlay routes carry a whole document dump
