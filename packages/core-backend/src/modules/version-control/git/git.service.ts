@@ -2798,7 +2798,7 @@ export class GitService implements IGitService {
       });
       // Written only where that stays inside the checkout: a path that is
       // itself a link, or is reached through one, is skipped and gets no
-      // bump — never written through (the merge's conflict writes refuse a
+      // bump, never written through (the merge's conflict writes refuse a
       // reached-through link the same way, see `applyResolution`).
       for (const bump of bumps) {
         const file = path.join(cwd, bump.path);
