@@ -217,4 +217,27 @@ describe('marketplace delivery bounds', () => {
     expect(err.status).toBe(500);
     expect(err.message).toMatch(new RegExp(`${MARKETPLACE_INDEX_MAX_BYTES}-byte bound`));
   });
+
+  it('refuses an index whose skill fields or extras entries are not the contract types', async () => {
+    // A malformed index is refused, not served: a client that verifies folder
+    // digests would reject good content against a shape-broken entry.
+    const files = new Map([['b'.repeat(40), Buffer.from('hi')]]);
+    const listing = listingRecord('b'.repeat(40), 2, 'plugins/gtm/a.txt');
+    const bad = (plugins: unknown[]): Buffer =>
+      Buffer.from(JSON.stringify({ version: 1, name: 'acme', plugins }), 'utf-8');
+    const skill = { name: 'deploy', description: 'Ship it.', digest: `sha256:${'0'.repeat(64)}` };
+    const cases: Array<[string, unknown[]]> = [
+      ['skill description not a string', [{ ...pluginEntry, skills: [{ ...skill, description: 5 }] }]],
+      ['skill digest not a string', [{ ...pluginEntry, skills: [{ ...skill, digest: 7 }] }]],
+      ['skill missing digest', [{ ...pluginEntry, skills: [{ name: 'deploy', description: 'Ship it.' }] }]],
+      ['extras entry not a string', [{ ...pluginEntry, extras: ['commands', 3] }]],
+    ];
+    for (const [label, plugins] of cases) {
+      const err = await refusalOf(
+        serviceFor(files, listing, bad(plugins)).content(USER, { commit: SHA, path: 'plugins/gtm' }),
+      );
+      expect(err.status, label).toBe(500);
+      expect(err.message, label).toMatch(/v1 shape/);
+    }
+  });
 });
