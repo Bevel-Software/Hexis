@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { cacheBuild, logCacheBuild } from '../cache-build.js';
+import { diagnostics } from '../diagnostics/registry.js';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -28,8 +29,10 @@ describe('cache-build', () => {
     const lines = vi.spyOn(console, 'log').mockImplementation(() => {});
     const result = {};
     expect(await cacheBuild({ cache: 'tools', generation: 0 }, async () => result)).toBe(result);
+    expect(diagnostics.recentBuilds()[0]).toMatchObject({ cache: 'tools', generation: 0, ok: true });
     const error = new Error('private failure');
     await expect(cacheBuild({ cache: 'tools', generation: 0 }, () => Promise.reject(error))).rejects.toBe(error);
+    expect(diagnostics.recentBuilds()[0]).toMatchObject({ cache: 'tools', generation: 0, ok: false });
     expect(lines).toHaveBeenCalledTimes(2);
     expect(lines.mock.calls[1]![1].ok).toBe(false);
     expect(JSON.stringify(lines.mock.calls)).not.toContain('private failure');
