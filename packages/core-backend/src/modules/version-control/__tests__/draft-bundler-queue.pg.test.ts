@@ -148,7 +148,7 @@ describe.skipIf(!PG_ADMIN_URL)('DraftBundler over the change queue', () => {
     expect(await entries()).toEqual(Array(2).fill({ status: 'applied', items: 0 }));
   });
 
-  it('holds a save made before the default branch moved under the draft, and settles it before a checkout', async () => {
+  it('holds a save made before the default branch moved under the draft, and a removal of its new file even when every save is to become a commit', async () => {
     // The draft and the default branch both rewrote Old.md: no merge without a person.
     await git(seed, ['checkout', '-q', DRAFT]);
     await fs.writeFile(path.join(seed, 'KnowledgeBase', 'Old.md'), '# Old, by the draft\n');
@@ -173,10 +173,11 @@ describe.skipIf(!PG_ADMIN_URL)('DraftBundler over the change queue', () => {
     expect(await bundler.bundle(WS, DRAFT)).toEqual({ kind: 'held', paths: ['KnowledgeBase/Added.md'] });
     expect(await entries()).toEqual([{ status: 'waiting', items: 1 }, { status: 'applied', items: 0 }]);
 
-    // Before a checkout is made no save may stay one: committed as it is, and settled.
-    expect((await bundler.bundle(WS, DRAFT, { settle: true })).kind).not.toBe('held');
-    expect(await saves.savesOf(WS)).toEqual([]);
-    expect(await entries()).toEqual([{ status: 'applied', items: 0 }, { status: 'applied', items: 0 }]);
+    // Even when every save is to become a commit (`settle`), the removal stays a save: committed as it is it
+    // would change nothing, and the draft would read the file again (1592bb893). Its queue entry still waits.
+    expect(await bundler.bundle(WS, DRAFT, { settle: true })).toEqual({ kind: 'held', paths: ['KnowledgeBase/Added.md'] });
+    expect((await saves.savesOf(WS)).map((s) => s.path)).toEqual(['KnowledgeBase/Added.md']);
+    expect(await entries()).toEqual([{ status: 'waiting', items: 1 }, { status: 'applied', items: 0 }]);
   });
 
   it("authors the bundle's commit of an erased person's waiting save with the placeholder, and lands the content", async () => {

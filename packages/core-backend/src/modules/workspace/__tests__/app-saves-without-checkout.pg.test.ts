@@ -151,15 +151,33 @@ async function startPlatform(opts: { mirror?: boolean; spaces?: boolean } = {}) 
   /** `path` on the published draft, or null when it is not there. */
   const published = (draft: string, path: string) =>
     run('git', gitArgsWithBranchNames('primary', ['show', `${draft}:${path}`]), { cwd: repository }).then((r) => r.stdout, () => null);
-  /** Someone else's commit on the default branch: pushed to the remote, then taken in by the default branch's checkout. */
-  const mainMovesOn = async (files: Record<string, string>) => {
+  /**
+   * Someone else's commit on the default branch: pushed to the remote, then
+   * taken in by the default branch's checkout. `bySync`: taken in by a sync,
+   * as a deployment takes in a push made past it; the nodes then follow the
+   * default branch (a plain pull does not move them), and a new page is given its id.
+   */
+  const mainMovesOn = async (files: Record<string, string>, takeIn: { bySync?: boolean } = {}) => {
     // What the server committed to main itself (the access.md of a space, a page's id) is taken in first.
     if (opts.spaces) await run('git', gitArgsWithBranchNames('primary', [...identity, 'pull', '-q', '--rebase', repository, 'main']), { cwd: seed });
     for (const [path, content] of Object.entries(files)) await writeFile(join(seed, path), content);
     await run('git', gitArgsWithBranchNames('primary', ['add', '.']), { cwd: seed });
     await run('git', gitArgsWithBranchNames('primary', [...identity, 'commit', '-qm', 'News on main']), { cwd: seed });
-    await run('git', gitArgsWithBranchNames('primary', ['push', '-q', repository, 'HEAD:main']), { cwd: seed });
-    await core.gitService.pull(primaryWorkspaceId('main'));
+    // The server pushes commits of its own to main at any moment (a new page's
+    // id, a moment after it lands): a push that raced one is taken in and made again.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await run('git', gitArgsWithBranchNames('primary', ['push', '-q', repository, 'HEAD:main']), { cwd: seed });
+        break;
+      } catch (err) {
+        const stderr = String((err as { stderr?: unknown }).stderr ?? '');
+        if (attempt >= 10 || !/fetch first|non-fast-forward|cannot lock ref|failed to update ref/.test(stderr)) throw err;
+        await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
+        await run('git', gitArgsWithBranchNames('primary', [...identity, 'pull', '-q', '--rebase', repository, 'main']), { cwd: seed });
+      }
+    }
+    if (takeIn.bySync) await core.kbSyncService.sync({ branches: [primaryBranch('main')], by: 'test' });
+    else await core.gitService.pull(primaryWorkspaceId('main'));
     return (await run('git', gitArgsWithBranchNames('primary', ['rev-parse', 'HEAD']), { cwd: seed })).stdout.trim();
   };
   /** Someone pushes a commit to `branch` on the remote, past the server. */
@@ -314,7 +332,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
   // PINNED: with the first spaces started, the draft's removal of the
   // default branch's new file is lost by the bundle: the draft reads the file
   // again (`'# News\n'`) where the same steps with no spaces read nothing.
-  it.fails(
+  it(
     'with the spaces started: an agent reads the default branch\'s news on the draft, and the removal of it is kept by the bundle',
     async () => {
       const p = await startPlatform({ spaces: true });
@@ -338,6 +356,136 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
     },
     PG_TEST_TIMEOUT,
   );
+
+  /**
+   * The routes a removal of the default branch's new file takes, with the
+   * spaces started (the server gives each new page an id on the default
+   * branch, a moment after it lands). Each is told apart by what the draft's
+   * history holds after the bundle.
+   */
+  describe('with the spaces started, the removal of a file only the default branch has', () => {
+    const git = (repository: string, ...args: string[]) =>
+      run('git', gitArgsWithBranchNames('primary', args), { cwd: repository }).then((r) => r.stdout.trim());
+    /** Waits until the default branch has given each of `paths` an id (its commit as the platform). */
+    const givenIds = async (repository: string, paths: string[]) => {
+      for (const path of paths) {
+        await vi.waitFor(async () => expect(await git(repository, 'show', `main:${path}`)).toMatch(/^---\nid: /), { timeout: 20_000, interval: 100 });
+      }
+    };
+    /** Someone else's commit on the default branch, taken in by a sync: its new pages are then given their ids. */
+    const mainMovesOn = (p: Awaited<ReturnType<typeof startPlatform>>, files: Record<string, string>) => p.mainMovesOn(files, { bySync: true });
+    /** The commits of the draft (not of the default branch) whose change removes `path`. */
+    const removals = async (repository: string, draft: string, path: string) =>
+      (await git(repository, 'log', '--format=%H', '--diff-filter=D', `main..${draft}`, '--', path)).split('\n').filter(Boolean);
+    const setUp = async (draft: string) => {
+      const p = await startPlatform({ spaces: true });
+      // The ids the start gave the seeded pages are on the remote before anyone else pushes to main.
+      await givenIds(p.repository, ['KnowledgeBase/Guide.md', 'KnowledgeBase/Old.md']);
+      await p.tool('create_branch', { branch: 'main', name: draft });
+      const ws = primaryWorkspaceId(draft);
+      const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
+      const read = async (path: string) => {
+        const res = await p.call('GET', file(path));
+        return res.status === 200 ? (res.body.content as string) : null;
+      };
+      const uncommitted = async () => ((await p.tool('branch_status', { branch: draft })) as { uncommittedPaths: string[] }).uncommittedPaths.sort();
+      return { p, ws, file, read, uncommitted };
+    };
+
+    it(
+      '(a) the default branch changed the file after the draft read it: the removal lands over a merge of the default branch',
+      async () => {
+        const draft = 'admin/removal-merged';
+        const { p, ws, file, read, uncommitted } = await setUp(draft);
+        // The draft's own work, in a file the default branch never touches.
+        await p.ok('PUT', file('KnowledgeBase/Mine.md'), { content: '# Mine\n' });
+        await mainMovesOn(p, { 'KnowledgeBase/News.md': '# News\n' });
+        // The draft reads the new page before the server gives it an id, and removes it.
+        const seen = await read('KnowledgeBase/News.md');
+        expect(seen).toBe('# News\n');
+        await p.ok('DELETE', file('KnowledgeBase/News.md'));
+        expect(await read('KnowledgeBase/News.md')).toBeNull();
+        // Then the default branch changes it: the id the server gives it (which
+        // can land before the removal reads the file), and an edit after the
+        // removal, so the version the removal was made over is surely not main's.
+        await givenIds(p.repository, ['KnowledgeBase/News.md']);
+        const stamped = await git(p.repository, 'show', 'main:KnowledgeBase/News.md');
+        await p.mainMovesOn({ 'KnowledgeBase/News.md': `${stamped}\n\nMore by main.\n` });
+        expect(await read('KnowledgeBase/News.md')).toBeNull();
+
+        await p.ok('POST', `/workspace/${ws}/workflow/branches`, { name: 'admin/removal-merged-child' });
+        expect(await uncommitted()).toEqual([]);
+        expect(await read('KnowledgeBase/News.md')).toBeNull();
+        expect(await read('KnowledgeBase/Mine.md')).toBe('# Mine\n');
+        expect(await p.published(draft, 'KnowledgeBase/News.md')).toBeNull();
+        // Over a merge: the draft holds the default branch's commits, and one of its own removes the file.
+        await git(p.repository, 'merge-base', '--is-ancestor', 'main', draft);
+        expect(Number(await git(p.repository, 'rev-list', '--merges', '--count', `main..${draft}`))).toBeGreaterThan(0);
+        expect(await removals(p.repository, draft, 'KnowledgeBase/News.md')).toHaveLength(1);
+        // The default branch itself keeps the file.
+        expect(await git(p.repository, 'show', 'main:KnowledgeBase/News.md')).toContain('# News');
+      },
+      PG_TEST_TIMEOUT,
+    );
+
+    it(
+      '(b) the merge conflicts and a branch is made from the draft: the removal stays a save, and the bundle after the conflict is settled lands it',
+      async () => {
+        const draft = 'admin/removal-held';
+        const { p, ws, file, read, uncommitted } = await setUp(draft);
+        // The draft edits a file the default branch also changes: the two cannot be merged.
+        await p.ok('PUT', file('KnowledgeBase/Old.md'), { content: '# Old, by the draft\n' });
+        await mainMovesOn(p, { 'KnowledgeBase/Old.md': '# Old, by main\n', 'KnowledgeBase/News.md': '# News\n' });
+        await givenIds(p.repository, ['KnowledgeBase/Old.md', 'KnowledgeBase/News.md']);
+        expect(await read('KnowledgeBase/News.md')).toMatch(/^---\nid: .*\n---\n# News\n$/);
+        await p.ok('DELETE', file('KnowledgeBase/News.md'));
+
+        // Every save is to become a commit (a branch is made from the draft): the merge conflicts.
+        await p.ok('POST', `/workspace/${ws}/workflow/branches`, { name: 'admin/removal-held-child' });
+        await expect(git(p.repository, 'merge-tree', '--write-tree', 'main', draft)).rejects.toThrow();
+        // The edit is a commit; the removal is still a save, and the draft reads nothing there.
+        expect(await p.published(draft, 'KnowledgeBase/Old.md')).toBe('# Old, by the draft\n');
+        expect(await uncommitted()).toEqual(['KnowledgeBase/News.md']);
+        expect(await read('KnowledgeBase/News.md')).toBeNull();
+        expect(await removals(p.repository, draft, 'KnowledgeBase/News.md')).toEqual([]);
+
+        // The person settles the conflict: the draft takes the default branch's text of the file.
+        const mains = `${await git(p.repository, 'show', 'main:KnowledgeBase/Old.md')}\n`;
+        await p.ok('PUT', file('KnowledgeBase/Old.md'), { content: mains });
+        await p.ok('POST', `/workspace/${ws}/workflow/branches`, { name: 'admin/removal-held-child-2' });
+        expect(await uncommitted()).toEqual([]);
+        expect(await read('KnowledgeBase/News.md')).toBeNull();
+        expect(await p.published(draft, 'KnowledgeBase/News.md')).toBeNull();
+        await git(p.repository, 'merge-base', '--is-ancestor', 'main', draft);
+        expect(await removals(p.repository, draft, 'KnowledgeBase/News.md')).toHaveLength(1);
+      },
+      PG_TEST_TIMEOUT,
+    );
+
+    it(
+      '(c) an edit under the same conflict follows the old rule: committed as it is, and the file follows the default branch',
+      async () => {
+        const draft = 'admin/edit-follows-main';
+        const { p, ws, file, read, uncommitted } = await setUp(draft);
+        await p.ok('PUT', file('KnowledgeBase/Old.md'), { content: '# Old, by the draft\n' });
+        const before = await read('KnowledgeBase/Guide.md');
+        await mainMovesOn(p, { 'KnowledgeBase/Old.md': '# Old, by main\n', 'KnowledgeBase/Guide.md': '# Guide\n\nBy main.\n' });
+        await givenIds(p.repository, ['KnowledgeBase/Old.md', 'KnowledgeBase/Guide.md']);
+        // The person puts the guide back to what it was before the default branch changed it, checked against main's version.
+        const mains = await read('KnowledgeBase/Guide.md');
+        expect(mains).toMatch(/By main\.\n$/);
+        await p.ok('PUT', file('KnowledgeBase/Guide.md'), { content: before, ifMatch: mains });
+        expect(await read('KnowledgeBase/Guide.md')).toBe(before);
+
+        await p.ok('POST', `/workspace/${ws}/workflow/branches`, { name: 'admin/edit-follows-main-child' });
+        await expect(git(p.repository, 'merge-tree', '--write-tree', 'main', draft)).rejects.toThrow();
+        // Committed as it is (nothing changes on the draft's own commits): no save is left, and the file follows the default branch.
+        expect(await uncommitted()).toEqual([]);
+        expect(await read('KnowledgeBase/Guide.md')).toBe(mains);
+      },
+      PG_TEST_TIMEOUT,
+    );
+  });
 
   it(
     "shows an agent's changes to review and not the default branch's, accepts and reverts them with no checkout, and keeps what is left to review once a checkout is made",
