@@ -2575,11 +2575,22 @@ describe('FileViewer: live skill validation', () => {
     );
 
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    // The author changed something before saving: the refusal must hand the
+    // editor back holding that typed text, not the saved content.
+    await user.type(screen.getByRole('textbox'), ' Draft the intro first.');
+    // The save exits wait for the live validation to settle.
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled(),
+    );
     await user.click(screen.getByRole('button', { name: 'Done' }));
 
     // The structured refusal, not the generic strip.
     expect(
       await screen.findByText(/The name is 70 characters; the standard allows 64\./),
     ).toBeInTheDocument();
+    // And the editor is back with the typed text intact.
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe(
+      `${VALID_SKILL} Draft the intro first.`,
+    );
   });
 });
