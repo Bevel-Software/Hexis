@@ -315,20 +315,24 @@ describe('/api/plugins routes', () => {
 
   it('keeps the plugin list available when the owner name lookup fails', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const owner = { name: '', email: OLGA.email };
-    const h = await makeHarness({
-      readable: { [ALI]: ['Plugins/GTM'] },
-      ownersByFolder: { 'Plugins/GTM': { roles: [], users: [owner] } },
-      findAccountsByEmail: async () => {
-        throw new Error('lookup unavailable');
-      },
-    });
-    server = h.server;
+    // Restored in finally so a failure here cannot swallow later warnings.
+    try {
+      const owner = { name: '', email: OLGA.email };
+      const h = await makeHarness({
+        readable: { [ALI]: ['Plugins/GTM'] },
+        ownersByFolder: { 'Plugins/GTM': { roles: [], users: [owner] } },
+        findAccountsByEmail: async () => {
+          throw new Error('lookup unavailable');
+        },
+      });
+      server = h.server;
 
-    const { status, plugins } = await listPlugins(h.baseUrl);
-    expect(status).toBe(200);
-    expect(plugins).toMatchObject([{ name: 'gtm', owners: { users: [owner] } }]);
-    warn.mockRestore();
+      const { status, plugins } = await listPlugins(h.baseUrl);
+      expect(status).toBe(200);
+      expect(plugins).toMatchObject([{ name: 'gtm', owners: { users: [owner] } }]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('401s both endpoints when req.userEmail is absent', async () => {
