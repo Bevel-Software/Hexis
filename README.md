@@ -311,6 +311,16 @@ pnpm dev                       # backend on :3001, Vite dev server on :5173
 Open **http://localhost:5173** (the dev server proxies to the backend). Useful
 commands: `pnpm test`, `pnpm typecheck`, `pnpm lint`.
 
+Backend tests can also run as parallel shards. Run the backend suite twice with
+`--shard=1/2` and `--shard=2/2` (for example `pnpm --filter
+@bevel-software/platform-core-backend exec vitest run --shard=1/2`), in two
+terminals or two CI jobs. Each run writes a JSON report when the
+`HEXIS_TEST_REPORT_DIR` environment variable names a directory, so one shard
+leaves one report. `node scripts/test-manifest.mjs <revision> collect <dir>
+<label>` and `node scripts/test-manifest.mjs <revision> verify <dir>` turn the
+reports into a manifest and check that the shards together ran every backend
+test file and case.
+
 Migrations run automatically on boot; there is no separate migrate step, in
 dev or in production.
 

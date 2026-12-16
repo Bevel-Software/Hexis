@@ -52,6 +52,10 @@ export default defineConfig({
     },
   },
   test: {
+    ...(process.env.HEXIS_TEST_REPORT_DIR ? {
+      reporters: ['default', 'json'],
+      outputFile: { json: process.env.HEXIS_TEST_REPORT_DIR + '/backend.json' },
+    } : {}),
     setupFiles: ['./src/test-setup.ts'],
     include: ['src/**/__tests__/**/*.test.ts'],
     exclude: [
