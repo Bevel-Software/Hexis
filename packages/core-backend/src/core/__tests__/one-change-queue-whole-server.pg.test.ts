@@ -545,16 +545,15 @@ describe.skipIf(!PG_ADMIN_URL)('one queue of changes, through the whole server',
   });
 
   it(
-    'migration 0043 on a database that holds pending_commits rows: the start after it runs clean',
+    'the database of the release before spaces, with pending_commits rows: the start after the upgrade runs clean',
     async () => {
-      const ground = await newGround();
-      // A database as the last release left it: rows waiting, and one given up on.
-      const { db, close } = await openScratch(ground.databaseUrl);
-      await db.execute(sql`delete from drizzle.__drizzle_migrations_core where created_at = (select max(created_at) from drizzle.__drizzle_migrations_core)`);
-      await db.execute(sql.raw(PENDING_COMMITS_0042));
-      await db.execute(sql`insert into pending_commits (workspace_id, branch, path, author_email, author_email_bidx, author_name) values ('~primary~main', 'main', 'knowledge-base/a.md', 'a@example.com', 'a@example.com', 'A')`);
-      await db.execute(sql`insert into pending_commits (workspace_id, branch, path, author_email, author_email_bidx, author_name, status, last_error) values ('~primary~main', 'main', 'knowledge-base/b.md', 'b@example.com', 'b@example.com', 'B', 'needs_attention', 'push rejected')`);
+      // Rows waiting, and one given up on.
+      const { db, url, close } = await openMigratedScratchDb('hexis_ocq_before', { before: 28 });
+      await db.execute(sql`insert into deployment_settings (key, value, encrypted) values ('agentDescriptionImported', 'true', false)`);
+      await db.execute(sql`insert into pending_commits (workspace_id, branch, path, author_email, author_email_bidx, author_name) values ('main', 'main', 'knowledge-base/a.md', 'a@example.com', 'a@example.com', 'A')`);
+      await db.execute(sql`insert into pending_commits (workspace_id, branch, path, author_email, author_email_bidx, author_name, status, last_error) values ('main', 'main', 'knowledge-base/b.md', 'b@example.com', 'b@example.com', 'B', 'needs_attention', 'push rejected')`);
       await close();
+      const ground = { ...(await newGround()), databaseUrl: url };
 
       const p = await startPlatform(ground);
       const table = await p.core.db.execute(sql`select to_regclass('pending_commits') as t`);
@@ -562,8 +561,8 @@ describe.skipIf(!PG_ADMIN_URL)('one queue of changes, through the whole server',
       const spaces = (await p.call('GET', '/spaces')).body.spaces as Space[];
       const knowledge = spaces.find((s) => s.name === 'KnowledgeBase')!;
       await eventually('the seeded page as a node', () => p.nodes.byPath(knowledge.id, 'Guide.md'));
-      ok(await p.tool('write_file', { branch: 'main', path: page('after-0043.md').tool, content: '# After\n' }));
-      await eventually('the write in git', async () => ((await p.committed(page('after-0043.md').repo)) ?? '').includes('# After'));
+      ok(await p.tool('write_file', { branch: 'main', path: page('after-upgrade.md').tool, content: '# After\n' }));
+      await eventually('the write in git', async () => ((await p.committed(page('after-upgrade.md').repo)) ?? '').includes('# After'));
       // And a start after that one.
       await p.stop();
       const again = await startPlatform(ground);
@@ -579,28 +578,3 @@ async function openScratch(url: string) {
   const db = createDb(url, {});
   return { db, close: () => closeDb(db) };
 }
-
-/**
- * `pending_commits` as the 0042 snapshot has it (columns, nullability, the
- * status check), so 0043 drops the table a release before it left.
- */
-const PENDING_COMMITS_0042 = `
-create table if not exists pending_commits (
-  id uuid primary key default gen_random_uuid(),
-  workspace_id text not null,
-  branch text not null,
-  path text not null,
-  author_email text not null,
-  author_email_bidx text not null,
-  author_name text not null,
-  made_by_email text,
-  made_by_email_bidx text,
-  made_by_name text,
-  queued_at timestamp not null default now(),
-  status text not null default 'pending' constraint pending_commits_status check (status in ('pending', 'running', 'needs_attention')),
-  attempts integer not null default 0,
-  recovery_agent_runs integer not null default 0,
-  last_attempted_at timestamp,
-  last_error text
-);
-`;

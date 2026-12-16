@@ -11,7 +11,7 @@
  * application calls a branch is a branch reference,
  * `~<repository key>~<git branch>`, for every repository alike (D105). Names
  * stored before that had no repository part; the migration
- * `0036_qualified_branch_refs` and the start-up step that renames the
+ * `0028_spaces_and_nodes` and the start-up step that renames the
  * checkouts gave them one.
  *
  * A reference cannot be confused with a git name: git allows no `~` in a

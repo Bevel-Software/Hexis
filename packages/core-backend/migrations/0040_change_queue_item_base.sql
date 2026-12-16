@@ -1,1 +1,0 @@
-ALTER TABLE "change_queue_items" ADD COLUMN "base_blob_id" text;

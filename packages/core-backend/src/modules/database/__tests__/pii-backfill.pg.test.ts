@@ -740,7 +740,7 @@ describe.skipIf(!ADMIN_URL)('personal data, on a real Postgres', () => {
 /**
  * A database from before sealing, as the release before 0016 left it, with
  * rows waiting in `pending_commits` (one of them given up on). One start
- * takes it to the current schema: the rest of the history (0043 drops the
+ * takes it to the current schema: the rest of the history (0028 drops the
  * table), then the backfill, whose list no longer names the table.
  */
 describe.skipIf(!ADMIN_URL)('personal data, on a database from before sealing that still has pending_commits rows', () => {

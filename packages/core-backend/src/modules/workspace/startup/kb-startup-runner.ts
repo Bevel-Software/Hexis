@@ -1223,7 +1223,7 @@ export class KbStartupRunner {
   }
 
   /**
-   * The disk half of migration `0036_qualified_branch_refs`: a checkout
+   * The disk half of migration `0028_spaces_and_nodes`: a checkout
    * folder is named by its workspace id, and an id written before every
    * branch named its repository has no `~<key>~` in front. Each such folder
    * is renamed to the id it has now, and the repository is told where its

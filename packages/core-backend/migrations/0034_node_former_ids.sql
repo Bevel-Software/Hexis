@@ -1,1 +1,0 @@
-CREATE INDEX "nodes_by_former_id" ON "nodes" USING gin (("meta" -> 'formerIds'));
