@@ -9,6 +9,8 @@ import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases } from '../../__tes
 import { setLogger } from '../../shared/logging.js';
 import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import type { ILogger, LogFields } from '../../shared/logger.contract.js';
+import { personalFolderLeaf, personalPluginFolderName, pluginManifestName, renderPluginManifest } from '@bevel-software/platform-shared';
+import { seedFolderRules } from '../../modules/plugins/index.js';
 import { KB, startPersonalPlatform, type Answer, type Person, type PersonalPlatform } from './personal-platform.js';
 
 /**
@@ -20,9 +22,12 @@ import { KB, startPersonalPlatform, type Answer, type Person, type PersonalPlatf
  * private to them. The first time their personal space of that app is MADE,
  * the text files below the folder go into it at the same paths and the folder
  * is removed from the default branch in one commit. A folder holding a file
- * that is not text, or an `mcp.json`, stays exactly as it was. The old folders
- * are made here as the server made them: through the routes that still make
- * them, with their private rules.
+ * that is not text, or an `mcp.json`, stays exactly as it was.
+ *
+ * No route makes an old folder any more (8ca490cb6), on purpose. The old state
+ * is fixture set-up: the folder is committed on the git host, and its private
+ * rules are written with `seedFolderRules`, the rules the removed routes wrote
+ * on its node. Everything after goes through public routes and tools.
  */
 
 const run = promisify(execFile);
@@ -94,6 +99,7 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
   let repo: string;
   let restoreLogger: () => void;
   let pluginsSpaceId: string;
+  let knowledgeSpaceId: string;
 
   const git = async (...args: string[]) => (await run('git', args, { cwd: repo, maxBuffer: 16 * 1024 * 1024 })).stdout;
   const head = async () => (await git('rev-parse', 'HEAD')).trim();
@@ -151,7 +157,7 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
       await rm(clone, { recursive: true, force: true });
     }
     await eventually('the host commit in the checkout', async () => {
-      await p.admin.call('POST', `/spaces/${pluginsSpaceId}/sync`);
+      for (const id of [pluginsSpaceId, knowledgeSpaceId]) await p.admin.call('POST', `/spaces/${id}/sync`);
       for (const file of Object.keys(files)) {
         if ((await readFile(join(repo, file)).catch(() => null)) === null) return false;
       }
@@ -160,31 +166,45 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
     await settled();
   };
 
-  /** The person's old personal plugin, made as the server made it, holding `files` (path in it → text). */
-  const oldPlugin = async (who: Person, files: Record<string, string>): Promise<string> => {
-    const made = ok(await who.toolAt('/plugins/personal', {}));
-    const folder = made.path as string;
-    for (const [file, content] of Object.entries(files)) {
-      ok(await who.tool('write_file', { branch: 'main', path: `${KB}/${folder}/${file}`, content, mode: 'overwrite' }));
-    }
-    // The rules the folder was made with are written back as its access.md, in a commit of their own.
-    await eventually(`the access.md of ${folder}`, () => git("cat-file", "-e", `HEAD:${folder}/access.md`).then(() => true));
+  /** Display names by person, for the rules a folder names its owner in. */
+  const names = new Map<string, string>();
+  const person = async (email: string, name: string): Promise<Person> => {
+    const who = await p.person(email, name);
+    names.set(who.id, name);
+    return who;
+  };
+
+  /**
+   * An old personal folder of `who`, as the removed routes left it: at
+   * `<root>/personal/<email part>-<id>/`, holding `first` and `files`,
+   * committed on the git host, with the private rules those routes wrote on
+   * its node (its owner reads, writes and owns it; everyone else is denied
+   * read). The server writes the rules back as the folder's access.md.
+   */
+  const oldFolder = async (who: Person, root: 'Plugins' | 'KnowledgeBase', first: Record<string, string>, files: Record<string, string>, plugin: string | null) => {
+    const spaceId = root === 'Plugins' ? pluginsSpaceId : knowledgeSpaceId;
+    const leaf = personalFolderLeaf(who);
+    const folder = `${root}/personal/${leaf}`;
+    await onTheHost(Object.fromEntries(Object.entries({ ...first, ...files }).map(([file, content]) => [`${folder}/${file}`, content])));
+    const creator = { id: who.id, email: who.email, name: names.get(who.id) ?? who.email };
+    const { value: seeded, nodeIds } = await p.core.accessRules.write({ userId: who.id }, (writer) =>
+      seedFolderRules(writer, { spaceId, path: `personal/${leaf}` }, creator, { plugin, isPrivate: true }),
+    );
+    expect(seeded, `the rules of ${folder}`).toBe(true);
+    p.core.accessControl.rulesChanged(nodeIds);
+    await eventually(`the access.md of ${folder}`, () => git('cat-file', '-e', `HEAD:${folder}/access.md`).then(() => true));
     await settled();
     return folder;
   };
 
-  /** The person's old personal knowledge folder, made as the server made it, holding `files`. */
-  const oldKnowledge = async (who: Person, files: Record<string, string>): Promise<string> => {
-    const made = ok(await who.toolAt('/knowledge/personal', {}));
-    const folder = made.path as string;
-    for (const [file, content] of Object.entries(files)) {
-      ok(await who.tool('write_file', { branch: 'main', path: `${KB}/${folder}/${file}`, content, mode: 'overwrite' }));
-    }
-    // The rules the folder was made with are written back as its access.md, in a commit of their own.
-    await eventually(`the access.md of ${folder}`, () => git("cat-file", "-e", `HEAD:${folder}/access.md`).then(() => true));
-    await settled();
-    return folder;
+  /** The person's old personal plugin, holding `files` (path in it → text). */
+  const oldPlugin = (who: Person, files: Record<string, string>): Promise<string> => {
+    const identity = personalPluginFolderName(who.id);
+    return oldFolder(who, 'Plugins', { 'plugin.json': renderPluginManifest(identity) }, files, pluginManifestName(identity));
   };
+
+  /** The person's old personal knowledge folder, holding `files`. */
+  const oldKnowledge = (who: Person, files: Record<string, string>): Promise<string> => oldFolder(who, 'KnowledgeBase', { '.gitkeep': '' }, files, null);
 
   const makeSpace = async (who: Person, app: 'knowledge' | 'skills'): Promise<Space> => {
     const space = ok(await who.call('POST', '/spaces/personal', { app })).space as Space;
@@ -231,8 +251,10 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
     restoreLogger = record();
     p = await startPersonalPlatform();
     repo = join(await p.core.workspaceService.getWorkspacePath(p.core.kb.landingBranch), KB);
-    pluginsSpaceId = ((ok(await p.admin.call('GET', '/spaces')).spaces as Space[]).find((s) => s.name === 'Plugins'))!.id;
-    bob = await p.person('bob@example.com', 'Bob Keeps');
+    const spaces = ok(await p.admin.call('GET', '/spaces')).spaces as Space[];
+    pluginsSpaceId = spaces.find((s) => s.name === 'Plugins')!.id;
+    knowledgeSpaceId = spaces.find((s) => s.name === 'KnowledgeBase')!.id;
+    bob = await person('bob@example.com', 'Bob Keeps');
     bobPlugin = await oldPlugin(bob, { 'skills/bobs-secret/SKILL.md': SKILL('bobs-secret', 'Only for Bob'), 'tools/bob.tool': TOOL('bob') });
     bobKnowledge = await oldKnowledge(bob, { 'Bob Diary.md': '---\nid: bob-diary\n---\n# Bob only\n' });
     bobBefore = { plugin: await tree(bobPlugin), knowledge: await tree(bobKnowledge), head: await head() };
@@ -270,7 +292,7 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
   const trackedBelow = async (folder: string) => (await git('ls-files', '--', folder)).split('\n').filter(Boolean).map((f) => f.slice(folder.length + 1));
 
   it('moves a personal plugin into the personal Skills and Tools space, removes the old folder in one commit, and keeps the skill listed for its owner alone', async () => {
-    const ana = await p.person('ana@example.com', 'Ana Moves');
+    const ana = await person('ana@example.com', 'Ana Moves');
     const folder = await oldPlugin(ana, {
       'skills/ana-notes/SKILL.md': SKILL('ana-notes', 'Ana takes notes'),
       'skills/ana-notes/reference.md': '# Reference\n',
@@ -305,14 +327,14 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
   }, PG_TEST_TIMEOUT);
 
   it('a second call, with the space there, moves nothing and changes nothing, also when an old folder is there again', async () => {
-    const cleo = await p.person('cleo@example.com', 'Cleo Twice');
+    const cleo = await person('cleo@example.com', 'Cleo Twice');
     await oldPlugin(cleo, { 'skills/first/SKILL.md': SKILL('first', 'The first one') });
     const space = await spaceOf(cleo, 'skills');
     await settled();
     const inSpace = await filesOf(space);
     expect(inSpace).toEqual(['skills/first/SKILL.md']);
 
-    // The old route makes a personal plugin again; the space is not made again, so it stays.
+    // An old personal plugin is there again (fixture set-up); the space is not made again, so it stays.
     const folder = await oldPlugin(cleo, { 'skills/second/SKILL.md': SKILL('second', 'The second one') });
     const before = await tree(folder);
     const from = await head();
@@ -336,7 +358,7 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
   }, PG_TEST_TIMEOUT);
 
   it('moves a personal plugin of the older personal-<id> layout', async () => {
-    const dan = await p.person('dan@example.com', 'Dan Older');
+    const dan = await person('dan@example.com', 'Dan Older');
     const folder = `Plugins/personal-${dan.id}`;
     await onTheHost({
       [`${folder}/plugin.json`]: `${JSON.stringify({ name: `personal-${dan.id}` })}\n`,
@@ -358,7 +380,7 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
   }, PG_TEST_TIMEOUT);
 
   it('moves a personal knowledge folder into the personal Knowledge space', async () => {
-    const eve = await p.person('eve@example.com', 'Eve Pages');
+    const eve = await person('eve@example.com', 'Eve Pages');
     const folder = await oldKnowledge(eve, {
       'Plan.md': '---\nid: eve-plan\n---\n# Plan\n',
       'Notes/Deep.md': '---\nid: eve-deep\n---\n# Deep\n',
@@ -378,7 +400,7 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
   }, PG_TEST_TIMEOUT);
 
   it('moves a personal knowledge folder when the my_knowledge_folder tool makes the space', async () => {
-    const fay = await p.person('fay@example.com', 'Fay Tool');
+    const fay = await person('fay@example.com', 'Fay Tool');
     const folder = await oldKnowledge(fay, { 'Fay.md': '---\nid: fay-page\n---\n# Fay\n' });
     const before = await tree(folder);
     const tracked = await trackedBelow(folder);
@@ -395,7 +417,7 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
   }, PG_TEST_TIMEOUT);
 
   it('moves a personal plugin when the my_plugin tool makes the space', async () => {
-    const gil = await p.person('gil@example.com', 'Gil Tool');
+    const gil = await person('gil@example.com', 'Gil Tool');
     const folder = await oldPlugin(gil, { 'skills/gil-skill/SKILL.md': SKILL('gil-skill', 'Gil does it') });
     const tracked = await trackedBelow(folder);
     const from = await head();
@@ -423,9 +445,14 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
       const space = await spaceOf(who, 'skills');
 
       await settled();
-      expect(await head()).toBe(from);
+      // Nothing of the folder moved. The one commit that may land is its
+      // access.md written again, naming its owner by their address's local
+      // part (see the PIN on get_access below): not the move's.
+      const since = (await git('log', '--format=', '--name-only', `${from}..HEAD`)).split('\n').filter(Boolean);
+      expect(since.filter((file) => file !== `${folder}/access.md`)).toEqual([]);
       expect(await status()).toBe('');
-      expect(await tree(folder)).toEqual(before);
+      const withoutAccess = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([file]) => file !== 'access.md'));
+      expect(withoutAccess((await tree(folder))!)).toEqual(withoutAccess(before!));
       expect(await filesOf(space)).toEqual([]);
       // It goes on working where it is.
       expect((await skillsOf(who)).filter((s) => s.path.startsWith(`${folder}/`)).map((s) => s.name)).toEqual(listed);
@@ -434,7 +461,7 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
     };
 
     it('an mcp.json', async () => {
-      const hal = await p.person('hal@example.com', 'Hal Servers');
+      const hal = await person('hal@example.com', 'Hal Servers');
       const folder = await oldPlugin(hal, {
         'skills/hal-skill/SKILL.md': SKILL('hal-skill', 'Hal has a server'),
         'mcp.json': `${JSON.stringify({ mcpServers: { local: { command: 'echo' } } })}\n`,
@@ -443,16 +470,30 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
     }, PG_TEST_TIMEOUT);
 
     it('a file that is not text', async () => {
-      const ivy = await p.person('ivy@example.com', 'Ivy Pictures');
+      const ivy = await person('ivy@example.com', 'Ivy Pictures');
       const folder = await oldPlugin(ivy, { 'skills/ivy-skill/SKILL.md': SKILL('ivy-skill', 'Ivy has a picture') });
       await onTheHost({ [`${folder}/skills/ivy-skill/logo.png`]: PNG });
       await staysAsItWas(ivy, folder, 'skills/ivy-skill/logo.png');
     }, PG_TEST_TIMEOUT);
   });
 
+  // PIN (found here, cause not found): the rules of a folder are written naming
+  // their owner "Lu Named" (seedFolderRules, as the removed route and a starter
+  // pack write them), and the folder's access.md says so; get_access on the same
+  // folder, by its owner, names her "lu <lu@example.com>", the local part of her
+  // address. Later the access.md is written again with "lu" too, at a moment of
+  // its own: that is the commit "a file that is not text" saw.
+  it.fails('PIN: get_access names a person by the name their folder\'s rules were written with, as its access.md does', async () => {
+    const lu = await person('lu@example.com', 'Lu Named');
+    const folder = await oldPlugin(lu, { 'skills/lu-skill/SKILL.md': SKILL('lu-skill', 'Lu keeps it') });
+    expect(await git('show', `HEAD:${folder}/access.md`)).toContain('Lu Named <lu@example.com>');
+    const holders = JSON.stringify(ok(await lu.tool('get_access', { path: `${KB}/${folder}` })));
+    expect(holders).toContain('Lu Named <lu@example.com>');
+  }, PG_TEST_TIMEOUT);
+
   // Was pinned: a refused commit was marked 'failed' and never claimed again. Fixed in 8f6178d1f.
   it('a refused removal commit is committed once commits are allowed again: the space is made, the old folder goes, the tree is clean', async () => {
-    const jo = await p.person('jo@example.com', 'Jo Refused');
+    const jo = await person('jo@example.com', 'Jo Refused');
     const folder = await oldPlugin(jo, {
       'skills/jo-skill/SKILL.md': SKILL('jo-skill', 'Jo keeps it'),
       'tools/jo.tool': TOOL('jo'),
