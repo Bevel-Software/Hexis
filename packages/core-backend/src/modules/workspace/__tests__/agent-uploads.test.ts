@@ -1728,6 +1728,71 @@ describe('the sweep', () => {
     },
   );
 
+  it('waits for a deletion that starts while it is already waiting on one', async () => {
+    uploadsDir = await mkdtemp(join(tmpdir(), 'agent-uploads-'));
+    const listRoot = vi.fn(async () => [] as string[]);
+    const store = new AgentUploadStore({
+      accountExists: everyAccount,
+      shared: new MemorySharedState(),
+      locks: new MemoryKeyedLock(),
+      root: uploadsDir,
+      publicBaseUrl: PUBLIC_BASE,
+      tokenPrefix: 'bevel-up_',
+      ttlMs: 30,
+      listRoot,
+    });
+    const first = await store.issue({ id: 'u' });
+    const second = await store.issue({ id: 'u' });
+    await store.receive(first.token, 'a.md', (async function* () {
+      yield Buffer.from('a');
+    })());
+    await store.receive(second.token, 'b.md', (async function* () {
+      yield Buffer.from('b');
+    })());
+    const storedPaths = new Set((await readdir(uploadsDir)).map((name) => join(uploadsDir, name)));
+    expect(storedPaths.size).toBe(2);
+
+    // A second refusal lands WHILE the sweep is waiting on the first
+    // deletion, and starts a second one. A wait that snapshots the pending
+    // set once never sees that second deletion; the sweep would end with it
+    // still running beside it.
+    const gates: (() => void)[] = [];
+    const realRemove = diskFs.rm;
+    const removals: Promise<void>[] = [];
+    const deleting = vi.spyOn(diskFs, 'rm').mockImplementation((target, options) => {
+if (typeof target !== 'string' || !storedPaths.has(target)) return realRemove(target, options);
+      const removal = new Promise<void>((resolve) => gates.push(resolve)).then(() => realRemove(target, options));
+      removals.push(removal);
+      return removal;
+    });
+    let sweeping: Promise<void> | undefined;
+    let swept = false;
+    try {
+      await new Promise((r) => setTimeout(r, 60)); // past the 30 ms TTL
+      await expect(store.claim(first.token, 'u')).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
+      expect(removals).toHaveLength(1);
+      sweeping = store.sweepNow().then(() => {
+        swept = true;
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      await expect(store.claim(second.token, 'u')).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
+      expect(removals).toHaveLength(2);
+      // The first deletion ends. The second is still held.
+      gates[0]!();
+      await new Promise((r) => setTimeout(r, 20));
+      // The sweep must still be waiting for it.
+      expect(swept).toBe(false);
+      gates[1]!();
+      await sweeping;
+      expect(swept).toBe(true);
+      expect(await readdir(uploadsDir)).toEqual([]);
+    } finally {
+      for (const gate of gates) gate();
+      deleting.mockRestore();
+      await Promise.all([sweeping, ...removals].filter((p): p is Promise<void> => p !== undefined));
+    }
+  });
+
   it('leaves alone the bytes of a token issued while it was listing the directory', async () => {
     // THE WINDOW, HELD OPEN. Whether a sweep running alongside a brand-new
     // upload deletes its bytes turns on the order of two steps — the listing
