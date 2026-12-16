@@ -354,10 +354,10 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   // why the bug only ever showed up one click LATER: on the page the reader
   // went back to.
   useEffect(() => {
-    const onCredentials = () => reloadAll();
+    const onCredentials = () => scheduleReload(0);
     window.addEventListener(TOOL_CREDENTIALS_STALE_EVENT, onCredentials);
     return () => window.removeEventListener(TOOL_CREDENTIALS_STALE_EVENT, onCredentials);
-  }, [reloadAll]);
+  }, [scheduleReload]);
 
   const value = useMemo(
     (): LibraryContextValue => ({

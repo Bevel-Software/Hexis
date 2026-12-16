@@ -121,8 +121,8 @@ describe('LibraryProvider', () => {
       await act(async () => {
         window.dispatchEvent(new Event(TOOL_CREDENTIALS_STALE_EVENT));
       });
-      expect(reload).toHaveBeenCalledTimes(1);
-      expect(listPlugins).toHaveBeenCalledTimes(2);
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(listPlugins).toHaveBeenCalledTimes(2));
 
       // The listener dies with the provider: a save on /secrets, which is a
       // shell route of its own with no Library mounted under it, must not
@@ -177,7 +177,7 @@ describe('LibraryProvider', () => {
       await act(async () => {
         window.dispatchEvent(new Event(TOOL_CREDENTIALS_STALE_EVENT));
       });
-      expect(status).toBe('Key saved');
+      await vi.waitFor(() => expect(status).toBe('Key saved'));
     });
 
     it('waits for the tab to be visible before a credential event reloads', async () => {
