@@ -367,6 +367,23 @@ describe('get_access and set_access', () => {
     expect((await get(ENG, open)).status).toBe(200);
   });
 
+  it('the last person who may change a node in no space cannot give that up; once somebody else may, they can', async () => {
+    t = await toolWorld();
+    const secret = `${KB}/Nodes/ticket/private`;
+    await set(ADMIN, secret, 'grant', 'owner', BOB);
+    await set(BOB_EMAIL, secret, 'deny', 'read', 'everyone');
+
+    const refused = await set(BOB_EMAIL, secret, 'revoke', 'owner', BOB);
+    expect(refused.status).toBe(409);
+    expect(refused.body.kind).toBe('last-writer');
+    expect((await get(BOB_EMAIL, secret)).body).toMatchObject({ mayChange: true, owner: [{ principal: BOB, from: 'this item' }] });
+
+    expect((await set(BOB_EMAIL, secret, 'grant', 'write', 'Engineer')).status).toBe(200);
+    expect((await set(BOB_EMAIL, secret, 'revoke', 'owner', BOB)).body).toMatchObject({ changed: true });
+    expect((await get(BOB_EMAIL, secret)).body.kind).toBe('not-readable');
+    expect((await get(ENG, secret)).body).toMatchObject({ mayChange: true });
+  });
+
   it('records every change, with who made it and what it was', async () => {
     t = await toolWorld();
     const sales = (await t.world.rules.nodeAt({ spaceId: SPACE_ID, path: 'Sales' }))!;
