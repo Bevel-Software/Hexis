@@ -570,7 +570,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       await this.assertNotGitInternals(e.path);
       this.assertInsideRepo(e.path);
     }
-    await this.validateResultingWrite(dest, () => this.readFile(src));
+    await this.validateResultingWriteFrom(src, dest);
     if (this.lockContext.validateWrite) {
       for (const e of edits) await this.lockContext.validateWrite(e.path, e.content);
     }
@@ -653,7 +653,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       await this.assertNoLinkBelowBase(src);
       await this.assertNoLinkBelowBase(dest);
       for (const e of edits) await this.assertNoLinkBelowBase(e.path);
-      await this.validateResultingWrite(dest, () => this.readFile(src));
+      await this.validateResultingWriteFrom(src, dest);
       if (this.lockContext.validateWrite) {
         for (const e of edits) await this.lockContext.validateWrite(e.path, e.content);
       }

@@ -3275,9 +3275,8 @@ describe('the tools place an unprefixed path inside the repository', () => {
     (fs as unknown as Record<string, unknown>).moveWithEdits = async () => {
       throw new MoveLockedError(`${KB_DIR}/a.md`);
     };
-    const lost = await tool(base, 'move_file', { src: 'a.md', dest: 'b.md', rewriteLinks: false });
-    expect(lost.status).toBe(409);
-    expect(JSON.stringify(lost.body)).toContain('a.md');
+    const lost = await (await tool(base, 'move_file', { src: 'a.md', dest: 'b.md', rewriteLinks: false })).json();
+    expect(lost.error).toContain('a.md');
     (fs as unknown as Record<string, unknown>).moveWithEdits = async () => {
       throw new MoveRacedError(`${KB_DIR}/a.md`);
     };

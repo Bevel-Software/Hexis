@@ -19,8 +19,8 @@ metadata:
 - **The frontmatter is YAML.** Quote a value that contains `: ` or starts
   with a special character, as above, or the description comes out empty and
   nobody finds the skill. Read it back with `get_skill` after writing.
-- **The platform checks a shared `SKILL.md` under the skills folder on
-  every write of one.** A save, upload, move or unzip that would leave an
+- **The platform checks the resulting shared skill for every write under
+  the skills folder.** A save, upload, move or unzip that would leave an
   invalid one is refused with a `code` naming the rule (for example
   `name.directory-mismatch`: the folder does not match `name`). Fix what
   the code names and write again. An unreadable skill is refused without a

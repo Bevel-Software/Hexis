@@ -4116,8 +4116,15 @@ export function registerWorkspaceTools(
       if (linkPlan === undefined) {
         if (typeof locking.moveWithEdits === 'function') {
           // One commit, locks held, the skill gate judged inside them: the
-          // same machinery the link path uses, with no edits to make.
-          await asEntryExists(() => locking.moveWithEdits!(src, dest, [], summary, underLockSkillCheck));
+          // same machinery the link path uses, with no edits to make. Its
+          // refusals are the link path's too: a lock held past the retries,
+          // or a file that arrived mid-move, is a 409, not a failure.
+          try {
+            await asEntryExists(() => locking.moveWithEdits!(src, dest, [], summary, underLockSkillCheck));
+          } catch (err) {
+            if (err instanceof MoveLockedError || err instanceof MoveRacedError) throw new ToolError(err.message, 409);
+            throw err;
+          }
         } else {
           // A filesystem without the one-commit move: the checks, then the
           // move (the gap between them is the window the locks would close).
@@ -4339,6 +4346,11 @@ export function registerWorkspaceTools(
             typeof a.destination === 'string' ? a.destination : undefined,
             agentArchiveJudge(ctx, branch),
             landing,
+            // The extraction judges the skills an archive lands beside. A
+            // hidden skill's diagnostics reach only a caller who may read it,
+            // so the judge carries the caller's own read verdict, as the
+            // app's unzip route passes one.
+            (rel) => accessControl.canRead(workspaceIdForBranch(branch), ctx.user.email, rel),
           ),
         'Nothing to extract',
       );

@@ -547,8 +547,8 @@ export function createWorkspaceRoutes(
   }
 
   /**
-   * Map any thrown error to an HTTP response. Places the response mapping in one place
-   * shape so each route handler stays focused on its own logic.
+   * Map any thrown error to an HTTP response. Keep the response
+   * shape in one place so each route handler stays focused on its own logic.
    *   - `VersionControlDomainError` → its `.status` + `.payload` (a traversal is a
    *     403, an invalid path a 400, an unreadable archive a 422, each by
    *     its TYPE; this surface used to recognise all three by their message)
