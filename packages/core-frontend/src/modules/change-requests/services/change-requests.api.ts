@@ -3,6 +3,7 @@ import type {
   FolderChangeRequestRemoval,
   PullRequestSummary,
 } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { authFetch } from '../../../lib/api';
 import { handleApiResponse } from '../../git';
 import { getOrCreateWorkspace, readFile } from '../../workspace';
@@ -79,7 +80,18 @@ export async function removeFolderFromChangeRequests(folder: string): Promise<Fo
  * as "the branch has no such file" must not be told that about a branch that
  * could not be opened.
  */
-export async function readFileOnBranch(branch: string, repoRelativePath: string): Promise<string> {
+export async function readFileOnBranch(
+  branch: string,
+  repoRelativePath: string,
+  known?: { id: string; kbDirName: string },
+): Promise<string> {
+  // A caller that already holds the default branch's resolved workspace (the
+  // skill page gets it from the skills API) reads the file in it directly:
+  // no get-or-create round trip. Only that one workspace may take the
+  // shortcut; another branch's read must still resolve its own tree.
+  if (branch === DEFAULT_BRANCH && known?.id === encodeURIComponent(branch) && known.kbDirName) {
+    return readFile(known.id, `${known.kbDirName}/${repoRelativePath}`);
+  }
   let workspace: Awaited<ReturnType<typeof getOrCreateWorkspace>>['workspace'];
   try {
     ({ workspace } = await getOrCreateWorkspace(branch));

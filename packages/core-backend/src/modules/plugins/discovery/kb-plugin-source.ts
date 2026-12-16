@@ -46,26 +46,42 @@ export class KbPluginSource implements PluginSource {
   ) {}
 
   async discover(kbRoot: string): Promise<Discovery> {
-    return (await this.walkWith(kbRoot, [])).discovery;
+    return (await this.scan(kbRoot, [])).discovery;
+  }
+
+  async discoverDeclarations(kbRoot: string): Promise<Discovery> {
+    return (await this.scan(kbRoot, [], { declarationsOnly: true })).discovery;
   }
 
   async walkWith(kbRoot: string, listeners: readonly WalkListener[]): Promise<PluginSourceWalk> {
+    return this.scan(kbRoot, listeners);
+  }
+
+  /** Only declaration reads can prune the walk. Other listeners need all folders and holes. */
+  private async scan(
+    kbRoot: string,
+    listeners: readonly WalkListener[],
+    { declarationsOnly = false }: { declarationsOnly?: boolean } = {},
+  ): Promise<PluginSourceWalk> {
     const warnings: string[] = [];
     const registry = await loadRegistry(kbRoot, warnings);
     const listener = pluginListener(this.disk, kbRoot, this.kb.layout, registry, warnings);
-    const { holes } = await this.disk.walkKb(kbRoot, [listener.listener, ...listeners]);
+    const { holes } = await this.disk.walkKb(
+      kbRoot,
+      [listener.listener, ...listeners],
+      declarationsOnly ? { leaf: listener.leaf } : undefined,
+    );
     return { discovery: listener.result(), holes };
   }
 }
 
-/** The discovery listener over one walk, and the `Discovery` it has built once the walk is done. */
 function pluginListener(
   disk: IFsProbe,
   kbRoot: string,
   layout: KbLayout,
   registry: McpRegistry | null,
   warnings: string[],
-): { listener: WalkListener; result(): Discovery } {
+): { listener: WalkListener; leaf(dir: { rel: string }): boolean; result(): Discovery } {
   const { pluginsDir } = layout;
   const unreadable: string[] = [];
   const plugins: DiscoveredPlugin[] = [];
@@ -92,6 +108,10 @@ function pluginListener(
   };
 
   return {
+    // onDir runs before leaf, so a manifest just found already claims this
+    // folder. Outside the plugins tree only its ancestors can lead to
+    // declarations.
+    leaf: ({ rel }) => rel !== '' && (underRoot(rel) ? claimed.includes(rel) : !pluginsDir.startsWith(`${rel}/`)),
     listener: {
       async onDir(rel, entries) {
         if (!underRoot(rel) || rel === pluginsDir || beneathClaimed(rel)) return;

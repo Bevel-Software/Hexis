@@ -56,13 +56,31 @@ afterEach(async () => {
 });
 
 describe('GET /api/skills/:name — allowed-tools warnings', () => {
+  it('names the workspace only on a current skill read', async () => {
+    const base = await start();
+    const kb = testKbContext();
+
+    const current = await (await fetch(`${base}/api/skills/rfi`)).json();
+    expect(current).toHaveProperty('skill.workspace', { id: kb.defaultWorkspaceId(), kbDirName: kb.kbDirName });
+    // A refusal, a versioned read and a bundled-file read answer for
+    // something else: none of them may hand out the current clone's location.
+    for (const name of ['secret', 'rfi?version=1.0.0', 'rfi?file=notes.md']) {
+      const response = await (await fetch(`${base}/api/skills/${name}`)).json();
+      expect(response).not.toHaveProperty('skill.workspace');
+    }
+    // A whitespace-only version normalizes to the current read in the service
+    // (`version?.trim()`), so the route must treat it as current too.
+    const blank = await (await fetch(`${base}/api/skills/rfi?version=%20%20`)).json();
+    expect(blank).toHaveProperty('skill.workspace');
+  });
+
   it('answers with the warnings for the requesting user beside the skill', async () => {
     const check = vi.fn(async () => [WARNING]);
     const base = await start({ check, checkSave: async () => [], checkSaves: async () => [] });
 
     const body = await (await fetch(`${base}/api/skills/rfi`)).json();
 
-    expect(body).toEqual({ ok: true, kind: 'skill', skill: SKILL, warnings: [WARNING] });
+    expect(body).toMatchObject({ ok: true, kind: 'skill', skill: SKILL, warnings: [WARNING] });
     expect(check).toHaveBeenCalledWith(EMAIL, SKILL.allowedTools);
   });
 
@@ -85,8 +103,13 @@ describe('GET /api/skills/:name — allowed-tools warnings', () => {
     expect(check).not.toHaveBeenCalled();
   });
 
-  it('without a checker the answer keeps its previous shape', async () => {
+  it('without a checker the answer carries the workspace and no warnings', async () => {
     const base = await start();
-    expect(await (await fetch(`${base}/api/skills/rfi`)).json()).toEqual({ ok: true, kind: 'skill', skill: SKILL });
+    const kb = testKbContext();
+    expect(await (await fetch(`${base}/api/skills/rfi`)).json()).toEqual({
+      ok: true,
+      kind: 'skill',
+      skill: { ...SKILL, workspace: { id: kb.defaultWorkspaceId(), kbDirName: kb.kbDirName } },
+    });
   });
 });

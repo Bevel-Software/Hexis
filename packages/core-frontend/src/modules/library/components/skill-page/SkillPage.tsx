@@ -35,7 +35,7 @@ import {
   refusalLine,
   useApplyChangeRequest,
 } from '../../../change-requests';
-import { useCrFileDiffs, useDefaultBranchFile, useFileOnBranch, changeAuthorName, formatWhen, conflictResolutionPrompt } from '../../../change-requests';
+import { useCrFileDiffs, useDefaultBranchFileRead, useFileOnBranch, changeAuthorName, formatWhen, conflictResolutionPrompt } from '../../../change-requests';
 import { useLibrary } from '../../state/library-data';
 import { useLibraryToast } from '../../state/toast.context';
 import { CONNECT_TOOLS_PATH, LIBRARY_ROOT, libraryHomeForItemPath, urlForSkillFile } from '../../routes/library-paths';
@@ -431,8 +431,21 @@ export function SkillPage({
    * RENDERED (SKILL.md arrives from the skills API with its frontmatter already
    * parsed off); this is what gets diffed and edited. Mixing the two marks the
    * frontmatter as a deletion and, on submit, would commit it away.
+   *
+   * The skills API answers a current skill with the workspace its files read
+   * from, so the read goes straight there instead of opening a workspace
+   * first: one request fewer on every page open. The actor keeps one
+   * session's answers out of another's.
    */
-  const rawOnMain = useDefaultBranchFile(skillPath ? fileRepoPath : null, revision);
+  const mainRead = useDefaultBranchFileRead(
+    skillPath ? fileRepoPath : null,
+    revision,
+    skill?.workspace && { ...skill.workspace, actor: user?.id ?? '' },
+  );
+  const rawOnMain = mainRead.content;
+  // Only the SKILL.md tab renders from this read: the other tabs' content
+  // comes from the skill detail and reports its failures its own way.
+  const readFailure = active === 'SKILL.md' ? mainRead.failure : undefined;
 
   /**
    * What the reading pane renders: the file's RAW bytes for every tab —
@@ -833,7 +846,7 @@ export function SkillPage({
         role="tabpanel"
         id={skillPanelId(tabsId)}
         aria-labelledby={skillTabId(tabsId, active)}
-        aria-busy={(!viewingHistory && (detail.loading || raw === null)) || undefined}
+        aria-busy={(!viewingHistory && (detail.loading || (raw === null && !readFailure))) || undefined}
       >
       {viewingHistory && historyPath !== null ? (
         <>
@@ -888,6 +901,23 @@ export function SkillPage({
           suggestion={null}
           headingLink={headingLink}
         />
+      ) : readFailure ? (
+        // A settled read failure is a sentence, not a spinner: the pane ends
+        // its busy state and says which of the two answers it holds. A denial
+        // is settled by asking a person for access; any other failure is
+        // transient, so it offers the retry the read type promises. Bumping
+        // the revision changes the read's key, so the cached failure is not
+        // served again.
+        readFailure.kind === 'denied' ? (
+          <p role="alert">You do not have access to this file.</p>
+        ) : (
+          <div className="flex items-center gap-2">
+            <p role="alert">{readFailure.reason}</p>
+            <Button variant="quiet" size="sm" onClick={() => setRevision((r) => r + 1)}>
+              Try again
+            </Button>
+          </div>
+        )
       ) : editing && editorBase !== null && fileAccess.canWrite !== null ? (
         <SkillFileEditor
           file={active}
