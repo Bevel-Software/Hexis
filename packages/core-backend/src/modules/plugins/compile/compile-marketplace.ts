@@ -182,35 +182,40 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
   // failed rule). Their files must reach no bundle through ANY path: the
   // plugin folder copy below is the one that could still carry them.
   const withheld = new Set<string>();
-  for (const s of skills) {
-    if (!(await readable(`${s.path}/SKILL.md`))) continue;
-    const storedPath = `${s.path}/SKILL.md`;
+  const withhold = (name: string, skillPath: string, why: string, ...diags: SkillValidationDiagnostic[]) => {
+    withheld.add(skillPath);
+    skillValidation.push(...diags, withheldDiagnostic({ name, path: skillPath }, why));
+  };
+  /** Read, decode and validate one stored SKILL.md; a refusal lands in `withheld`. The judged bytes otherwise. */
+  const judgeSkillMd = async (name: string, skillPath: string): Promise<Buffer | null> => {
+    const storedPath = `${skillPath}/SKILL.md`;
     let stored: Buffer;
     try {
-      stored = await fs.readFile(path.join(kbRoot, s.path, 'SKILL.md'));
+      stored = await fs.readFile(path.join(kbRoot, skillPath, 'SKILL.md'));
     } catch (err) {
-      withheld.add(s.path);
-      skillValidation.push(withheldDiagnostic(s, `its SKILL.md could not be read: ${detailOf(err)}`));
-      continue;
+      withhold(name, skillPath, `its SKILL.md could not be read: ${detailOf(err)}`);
+      return null;
     }
     const decoded = decodeSkillText(stored, storedPath);
     if (!decoded.ok) {
-      withheld.add(s.path);
-      skillValidation.push(decoded.error, withheldDiagnostic(s, 'its SKILL.md is not valid UTF-8 text'));
-      continue;
+      withhold(name, skillPath, 'its SKILL.md is not valid UTF-8 text', decoded.error);
+      return null;
     }
     const checked = validateSkillMarkdown({
       text: decoded.text,
-      expectedDirectoryName: path.basename(s.path),
+      expectedDirectoryName: path.basename(skillPath),
       path: storedPath,
     });
     if (!checked.valid) {
-      withheld.add(s.path);
-      skillValidation.push(...checked.errors, withheldDiagnostic(s, 'its stored SKILL.md fails the Agent Skills validation'));
-      continue;
+      withhold(name, skillPath, 'its stored SKILL.md fails the Agent Skills validation', ...checked.errors);
+      return null;
     }
-    judged.set(`${s.path}/SKILL.md`, stored);
-    portable.set(s.path, s);
+    judged.set(storedPath, stored);
+    return stored;
+  };
+  for (const s of skills) {
+    if (!(await readable(`${s.path}/SKILL.md`))) continue;
+    if ((await judgeSkillMd(s.name, s.path)) !== null) portable.set(s.path, s);
   }
 
   interface PluginOut {
@@ -341,6 +346,26 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
     // rewritten below), the inline skills (copied by name below), and the
     // hexis-only `.tool` manuals under their extension folder.
     if (p.folder) {
+      // The catalog dedupes same-named skills, so a plugin folder can hold a
+      // SKILL.md no catalog entry names — and outside `skills/` the folder
+      // copy below would ship its files whatever the validation said. Judge
+      // every SKILL.md folder this copy could carry (a skill folder is a
+      // leaf, as the catalog scans them) before the copy: the same verdict,
+      // a refusal into `withheld`, and valid bytes pinned for the copy.
+      const uncatalogued = (await disk.walkFiles(path.join(kbRoot, p.folder), (name) => name === 'SKILL.md')).sort(
+        (a, b) => a.split('/').length - b.split('/').length,
+      );
+      const judgedFolders: string[] = [];
+      for (const rel of uncatalogued) {
+        const skillPath = rel === 'SKILL.md' ? p.folder : `${p.folder}/${rel.slice(0, -'/SKILL.md'.length)}`;
+        // A skill folder is a leaf, as the catalog scans them: a SKILL.md
+        // inside one is a bundled asset, not a skill of its own.
+        if (judgedFolders.some((f) => skillPath === f || skillPath.startsWith(`${f}/`))) continue;
+        judgedFolders.push(skillPath);
+        if (judged.has(`${skillPath}/SKILL.md`) || withheld.has(skillPath)) continue;
+        if (!(await readable(`${skillPath}/SKILL.md`))) continue;
+        await judgeSkillMd(path.basename(skillPath), skillPath);
+      }
       // The catalog scans the whole plugins root, so an inline skill need not
       // sit in `skills/`, and the folder copy below would ship its files
       // whatever the validation said. A folder the standard refused is
@@ -488,7 +513,7 @@ function detailOf(err: unknown): string {
  * failed rules that caused the withholding, so one read of the channel gives
  * both the cause and the effect.
  */
-function withheldDiagnostic(skill: SkillSummary, why: string): SkillValidationDiagnostic {
+function withheldDiagnostic(skill: Pick<SkillSummary, 'name' | 'path'>, why: string): SkillValidationDiagnostic {
   const storedPath = `${skill.path}/SKILL.md`;
   return {
     path: storedPath,
