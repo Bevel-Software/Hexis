@@ -224,6 +224,28 @@ describe('skill usage routes: plugin totals', () => {
     expect(deps.audit.skillEventsSince).toHaveBeenCalledTimes(1);
   });
 
+  it('omits plugin counts when the link index answers degraded, without changing the skill answer', async () => {
+    const canReadBatch = vi.fn(async () => readableFolders);
+    const deps = makeDeps({
+      skills: [skill({ path: 'Skills/a' })],
+      events: [load('Skills/a', NOW - 1000)],
+      pluginMembership: {
+        // A degraded read resolves with empty maps, so the route must ask the
+        // flag, not the shape, to keep a degraded read out of the answer.
+        links: { membership: async () => ({ ...membership, degraded: true }) },
+        gate: { canReadBatch },
+        workspaceId: () => 'default',
+      },
+    });
+    const base = await listen(makeApp(deps, { as: 'alice@example.com' }));
+    const response = await fetch(`${base}/api/skill-usage`);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).not.toHaveProperty('plugins');
+    expect(body.skills).toMatchObject([{ path: 'Skills/a', people: 1, uses: 1 }]);
+    expect(canReadBatch).not.toHaveBeenCalled();
+  });
+
   it('omits plugin counts when the link index cannot be read, without changing the skill answer', async () => {
     const canReadBatch = vi.fn(async () => readableFolders);
     const deps = makeDeps({
