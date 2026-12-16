@@ -157,6 +157,7 @@ import { OpenChangeRequestsContext } from '../../state/open-change-requests.cont
 import { OPEN_COMPARISON_EVENT } from '../../../../core/events';
 import { AppRegistryContext, makeRegistry, type FileRendererDef } from '../../../../core/registry';
 import { Dialog } from '../../../../shared/components';
+import { WorkspaceApiError } from '../../services/workspace.api';
 import type { FileRendererProps } from '../renderers';
 
 let injectPendingFromTest: ((value?: string) => void) | null = null;
@@ -239,6 +240,7 @@ function ViewerHarness({
   onSaveFile,
   routeSearch,
   renderers,
+  saveFileImpl,
 }: {
   initialContent?: string;
   /** What git reports about itself; the history views need `'ready'`. */
@@ -283,6 +285,8 @@ function ViewerHarness({
   routeSearch?: string;
   /** Renderers a deployment registers, as the enterprise overlay's `.html` one. */
   renderers?: FileRendererDef[];
+  /** Replaces the workspace's `saveFile` when a test needs the write to fail. */
+  saveFileImpl?: (relativePath: string, content: string) => Promise<void>;
 }) {
   const [openFileContent, setOpenFileContent] = useState(initialContent);
   const [savedContent, setSavedContent] = useState(initialContent);
@@ -348,11 +352,13 @@ function ViewerHarness({
     deleteEntry: async () => {},
     isBeingDeleted: () => false,
     moveEntry: async () => {},
-    saveFile: async (relativePath: string, content: string) => {
-      onSaveFile?.(relativePath, content);
-      setOpenFileContent(content);
-      setSavedContent(content);
-    },
+    saveFile:
+      saveFileImpl ??
+      (async (relativePath: string, content: string) => {
+        onSaveFile?.(relativePath, content);
+        setOpenFileContent(content);
+        setSavedContent(content);
+      }),
     reloadTabFromDisk: async () => {},
     setPendingContent: (content: string) => {
       setPendingFileContent(content);
@@ -1551,6 +1557,49 @@ describe('FileViewer: proposing a change without write access', () => {
     expect(await screen.findByRole('button', { name: 'Propose changes' })).toBeInTheDocument();
     expect(screen.queryByText(/You don't have permission to edit/i)).not.toBeInTheDocument();
   });
+
+  /**
+   * The live check must judge the text Send would send: while an open
+   * proposal is being continued, that is the PROPOSED text, never the
+   * canonical one. A skill that is broken on this branch must not hold Send
+   * on a proposal that passes.
+   */
+  it('judges the proposal text, not the canonical text, for Send', async () => {
+    denyWrite();
+    myCrsMock.mockResolvedValue([
+      { number: 12, state: 'open', branch: 'suggestions/reader-u9/knowledge' },
+    ]);
+    // The canonical file on this branch is broken; the pending proposal
+    // continues from a text that passes the standard.
+    readBranchMock.mockResolvedValue(VALID_SKILL);
+    const user = userEvent.setup();
+    render(
+      <ViewerHarness
+        filePath={SKILL_PATH}
+        initialContent={INVALID_SKILL}
+        branch="target-company-state"
+        authUser={reader}
+        captureTyped
+      />,
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Propose changes' }));
+    // The check needs one settle to judge the seeded proposal text; until
+    // then the save exits correctly hold.
+    const send = await screen.findByRole('button', { name: 'Send proposal' });
+    await waitFor(() => expect(send).toBeEnabled(), { timeout: 2000 });
+
+    // The proposal text is what gets judged and what gets sent.
+    const textarea = await screen.findByRole('textbox');
+    await user.type(textarea, ' and ship it');
+    await waitFor(() => expect(send).toBeEnabled(), { timeout: 2000 });
+    await user.click(send);
+    await waitFor(() =>
+      expect(proposeMock).toHaveBeenCalledWith(
+        expect.objectContaining({ content: `${VALID_SKILL} and ship it` }),
+      ),
+    );
+  });
 });
 
 /**
@@ -2463,5 +2512,85 @@ describe('FileViewer full screen: Escape from inside a page', () => {
 
     await user.click(screen.getByRole('button', { name: 'Exit full screen' }));
     expect(document.querySelector('[aria-modal="true"]')).toBeNull();
+  });
+});
+
+// ── live skill validation in the viewer ──
+// The rules a SKILL.md breaks render in ONE place: beside the editor's text,
+// while an editor is open. Read mode names no rules (there is no save to
+// block), and a backend refusal on Done names the rules, not a generic
+// failure.
+
+const SKILL_PATH = 'knowledge-base/Skills/newsletter/SKILL.md';
+const VALID_SKILL = [
+  '---',
+  'name: newsletter',
+  'description: Drafts the Friday newsletter for review.',
+  '---',
+  '# Newsletter drafter',
+].join('\n');
+const INVALID_SKILL = VALID_SKILL.replace(
+  'description: Drafts the Friday newsletter for review.\n',
+  '',
+);
+
+describe('FileViewer: live skill validation', () => {
+  it('renders the live skill rules once, and only while the editor is open', async () => {
+    const user = userEvent.setup();
+    render(
+      <ViewerHarness filePath={SKILL_PATH} initialContent={INVALID_SKILL} captureTyped />,
+    );
+
+    // Read mode names no rules: nothing here can be saved.
+    await waitFor(() =>
+      expect(screen.queryAllByText(/does not pass validation/)).toHaveLength(0),
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    // Editing names them exactly once, beside the text.
+    await waitFor(() =>
+      expect(screen.getAllByText(/does not pass validation/)).toHaveLength(1),
+    );
+  });
+
+  it('names the rules when the backend refuses the Done save with a 422', async () => {
+    const user = userEvent.setup();
+    render(
+      <ViewerHarness
+        filePath={SKILL_PATH}
+        initialContent={VALID_SKILL}
+        captureTyped
+        saveFileImpl={async () => {
+          // Locally valid, refused server-side: the disagreement path.
+          throw new WorkspaceApiError(422, 'The save was blocked; nothing changed.', [
+            {
+              field: 'name',
+              code: 'name.length',
+              message: 'The name is 70 characters; the standard allows 64.',
+              correction: 'Shorten the name to 64 characters or fewer.',
+            },
+          ]);
+        }}
+      />,
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    // The author changed something before saving: the refusal must hand the
+    // editor back holding that typed text, not the saved content.
+    await user.type(screen.getByRole('textbox'), ' Draft the intro first.');
+    // The save exits wait for the live validation to settle.
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled(),
+    );
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+
+    // The structured refusal, not the generic strip.
+    expect(
+      await screen.findByText(/The name is 70 characters; the standard allows 64\./),
+    ).toBeInTheDocument();
+    // And the editor is back with the typed text intact.
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe(
+      `${VALID_SKILL} Draft the intro first.`,
+    );
   });
 });

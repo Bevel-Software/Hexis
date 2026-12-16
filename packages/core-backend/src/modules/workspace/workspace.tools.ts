@@ -3259,7 +3259,7 @@ export function registerWorkspaceTools(
     gated: true,
     description:
       'Write a workspace TEXT file. The change is committed + pushed as you. Returns `{ path, bytes, outcome }`, where `outcome` is ' +
-      '`created`, `replaced` or `updated`.' +
+      '`created`, `replaced` or `updated`. A write that would leave an invalid `SKILL.md` is refused; the error names the rule to fix.' +
       DEFAULT_BRANCH_IS_LIVE +
       UPLOAD_ROUTE_NOTE,
     inputs: {
@@ -3976,15 +3976,39 @@ export function registerWorkspaceTools(
             : `"${destOnDisk}" is a platform folder; a move cannot create one.`;
       const managedWhy = srcManaged ?? createsManaged;
       const managed = managedWhy !== undefined;
+      // A folder move renames the folder a skill's `name` must match: every
+      // SKILL.md the move carries is validated under its NEW parent names
+      // before anything moves. Asked through the ONE shared gate, as the
+      // app's move answers to it (workspace.service.moveEntry). The agent
+      // acts as its user: a carried skill the user may not read refuses the
+      // move generically, with no hidden diagnostics. A draft with no
+      // checkout is skipped: its skills live in the store, not a checkout.
+      const skillGate = ctx.workspaceService.skillWriteGate;
+      const skillMoveRoot = root.files === null ? root.root : null;
+      const skillMove = !managed && blocked.length === 0 && skillGate != null && skillMoveRoot !== null
+        ? await skillGate
+          .assertMoveAllowed(
+            skillMoveRoot,
+            src,
+            dest,
+            (rel) => accessControl.canRead(workspaceIdForBranch(branch), ctx.user.email, rel),
+          )
+          .then(
+            () => null,
+            (err: unknown) => (err instanceof Error ? err : new Error(String(err))),
+          )
+        : null;
       // Same order as the checks above: the write refusal outranks every
       // answer that had to look at the destination to be written.
       const reason = managed
         ? managedWhy
         : blocked.length > 0
           ? `You may not write ${blocked.length === 1 ? `"${blocked[0]}"` : `${blocked.length} of the paths, e.g. "${blocked[0]}"`}, so the move cannot run.`
-          : occupiedBy !== null
-            ? entryExistsMessage(occupiedBy, dest)
-            : undefined;
+          : skillMove !== null
+            ? skillMove.message
+            : occupiedBy !== null
+              ? entryExistsMessage(occupiedBy, dest)
+              : undefined;
       // The links are planned only for a move that may run: a refused one
       // reads no page. The plan is the same on a dry run and on the move.
       const rewriteLinks = a.rewriteLinks !== false;
@@ -4056,6 +4080,7 @@ export function registerWorkspaceTools(
         const folderPath = kind === 'folder' && (blocked[0] === src || blocked[0] === dest);
         throw await writeRefusal(branch, ctx, blocked[0], folderPath ? 'dir' : 'file');
       }
+      if (skillMove !== null) throw new ToolError(skillMove.message, 422);
       if (collision) throw new ToolError(reason!, 409);
       if (linkPlan?.overCap !== undefined) throw new ToolError(linkPlan.overCap, 400);
       if ((accessChanges || othersChange) && a.confirm !== true) {
@@ -4086,6 +4111,15 @@ export function registerWorkspaceTools(
             if (now !== e.original) {
               throw new ToolError(`"${e.lockAt}" changed while the move was being planned, so nothing was moved. Run the move again.`, 409);
             }
+          }
+          // Under the locks the move really holds: the verdict that counts.
+          if (skillMoveRoot !== null) {
+            await skillGate?.assertMoveAllowed(
+              skillMoveRoot,
+              src,
+              dest,
+              (rel) => accessControl.canRead(workspaceIdForBranch(branch), ctx.user.email, rel),
+            );
           }
         };
         const summary = `Move ${src} to ${dest}`.slice(0, 200);

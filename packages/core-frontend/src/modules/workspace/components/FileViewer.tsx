@@ -60,6 +60,10 @@ import { carryReadingOffset, readingAnchorIn, readingOffset, readingWidthOf } fr
 import { DOCUMENT_COLUMN_CONTENT, documentSideGutters } from '../../../shared/theme/measure';
 import { StarterPackCard } from '../../onboarding/components/StarterPackCard';
 import { useStarterPacks } from '../../onboarding';
+import { useSkillValidation } from '../hooks/useSkillValidation';
+import { isGovernedSkillPath, validateSkillFile } from '../utils/skill-validation';
+import { WorkspaceApiError } from '../services/workspace.api';
+import type { SkillValidationDiagnostic } from '@bevel-software/platform-shared';
 
 /**
  * How many pages the empty viewer offers. Enough to look like a starting
@@ -67,6 +71,20 @@ import { useStarterPacks } from '../../onboarding';
  * which is already on screen and better at being one.
  */
 const SUGGESTION_LIMIT = 4;
+
+/** Diagnostics as the mustFix list the save-failure banner renders. */
+function skillMustFix(diagnostics: readonly SkillValidationDiagnostic[]) {
+  return diagnostics.map((d) => ({
+    path: d.path,
+    message: [
+      `${d.field}${d.line !== undefined ? ` (line ${d.line})` : ''}:`,
+      d.message,
+      d.correction,
+    ]
+      .filter(Boolean)
+      .join(' '),
+  }));
+}
 
 /** What a page is called, without the extension the reader did not choose. */
 function pageTitle(path: string, kbDirName: string | null): string {
@@ -221,6 +239,13 @@ export function FileViewer() {
    */
   const [proposeSeed, setProposeSeed] = useState<string | null>(null);
   /**
+   * The proposal buffer as STATE, beside the `proposeBufferRef` below: the
+   * live skill check judges this text, and a render cannot read a ref. Both
+   * are written together everywhere the buffer moves; the ref stays what
+   * Send reads (it must never lag a keystroke behind a state flush).
+   */
+  const [proposeText, setProposeText] = useState<string | null>(null);
+  /**
    * What Send actually sends. The tab's content ref lags the editor by one
    * state propagation and — when a seed is in play — starts out pointing at
    * THIS branch's text, not the proposed text on screen. This ref is set to
@@ -242,6 +267,36 @@ export function FileViewer() {
   const shouldDeferPending = pendingDeferred || (pendingJustArrived && isManualDirty);
   const isReviewingPending = hasPending && !shouldDeferPending;
   const waitingOnAgentUpdate = hasPending && shouldDeferPending;
+
+  //
+  // Live skill validation for the open file, on the shared validator. Only a
+  // SKILL.md under the skills root draws rules; the check tracks the live
+  // buffer, so Done and Send proposal lock the moment the text stops passing
+  // the standard, before a backend round-trip has to say so.
+  //
+  const openSkillRepoPath = useMemo(() => {
+    if (!kbDirName || !openFilePath || !openFilePath.startsWith(`${kbDirName}/`)) return null;
+    const repoPath = openFilePath.slice(kbDirName.length + 1);
+    return isGovernedSkillPath(repoPath) ? repoPath : null;
+  }, [kbDirName, openFilePath]);
+  // What the live check judges: while propose mode edits a proposal, its
+  // buffer (the seed until the first keystroke), never the canonical text.
+  // An invalid skill on this branch must not hold Send on a proposal that
+  // passes, and the rules shown must be the proposal's rules. The buffer's
+  // state mirror (`proposeText`) follows every keystroke.
+  const skillCheckText =
+    proposeMode && proposeSeed !== null
+      ? (proposeText ?? proposeSeed)
+      : openFileContent;
+  const openSkillValidation = useSkillValidation(
+    openSkillRepoPath,
+    isReviewingPending ? null : skillCheckText,
+  );
+  // While validation is pending (the debounce has not judged this text) or
+  // it judged and refused, the save exits are out of action. The exits
+  // still re-check the exact buffer before anything is sent.
+  const skillSaveBlocked =
+    openSkillValidation !== null && (!openSkillValidation.valid || openSkillValidation.pending);
 
   // Reset to the content tab whenever the user opens a different file. Leaving
   // the tab sticky means someone who was viewing history on file A lands on the
@@ -488,6 +543,7 @@ export function FileViewer() {
     setIsEnteringPropose(false);
     setProposeSeed(null);
     proposeBufferRef.current = null;
+    setProposeText(null);
   }, [openFilePath, currentBranch, workspaceId]);
 
   // Monotonic token to scope each enter-edit flow's async completion to
@@ -673,6 +729,21 @@ export function FileViewer() {
 
   const handleExitEditMode = useCallback(() => {
     if (!editMode) return;
+    const buffer = openFileContentRef.current;
+    if (openSkillRepoPath !== null && buffer !== null) {
+      // The gate, before the network: the buffer Done would persist is judged
+      // here, whatever the debounce had seen. The banner above/below names
+      // the rules; the editor stays open with the text intact.
+      const check = validateSkillFile(openSkillRepoPath, buffer);
+      if (check && !check.valid) {
+        setSaveError({
+          kind: 'validation',
+          message: 'The save was blocked; nothing changed.',
+          mustFix: skillMustFix(check.errors),
+        });
+        return;
+      }
+    }
     // Flip to View mode SYNCHRONOUSLY. The save and release that
     // `saveAndRelease` runs are two network round-trips (the server then
     // queues the commit of what is on disk; nothing waits on git here),
@@ -703,7 +774,10 @@ export function FileViewer() {
       // push fails, the worker spawns a recovery agent silently.
       // Nothing surfaces here.
       console.error('[FileViewer] background save+release after Done failed:', err);
-      // Surface non-resolution failures inline. Three shapes we care about:
+      // Surface non-resolution failures inline. Four shapes we care about:
+      //   - 422 with skill-validation diagnostics → render them per rule
+      //     (field, message, correction), so the skill's own standard is
+      //     what explains the refusal
       //   - 422 with a `validation` payload  → render the mustFix list
       //     so the user can see which KB issues are blocking the commit
       //     (per CLAUDE.md the validator gates EVERY commit, even
@@ -713,6 +787,26 @@ export function FileViewer() {
       // Either way we revert to edit mode so the user is back in the
       // editor (and can navigate to the failing path / retry).
       setEditMode(true);
+      const skillBody = (
+        err instanceof LockApiError
+          ? err.body
+          // A workspace write refusal (422 with structured skill errors)
+          // surfaces as WorkspaceApiError; name the rules for it too, not a
+          // generic strip.
+          : err instanceof WorkspaceApiError && err.skillValidation && err.skillValidation.length > 0
+            ? { kind: 'skill-validation', skillValidation: err.skillValidation }
+            : undefined
+      ) as
+        | { kind?: unknown; skillValidation?: unknown }
+        | undefined;
+      if (skillBody?.kind === 'skill-validation' && Array.isArray(skillBody.skillValidation)) {
+        setSaveError({
+          kind: 'validation',
+          message: err instanceof Error ? err.message : 'The save was blocked; nothing changed.',
+          mustFix: skillMustFix(skillBody.skillValidation as SkillValidationDiagnostic[]),
+        });
+        return;
+      }
       const validation = (err instanceof LockApiError
         ? (err.body as { validation?: { mustFix?: Array<{ path?: string; message: string }> } } | undefined)?.validation
         : undefined);
@@ -729,7 +823,7 @@ export function FileViewer() {
         });
       }
     });
-  }, [editMode, fileLock]);
+  }, [editMode, fileLock, openSkillRepoPath]);
 
   /**
    * Enter propose mode. If the caller already has an OPEN proposal, the
@@ -786,6 +880,7 @@ export function FileViewer() {
       if (openFilePathRef.current !== targetPath) return;
       setProposeSeed(seed);
       proposeBufferRef.current = seed ?? openFileContentRef.current;
+      setProposeText(seed ?? openFileContentRef.current);
       setProposeMode(true);
     })().finally(() => setIsEnteringPropose(false));
   }, [proposeMode, isEnteringPropose, openFilePath, auth.user, kbDirName]);
@@ -795,6 +890,7 @@ export function FileViewer() {
     setProposeMode(false);
     setProposeSeed(null);
     proposeBufferRef.current = null;
+    setProposeText(null);
     if (openFilePath) {
       reloadTabFromDisk(openFilePath).catch((err) => {
         console.warn('[FileViewer] reload after discarding a proposal failed:', err);
@@ -818,6 +914,20 @@ export function FileViewer() {
     if (!path || !kbDirName || !auth.user || content === null || proposalBusy) return;
     const prefix = `${kbDirName}/`;
     if (!path.startsWith(prefix)) return;
+    // The gate, before the network: the proposed SKILL.md text is judged here
+    // with the same validator the backend runs; a refusal shows the rules and
+    // keeps the typed text in the box.
+    if (openSkillRepoPath !== null) {
+      const check = validateSkillFile(openSkillRepoPath, content);
+      if (check && !check.valid) {
+        setSaveError({
+          kind: 'validation',
+          message: 'The proposal was not sent; nothing changed.',
+          mustFix: skillMustFix(check.errors),
+        });
+        return;
+      }
+    }
     // Nothing typed over an existing proposal: the branch already says
     // exactly this. Close the editor rather than pushing an empty commit at
     // the change request.
@@ -825,6 +935,7 @@ export function FileViewer() {
       setProposeMode(false);
       setProposeSeed(null);
       proposeBufferRef.current = null;
+      setProposeText(null);
       if (openFilePathRef.current === path) {
         reloadTabFromDisk(path).catch(() => {});
       }
@@ -843,6 +954,7 @@ export function FileViewer() {
       setProposeMode(false);
       setProposeSeed(null);
       proposeBufferRef.current = null;
+      setProposeText(null);
       setProposalSent(true);
       // The same signal a share dialog or an agent turn sends: the open
       // change-request list just changed, so the tree dots and the page
@@ -853,14 +965,24 @@ export function FileViewer() {
       }
     } catch (err) {
       console.error('[FileViewer] sending a proposal failed:', err);
-      setSaveError({
-        kind: 'generic',
-        message: err instanceof Error ? err.message : "Couldn't send your proposed change.",
-      });
+      if (err instanceof WorkspaceApiError && err.skillValidation && err.skillValidation.length > 0) {
+        // The backend refused the proposed SKILL.md itself. The structured
+        // errors go on display per rule; the typed text stays in the box.
+        setSaveError({
+          kind: 'validation',
+          message: err.message,
+          mustFix: skillMustFix(err.skillValidation),
+        });
+      } else {
+        setSaveError({
+          kind: 'generic',
+          message: err instanceof Error ? err.message : "Couldn't send your proposed change.",
+        });
+      }
     } finally {
       setProposalBusy(false);
     }
-  }, [kbDirName, auth.user, proposalBusy, proposeSeed, reloadTabFromDisk]);
+  }, [kbDirName, auth.user, proposalBusy, proposeSeed, reloadTabFromDisk, openSkillRepoPath]);
 
   // Save flow (PLAN §2):
   //   - Lock is already held because we're in edit mode (handleEnterEditMode
@@ -912,8 +1034,10 @@ export function FileViewer() {
   const handleValueChange = useCallback((value: string) => {
     recordActivity();
     // Keep the propose buffer current too — harmless in edit mode, and in
-    // propose mode it is what Send reads (see `proposeBufferRef`).
+    // propose mode it is what Send reads (see `proposeBufferRef`) and what
+    // the live skill check judges (see `proposeText`).
     proposeBufferRef.current = value;
+    setProposeText(value);
     setActiveTabContent(value);
   }, [recordActivity, setActiveTabContent]);
 
@@ -1381,8 +1505,12 @@ export function FileViewer() {
         variant="primary"
         size="tiny"
         onClick={() => void handleSendProposal()}
-        disabled={proposalBusy}
-        title="Send your proposed change for approval"
+        disabled={proposalBusy || skillSaveBlocked}
+        title={
+          skillSaveBlocked
+            ? 'This skill does not pass validation yet; fix the errors above to send.'
+            : 'Send your proposed change for approval'
+        }
       >
         {proposalBusy ? 'Sending…' : 'Send proposal'}
       </Button>
@@ -1392,7 +1520,12 @@ export function FileViewer() {
       variant="outline"
       size="tiny"
       onClick={handleExitEditMode}
-      title="Save changes and return to view mode"
+      disabled={skillSaveBlocked}
+      title={
+        skillSaveBlocked
+          ? 'This skill does not pass validation yet; fix the errors above to save.'
+          : 'Save changes and return to view mode'
+      }
     >
       Done
     </Button>
@@ -1803,7 +1936,7 @@ export function FileViewer() {
                   {rendererElement}
                 </FilePaneCard>
                 {/* Every open proposal on this file, under the file it is
-                    about — the same boxes, the same dialog, as the skill
+                    about, the same boxes, the same dialog, as the skill
                     page. Hidden while the reader IS editing or proposing:
                     the diffs are against text that is changing under them. */}
                 {!filling && !editMode && !proposeMode && repoRelativePath && requestsOnThisFile.length > 0 && (

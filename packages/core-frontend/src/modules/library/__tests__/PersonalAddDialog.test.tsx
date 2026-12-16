@@ -87,6 +87,7 @@ function renderDialog(existingSkills: string[] = [], isAdmin = true) {
   return {
     onClose,
     field: () => screen.getByRole('textbox', { name: 'Skill name' }),
+    description: () => screen.getByRole('textbox', { name: 'Skill description' }),
     create: () => screen.getByRole('button', { name: /^Create|Creating/ }),
     href: () => screen.getByLabelText('href').textContent,
   };
@@ -124,8 +125,10 @@ describe('PersonalAddDialog', () => {
     // The dialog does not know (or guess) the personal folder's name: it
     // says `personal: true`, and `createEmptySkill` ensures the folder via
     // the provisioning endpoint before the write.
-    const { field, create, onClose, href } = renderDialog();
+    const { field, description, create, onClose, href } = renderDialog();
     fireEvent.change(field(), { target: { value: 'scratch' } });
+    // The description is a required field of the standard, so Create waits for it.
+    fireEvent.change(description(), { target: { value: 'Scratches a quick note.' } });
     fireEvent.click(create());
 
     await waitFor(() =>
@@ -145,8 +148,9 @@ describe('PersonalAddDialog', () => {
     // The whole point of the personal list: the ensured personal folder's
     // access.md names the creator as owner, so there is nobody to review it
     // and nothing to wait for.
-    const { field, create } = renderDialog();
+    const { field, description, create } = renderDialog();
     fireEvent.change(field(), { target: { value: 'scratch' } });
+    fireEvent.change(description(), { target: { value: 'Scratches a quick note.' } });
     fireEvent.click(create());
 
     await waitFor(() =>

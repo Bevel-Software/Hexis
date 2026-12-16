@@ -35,6 +35,7 @@ import {
 } from '../../shared/git-internals.js';
 import { planZipEntries, type ZipPlanLimits, type ZipPlanSkip } from './zip-entry-rules.js';
 import { landingObstacle, type LandingObstacle } from './landing-obstacle.js';
+import type { SkillReadScope, SkillWriteGate } from '../skills/index.js';
 import {
   GitInternalsError,
   PathNotFoundError,
@@ -529,6 +530,22 @@ export class WorkspaceService implements IWorkspaceService {
    * WorkspaceService for path resolution.
    */
   private diffService: IDiffService | null = null;
+
+  /**
+   * The Agent Skills write gate, late-bound by the composition root (the gate
+   * is built with the KB layout, which this service does not take). Guards
+   * this service's own writes and moves. Null on a directly constructed
+   * service (tests without a gate), which keeps the pre-gate behavior.
+   */
+  private skillGate: SkillWriteGate | null = null;
+  /** The shared gate, for write paths that compose their own validators. */
+  get skillWriteGate(): SkillWriteGate | null {
+    return this.skillGate;
+  }
+  /** Late-bind the Agent Skills write gate. */
+  setSkillWriteGate(gate: SkillWriteGate): void {
+    this.skillGate = gate;
+  }
 
   /**
    * Late-bound by the composition root: notified with the workspace id
@@ -2895,7 +2912,14 @@ export class WorkspaceService implements IWorkspaceService {
    * outside that guarantee; the version-control lock on the moved path is what
    * serializes it against the app's own editors.
    */
-  async moveEntry(workspaceId: string, oldWsPath: string, newWsPath: string, author?: DraftAuthor): Promise<void> {
+  async moveEntry(
+    workspaceId: string,
+    oldWsPath: string,
+    newWsPath: string,
+    author?: DraftAuthor,
+    /** The mover's read verdict (`SkillReadScope`): carried skills are authorized separately before judgment. */
+    readScope?: SkillReadScope,
+  ): Promise<void> {
     const who = this.authorOf(author);
     const inStore = who ? await this.storeWriteAt(workspaceId, oldWsPath) : null;
     if (inStore) {
@@ -2922,6 +2946,13 @@ export class WorkspaceService implements IWorkspaceService {
     // Before `mkdir`, so a refused move leaves no empty folder behind — and
     // it is the look that produces the sentence naming what is in the way.
     await this.assertDestinationFree(oldAbsolute, newAbsolute, newRelativePath);
+    // A move renames the folder a skill's `name` must match, so every
+    // SKILL.md it carries is validated under its NEW parent names before
+    // anything moves. Nothing has landed yet, so the refusal has no effect
+    // on the tree.
+    // Under the caller's locks when it holds them (the move route), so the
+    // verdict is the one that counts.
+    await this.skillGate?.assertMoveAllowed(workspaceDir, oldRelativePath, newRelativePath, readScope);
     await fs.mkdir(path.dirname(newAbsolute), { recursive: true });
     // The move itself cannot replace anything either, so a destination that
     // appears between the look above and this line is refused rather than
@@ -3220,7 +3251,12 @@ export class WorkspaceService implements IWorkspaceService {
     workspaceId: string,
     wsPath: string,
     content: string,
-    options?: { failIfExists?: boolean; expectedContent?: string; author?: DraftAuthor },
+    options?: { failIfExists?: boolean; expectedContent?: string; author?: DraftAuthor; /**
+      * The caller's read verdict (see `SkillReadScope`). Present when the
+      * caller is a named user: every enclosing skill judged for them is
+      * authorized first, so a writer without read gets a generic refusal,
+      * never the hidden skill's diagnostics.
+      */ readScope?: SkillReadScope },
   ): Promise<void> {
     const who = this.authorOf(options?.author);
     const inStore = who ? await this.storeWriteAt(workspaceId, wsPath) : null;
@@ -3244,6 +3280,9 @@ export class WorkspaceService implements IWorkspaceService {
       if (options?.expectedContent !== undefined) {
         await assertConditionalWriteMatches(absolutePath, relativePath,options.expectedContent);
       }
+      // The content is what lands, so it is what the skill gate judges: a
+      // save into a skill folder may not leave an invalid skill.
+      await this.skillGate?.assertWritable(relativePath, content, workspaceDir, 'The save', options?.readScope);
       await fs.mkdir(path.dirname(absolutePath), { recursive: true });
       try {
         // `wx` makes create-if-absent ATOMIC at the fs level — an exists-check
@@ -3315,7 +3354,14 @@ export class WorkspaceService implements IWorkspaceService {
     return true;
   }
 
-  async writeFileBinary(workspaceId: string, wsPath: string, data: Uint8Array, author?: DraftAuthor): Promise<void> {
+  async writeFileBinary(
+    workspaceId: string,
+    wsPath: string,
+    data: Uint8Array,
+    author?: DraftAuthor,
+    /** The caller's read verdict (`SkillReadScope`): enclosing skills are authorized separately before judgment. */
+    readScope?: SkillReadScope,
+  ): Promise<void> {
     const who = this.authorOf(author);
     const inStore = who ? await this.storeWriteAt(workspaceId, wsPath) : null;
     if (inStore) return this.writeToStore(inStore, Buffer.from(data), who!);
@@ -3330,6 +3376,8 @@ export class WorkspaceService implements IWorkspaceService {
     await this.withResolvedPathTurn(absolutePath, async () => {
       await assertNotGitInternals(workspaceDir, relativePath, absolutePath);
       await this.assertNotThroughLink(absolutePath, workspaceDir);
+      // The bytes are what lands, so they are what the skill gate judges.
+      await this.skillGate?.assertWritable(relativePath, data, workspaceDir, 'The upload', readScope);
       await fs.mkdir(path.dirname(absolutePath), { recursive: true });
       await fs.writeFile(absolutePath, data);
       await this.diffService?.syncFromDisk(workspaceId, relativePath);
@@ -3606,6 +3654,8 @@ export class WorkspaceService implements IWorkspaceService {
     judge: ArchiveEntryJudge,
     /** Where the files land: one call, for every file that passed. */
     landing: ArchiveLanding,
+    /** The caller's read verdict (`SkillReadScope`): enclosing skills are authorized separately before judgment. */
+    readScope?: SkillReadScope,
   ): Promise<UnzipResult> {
     // A draft with no checkout is read, and its archive's files land, where its
     // files are (its commit with its saves), with no checkout made. Its landing
@@ -3751,6 +3801,10 @@ export class WorkspaceService implements IWorkspaceService {
       }
 
       if (!(await allowEntry('file'))) continue;
+      // The skill gate is asked here: an archive entry may not land an
+      // invalid skill, and the landing's lock carries no skill validator.
+      // A refusal throws, so nothing of the archive is written.
+      await this.skillGate?.assertWritable(step.target, step.data, workspaceDir, 'The extraction', readScope);
       writes.push({ path: step.target, content: step.data });
       entryNameAt.set(step.target, step.name);
       extracted.push(step.target);

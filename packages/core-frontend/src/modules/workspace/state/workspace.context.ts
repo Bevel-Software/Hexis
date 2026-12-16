@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { FileTreeEntry } from '@bevel-software/platform-shared';
+import type { FileTreeEntry, SkillValidationDiagnostic } from '@bevel-software/platform-shared';
 
 /**
  * Which tree a drop landed in, so its banners can be shown THERE and only
@@ -39,6 +39,14 @@ export interface UploadError {
    * which get the generic next step.
    */
   status?: number;
+  /**
+   * The structured skill errors behind this refusal, when the refusal is a
+   * skill-validation one (a governed SKILL.md that does not pass the
+   * Agent Skills standard): field, rule code, correction, one per error.
+   * The banner renders these as the reason's detail lines; the prose `reason`
+   * stays the headline. Absent for every other refusal.
+   */
+  validation?: readonly SkillValidationDiagnostic[];
 }
 
 /**

@@ -434,6 +434,16 @@ async function settled() {
 }
 
 /**
+ * Wait for the editor's live skill validation to settle before driving its
+ * submit button. The validator runs on a short typing pause and the button
+ * stays disabled while it is pending, so a click typed in the same tick as
+ * the text would reach a disabled button, exactly as it would for a person.
+ */
+async function untilSavable(button: HTMLElement) {
+  await waitFor(() => expect(button).toBeEnabled());
+}
+
+/**
  * The provider tree `renderPage` mounts, as a value — so a test can hand the
  * SAME tree back to `rerender` with a different git state and watch the page
  * react WITHOUT remounting it. Remounting would reset the very state
@@ -484,9 +494,12 @@ function harness(
  * frontmatter off `skill.body`, so the difference between these two is exactly
  * the bug the raw-vs-raw rule exists to prevent.
  */
+// A skill the standard accepts: `description` is required, and `allowed-tools`
+// is one space-separated string, not a YAML sequence.
 const RAW_MAIN = `---
 name: newsletter
-allowed-tools: [slack_post_message]
+description: Drafts the Friday newsletter for review.
+allowed-tools: slack_post_message
 ---
 # Newsletter drafter
 Collect the news and draft the letter.`;
@@ -900,8 +913,13 @@ describe('SkillPage', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     const box = await screen.findByRole('textbox', { name: 'Edit SKILL.md' });
-    fireEvent.change(box, { target: { value: 'rewritten body' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    // A text the standard accepts: the editor refuses to save an invalid skill.
+    const rewritten =
+      '---\nname: newsletter\ndescription: Drafts the Friday newsletter for review.\n---\nrewritten body';
+    fireEvent.change(box, { target: { value: rewritten } });
+    const save = screen.getByRole('button', { name: 'Save' });
+    await untilSavable(save);
+    fireEvent.click(save);
 
     // The write targets the DEFAULT branch's workspace by name — the branch
     // is the contract, the workspace id merely derives from it.
@@ -912,7 +930,7 @@ describe('SkillPage', () => {
       expect(apiMock.writeFile).toHaveBeenCalledWith(
         'target-company-state',
         'knowledge-base/Skills/newsletter/SKILL.md',
-        'rewritten body',
+        rewritten,
       ),
     );
     expect(await screen.findByText(/Saved: the skill now reads with your change/)).toBeInTheDocument();
@@ -942,8 +960,15 @@ describe('SkillPage', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     const box = await screen.findByRole('textbox', { name: 'Edit SKILL.md' });
-    fireEvent.change(box, { target: { value: '---\nallowed-tools: Bash hubspot.serch\n---\n' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.change(box, {
+      target: {
+        value:
+          '---\nname: newsletter\ndescription: Drafts the Friday newsletter for review.\nallowed-tools: hubspot.serch\n---\n',
+      },
+    });
+    const save = screen.getByRole('button', { name: 'Save' });
+    await untilSavable(save);
+    fireEvent.click(save);
 
     // Never a block: the save still closes the editor and confirms.
     expect(await screen.findByText(/Saved: the skill now reads with your change/)).toBeInTheDocument();
@@ -1151,7 +1176,9 @@ describe('SkillPage: proposing a change', () => {
 
     const next = RAW_MAIN.replace('draft the letter', 'rewrite the letter');
     fireEvent.change(box, { target: { value: next } });
-    fireEvent.click(screen.getByRole('button', { name: 'Propose changes' }));
+    const send = screen.getByRole('button', { name: 'Propose changes' });
+    await untilSavable(send);
+    fireEvent.click(send);
 
     await waitFor(() => expect(apiMock.proposeChange).toHaveBeenCalled());
     expect(apiMock.proposeChange.mock.calls[0][0]).toMatchObject({
@@ -1175,7 +1202,9 @@ describe('SkillPage: proposing a change', () => {
     fireEvent.change(box, {
       target: { value: RAW_MAIN.replace('draft the letter', 'ship the letter') },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Propose changes' }));
+    const send = screen.getByRole('button', { name: 'Propose changes' });
+    await untilSavable(send);
+    fireEvent.click(send);
 
     await waitFor(() => expect(apiMock.proposeChange).toHaveBeenCalled());
     const sent: string = apiMock.proposeChange.mock.calls[0][0].content;
@@ -1195,7 +1224,9 @@ describe('SkillPage: proposing a change', () => {
     await waitFor(() => expect(box).toHaveValue(RAW_MAIN));
 
     fireEvent.change(box, { target: { value: `${RAW_MAIN}\n` } });
-    fireEvent.click(screen.getByRole('button', { name: 'Propose changes' }));
+    const send = screen.getByRole('button', { name: 'Propose changes' });
+    await untilSavable(send);
+    fireEvent.click(send);
 
     await waitFor(() => expect(apiMock.proposeChange).toHaveBeenCalled());
     expect(apiMock.proposeChange.mock.calls[0][0].content).toBe(`${RAW_MAIN}\n`);
@@ -1218,7 +1249,9 @@ describe('SkillPage: proposing a change', () => {
 
     // Exactly what a real textarea yields for untouched CRLF content.
     fireEvent.change(box, { target: { value: RAW_MAIN } });
-    fireEvent.click(screen.getByRole('button', { name: 'Propose changes' }));
+    const send = screen.getByRole('button', { name: 'Propose changes' });
+    await untilSavable(send);
+    fireEvent.click(send);
 
     expect(await screen.findByText(/Nothing changed yet/)).toBeInTheDocument();
     expect(apiMock.proposeChange).not.toHaveBeenCalled();
@@ -1580,7 +1613,9 @@ describe('SkillPage: deciding on a change', () => {
     await waitFor(() => expect(textarea).toHaveValue(RAW_BRANCH));
 
     fireEvent.change(textarea, { target: { value: RAW_BRANCH + '\nAnd a PS.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Propose changes' }));
+    const send = screen.getByRole('button', { name: 'Propose changes' });
+    await untilSavable(send);
+    fireEvent.click(send);
 
     // Same request, extended — NOT a second one against the same branch.
     await waitFor(() =>

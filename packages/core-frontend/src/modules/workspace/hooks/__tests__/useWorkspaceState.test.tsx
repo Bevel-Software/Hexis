@@ -1471,3 +1471,162 @@ describe('useWorkspaceState: bootstrap trace', () => {
     expect(traceCalls(info)).toHaveLength(0);
   });
 });
+
+/**
+ * The browser-side preflight: a dropped SKILL.md is judged by THE shared
+ * validator before any byte moves. A refusal names the rules, lands with the
+ * skill-validation status the server's own gate would answer, and refuses the
+ * WHOLE drop: the backend refuses such an upload whole, and a half-landed
+ * drop is two operations for one gesture.
+ */
+describe('dispatchUpload: the skill preflight', () => {
+  const PROTECTED_FIXTURE = {
+    workspace: {
+      id: 'target-company-state',
+      name: 'Workspace',
+      absolutePath: '/tmp/ws',
+      createdAt: '2026-04-20T00:00:00.000Z',
+      kbDirName: 'knowledge-base',
+    },
+    fileTree: { name: '.', relativePath: '.', type: 'directory' as const, children: [] },
+  };
+
+  function wrapper({ children }: { children: ReactNode }) {
+    return (
+      <AuthContext.Provider
+        value={{
+          user: { id: 'u1', email: 'reader@example.com', name: 'Rae Reader' },
+          token: 't',
+          isLoading: false,
+          login: async () => {},
+          logout: () => {},
+        }}
+      >
+        {children}
+      </AuthContext.Provider>
+    );
+  }
+
+  const VALID_SKILL = [
+    '---',
+    'name: newsletter',
+    'description: Drafts the Friday newsletter for review.',
+    'allowed-tools: slack_post_message',
+    '---',
+    '# Newsletter drafter',
+  ].join('\n');
+  const INVALID_SKILL = VALID_SKILL.replace('description: Drafts the Friday newsletter for review.\n', '');
+
+  beforeEach(() => {
+    apiMocks.getOrCreateWorkspace.mockReset().mockResolvedValue(PROTECTED_FIXTURE);
+    apiMocks.listFiles.mockReset().mockResolvedValue(PROTECTED_FIXTURE.fileTree);
+    apiMocks.uploadFile.mockReset().mockResolvedValue(undefined);
+    accessApiMock.fetchFileAccess.mockReset().mockResolvedValue({
+      canWrite: true,
+      eligible: { roles: [], users: [] },
+      owners: { roles: [], users: [] },
+    });
+    proposeMocks.ensureKnowledgeSuggestionWorkspace.mockReset().mockResolvedValue(null);
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  async function mountReady() {
+    const { result } = renderHook(() => useWorkspaceState(), { wrapper });
+    await waitFor(() => expect(result.current.workspaceId).toBe('target-company-state'));
+    return result;
+  }
+
+  it('refuses an invalid SKILL.md before any byte moves, with the structured rules', async () => {
+    const result = await mountReady();
+    const skill = new File([INVALID_SKILL], 'SKILL.md', { type: 'text/markdown' });
+    await act(async () => {
+      await result.current.dispatchUpload({ kind: 'files', files: [skill] }, 'knowledge-base/Skills/newsletter');
+    });
+
+    expect(apiMocks.uploadFile).not.toHaveBeenCalled();
+    const err = errorIn(result.current);
+    expect(err).toMatchObject({ filename: 'SKILL.md', status: 422 });
+    // The prose stays a headline; the rules render once, per rule, from the
+    // structured list under it.
+    expect(err?.reason).toBe('The upload was blocked; nothing was uploaded.');
+    // The structured diagnostics ride along for the banner's per-rule list.
+    expect(err?.validation?.length ?? 0).toBeGreaterThan(0);
+    expect(err?.validation?.some((d) => d.field === 'description')).toBe(true);
+    expect(result.current.isUploading).toBe(false);
+  });
+
+  it('uploads a valid SKILL.md through unchanged', async () => {
+    const result = await mountReady();
+    const skill = new File([VALID_SKILL], 'SKILL.md', { type: 'text/markdown' });
+    await act(async () => {
+      await result.current.dispatchUpload({ kind: 'files', files: [skill] }, 'knowledge-base/Skills/newsletter');
+    });
+    expect(apiMocks.uploadFile).toHaveBeenCalledWith(
+      'target-company-state',
+      'knowledge-base/Skills/newsletter/SKILL.md',
+      skill,
+      { defer: false },
+    );
+    expect(errorIn(result.current)).toBeNull();
+  });
+
+  it('refuses a whole drop when one SKILL.md in it fails, and the valid companion stays home too', async () => {
+    const result = await mountReady();
+    const companion = new File(['# notes'], 'notes.md', { type: 'text/markdown' });
+    const skill = new File([INVALID_SKILL], 'SKILL.md', { type: 'text/markdown' });
+    await act(async () => {
+      await result.current.dispatchUpload(
+        { kind: 'files', files: [companion, skill] },
+        'knowledge-base/Skills/newsletter',
+      );
+    });
+    expect(apiMocks.uploadFile).not.toHaveBeenCalled();
+    expect(errorIn(result.current)?.status).toBe(422);
+  });
+
+  it('leaves files that are not governed SKILL.md files alone', async () => {
+    const result = await mountReady();
+    const notes = new File(['# no frontmatter at all'], 'NOTES.md', { type: 'text/markdown' });
+    await act(async () => {
+      await result.current.dispatchUpload({ kind: 'files', files: [notes] }, 'knowledge-base/KnowledgeBase/Ops');
+    });
+    // No skill rules apply: the upload runs as it always did.
+    expect(apiMocks.uploadFile).toHaveBeenCalledWith(
+      'target-company-state',
+      'knowledge-base/KnowledgeBase/Ops/NOTES.md',
+      notes,
+      { defer: false },
+    );
+    expect(errorIn(result.current)).toBeNull();
+  });
+
+  /** A minimal stand-in for the FileSystemFileEntry the walker consumes. */
+  function fileEntry(name: string, file: File): FileSystemEntry {
+    return {
+      isFile: true,
+      isDirectory: false,
+      name,
+      file: (cb: (f: File) => void) => cb(file),
+    } as unknown as FileSystemEntry;
+  }
+
+  it('preflights a whole folder walk before any byte moves', async () => {
+    const result = await mountReady();
+    // The companion comes FIRST in the walk: under a lazy preflight it would
+    // already be uploaded by the time the invalid SKILL.md is judged.
+    const companion = new File(['# notes'], 'notes.md', { type: 'text/markdown' });
+    const skill = new File([INVALID_SKILL], 'SKILL.md', { type: 'text/markdown' });
+    await act(async () => {
+      await result.current.dispatchUpload(
+        { kind: 'items', entries: [fileEntry('notes.md', companion), fileEntry('SKILL.md', skill)] },
+        'knowledge-base/Skills/newsletter',
+      );
+    });
+    // The refusal holds the WHOLE drop home, folder walk included.
+    expect(apiMocks.uploadFile).not.toHaveBeenCalled();
+    expect(errorIn(result.current)?.status).toBe(422);
+  });
+});
