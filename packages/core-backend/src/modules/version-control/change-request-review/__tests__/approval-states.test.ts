@@ -21,6 +21,8 @@ import { computeViewerCanUpdate } from '../../git/pull-request.service.js';
 import type { IAccessControl } from '../../../access/index.js';
 import { hashEmail as hash } from '../../../../shared/email-identity.js';
 import { AccessUnreadableError } from '../../../access-model/index.js';
+import { setLogger } from '../../../../shared/logging.js';
+import type { ILogger, LogFields } from '../../../../shared/logger.contract.js';
 
 function file(overrides: Partial<PullRequestFile>): PullRequestFile {
   return {
@@ -671,6 +673,37 @@ describe('ChangeRequestReviewService.getApprovalStates', () => {
       const states = await svc.getApprovalStates(1, [file({ path: PATH })], HEAD, BASE, null, 'ws-1', ALICE_EMAIL);
       expect(states[0].eligibleApprovers.roleMembers).toBeUndefined();
       expect(states[0].eligibleApprovers.roles).toEqual(['Admin', 'UI/UX Owners']);
+    });
+
+    it('names no approver address in the log when the lookup fails', async () => {
+      // A failed query can carry its bound values: the addresses themselves.
+      const failed = Object.assign(new Error('Failed query: where "email_bidx" in ($1, $2)'), {
+        params: [ALICE_EMAIL, BOB_EMAIL],
+      });
+      const accounts = {
+        findActiveAccountsByEmail: vi.fn(async () => {
+          throw failed;
+        }),
+      };
+      const svc = makeService([], eligibility, undefined, accounts);
+      const logged: string[] = [];
+      const capturing = (fields: LogFields = {}): ILogger => {
+        const line = (message: string, more?: LogFields) =>
+          void logged.push(`${message} ${JSON.stringify({ ...fields, ...more })}`);
+        return { debug: line, info: line, warn: line, error: line, child: (m) => capturing({ ...fields, ...m }) };
+      };
+      const previous = setLogger(capturing());
+      try {
+        const states = await svc.getApprovalStates(1, [file({ path: PATH })], HEAD, BASE, null, 'ws-1', ALICE_EMAIL);
+        expect(states[0].eligibleApprovers.roleMembers).toBeUndefined();
+        // The failure is logged, but no address the lookup was given rides with it.
+        const line = logged.find((l) => l.includes('the account lookup failed'));
+        expect(line).toBeTruthy();
+        expect(line).not.toContain(ALICE_EMAIL);
+        expect(line).not.toContain(BOB_EMAIL);
+      } finally {
+        setLogger(previous);
+      }
     });
 
     it('sends no roster to a caller with no session', async () => {
