@@ -302,14 +302,16 @@ export function FileViewer() {
   }, [setHasUnsavedFileChanges]);
 
   useEffect(() => {
-    if (!hasUnsavedWork) return;
+    // Any dirty tab arms this, not only the one on screen: a background tab's
+    // draft dies with the page just the same.
+    if (!hasUnsavedWork && !hasUnsavedFileChanges) return;
     const handler = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = '';
     };
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
-  }, [hasUnsavedWork]);
+  }, [hasUnsavedWork, hasUnsavedFileChanges]);
 
   // The workspace-wide signal the beforeunload handler arms across ALL open
   // tabs, held for in-app navigation too: while any open tab has unsaved
