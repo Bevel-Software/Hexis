@@ -168,6 +168,7 @@ describe('a change request whose branches cannot be fetched', () => {
 
     const said = warnings(warn).filter((line) => line.includes('could not fetch change-request branches'));
     expect(said).toHaveLength(1);
+    expect(said[0]).toContain('will refuse');
     expect(said[0]).not.toContain('reported as unknown');
   });
 
