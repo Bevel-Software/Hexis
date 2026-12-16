@@ -330,6 +330,46 @@ describe.skipIf(!PG_ADMIN_URL)('a save left waiting while git moves, through the
     },
     PG_TEST_TIMEOUT,
   );
+
+  // becfa1dfb: the runner makes the conflict draft itself, from inside its own
+  // drain, and making a branch waits for that queue (9f0435cc9). A drain asked
+  // for from inside the same drain returns at once, so the conflicting save
+  // ends and the saves queued behind it are applied in the same drain.
+  it(
+    'a conflicting save whose draft is made while the queue drains ends, and the saves queued behind it are applied',
+    async () => {
+      const { p, runner, git, commitInGit } = await pageCommitted();
+      const behind = [1, 2].map((n) => ({ path: `KnowledgeBase/SMG/behind-${n}.md`, text: `---\nid: smg-behind-${n}\n---\nbehind ${n}\n` }));
+
+      runner.hold();
+      ok(await p.tool('write_file', { branch: 'main', path: TOOL_PATH, content: CLASH, mode: 'overwrite' }));
+      await eventually('the runner held at the save', async () => runner.waiting() > 0);
+      // Two saves of other files wait behind the one that will conflict.
+      for (const b of behind) ok(await p.tool('write_file', { branch: 'main', path: `${KB}/${b.path}`, content: b.text }));
+      expect(await unsettled(p)).toBeGreaterThanOrEqual(3);
+      await commitInGit(THEIRS);
+      const gitHead = await git('rev-parse', 'HEAD');
+      runner.go();
+
+      const draft = await eventually('the conflict draft on the remote', async () => {
+        const refs = (await run('git', ['for-each-ref', '--format=%(refname)'], { cwd: p.repository })).stdout.split('\n');
+        return refs.find((r) => /^refs\/heads\/.*conflict-page-\d{14}$/.test(r))?.slice('refs/heads/'.length);
+      }, 10_000);
+      await eventually('an empty queue', async () => (await unsettled(p)) === 0, 10_000).catch(async (err) => {
+        console.log('[queue]', JSON.stringify(await queueRows(p)));
+        throw err;
+      });
+      // The conflicting save is on its draft; git's text stays on the branch.
+      expect(ok(await p.tool('read_file', { branch: draft, path: TOOL_PATH })).content).toBe(CLASH);
+      expect(await p.committed(p.repository, REPO_PATH)).toBe(THEIRS);
+      // The saves behind it are in git, after git's own commit.
+      for (const b of behind) expect(await p.committed(p.repository, b.path), b.path).toBe(b.text);
+      const since = (await run('git', ['log', '--format=%H', `${gitHead}..main`], { cwd: p.repository })).stdout.trim().split('\n').filter(Boolean);
+      expect(since.length).toBeGreaterThan(0);
+      expect(await unsettled(p)).toBe(0);
+    },
+    PG_TEST_TIMEOUT,
+  );
 });
 
 /**
