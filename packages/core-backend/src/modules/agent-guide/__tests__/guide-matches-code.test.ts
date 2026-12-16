@@ -55,6 +55,7 @@ const NOT_THE_REGISTRYS: Readonly<Record<string, string>> = {
   // Refusal kinds and result stubs the content rule names; not schema fields.
   binary_not_writable: 'a refusal kind',
   image_omitted: 'the stub a chained image read yields',
+  skill_invalid: 'the `get_skill` error code for a skill withheld from delivery',
   // Words about identifiers, and example identifiers in the manual format.
   snake_case: 'a naming style',
   // `.tool` and `plugin.json` fields: the file formats, not tool schemas.

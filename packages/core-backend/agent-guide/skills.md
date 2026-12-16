@@ -22,7 +22,11 @@ metadata:
 - **The platform checks `SKILL.md` on every write.** A save, upload, move or
   unzip that would leave an invalid one is refused with a `code` naming the
   rule (for example `name.directory-mismatch`: the folder does not match
-  `name`). Fix what the code names and write again.
+  `name`). Fix what the code names and write again. The same check decides
+  what an agent is served: a skill that fails it is withheld from the prompts
+  and `get_skill`, which answers `skill_invalid` with the failed rules, and
+  it is left out of an exported plugin marketplace. The skills page shows the
+  failed rules to repair.
 - **`description` is how the skill is found**: agents load a skill when its
   description fits the task. Say when to use it, in the words people use.
 - **`allowed-tools`** names the tools the skill uses: any of the platform's

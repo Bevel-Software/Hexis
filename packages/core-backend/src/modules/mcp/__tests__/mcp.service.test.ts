@@ -157,6 +157,25 @@ async function setup(deps?: {
   app.post('/api/agent/tools/get_skill', (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     skillRequests.push({ tool: 'get_skill', body: b });
+    // What the real route answers for a skill that fails the Agent Skills
+    // standard: the skill exists and is readable, but nothing is served.
+    if (b.name === 'broken') {
+      res.json({
+        ok: false,
+        error: 'skill_invalid',
+        skillValidation: [
+          {
+            field: 'description',
+            code: 'description.length',
+            message: 'The description must be at most 1,024 characters. It has 1,087.',
+            correction: 'Remove at least 63 characters, or move detailed instructions into the body.',
+            actual: '1087',
+            maximum: 1024,
+          },
+        ],
+      });
+      return;
+    }
     if (b.name !== 'rfi' && typeof b.branch !== 'string') {
       res.json({ ok: false, error: 'not_found' });
       return;
@@ -985,6 +1004,15 @@ describe('McpService — the Audit log records what an agent calls', () => {
     await expect(client.getPrompt({ name: 'nope' })).rejects.toThrow(/Unknown skill/);
     await settle();
     expect(recorder.events[0]).toMatchObject({ kind: 'skill', name: 'nope', outcome: 'error' });
+  });
+
+  /** A prompt IS a skill load, so an invalid skill is not silently served and
+   * not silently unknown: the failed rules name what to correct. */
+  it('a prompt for an invalid skill names the failed rules instead of serving it', async () => {
+    const client = await setup();
+    await expect(client.getPrompt({ name: 'broken' })).rejects.toThrow(
+      /fails the Agent Skills validation: description: The description must be at most 1,024 characters/,
+    );
   });
 
   /**

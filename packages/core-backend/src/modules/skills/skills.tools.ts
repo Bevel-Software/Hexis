@@ -154,6 +154,7 @@ export function registerSkillsTools(
       const within = ctx.connectionScope?.skillFilter();
       const skills = await skillService.listSkills(ctx.user.email, {
         branch: branchArg(args),
+        agentDelivery: true,
         ...(within ? { within } : {}),
       });
       // Judged on each skill's SKILL.md, by the default branch's rules — a
@@ -189,6 +190,7 @@ export function registerSkillsTools(
       const result = await skillService.getSkill(ctx.user.email, name, file, {
         version,
         branch,
+        agentDelivery: true,
         ...(within ? { within } : {}),
       });
       if (!result.ok) return result;
@@ -260,7 +262,7 @@ async function availableSkillsLine(
   budget: number,
   within?: SkillScope,
 ): Promise<string> {
-  const skills = await skillService.listSkills(userEmail, within ? { within } : {});
+  const skills = await skillService.listSkills(userEmail, { agentDelivery: true, ...(within ? { within } : {}) });
   if (skills.length === 0) return 'No skills are currently available.';
   const names = skills.map((s) => `\`${s.name}\``);
   const rest = (shown: number): string =>
@@ -435,7 +437,16 @@ async function buildGetSkillDef(skillService: ISkillService, userEmail?: string,
         },
         error: {
           type: 'string',
-          description: 'Error code: `not_found`, `forbidden`, `invalid_file`, `missing_name`, `version_not_found`.',
+          description:
+            'Error code: `not_found`, `forbidden`, `invalid_file`, `missing_name`, `version_not_found`, '
+            + '`skill_invalid`: the skill exists and you may read it, but it fails the Agent Skills '
+            + 'validation and is withheld; fix what its `skillValidation` diagnostics name, then load it again.',
+        },
+        skillValidation: {
+          type: 'array',
+          items: { type: 'object' },
+          description:
+            'With `skill_invalid`: every failed Agent Skills rule, each with its `code`, `message` and `correction`.',
         },
         versions: {
           type: 'array',

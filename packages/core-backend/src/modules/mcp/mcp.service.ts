@@ -1347,9 +1347,15 @@ export class McpService {
   /** One skill's body (the `get_skill` tool's answer); null if unavailable. */
   private async skillOf(bearer: string, name: string): Promise<LoadedSkill | null> {
     const res = (await this.skillRead(bearer, 'get_skill', { name }, (reads) => reads.get(bearer, name))) as
-      | { ok?: boolean; kind?: string; skill?: LoadedSkill }
+      | { ok?: boolean; kind?: string; skill?: LoadedSkill; error?: string; skillValidation?: { field: string; message: string }[] }
       | null;
     if (res?.ok && res.kind === 'skill' && res.skill) return res.skill;
+    // An invalid skill is NOT an unknown one: the prompt surface says what is
+    // wrong, the failed rules, instead of denying the skill exists.
+    if (res?.error === 'skill_invalid' && Array.isArray(res.skillValidation)) {
+      const rules = res.skillValidation.map((d) => `${d.field}: ${d.message}`).join('; ');
+      throw new McpError(ErrorCode.InvalidParams, `Skill "${name}" fails the Agent Skills validation: ${rules}`);
+    }
     return null;
   }
 

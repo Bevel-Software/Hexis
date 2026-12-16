@@ -27,9 +27,7 @@ version: 1.4.0
 description: |
   Specialist RFI responder. Runs KB-only: every answer is
   grounded in a real knowledge-graph node.
-allowed-tools:
-  - Bash
-  - Read
+allowed-tools: Bash Read
 ---
 
 # /rfi: Specialist RFI Responder
@@ -523,6 +521,101 @@ describe('SkillService', () => {
         ok: false,
         error: 'forbidden',
       });
+    });
+
+    test('an invalid newer revision refuses only itself: the older version asked for still ships', async () => {
+      // A push from outside the write gate lands 2.0.0 with a description
+      // above the limit. The copy a caller asks for is the copy judged:
+      // 1.0.0 stays loadable by agents.
+      await writeFile(
+        join(repo, 'Plugins', 'rfi', 'SKILL.md'),
+        skillMd('2.0.0', '# RFI v2', 'Q'.repeat(1025)),
+      );
+      await commit('rfi 2.0.0 (invalid description)');
+
+      const old = await versioned().getSkill('user@x.eu', 'rfi', undefined, { version: '1.0.0', agentDelivery: true });
+      expect(old.ok && old.kind === 'skill' && old.skill.version).toBe('1.0.0');
+
+      const broken = await versioned().getSkill('user@x.eu', 'rfi', undefined, { version: '2.0.0', agentDelivery: true });
+      expect(broken).toMatchObject({ ok: false, error: 'skill_invalid' });
+      if (!broken.ok && broken.error === 'skill_invalid') {
+        expect(broken.skillValidation[0]).toMatchObject({ field: 'description', actual: '1025', maximum: 1024 });
+      }
+      // The live copy is invalid, so an unversioned agent load refuses too.
+      expect(await versioned().getSkill('user@x.eu', 'rfi', undefined, { agentDelivery: true })).toMatchObject({
+        ok: false,
+        error: 'skill_invalid',
+      });
+    });
+  });
+
+  /**
+   * Agent delivery is the trust boundary the agent tools read through: a
+   * push from outside the write gate can land an invalid SKILL.md, so the
+   * catalog judges every skill at scan time and the delivery surfaces
+   * withhold one that fails. Inspection (no `agentDelivery`) keeps the skill
+   * listed and loadable WITH its diagnostics: the repair path.
+   */
+  describe('agent delivery withholds invalid skills', () => {
+    const user = 'user@x.eu';
+    const skills = () => join(root, wsId, KB_DIR, 'Skills');
+
+    beforeEach(async () => {
+      // A description above the standard limit, as a push from outside the
+      // write gate would land one.
+      await mkdir(join(skills(), 'broken'), { recursive: true });
+      await writeFile(
+        join(skills(), 'broken', 'SKILL.md'),
+        `---\nname: broken\ndescription: ${'B'.repeat(1087)}\n---\n\n# Broken\n`,
+      );
+      await mkdir(join(skills(), 'fine'), { recursive: true });
+      await writeFile(join(skills(), 'fine', 'SKILL.md'), '---\nname: fine\ndescription: Fine.\n---\n\n# Fine\n');
+    });
+
+    test('inspection lists an invalid skill with its diagnostics; agent delivery omits it', async () => {
+      const service = svc();
+      const listed = (await service.listSkills(user)).find((s) => s.name === 'broken');
+      expect(listed?.skillValidation?.map((d) => d.code)).toEqual(['description.length']);
+      const agent = (await service.listSkills(user, { agentDelivery: true })).map((s) => s.name);
+      expect(agent).toContain('fine');
+      expect(agent).toContain('rfi');
+      expect(agent).not.toContain('broken');
+    });
+
+    test('a direct load under agent delivery refuses with the diagnostics and never a body or file', async () => {
+      const service = svc();
+      const refused = await service.getSkill(user, 'broken', undefined, { agentDelivery: true });
+      expect(refused).toMatchObject({ ok: false, error: 'skill_invalid' });
+      if (!refused.ok && refused.error === 'skill_invalid') {
+        expect(refused.skillValidation[0]).toMatchObject({ field: 'description', actual: '1087', maximum: 1024 });
+      }
+      // A bundled file is delivery too.
+      expect(await service.getSkill(user, 'broken', 'SKILL.md', { agentDelivery: true })).toMatchObject({
+        ok: false,
+        error: 'skill_invalid',
+      });
+    });
+
+    test('inspection still answers an invalid skill itself: the repair path', async () => {
+      const res = await svc().getSkill(user, 'broken');
+      expect(res.ok && res.kind === 'skill' && res.skill.body).toBe('# Broken\n');
+    });
+
+    test('authorization is judged before the refusal: a denied caller learns nothing', async () => {
+      const deny: IAccessControl = {
+        canRead: async () => true,
+        canReadBatch: async (_w: string, _e: string, paths: string[]) =>
+          new Map(paths.map((p) => [p, !p.includes('/broken/') && !p.includes('/fine/')])),
+      } as unknown as IAccessControl;
+      const service = svc(deny);
+      expect(await service.getSkill(user, 'broken', undefined, { agentDelivery: true })).toEqual({
+        ok: false,
+        error: 'forbidden',
+      });
+      const agent = (await service.listSkills(user, { agentDelivery: true })).map((s) => s.name);
+      expect(agent).not.toContain('broken');
+      expect(agent).not.toContain('fine');
+      expect(agent).toContain('rfi');
     });
   });
 

@@ -8,7 +8,7 @@ import { parseDocument } from 'yaml';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import type { IAccessControl } from '../access/index.js';
-import { personalPluginFolderOf } from '@bevel-software/platform-shared';
+import { personalPluginFolderOf, validateSkillMarkdown, type SkillValidationDiagnostic } from '@bevel-software/platform-shared';
 import { extractFrontmatter, resolveDeclaredId, dedupeById } from '../../shared/frontmatter-id.js';
 import { isAbsence, type IgnoreRules, type ITreeWalker } from '../../shared/fs.contract.js';
 import { TtlCache } from '../../shared/ttl-cache.js';
@@ -47,6 +47,12 @@ interface ParsedSkill {
   body: string;
   allowedTools?: string[];
   files: string[];
+  /**
+   * The Agent Skills errors THE shared validator reports for this SKILL.md,
+   * read at scan time. Empty when the skill is valid. Every agent delivery
+   * surface withholds a skill that has any; inspection reads them to repair.
+   */
+  validation: readonly SkillValidationDiagnostic[];
 }
 
 /**
@@ -155,7 +161,11 @@ export class SkillService implements ISkillService {
     const readable = userEmail ? await this.readableSkills(catalog, userEmail) : catalog.skills;
     const within = options.within;
     const visible = within ? readable.filter((s) => within(s.summary.path)) : readable;
-    if (branch === undefined) return visible.map((s) => s.summary);
+    // Access first, then the standard: a caller denied the skill learns
+    // nothing of it, and a caller allowed it gets every valid one. The
+    // diagnostics stay on the inspection listing (the repair path).
+    const deliverable = options.agentDelivery === true ? visible.filter((s) => s.validation.length === 0) : visible;
+    if (branch === undefined) return deliverable.map((s) => s.summary);
     // Marking reads both copies of a folder, so it happens only here, on a
     // branch read that asked for it — the released catalog every other surface
     // takes never pays for it. The released catalog is resolved ONCE for the
@@ -163,7 +173,7 @@ export class SkillService implements ISkillService {
     // default branch per skill.
     const released = await this.defaultCatalog();
     return Promise.all(
-      visible.map(async (s) =>
+      deliverable.map(async (s) =>
         (await this.differs(released, catalog, s)) ? { ...s.summary, unmerged: true as const, branch } : s.summary,
       ),
     );
@@ -216,7 +226,7 @@ export class SkillService implements ISkillService {
       return { ok: false, error: branch === undefined ? 'forbidden' : 'not_found' };
     }
 
-    const result = await this.serve(catalog, found, name, file, options.version);
+    const result = await this.serve(catalog, found, name, file, options.version, options.agentDelivery === true);
     if (branch === undefined || !result.ok) return result;
     // The mark and the line say "nobody approved this", so they go on exactly
     // what the default branch does not already serve. A skill the branch never
@@ -237,6 +247,7 @@ export class SkillService implements ISkillService {
     name: string,
     file: string | undefined,
     version: string | undefined,
+    agentDelivery = false,
   ): Promise<GetSkillResult> {
     // A version other than the one on disk now is read out of history —
     // after the access check above, which is the caller's access to the skill
@@ -244,7 +255,17 @@ export class SkillService implements ISkillService {
     // so asking for it by name answers from disk like asking for nothing.
     const wanted = version?.trim();
     if (wanted !== undefined && wanted.length > 0 && wanted !== found.summary.version) {
-      return this.getSkillAtVersion(catalog.wsId, found, name, wanted, file);
+      return this.getSkillAtVersion(catalog.wsId, found, name, wanted, file, agentDelivery);
+    }
+
+    // From here the answer IS the live copy. Agent delivery stops for an
+    // invalid skill: before the body and before any bundled file; the
+    // diagnostics name every failed rule, so it can be repaired, while
+    // inspection without `agentDelivery` still answers (the repair path). A
+    // versioned load that named an OLDER copy never reaches this: the
+    // historical copy is judged on its own bytes, not on the live one's.
+    if (agentDelivery && found.validation.length > 0) {
+      return { ok: false, error: 'skill_invalid', skillValidation: found.validation };
     }
 
     if (file !== undefined) {
@@ -298,6 +319,7 @@ export class SkillService implements ISkillService {
     name: string,
     wanted: string,
     file: string | undefined,
+    agentDelivery = false,
   ): Promise<GetSkillResult> {
     if (file !== undefined && !isSafeRelFile(file)) return { ok: false, error: 'invalid_file' };
     const history = this.history;
@@ -317,6 +339,19 @@ export class SkillService implements ISkillService {
         versions.push(fm.version);
       }
       if (fm.version !== wanted) continue;
+      // The same rule the live copy answers to: a historical copy ships to an
+      // agent only when it passes THE shared validation under the folder it
+      // lives in. Judged AFTER the version match, so the copy asked for is
+      // the copy judged: a newer invalid revision never refuses an older
+      // valid one.
+      if (agentDelivery) {
+        const checked = validateSkillMarkdown({
+          text: raw,
+          expectedDirectoryName: path.basename(folder),
+          path: skillMd,
+        });
+        if (!checked.valid) return { ok: false, error: 'skill_invalid', skillValidation: checked.errors };
+      }
 
       const files = (await history.listFilesAtRef(wsId, sha, folder))
         .filter((p) => p !== skillMd)
@@ -587,16 +622,26 @@ export class SkillService implements ISkillService {
               // to keep listing and lookup consistent.
               const declared = resolveDeclaredId(fm.frontmatter, path.basename(dir));
               const name = isSafeSkillName(declared) ? declared : path.basename(dir);
+              // THE shared validator, under the folder the skill lives in,
+              // the same rule the write gate applies, read again at scan time:
+              // a push from outside it can land an invalid SKILL.md.
+              const validation = validateSkillMarkdown({
+                text: raw,
+                expectedDirectoryName: path.basename(dir),
+                path: `${relFolder}/SKILL.md`,
+              }).errors;
               out.push({
                 summary: {
                   name,
                   description: fm.description,
                   version: fm.version,
                   path: relFolder,
+                  ...(validation.length > 0 ? { skillValidation: validation } : {}),
                 },
                 body: fm.body,
                 allowedTools: fm.allowedTools,
                 files: await listBundledFiles(disk, dir, relFolder, ignore),
+                validation,
               });
             },
           },

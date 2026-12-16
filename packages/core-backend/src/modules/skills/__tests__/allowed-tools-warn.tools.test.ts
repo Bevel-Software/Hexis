@@ -206,8 +206,8 @@ describe('allowed-tools warnings on the agent surfaces', () => {
   it('get_skill passes `version` (and `file`) through to the service', async () => {
     const base = await start();
     await post(`${base}/api/agent/tools/get_skill`, { name: 'rfi', version: '1.2.0' });
-    expect(lastGetSkillArgs.slice(1)).toEqual(['rfi', undefined, { version: '1.2.0' }]);
+    expect(lastGetSkillArgs.slice(1)).toEqual(['rfi', undefined, { version: '1.2.0', agentDelivery: true }]);
     await post(`${base}/api/agent/tools/get_skill`, { name: 'rfi', file: 'scripts/x.py' });
-    expect(lastGetSkillArgs.slice(1)).toEqual(['rfi', 'scripts/x.py', { version: undefined }]);
+    expect(lastGetSkillArgs.slice(1)).toEqual(['rfi', 'scripts/x.py', { version: undefined, agentDelivery: true }]);
   });
 });

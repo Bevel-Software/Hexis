@@ -73,7 +73,7 @@ describe('compileMarketplace', () => {
         extensions: { 'software.bevel.hexis': { skills: ['Skills/Eng/deploy'] } },
       }),
     );
-    await write('Plugins/GTM/skills/outreach/SKILL.md', '---\ndescription: Reach out.\n---\nBody\n');
+    await write('Plugins/GTM/skills/outreach/SKILL.md', '---\nname: outreach\ndescription: Reach out.\n---\nBody\n');
     await write('Plugins/GTM/skills/outreach/scripts/run.py', 'print(1)\n');
     await write('Plugins/GTM/software.bevel.hexis/tools/web.tool', 'not shipped');
     await write(
@@ -88,11 +88,11 @@ describe('compileMarketplace', () => {
     // Shared skills: Eng/deploy linked into GTM and readable by its members;
     // Eng/secret readable by nobody but admins; Sales/pitch public.
     await write('Skills/Eng/deploy/access.md', '---\n---\nread:\n  - plugin/GTM/read\n');
-    await write('Skills/Eng/deploy/SKILL.md', '---\ndescription: Ship it.\n---\n');
+    await write('Skills/Eng/deploy/SKILL.md', '---\nname: deploy\ndescription: Ship it.\n---\n');
     await write('Skills/Eng/deploy/references/notes.md', 'notes');
-    await write('Skills/Eng/secret/SKILL.md', '---\ndescription: Hush.\n---\n');
+    await write('Skills/Eng/secret/SKILL.md', '---\nname: secret\ndescription: Hush.\n---\n');
     await write('Skills/Sales/access.md', '---\n---\nread:\n  - everyone\n');
-    await write('Skills/Sales/pitch/SKILL.md', '---\ndescription: Pitch.\n---\n');
+    await write('Skills/Sales/pitch/SKILL.md', '---\nname: pitch\ndescription: Pitch.\n---\n');
 
     const disk = realDisk();
     const kb = testKbContext({ kbDirName: KB_DIR });
@@ -185,13 +185,31 @@ describe('compileMarketplace', () => {
     expect(tree.warnings).toEqual([]);
   });
 
+  it('withholds an invalid skill from every layout, as blocking diagnostics and never a warning', async () => {
+    // Readable by sam (Sales is public), but its description is above the
+    // standard limit: it enters no bundle, and the failed rules travel on the
+    // tree's blocking-error channel; warnings[] stays what it was.
+    await write(
+      'Skills/Sales/broken/SKILL.md',
+      `---\nname: broken\ndescription: ${'B'.repeat(1087)}\n---\n\n# Broken\n`,
+    );
+
+    const tree = await compiler.compileFor({ userEmail: 'sam@x.io' });
+    const paths = [...tree.files.keys()];
+    expect(paths.some((p) => p.includes('/broken/'))).toBe(false);
+    expect(tree.skillValidation.map((d) => d.code)).toContain('description.length');
+    const withheld = tree.skillValidation.find((d) => d.code === 'export.withheld');
+    expect(withheld?.message).toContain('Skills/Sales/broken');
+    expect(tree.warnings.join('\n')).not.toContain('Agent Skills');
+  });
+
   it('ships a skill whose frontmatter carries a lifecycle, and lists it over MCP like any other', async () => {
     // `metadata.lifecycle` is not a field this platform reads any more. A
     // SKILL.md that still carries one is an ordinary readable skill: it
     // compiles into every layout and the agent surfaces name it.
     await write(
       'Skills/Sales/legacy-pitch/SKILL.md',
-      '---\ndescription: The old pitch.\nmetadata:\n  lifecycle: retired\n  owner: "Sales"\n---\nBody\n',
+      '---\nname: legacy-pitch\ndescription: The old pitch.\nmetadata:\n  lifecycle: retired\n  owner: "Sales"\n---\nBody\n',
     );
 
     const tree = await compiler.compileFor({ userEmail: 'sam@x.io' });
@@ -293,7 +311,7 @@ describe('compileMarketplace', () => {
     );
     await write('Plugins/Ado/CONVENTIONS.md', '# Admin-only conventions\n');
     await write('Plugins/Ado/mcp.json', JSON.stringify({ mcpServers: { ado: { type: 'streamable-http', url: 'https://ado.example/mcp' } } }));
-    await write('Plugins/Ado/skills/pipelines/SKILL.md', '---\ndescription: Pipelines.\n---\n');
+    await write('Plugins/Ado/skills/pipelines/SKILL.md', '---\nname: pipelines\ndescription: Pipelines.\n---\n');
 
     const person = await compiler.compileFor({ userEmail: 'sam@x.io' });
     const personPaths = [...person.files.keys()];
@@ -465,7 +483,7 @@ describe('compileMarketplace', () => {
   it('two folders claiming one identity: the first by path keeps it, the second is skipped and named', async () => {
     await write('Plugins/Twin/plugin.json', JSON.stringify({ name: 'gtm' }));
     await write('Plugins/Twin/access.md', '---\nread:\n  - everyone\n---\nread:\n  - Sam <sam@x.io>\n');
-    await write('Plugins/Twin/skills/twin-skill/SKILL.md', '---\ndescription: t\n---\n');
+    await write('Plugins/Twin/skills/twin-skill/SKILL.md', '---\nname: twin-skill\ndescription: t\n---\n');
 
     const tree = await compiler.compileFor({ userEmail: 'sam@x.io' });
     const paths = [...tree.files.keys()];
@@ -483,7 +501,7 @@ describe('compileMarketplace', () => {
     // Then the knowledge base moves under them, the way an MCP `write_files`
     // moves it: a new public skill, linked into GTM by its manifest, and a
     // grant that opens the secret skill — all within every cache's TTL.
-    await write('Skills/Sales/late/SKILL.md', '---\ndescription: Just landed.\n---\n');
+    await write('Skills/Sales/late/SKILL.md', '---\nname: late\ndescription: Just landed.\n---\n');
     await write(
       'Plugins/GTM/plugin.json',
       JSON.stringify({
@@ -506,7 +524,7 @@ describe('compileMarketplace', () => {
 
   it('a name clash inside one plugin keeps the first by path and says so', async () => {
     // A second `deploy` skill, linked from the same plugin via a folder root.
-    await write('Skills/Ops/deploy/SKILL.md', '---\ndescription: Ops deploy.\n---\n');
+    await write('Skills/Ops/deploy/SKILL.md', '---\nname: deploy\ndescription: Ops deploy.\n---\n');
     await write('Skills/Ops/access.md', '---\n---\nread:\n  - plugin/GTM/read\n');
     await write(
       'Plugins/GTM/plugin.json',
