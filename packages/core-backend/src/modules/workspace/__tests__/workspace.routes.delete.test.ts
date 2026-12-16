@@ -16,6 +16,8 @@ import { createWorkspaceRoutes } from '../workspace.routes.js';
 import type { ICreatorAccess } from '../../access-model/creator.js';
 import type { WorkspaceService } from '../workspace.service.js';
 import { AccessFileNotEditedError } from '../../kb-fs/index.js';
+import { primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { branchRefFor, workspaceIdForBranch } from '../../../shared/workspace-id.js';
 
 const stubCreatorAccess: ICreatorAccess = { grantForCreate: async () => {} };
 
@@ -236,8 +238,8 @@ describe('DELETE /workspace/:id/file — access.md and roles.yaml', () => {
     h = null;
   });
 
-  const del = (base: string, p: string) =>
-    fetch(`${base}/api/workspace/${WORKSPACE_ID}/file?path=${encodeURIComponent(p)}`, { method: 'DELETE' });
+  const del = (base: string, p: string, workspaceId = WORKSPACE_ID) =>
+    fetch(`${base}/api/workspace/${workspaceId}/file?path=${encodeURIComponent(p)}`, { method: 'DELETE' });
 
   it.each(['access.md', 'Team/access.md'])('answers the lock\'s refusal of %s with its one sentence and leaves the file', async (name) => {
     h = await makeHarness();
@@ -297,12 +299,28 @@ describe('DELETE /workspace/:id/file — access.md and roles.yaml', () => {
     await fs.mkdir(path.join(h.repoDir, 'KnowledgeBase/Product'), { recursive: true });
     await fs.writeFile(path.join(h.repoDir, 'KnowledgeBase/Product/Plan.md'), 'p', 'utf-8');
 
-    const res = await del(h.baseUrl, `${KB}/KnowledgeBase`);
+    // A branch of the repository the deployment had before spaces: the only one whose top folders the layout names.
+    const res = await del(h.baseUrl, `${KB}/KnowledgeBase`, primaryWorkspaceId('feature-branch'));
 
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: 'KnowledgeBase/ is a platform folder and cannot be moved or deleted.' });
     expect(h.deleteFileMock).not.toHaveBeenCalled();
     expect(await exists(path.join(h.repoDir, 'KnowledgeBase/Product/Plan.md'))).toBe(true);
+  });
+
+  // The other side: in a space's own repository the top is the space's, and a folder of one of those names is a person's.
+  it.each(['KnowledgeBase', 'Skills', 'Plugins'])('deletes a top folder %s in a repository of its own (~docs~main): it is a person\'s own', async (name) => {
+    h = await makeHarness();
+    await fs.mkdir(path.join(h.repoDir, `${name}/Product`), { recursive: true });
+    await fs.writeFile(path.join(h.repoDir, `${name}/Product/Plan.md`), 'p', 'utf-8');
+    const docs = workspaceIdForBranch(branchRefFor('docs', 'main'));
+    expect(docs).toBe('~docs~main');
+
+    const res = await del(h.baseUrl, `${KB}/${name}`, docs);
+
+    expect(res.status).toBe(200);
+    expect(h.deleteFileMock).toHaveBeenCalledWith(docs, `${KB}/${name}/Product/Plan.md`, expect.objectContaining({ email: USER.email }));
+    expect(await exists(path.join(h.repoDir, name))).toBe(false);
   });
 
   it.each([KB, `${KB}/`])('refuses the repository root as a folder (%j) and leaves its own files', async (p) => {

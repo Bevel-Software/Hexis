@@ -82,12 +82,11 @@ describe.skipIf(!PG_ADMIN_URL)('move_file writes root links by their space, on a
       expect(after[k.space].main).toContain('[rel](../New/Plan.md)');
     });
 
-    // PIN B1: on the default branch a root link in the repository form is not
-    // followed (it stays `/knowledge-base/<folder>/Old/Plan.md`, stale); the draft
-    // rewrites it into the space form. Every other line is the same.
-    // Fixed for a space with its own repository by becfa1dfb; still open for a folder space, where
-    // the default branch writes `/knowledge-base/KnowledgeBase/Old/Plan.md`.
-    (k === OWN ? it : it.fails)(`${k === OWN ? 'B1' : 'PIN B1'} ${k.how}: the draft and the default branch write the same text`, () => {
+    // Was PIN B1: a root link in the repository form is followed on the default
+    // branch as on the draft. In a space of its own repository since becfa1dfb;
+    // in a folder space renamed (`KnowledgeBase` → `Wiki`), whose former name
+    // is the link's first part, since the fix after this branch's 8b0ea20eb.
+    it(`B1 ${k.how}: the draft and the default branch write the same text`, () => {
       expect(after[k.space].draft).toBe(after[k.space].main);
     });
 

@@ -567,13 +567,18 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
           const key = from.space.repositoryKey;
           if (key === null || !path.startsWith(`${kbDirName}/`)) return path;
           const below = path.slice(kbDirName.length + 1);
-          let namesSpace = false;
+          let named: ReturnType<ISpaceDirectory['resolve']> | null = null;
           try {
-            namesSpace = spaces.resolve(branch, below).space !== null;
+            named = spaces.resolve(branch, below);
           } catch {
             // Its first part is no space's name: a path from the repository's root, translated below.
           }
-          if (namesSpace) return path;
+          if (named?.space) {
+            if (!named.viaFormerName) return path;
+            // A space's former name: the same file, by the space's name now.
+            const slash = below.indexOf('/');
+            return `${kbDirName}/${named.space.name}${slash < 0 ? '' : below.slice(slash)}`;
+          }
           const bySpace = spaces.spacePathOf(key, below);
           return bySpace === null ? path : `${kbDirName}/${bySpace}`;
         },

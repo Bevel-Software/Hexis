@@ -3,6 +3,8 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { branchRefFor, workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import type { IVersionControlService } from '@bevel-software/platform-shared';
 import type { IAccessControl } from '../../access/index.js';
@@ -117,7 +119,11 @@ describe('read-permission gates on human read routes', () => {
   let h: Harness | null = null;
   afterEach(async () => { if (h) await close(h.server); h = null; });
 
-  const get = (path: string) => fetch(`${h!.baseUrl}/api/workspace/${WS}${path}`);
+  const get = (path: string, workspaceId = WS) => fetch(`${h!.baseUrl}/api/workspace/${workspaceId}${path}`);
+  /** A branch of the repository the deployment had before spaces: the only one whose top folders the layout names. */
+  const PRIMARY = primaryWorkspaceId('target-company-state');
+  /** The default branch of a space's own repository: its top folders are the space's. */
+  const DOCS = workspaceIdForBranch(branchRefFor('docs', 'main'));
 
   it('GET /file: readable → 200, denied → 403', async () => {
     h = await makeHarness();
@@ -201,7 +207,7 @@ describe('read-permission gates on human read routes', () => {
     // its section view), while their contents stay gated. The retired Tools/
     // root gets NO structural treatment — it is an ordinary (denied) folder.
     h = await makeHarness({ allowFn: () => false });
-    expect((await get('/files')).status).toBe(200);
+    expect((await get('/files', PRIMARY)).status).toBe(200);
     const filter = h.listFilesFilter();
     const verdict = await filter!([
       `${KB}/KnowledgeBase`,
@@ -268,7 +274,7 @@ describe('read-permission gates on human read routes', () => {
     h = await makeHarness({ allowFn: () => false });
     h.canReadBatchFull.mockImplementation(async (_w: string, _e: string, paths: string[]) =>
       new Map(paths.map((p) => [p, p === 'Knowledge/mine.md'])));
-    expect((await get('/files')).status).toBe(200);
+    expect((await get('/files', PRIMARY)).status).toBe(200);
     const filter = h.listFilesFilter();
     const verdict = await filter!([
       `${KB}/Knowledge`,
@@ -280,6 +286,22 @@ describe('read-permission gates on human read routes', () => {
     expect(verdict.get(`${KB}/Knowledge/mine.md`)).toBe(true);
     expect(verdict.get(`${KB}/Knowledge/other.md`)).toBe(false);
     expect(verdict.get(`${KB}/Knowledge/Secret/deep.md`)).toBe(false);
+  });
+
+  it('in a repository of its own (~docs~main) the same folder names are a person\'s own: shown by their rules', async () => {
+    expect(DOCS).toBe('~docs~main');
+    // Readable: KnowledgeBase and the files under Open; nothing else.
+    h = await makeHarness({ allowFn: (p) => p === 'KnowledgeBase' || p.startsWith('KnowledgeBase/Open') });
+    expect((await get('/files', DOCS)).status).toBe(200);
+    const filter = h.listFilesFilter();
+    const names = ['KnowledgeBase', 'Data', 'Agents', 'Workflows', 'Plugins', 'Skills', 'Knowledge'];
+    const verdict = await filter!([...names.map((n) => `${KB}/${n}`), `${KB}/KnowledgeBase/Open/a.md`, `${KB}/Plugins/GTM/rfi/SKILL.md`]);
+    // No folder is forced visible: each is as its rules say.
+    expect(Object.fromEntries(names.map((n) => [n, verdict.get(`${KB}/${n}`)]))).toEqual({
+      KnowledgeBase: true, Data: false, Agents: false, Workflows: false, Plugins: false, Skills: false, Knowledge: false,
+    });
+    expect(verdict.get(`${KB}/KnowledgeBase/Open/a.md`)).toBe(true);
+    expect(verdict.get(`${KB}/Plugins/GTM/rfi/SKILL.md`)).toBe(false);
   });
 
   it('GET /workspace bootstrap also returns a read-filtered file tree', async () => {

@@ -209,8 +209,8 @@ describe.skipIf(!PG_ADMIN_URL).each([
     expect(await committed('M2/Out/o.md')).toBe(await textOf('M2/Out/o.md'));
   }, PG_TEST_TIMEOUT);
 
-  // Was pinned for a space kept in a repository of its own (a draft and a default branch each
-  // rewrote the form the other left); the same since becfa1dfb.
+  // Was pinned for a space kept in a repository of its own (a default branch left the repository form a draft
+  // rewrites); fixed by becfa1dfb, which translates that form on a default branch as on a draft.
   it('A3 every link form gives the same report and the same text on a default branch as on a draft', async () => {
     const enc = encodeURI(s.name);
     const repoPath = `${s.prefix}`;
