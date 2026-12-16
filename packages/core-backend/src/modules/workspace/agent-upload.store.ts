@@ -644,8 +644,12 @@ export class AgentUploadStore {
     // The refusal of an expired token drops the record and deletes its bytes
     // without awaiting the delete (see `find`). The sweep waits for deletions
     // already started before any of its own, so a sweep that ends has none of
-    // them still running beside it.
-    await Promise.all(this.pendingRemovals);
+    // them still running beside it. It drains rather than waits once: a
+    // deletion registered while it is waiting (a refusal landing mid-sweep) is
+    // invisible to a snapshot taken before it, and would outlive the sweep.
+    while (this.pendingRemovals.size > 0) {
+      await Promise.all([...this.pendingRemovals]);
+    }
     if (signal?.aborted) return;
     // First, what an erasure left behind: its last pass runs after the
     // account is gone, and a server-worker that died between the two never
