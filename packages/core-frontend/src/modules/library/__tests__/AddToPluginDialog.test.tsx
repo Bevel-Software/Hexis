@@ -232,7 +232,7 @@ describe('AddToPluginDialog: starting an empty SKILL.md', () => {
     fireEvent.click(create());
 
     // Trimmed, addressed at the plugin's own folder, carrying the writer
-    // verdict — the service decides direct-vs-change-request from it — and
+    // verdict (the service decides direct-vs-change-request from it), and
     // the required description, verbatim.
     await waitFor(() =>
       expect(apiMock.createEmptySkill).toHaveBeenCalledWith(

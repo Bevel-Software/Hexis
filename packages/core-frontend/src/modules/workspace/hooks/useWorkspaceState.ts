@@ -1167,7 +1167,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
         for await (const item of walkEntries(input.entries)) {
           if (abort) break;
           // OS-generated noise (`.DS_Store`, `__MACOSX/…`, `._*`) shouldn't
-          // be committed to the KB — silently skip, mirroring the unzip
+          // be committed to the KB, so silently skip it, mirroring the unzip
           // route's existing filter. Applied here so all three input modes
           // share the same rule.
           if (isUploadNoise(item.relativePath)) continue;
