@@ -917,6 +917,30 @@ describe('FileViewer', () => {
     expect(saved).toEqual([]);
   });
 
+  // A background tab's draft must arm the browser's unload guard too: the
+  // visible tab can be clean while the workspace still holds unsaved text,
+  // and a refresh or close would discard that draft without a warning.
+  it('warns before closing while a background tab holds unsaved text', async () => {
+    const tryToClose = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    // The visible tab is clean; the draft lives in Bar.md.
+    const withBackground = render(
+      <ViewerHarness initialContent="Base content" backgroundDirtyFilenames={['Bar.md']} />,
+    );
+    await withBackground.findByRole('button', { name: 'Edit' });
+    expect(tryToClose()).toBe(true);
+    withBackground.unmount();
+
+    // With no dirty tab anywhere, the page still closes without asking.
+    render(<ViewerHarness initialContent="Base content" />);
+    await screen.findByRole('button', { name: 'Edit' });
+    expect(tryToClose()).toBe(false);
+  });
+
   // The unsaved-changes guard (core/unsaved-navigation) hooks the same dirty
   // state the beforeunload test above arms: with unsaved text in the editor,
   // an in-app navigation asks first, and staying keeps the typed text.
