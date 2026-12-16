@@ -280,8 +280,6 @@ export function createSpacesRoutes(deps: SpacesRoutesDeps): express.Router {
     if (space?.kind !== 'personal') return (await managerOf(req, res)) ? { email, personal: false } : null;
     // Only its owner is shown a personal space.
     if (await deps.maySee(email, space)) return { email, personal: true };
-    // To anyone else the answer is the one for an id that names nothing.
-    if (!(await managerOf(req, res))) return null;
     res.status(404).json({ error: 'There is no such space.', kind: 'space-not-found' });
     return null;
   }

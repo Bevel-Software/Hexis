@@ -79,7 +79,7 @@ interface Ground {
   secretsEncKey: string;
 }
 
-async function newGround(seeded: Record<string, string> = {}): Promise<Ground> {
+async function newGround(seeded: Record<string, string> = {}, databaseUrl?: string): Promise<Ground> {
   const root = await mkdtemp(join(tmpdir(), 'one-change-queue-'));
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const seed = join(root, 'seed');
@@ -96,7 +96,7 @@ async function newGround(seeded: Record<string, string> = {}): Promise<Ground> {
   await run('git', [...identity, 'commit', '-qm', 'Seed test knowledge base'], { cwd: seed });
   const repository = join(root, 'repository.git');
   await run('git', ['clone', '-q', '--bare', seed, repository]);
-  return { root, repository, databaseUrl: await bootableDatabase(), secretsEncKey: randomBytes(32).toString('base64') };
+  return { root, repository, databaseUrl: databaseUrl ?? (await bootableDatabase()), secretsEncKey: randomBytes(32).toString('base64') };
 }
 
 async function startPlatform(ground: Ground) {
@@ -553,7 +553,7 @@ describe.skipIf(!PG_ADMIN_URL)('one queue of changes, through the whole server',
       await db.execute(sql`insert into pending_commits (workspace_id, branch, path, author_email, author_email_bidx, author_name) values ('main', 'main', 'knowledge-base/a.md', 'a@example.com', 'a@example.com', 'A')`);
       await db.execute(sql`insert into pending_commits (workspace_id, branch, path, author_email, author_email_bidx, author_name, status, last_error) values ('main', 'main', 'knowledge-base/b.md', 'b@example.com', 'b@example.com', 'B', 'needs_attention', 'push rejected')`);
       await close();
-      const ground = { ...(await newGround()), databaseUrl: url };
+      const ground = await newGround({}, url);
 
       const p = await startPlatform(ground);
       const table = await p.core.db.execute(sql`select to_regclass('pending_commits') as t`);

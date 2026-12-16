@@ -88,21 +88,26 @@ export interface ChangeRunnerDeps {
   };
 }
 
+const isLink = async (at: string): Promise<boolean> => (await fs.lstat(at).catch(() => null))?.isSymbolicLink() ?? false;
+
 /**
- * Where `repoPath` is in the working tree `dir`. Refused when a folder on the
- * way is a symbolic link: a repository from a git host can hold one that
- * leads out of it, onto this server's own files.
+ * Where `repoPath` is in the working tree `dir`, never through a symbolic
+ * link: a repository from a git host can hold one that leads out of it, onto
+ * this server's own files. For a file that is to be put there (`make`), a
+ * link in the place of one of its folders, or of the file itself, goes.
+ * Otherwise null for a path behind a link: the repository holds no such file.
  */
-async function placeIn(dir: string, repoPath: string): Promise<string> {
+async function placeIn(dir: string, repoPath: string, make: boolean): Promise<string | null> {
   const parts = repoPath.split('/');
-  let at = dir;
-  for (const part of parts.slice(0, -1)) {
-    at = path.join(at, part);
-    if ((await fs.lstat(at).catch(() => null))?.isSymbolicLink()) {
-      throw new Error(`"${repoPath}" is reached through a symbolic link in the repository, which nothing is written through`);
-    }
+  for (let n = 1; n < parts.length; n += 1) {
+    const folder = path.join(dir, ...parts.slice(0, n));
+    if (!(await isLink(folder))) continue;
+    if (!make) return null;
+    await fs.rm(folder);
   }
-  return path.join(dir, ...parts);
+  const at = path.join(dir, ...parts);
+  if (make && (await isLink(at))) await fs.rm(at);
+  return at;
 }
 
 /**
@@ -273,24 +278,23 @@ export class ChangeRunner {
   }
 
   private async put(entry: ChangeQueueEntry, item: ChangeQueueItem, dir: string): Promise<void> {
-    const at = await placeIn(dir, item.path);
     if (item.operation === 'write') {
+      const at = (await placeIn(dir, item.path, true))!;
       await fs.mkdir(path.dirname(at), { recursive: true });
       // The text rides in the entry; a file that is not text is named by its blob.
       const bytes = item.content == null && item.blobId ? await this.deps.bytes(entry, item.blobId) : Buffer.from(item.content ?? '', 'utf-8');
-      // A link is replaced by the file, never written through: it may lead out of the repository.
-      if ((await fs.lstat(at).catch(() => null))?.isSymbolicLink()) await fs.rm(at);
       await fs.writeFile(at, bytes);
       return;
     }
+    const from = await placeIn(dir, item.path, false);
+    if (from === null) return;
     if (item.operation === 'delete') {
-      await fs.rm(at, { recursive: true, force: true });
+      await fs.rm(from, { recursive: true, force: true });
       return;
     }
     // A move. Already where it goes (an attempt that broke after this): nothing to do.
-    const from = at;
-    const to = await placeIn(dir, item.newPath!);
     if (!(await fs.lstat(from).then(() => true, () => false))) return;
+    const to = (await placeIn(dir, item.newPath!, true))!;
     await fs.mkdir(path.dirname(to), { recursive: true });
     await fs.rename(from, to);
   }

@@ -65,7 +65,7 @@ export class SpaceSync {
       // What git said, and which files conflict, are for the log: everyone who
       // may open the space reads the recorded sentence.
       if (said !== null) log.warn(`the repository "${repository.key}" could not be brought up to its host: ${said}`);
-      if (outcome?.outcome === 'conflict') log.warn(`the repository "${repository.key}" conflicts with its host in: ${outcome.conflictedPaths.join(', ')}`);
+      if (outcome?.outcome === 'conflict') log.warn(`the repository "${repository.key}" conflicts with its host in: ${outcome.conflictedPaths.join(', ') || 'no file named'}: ${outcome.error}`);
       await this.deps.repositories.recordSync(repository.id, {
         error: said !== null ? sentenceOfFailure(said) : problemOf(outcome, repository.defaultBranch),
         errorKind: said !== null ? kindOfFailure(said) : kindOf(outcome),
@@ -141,7 +141,10 @@ function kindOf(outcome: BranchSyncOutcome | undefined): RepositorySyncErrorKind
 function problemOf(outcome: BranchSyncOutcome | undefined, branch: string): string {
   switch (outcome?.outcome) {
     case 'conflict':
-      return 'Changes made here and in the repository touch the same files.';
+      // With no file named, the host refused what was pushed.
+      return outcome.conflictedPaths.length > 0
+        ? 'Changes made here and in the repository touch the same files.'
+        : 'The repository refused the changes made here. A branch protection rule or a hook may be the reason. The server log has what it said.';
     case 'remote-gone':
       return `The branch "${branch}" is no longer in the repository.`;
     default:

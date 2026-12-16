@@ -1604,10 +1604,7 @@ export class GitService implements IGitService {
     return this.mutex.run(workspaceId, async () => {
       const cwd = await this.repoDir(workspaceId);
       const branch = await this.currentBranch(cwd);
-      if (write) {
-        const head = await this.git(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).then(({ stdout }) => stdout.trim() || null, () => null);
-        await write(head);
-      }
+      if (write) await write(await this.revParseOrNull(cwd, 'HEAD^{commit}'));
 
       // Nothing dirty → no-op (idempotent). Compute touched BEFORE `git add` so
       // the protected-branch gate sees the same path set `commit()` would.

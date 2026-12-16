@@ -2662,18 +2662,16 @@ async function buildCoreServices(
   // the enterprise root fills it AFTER construction) and never written to
   // (a root that rebuilds a graph over the same array would otherwise keep
   // every past graph's vault slice): core's own slices travel beside it.
+  const spacesGone = async (spaceIds: readonly string[]): Promise<void> => {
+    accessControl.rulesChanged(spaceIds);
+    await spaceDirectory.changed();
+  };
   const accountErasureService = new AccountErasureService(db, changeRequestReviewService, ports.erasureParticipants ?? [], [
     managedSignInErasure(secretsVaultService),
     // Files in transit: their records are in the shared state and name the account.
     agentTransferErasure([agentUploadStore, agentDownloadStore]),
-    personalSpaceErasure({
-      spaces: spaceStore,
-      principals: principalStore,
-      gone: async (spaceIds) => {
-        accessControl.rulesChanged(spaceIds);
-        await spaceDirectory.changed();
-      },
-    }),
+    // Their personal spaces, with everything in them.
+    personalSpaceErasure({ spaces: spaceStore, principals: principalStore, gone: spacesGone }),
   ]);
 
   // MCP (remote agent access). ExternalApiKeyService handles connection-key

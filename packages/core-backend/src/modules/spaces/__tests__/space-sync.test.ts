@@ -76,7 +76,7 @@ describe('the exchange between a repository and its host', () => {
   it('records what went wrong in words a person can act on, and still brings the nodes along', async () => {
     for (const [outcome, said] of [
       [{ branch: '~docs~main', outcome: 'conflict', conflictedPaths: ['A.md', 'B.md'], error: 'x' }, /touch the same files\.$/],
-      [{ branch: '~docs~main', outcome: 'error', error: 'git fetch failed: fatal: Authentication failed in /data/backups/docs' }, /^The host rejected the credentials/],
+      [{ branch: '~docs~main', outcome: 'error', error: 'git fetch failed: fatal: Authentication failed in /data/backups/docs' }, /^The host rejected the credentials(?!.*\/data\/)/],
       [{ branch: '~docs~main', outcome: 'error', error: 'cannot lock ref in /data/backups/docs' }, /^The repository could not be brought up to date\. The server log has the full error\.$/],
       [{ branch: '~docs~main', outcome: 'remote-gone' }, /no longer in the repository/],
       [undefined, /not open on this server yet/],

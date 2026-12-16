@@ -15,14 +15,16 @@ export interface PersonalSpaceErasureDeps {
  * module) for a person's personal spaces. Nobody else could ever open them
  * (D118), so nothing in them is kept: the files with their earlier versions,
  * the ones in the bin, and the record of their access rules, which names the
- * space after its person.
+ * space after its person. A space made while the erasure runs is not seen
+ * here: the deletion of the account then fails on it, nothing is changed, and
+ * the erasure is asked for again.
  */
 export function personalSpaceErasure(deps: PersonalSpaceErasureDeps): {
   inTransaction(tx: DbExecutor, target: { userId: string }): Promise<() => Promise<void>>;
 } {
   return {
     async inTransaction(tx, target) {
-      const own = (await deps.spaces.list({ includeDeleted: true })).filter((space) => space.ownerUserId === target.userId);
+      const own = (await deps.spaces.list({ includeDeleted: true })).filter((space) => space.kind === 'personal' && space.ownerUserId === target.userId);
       for (const space of own) {
         const inside = tx.select({ id: nodes.id }).from(nodes).where(or(eq(nodes.spaceId, space.id), eq(nodes.id, space.id)));
         await tx.delete(accessChanges).where(inArray(accessChanges.nodeId, inside));

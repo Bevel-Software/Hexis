@@ -316,7 +316,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner meeting a change that reached git',
     expect(r.shown('p.md')).toBe('ONE\ntwo\nthree\nfour\nFIVE\n');
     expect(r.log().map((c) => c.message)).toEqual(['In git', 'Pulled meanwhile', 'Save']);
     expect(r.conflict).not.toHaveBeenCalled();
-  });
+  }, PG_TEST_TIMEOUT);
 
   it('leaves a conflicting item to its author once, though the branch moves again before the rest is written', async () => {
     const r = newRepo();
@@ -331,7 +331,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner meeting a change that reached git',
     expect(r.conflict).toHaveBeenCalledTimes(1);
     expect(r.shown('p.md')).toBe(THEIRS);
     expect(r.shown('q.md')).toBe('q');
-  });
+  }, PG_TEST_TIMEOUT);
 
   // Windows makes no links without a privilege; CI runs this on Linux.
   it.skipIf(process.platform === 'win32')('writes a file over a link and never through one', async () => {
@@ -344,13 +344,14 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner meeting a change that reached git',
     git(r.work, 'add', '-A');
     git(r.work, 'commit', '-q', '-m', 'Links');
     await r.save([{ operation: 'write', path: 'note.md', content: 'a note' }]);
-    const through = await r.save([{ operation: 'write', path: 'folder/new.md', content: 'x' }]);
+    await r.save([{ operation: 'delete', path: 'folder/secret.txt' }]);
+    await r.save([{ operation: 'write', path: 'folder/new.md', content: 'x' }]);
     await r.drain();
     expect(fs.readFileSync(path.join(outside, 'secret.txt'), 'utf-8')).toBe('untouched');
-    expect(r.shown('note.md')).toBe('a note');
     expect(fs.readdirSync(outside)).toEqual(['secret.txt']);
-    expect((await queue.byId(through))!.status).toBe('failed');
-  });
+    expect(r.shown('note.md')).toBe('a note');
+    expect(r.shown('folder/new.md')).toBe('x');
+  }, PG_TEST_TIMEOUT);
 
   it('never asks headBlob for an item with no base, a blob-only write, a delete or a move', async () => {
     const r = newRepo();
