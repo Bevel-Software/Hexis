@@ -4112,8 +4112,8 @@ export function registerWorkspaceTools(
         }
       };
       const summary = `Move ${src} to ${dest}`.slice(0, 200);
+      const locking = fs as LocalFilesystem & { moveWithEdits?: LockingFilesystem['moveWithEdits'] };
       if (linkPlan === undefined) {
-        const locking = fs as LocalFilesystem & { moveWithEdits?: LockingFilesystem['moveWithEdits'] };
         if (typeof locking.moveWithEdits === 'function') {
           // One commit, locks held, the skill gate judged inside them: the
           // same machinery the link path uses, with no edits to make.
