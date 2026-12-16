@@ -2781,7 +2781,7 @@ export function registerWorkspaceTools(
   if (accessTools) {
     const accessPath = str(
       `A file or folder under \`${kbDirName}/<Space>/\`, or \`${kbDirName}/Nodes/<Kind>\` (such as \`${kbDirName}/Nodes/role\`) for every node of a kind. ` +
-        'A kind whose nodes have access of their own takes `Nodes/<Kind>/<id>` too. Access is the same on every branch, so no branch is named. A path only a draft has has no access of its own yet: publish it first.',
+        'A kind whose nodes have access of their own takes `Nodes/<Kind>/<id>` too; a role and a group have not. Access is the same on every branch, so no branch is named. A path only a draft has has no access of its own yet: publish it first.',
     );
     const holders = { type: 'array', items: { type: 'object' } } as JsonSchema;
     const accessOutputs: JsonSchema = {
@@ -2803,7 +2803,7 @@ export function registerWorkspaceTools(
       name: 'get_access',
       everyBranch: true,
       description:
-        'Who may read, write, download and own a file, a folder, or every node of a kind (`Nodes/<Kind>`). ' +
+        'Who may read, write, download and own a file, a folder, every node of a kind (`Nodes/<Kind>`), or one node of a kind that allows it. ' +
         'Each holder is `{ principal, from, path? }`: `from` is `this item`, `folder above` (with its `path`), `followed item` (what a node follows) or `implied`. ' +
         '`mayChange` says whether you may change it with `set_access`.',
       inputs: {
@@ -2822,7 +2822,7 @@ export function registerWorkspaceTools(
       everyBranch: true,
       write: true,
       description:
-        'Grant, revoke or deny one verb for one principal on a file, a folder, or every node of a kind (`Nodes/<Kind>`). ' +
+        'Grant, revoke or deny one verb for one principal on a file, a folder, every node of a kind (`Nodes/<Kind>`), or one node of a kind that allows it. ' +
         'It applies at once on every branch, is not part of a draft or a change request, and is recorded. ' +
         'You may change it when you may write the item, or are an Admin who may read it. ' +
         'Answers as `get_access` does, with `changed`.',

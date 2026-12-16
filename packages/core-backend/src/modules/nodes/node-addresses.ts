@@ -54,15 +54,16 @@ export interface NodeCaller {
 }
 
 /**
- * A node outside any space, as its access is judged: its kind, and the nodes
- * whose rules bear on it, outermost first, ending with the node itself. A
+ * A node outside any space, as its access is judged: the kind at the top of
+ * its chain, and the nodes whose rules bear on it, outermost first, ending
+ * with the node itself. A
  * node that stands alone names itself only. A ticket that follows its
  * workflow is judged by the workflow's kind, then the workflow's rules, then
  * its own; the nearest rule that says anything of the person decides.
  */
 export interface NodeChain {
   readonly kind: string;
-  readonly nodeIds: readonly string[];
+  readonly nodeIds: readonly [string, ...string[]];
 }
 
 /** One node in a listing of its kind. */

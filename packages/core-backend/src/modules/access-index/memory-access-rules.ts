@@ -37,8 +37,9 @@ interface HeldRule extends RuleWord {
 /**
  * The access rules kept in this process: for a suite, and for anything that
  * needs the rules' behaviour without a database. The nodes a rule can stand
- * on are told to it (`addSpace`, `putNode`); a role or a group is known by
- * its id, so its rules follow a rename as they do in the database.
+ * on are told to it (`addSpace`, `putNode`, `putNodeOutside`); a role or a
+ * group is known by its id, so its rules follow a rename as they do in the
+ * database.
  */
 export class MemoryAccessRules implements IAccessRules {
   // eslint-disable-next-line bevel/no-worker-local-state -- the store of a suite with no database: one process, and no deployment is built over it

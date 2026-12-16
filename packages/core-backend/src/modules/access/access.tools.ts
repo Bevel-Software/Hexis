@@ -13,8 +13,8 @@
  */
 import type { AuthUser } from '@bevel-software/platform-shared';
 import { workspaceIdForBranch } from '../../shared/workspace-id.js';
-import { FOLDER_KIND, KIND_NODE_KIND, SPACE_KIND, ruleHolderText, type IAccessRules } from '../access-index/index.js';
-import { KNOWN_VERBS, canonicalRoleName, isBuiltInPrincipal, toKbRelative, type Verb } from '../access-model/index.js';
+import { FOLDER_KIND, KIND_NODE_KIND, SPACE_KIND, ruleHolderText, type IAccessRules, type StoredRule } from '../access-index/index.js';
+import { KNOWN_VERBS, canonicalRoleName, isBuiltInPrincipal, requiredVerbsFor, sourceVerbsFor, toKbRelative, type Verb } from '../access-model/index.js';
 import { NODE_ADDRESS_ROOT, nodeAddress, parseNodeAddress, type NodeChain } from '../nodes/index.js';
 import { assertGrantable, assertMayChangeRules, changeBy, principalFromEntry, storedPrincipal } from './access-change.js';
 import type { IAccessControl } from './access-control.interface.js';
@@ -116,16 +116,44 @@ export function createAccessTools(deps: AccessToolsDeps) {
 
   async function kindAnswer(path: string, kind: string, email: string): Promise<AccessAnswer> {
     if (!(await mayReadKind(email, kind))) throw notReadable(path);
+    const own = (await rules.snapshot()).rules.filter((rule) => rule.node.kind === KIND_NODE_KIND && rule.node.name === kind);
+    return { path, target: 'kind', ...holdersOf([own]), mayChange: await mayChangeKind(email, kind) };
+  }
+
+  /**
+   * Who holds each verb by the rules of `layers`, the item's own first, then
+   * each thing it follows. As the verdict has it: a grant confers the verbs
+   * it includes, the nearest layer that names a principal speaks for them,
+   * and one that denies everyone ends the walk.
+   */
+  function holdersOf(layers: ReadonlyArray<readonly StoredRule[]>): Record<Verb, AccessHolder[]> & { denied: string[] } {
     const lists = verbLists();
-    const denied: string[] = [];
-    for (const rule of (await rules.snapshot()).rules) {
-      if (rule.node.kind !== KIND_NODE_KIND || rule.node.name !== kind) continue;
-      const who = ruleHolderText(rule.principal);
-      if (who === null) continue;
-      if (rule.deny) denied.push(`deny ${who}`);
-      else lists[rule.verb].push({ principal: who, from: 'this item' });
+    for (const verb of KNOWN_VERBS) {
+      const said = new Set<string>();
+      for (const [depth, layer] of layers.entries()) {
+        const named = new Map<string, StoredRule | null>();
+        for (const rule of layer) {
+          const who = ruleHolderText(rule.principal);
+          if (who === null) continue;
+          if (!rule.deny && sourceVerbsFor(verb).includes(rule.verb)) named.set(who, rule);
+          else if (rule.deny && requiredVerbsFor(verb).includes(rule.verb) && !named.get(who)) named.set(who, null);
+        }
+        for (const [who, grant] of named) {
+          if (grant && !said.has(who)) {
+            const { kind, name } = grant.node;
+            lists[verb].push(
+              depth === 0
+                ? { principal: who, from: 'this item' }
+                : { principal: who, from: 'followed item', path: toWs(kind === KIND_NODE_KIND ? `${NODE_ADDRESS_ROOT}/${name}` : nodeAddress(kind, name)) },
+            );
+          }
+          said.add(who);
+        }
+        if (named.get('everyone') === null) break;
+      }
     }
-    return { path, target: 'kind', ...lists, denied: [...new Set(denied)].sort(), mayChange: await mayChangeKind(email, kind) };
+    const denied = (layers[0] ?? []).filter((rule) => rule.deny).map((rule) => `deny ${ruleHolderText(rule.principal)}`);
+    return { ...lists, denied: [...new Set(denied)].sort() };
   }
 
   /** How one node's access is judged, refused when the caller may not read it: the same words whether it exists or not. */
@@ -139,39 +167,13 @@ export function createAccessTools(deps: AccessToolsDeps) {
   const mayChangeNode = async (email: string, chain: NodeChain): Promise<boolean> =>
     (await accessControl.isAdmin(email)) || (await accessControl.canOnNodes(email, 'write', [chain]))[0] === true;
 
-  /** The rules that bear on a node, nearest first. A principal a nearer rule of the same verb names is answered once, from there. */
   async function nodeAnswer(path: string, chain: NodeChain, email: string): Promise<AccessAnswer> {
     const { rules: all } = await rules.snapshot();
-    const own = chain.nodeIds[chain.nodeIds.length - 1];
     const layers = [
       ...[...chain.nodeIds].reverse().map((id) => all.filter((rule) => rule.node.id === id)),
       all.filter((rule) => rule.node.kind === KIND_NODE_KIND && rule.node.name === chain.kind),
     ];
-    const lists = verbLists();
-    const denied: string[] = [];
-    const said = new Set<string>();
-    for (const layer of layers) {
-      const here: string[] = [];
-      for (const rule of layer) {
-        const who = ruleHolderText(rule.principal);
-        if (who === null) continue;
-        const key = `${rule.verb}\n${who}`;
-        here.push(key);
-        if (said.has(key)) continue;
-        if (rule.deny) {
-          if (rule.node.id === own) denied.push(`deny ${who}`);
-          continue;
-        }
-        const { kind, name } = rule.node;
-        lists[rule.verb].push(
-          rule.node.id === own
-            ? { principal: who, from: 'this item' }
-            : { principal: who, from: 'followed item', path: toWs(kind === KIND_NODE_KIND ? `${NODE_ADDRESS_ROOT}/${name}` : nodeAddress(kind, name)) },
-        );
-      }
-      for (const key of here) said.add(key);
-    }
-    return { path, target: 'node', ...lists, denied: [...new Set(denied)].sort(), mayChange: await mayChangeNode(email, chain) };
+    return { path, target: 'node', ...holdersOf(layers), mayChange: await mayChangeNode(email, chain) };
   }
 
   /** `get_access`: `args.path` is a workspace path of the default branch `args.branch`. */

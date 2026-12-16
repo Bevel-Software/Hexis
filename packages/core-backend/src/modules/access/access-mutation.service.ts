@@ -146,7 +146,7 @@ export class AccessMutationService {
 
   /** The same on one node outside any space (`Nodes/<Kind>/<id>`): the last of `chain`, whose rules come before those of what it follows. */
   async changeOnNode(chain: NodeChain, action: 'grant' | 'revoke' | 'deny', verb: Verb, principal: Principal, by: RuleChangeBy): Promise<AccessMutationResult> {
-    const nodeId = chain.nodeIds[chain.nodeIds.length - 1] ?? '';
+    const nodeId = chain.nodeIds[chain.nodeIds.length - 1]!;
     const holds = async (email: string): Promise<boolean> => (await this.deps.accessControl.canOnNodes(email, verb, [chain]))[0] === true;
     return this.changeOutside({ nodeId }, holds, action, verb, principal, by);
   }

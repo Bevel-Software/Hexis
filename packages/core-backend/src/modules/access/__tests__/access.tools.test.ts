@@ -354,7 +354,9 @@ describe('get_access and set_access', () => {
     // A private ticket: everyone is denied on it and its owner named. The workflow's readers and an Admin are out.
     expect((await set(ADMIN, secret, 'grant', 'owner', BOB)).status).toBe(200);
     expect((await set(BOB_EMAIL, secret, 'deny', 'read', 'everyone')).status).toBe(200);
-    expect((await get(BOB_EMAIL, secret)).body).toMatchObject({ mayChange: true, denied: ['deny everyone'] });
+    // An owner also reads, and nobody the workflow lets in is named: the denial here ends the walk.
+    const mine = { principal: BOB, from: 'this item' };
+    expect((await get(BOB_EMAIL, secret)).body).toMatchObject({ mayChange: true, read: [mine], write: [mine], owner: [mine], denied: ['deny everyone'] });
     expect((await get(ENG, secret)).body.kind).toBe('not-readable');
     expect((await get(ADMIN, secret)).body.kind).toBe('not-readable');
     // The other ticket is as it was.

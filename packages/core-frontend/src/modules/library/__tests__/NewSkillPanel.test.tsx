@@ -64,7 +64,7 @@ describe('NewSkillPanel', () => {
     apiMock.createEmptySkill.mockReset();
   });
 
-  it('opens a personal skill at its /personal address, editor open, and reads the spaces again', async () => {
+  it('opens a personal skill at its /personal address, and reads the spaces again', async () => {
     apiMock.createEmptySkill.mockResolvedValue({
       repoRelativePath: 'notes/SKILL.md',
       workspacePath: '',
@@ -74,7 +74,8 @@ describe('NewSkillPanel', () => {
     });
     const { refresh, onCreated, href } = renderPanel({ personal: true });
     await waitFor(() => expect(href()).toBe('/personal/skills/notes/SKILL.md'));
-    expect(screen.getByLabelText('editing')).toHaveTextContent('true');
+    // The personal page takes no request to open its editor, so none is made.
+    expect(screen.getByLabelText('editing')).not.toHaveTextContent('true');
     expect(apiMock.createEmptySkill).toHaveBeenCalledWith(expect.objectContaining({ personal: true, name: 'notes' }));
     expect(apiMock.createEmptySkill.mock.calls[0]![0]).not.toHaveProperty('parentPath');
     expect(refresh).toHaveBeenCalledTimes(1);
@@ -90,6 +91,7 @@ describe('NewSkillPanel', () => {
     });
     const { refresh, href } = renderPanel({ parentPath: 'Skills/ops', canWrite: true });
     await waitFor(() => expect(href()).toBe('/skills-and-tools/Skills/ops/notes/SKILL.md'));
+    expect(screen.getByLabelText('editing')).toHaveTextContent('true');
     expect(apiMock.createEmptySkill).toHaveBeenCalledWith(expect.objectContaining({ parentPath: 'Skills/ops', canWrite: true, name: 'notes' }));
     expect(refresh).not.toHaveBeenCalled();
   });

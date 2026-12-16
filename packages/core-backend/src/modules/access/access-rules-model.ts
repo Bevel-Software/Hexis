@@ -268,6 +268,6 @@ export function chainSide(rules: RulesModel, chain: NodeChain): { model: AccessM
   return {
     model: { ...rules.base, accessFilesByDir: folders },
     path: `${dir}/node`,
-    own: rules.byNode.get(chain.nodeIds[chain.nodeIds.length - 1] ?? '') ?? null,
+    own: rules.byNode.get(chain.nodeIds[chain.nodeIds.length - 1]!) ?? null,
   };
 }

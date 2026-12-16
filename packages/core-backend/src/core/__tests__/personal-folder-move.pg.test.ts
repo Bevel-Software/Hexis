@@ -477,8 +477,8 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
     }, PG_TEST_TIMEOUT);
   });
 
-  // Was pinned: making a person's space wrote the local part of their address
-  // over the one name all their rules share.
+  // Was pinned: the lists of holders carry no names, and get_access then
+  // spelled a person by the local part of their address.
   it('get_access names a person by the name their folder\'s rules were written with, as its access.md does', async () => {
     const lu = await person('lu@example.com', 'Lu Named');
     const folder = await oldPlugin(lu, { 'skills/lu-skill/SKILL.md': SKILL('lu-skill', 'Lu keeps it') });
