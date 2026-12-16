@@ -1,5 +1,6 @@
 import type { Server as HttpServer } from 'node:http';
 import { createHash } from 'node:crypto';
+import { promises as diskFs } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -1625,9 +1626,9 @@ describe('a token is good once, for one user, for a limited time', () => {
     expect(res.status).toBe(404);
     expect((await json<{ error: string }>(res)).error).toBe(UPLOAD_TOKEN_REFUSAL);
     // The refusal drops the record and starts the delete without awaiting it,
-    // so a sweep run straight after no longer names the file and leaves it to
-    // that delete. Wait for the delete to land, under a deadline, instead of
-    // racing it: a readdir taken mid-`rm` failed CI on PR #457.
+    // so a sweep run straight after no longer names the file, and waits for
+    // that delete to end. Wait for the delete to land, under a deadline,
+    // instead of racing it: a readdir taken mid-`rm` failed CI on PR #457.
     await uploads.sweepNow();
     const deadline = Date.now() + 2_000;
     while (Date.now() < deadline && (await readdir(uploadsDir)).length > 0) {
@@ -1656,6 +1657,77 @@ describe('a token is good once, for one user, for a limited time', () => {
 });
 
 describe('the sweep', () => {
+  it.each([false, true])(
+    'waits for a pending expiry deletion before it completes (stopped while waiting: %s)',
+    async (stopWhileWaiting) => {
+      uploadsDir = await mkdtemp(join(tmpdir(), 'agent-uploads-'));
+      // The listing answers without I/O, so the held deletion is the only
+      // thing that can keep this sweep pending. The call count says whether
+      // the sweep ever reached its work.
+      const listRoot = vi.fn(async () => [] as string[]);
+      const store = new AgentUploadStore({
+        accountExists: everyAccount,
+        shared: new MemorySharedState(),
+        locks: new MemoryKeyedLock(),
+        root: uploadsDir,
+        publicBaseUrl: PUBLIC_BASE,
+        tokenPrefix: 'bevel-up_',
+        ttlMs: 30,
+        listRoot,
+      });
+      const { token } = await store.issue({ id: 'u' });
+      await store.receive(
+        token,
+        'a.md',
+        (async function* () {
+          yield Buffer.from('a');
+        })(),
+      );
+      const [name] = await readdir(uploadsDir);
+      const stored = join(uploadsDir, name!);
+
+      // The refusal of an expired token deletes the bytes without awaiting
+      // the delete, the one deletion the store does not hold its caller
+      // for. Held on this barrier, it is what a sweep started at that
+      // moment must not run out from under.
+      let release: () => void = () => undefined;
+      const barrier = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const realRemove = diskFs.rm;
+      let removal: Promise<void> | undefined;
+      const deleting = vi.spyOn(diskFs, 'rm').mockImplementation((target, options) => {
+        if (target !== stored) return realRemove(target, options);
+        return (removal = barrier.then(() => realRemove(target, options)));
+      });
+      const stop = new AbortController();
+      let sweeping: Promise<void> | undefined;
+      try {
+        await new Promise((r) => setTimeout(r, 60)); // past the 30 ms TTL
+        await expect(store.claim(token, 'u')).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
+        expect(removal).toBeDefined();
+        let swept = false;
+        sweeping = store.sweepNow(stopWhileWaiting ? stop.signal : undefined).then(() => {
+          swept = true;
+        });
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(swept).toBe(false);
+        if (stopWhileWaiting) stop.abort();
+        release();
+        await sweeping;
+        // Not stopped, the sweep went on to its work once the deletion
+        // ended; stopped, the signal check after that wait ended it first.
+        // Either way the bytes are gone.
+        expect(listRoot).toHaveBeenCalledTimes(stopWhileWaiting ? 0 : 1);
+        expect(await readdir(uploadsDir)).toEqual([]);
+      } finally {
+        release();
+        deleting.mockRestore();
+        await Promise.all([sweeping, removal].filter((p): p is Promise<void> => p !== undefined));
+      }
+    },
+  );
+
   it('leaves alone the bytes of a token issued while it was listing the directory', async () => {
     // THE WINDOW, HELD OPEN. Whether a sweep running alongside a brand-new
     // upload deletes its bytes turns on the order of two steps — the listing
