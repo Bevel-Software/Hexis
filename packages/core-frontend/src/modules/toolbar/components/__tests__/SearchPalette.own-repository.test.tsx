@@ -133,6 +133,18 @@ describe('SearchPalette in a space of its own repository', () => {
     expect((await search(PLAIN, 'welcome', [inNotes('Welcome.md')])).some((r) => r.startsWith('Welcome'))).toBe(true);
   });
 
+  // Was said "Knowledge" (`pageLocation`, toolbar/search/sources.ts), where a
+  // hit of another space says its space. Fixed in "fix: locate a page at the
+  // top of its space by the space's name".
+  it("locates the page at the top of the space by the space's name", async () => {
+    expect(await search(PLAIN, 'welcome', [])).toContain('WelcomeField Notes');
+  });
+
+  it('locates a page in a folder the person called KnowledgeBase by that folder', async () => {
+    const tree = dir('', [dir(KB, [dir(`${KB}/KnowledgeBase`, [file(`${KB}/KnowledgeBase/Plan.md`)])])]);
+    expect(await search(tree, 'plan', [])).toContain('PlanKnowledgeBase');
+  });
+
   it('finds a page in a folder of the space', async () => {
     expect((await search(PLAIN, 'acme', [inNotes('Clients/Acme.md')])).some((r) => r.startsWith('Acme'))).toBe(true);
   });
