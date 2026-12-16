@@ -168,9 +168,13 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     listSkillUsage(request.signal)
       .then((usage) => {
         if (!request.signal.aborted) setUsageAnswer((previous) => {
-          // A slow refresh must not disable a ranking already on screen.
+          // A slow refresh must not undo a ranking already on screen: its
+          // answer is kept whole (order and labels), the way the timeout
+          // keeps a first load that never came back. Only a FAST refresh's
+          // counts rank the page again.
           const alreadyRanked = !!previous?.usage && !previous.timedOut;
-          return { usage, timedOut: timedOut && !alreadyRanked ? true : undefined };
+          if (alreadyRanked && timedOut) return previous;
+          return { usage, timedOut: timedOut ? true : undefined };
         });
       })
       .catch(() => {
