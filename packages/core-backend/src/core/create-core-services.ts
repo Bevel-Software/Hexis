@@ -112,7 +112,7 @@ import { makeRolesYamlWriteValidator } from '../modules/access-model/index.js';
 // The implementations, from their files: the module entries offer them as
 // types only, so nothing that imports an entry loads a service.
 import { SkillService } from '../modules/skills/skills.service.js';
-import { SkillWriteGate } from '../modules/skills/index.js';
+import { SkillWriteGate } from '../modules/skills/skill-write-validator.js';
 import { PendingSkillsService } from '../modules/skills/pending-skills.service.js';
 import { ToolManualService } from '../modules/tool-manuals/tool-manuals.service.js';
 import { PendingToolsService } from '../modules/tool-manuals/pending-tools.service.js';
@@ -1256,8 +1256,9 @@ async function buildCoreServices(
   // The ONE Agent Skills write gate: the workspace service's own writes and
   // moves, and the agent tool filesystems, all judge through this one
   // instance. Publication (a merge) and delivery (the catalog) are gated
-  // separately.
-  const skillWriteGate = new SkillWriteGate(kbDirName, kb.layout);
+  // separately. A draft with no checkout is not covered: its saves go to
+  // the store, which no filesystem gate reads.
+  const skillWriteGate = new SkillWriteGate(kbDirName, () => kb.layout);
   workspaceService.setSkillWriteGate(skillWriteGate);
 
   // Per-run write restriction (by file extension). Shared by the workspace tool

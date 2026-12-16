@@ -502,15 +502,6 @@ export function createWorkspaceRoutes(
   }
 
   /**
-   * Map any thrown error to an HTTP response. Centralises the response
-   * shape so each route handler stays focused on its own logic.
-   *   - `VersionControlDomainError` → its `.status` + `.payload` (a traversal is a
-   *     403, an invalid path a 400, an unreadable archive a 422 — each by
-   *     its TYPE; this surface used to recognise all three by their message)
-   *   - Anything else with a `.status` → that status
-   *   - Default → 500
-   */
-  /**
    * The caller's read verdict on one KB-relative path, as the skill gate's
    * `SkillReadScope`. Failures PROPAGATE: the gate turns them into a generic
    * service refusal (an access outage never authorizes inspecting hidden
@@ -555,6 +546,15 @@ export function createWorkspaceRoutes(
     );
   }
 
+  /**
+   * Map any thrown error to an HTTP response. Centralises the response
+   * shape so each route handler stays focused on its own logic.
+   *   - `VersionControlDomainError` → its `.status` + `.payload` (a traversal is a
+   *     403, an invalid path a 400, an unreadable archive a 422 — each by
+   *     its TYPE; this surface used to recognise all three by their message)
+   *   - Anything else with a `.status` → that status
+   *   - Default → 500
+   */
   function sendError(res: express.Response, err: unknown): void {
     if (err instanceof VersionControlDomainError) {
       res.status(err.status).json(domainErrorBody(err));

@@ -1037,6 +1037,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     // lock held, it decides which writes may still land. Nothing is on disk
     // yet, so both a dropped write and an outright refusal leave every locked
     // path exactly as it was.
+    const beforeCheck = writes.length;
     if (check) {
       try {
         writes = await check(writes);
@@ -1051,6 +1052,22 @@ export class LockingFilesystem extends GitGuardedFilesystem {
         // left dirty on the paths we merely locked.
         await releaseAll(() => 'untouched');
         return null;
+      }
+    }
+    // A drop above may have taken away the SKILL.md a survivor's judgment
+    // leaned on (a dropped-at-lock or check-dropped candidate): judge the
+    // survivors once more against the state that will actually land, with a
+    // batch rebuilt from the survivors alone. Still under the locks, still
+    // before any byte, so a refusal leaves every locked path as it was.
+    if (this.lockContext.validateWrite && (droppedAtLock.size > 0 || beforeCheck !== writes.length)) {
+      try {
+        await this.lockContext.validateWrite.beginBatch?.(writes, deletes);
+        for (const w of writes) await this.lockContext.validateWrite(w.path, w.content);
+      } catch (err) {
+        await releaseAll(() => 'untouched');
+        throw err;
+      } finally {
+        this.lockContext.validateWrite.endBatch?.(); // (span end)
       }
     }
 

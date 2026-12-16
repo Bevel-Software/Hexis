@@ -4080,7 +4080,7 @@ export function registerWorkspaceTools(
         const folderPath = kind === 'folder' && (blocked[0] === src || blocked[0] === dest);
         throw await writeRefusal(branch, ctx, blocked[0], folderPath ? 'dir' : 'file');
       }
-      if (skillMove !== null) throw new ToolError(skillMove.message, 422);
+      if (skillMove !== null) throw skillMove;
       if (collision) throw new ToolError(reason!, 409);
       if (linkPlan?.overCap !== undefined) throw new ToolError(linkPlan.overCap, 400);
       if ((accessChanges || othersChange) && a.confirm !== true) {
@@ -4099,8 +4099,31 @@ export function registerWorkspaceTools(
       // no-replace move is what guarantees it. A destination created between
       // the two — by another agent, or by the sidebar, which moves without
       // taking this lock — comes back here as a refusal, not an overwrite.
+      // Under the locks the move really holds, the skill gate judges again:
+      // the verdict that counts, on the link path and on the plain one.
+      const underLockSkillCheck = async (): Promise<void> => {
+        if (skillMoveRoot !== null) {
+          await skillGate?.assertMoveAllowed(
+            skillMoveRoot,
+            src,
+            dest,
+            (rel) => accessControl.canRead(workspaceIdForBranch(branch), ctx.user.email, rel),
+          );
+        }
+      };
+      const summary = `Move ${src} to ${dest}`.slice(0, 200);
       if (linkPlan === undefined) {
-        await asEntryExists(() => fs.moveFile(src, dest));
+        const locking = fs as LocalFilesystem & { moveWithEdits?: LockingFilesystem['moveWithEdits'] };
+        if (typeof locking.moveWithEdits === 'function') {
+          // One commit, locks held, the skill gate judged inside them: the
+          // same machinery the link path uses, with no edits to make.
+          await asEntryExists(() => locking.moveWithEdits!(src, dest, [], summary, underLockSkillCheck));
+        } else {
+          // A filesystem without the one-commit move: the checks, then the
+          // move (the gap between them is the window the locks would close).
+          await underLockSkillCheck();
+          await asEntryExists(() => fs.moveFile(src, dest));
+        }
       } else {
         // The move and every link edit, one commit. Under the locks, each page
         // is checked to still hold the bytes its edit was computed from.
@@ -4112,18 +4135,8 @@ export function registerWorkspaceTools(
               throw new ToolError(`"${e.lockAt}" changed while the move was being planned, so nothing was moved. Run the move again.`, 409);
             }
           }
-          // Under the locks the move really holds: the verdict that counts.
-          if (skillMoveRoot !== null) {
-            await skillGate?.assertMoveAllowed(
-              skillMoveRoot,
-              src,
-              dest,
-              (rel) => accessControl.canRead(workspaceIdForBranch(branch), ctx.user.email, rel),
-            );
-          }
+          await underLockSkillCheck();
         };
-        const summary = `Move ${src} to ${dest}`.slice(0, 200);
-        const locking = fs as LocalFilesystem & { moveWithEdits?: LockingFilesystem['moveWithEdits'] };
         try {
           if (typeof locking.moveWithEdits === 'function') {
             await asEntryExists(() => locking.moveWithEdits!(src, dest, edits, summary, check));

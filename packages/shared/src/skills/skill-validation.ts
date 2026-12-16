@@ -99,6 +99,7 @@ export interface SkillValidationInput {
 export const SkillErrorCode = {
   frontmatterMissing: 'frontmatter.missing',
   frontmatterUnclosed: 'frontmatter.unclosed',
+  frontmatterUtf8: 'frontmatter.utf8',
   frontmatterMapping: 'frontmatter.mapping',
   yamlParse: 'yaml.parse',
   yamlDuplicateKey: 'yaml.duplicate-key',
@@ -159,7 +160,7 @@ export function decodeSkillText(
       error: {
         ...(path !== undefined ? { path } : {}),
         field: 'frontmatter',
-        code: 'frontmatter.utf8',
+        code: SkillErrorCode.frontmatterUtf8,
         message: 'The file is not valid UTF-8 text, so it cannot be a SKILL.md.',
         correction: 'Save the file as UTF-8 text and upload it again.',
       },
@@ -489,31 +490,34 @@ export function validateSkillMarkdown(input: SkillValidationInput): SkillValidat
         // `__proto__`, and the export must keep every key the author wrote.
         const pairs: [string, string][] = [];
         for (const entry of resolved.node.items) {
-          if (!isScalar(entry.key) || typeof entry.key.value !== 'string') {
+          // An alias key resolves like a value does: `*k: v` with an anchor
+          // naming a string is a string key, not a type error.
+          const keyNode = isAlias(entry.key) ? resolveNode(entry.key)?.node : entry.key;
+          if (!isScalar(keyNode) || typeof keyNode.value !== 'string') {
             fieldError('metadata', SkillErrorCode.metadataKeyType,
               'Every metadata key must be a string.',
               'Quote the key so YAML reads it as text.',
               rangeStart(entry.key));
             continue;
           }
-          const value = stringScalar(entry.value, `metadata.${entry.key.value}`, true);
+          const value = stringScalar(entry.value, `metadata.${keyNode.value}`, true);
           if (value === 'absent') {
             fieldError('metadata', SkillErrorCode.metadataValueType,
-              `The metadata value of '${entry.key.value}' is empty. Every metadata value must be a string.`,
-              `Write a value for '${entry.key.value}', or remove the entry.`,
+              `The metadata value of '${keyNode.value}' is empty. Every metadata value must be a string.`,
+              `Write a value for '${keyNode.value}', or remove the entry.`,
               rangeStart(entry.value));
             continue;
           }
           if (value === 'not-string' || value === 'alias-unresolved') {
             if (value === 'not-string') {
               fieldError('metadata', SkillErrorCode.metadataValueType,
-                `The metadata value of '${entry.key.value}' must be a string.`,
-                `Quote the value, for example '${entry.key.value}: "text"'.`,
+                `The metadata value of '${keyNode.value}' must be a string.`,
+                `Quote the value, for example '${keyNode.value}: "text"'.`,
                 rangeStart(entry.value));
             }
             continue;
           }
-          pairs.push([entry.key.value, value.value]);
+          pairs.push([keyNode.value, value.value]);
         }
         values.metadata = Object.fromEntries(pairs);
         break;

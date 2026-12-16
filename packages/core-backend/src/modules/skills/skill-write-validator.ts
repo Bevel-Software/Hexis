@@ -205,8 +205,19 @@ export class SkillWriteGate {
 
   constructor(
     private readonly kbDirName: string,
-    private readonly layout: KbLayout,
-  ) {}
+    layout: KbLayout | (() => KbLayout),
+  ) {
+    // The layout can change while the process runs (the setup save applies
+    // one), so a holder of the ONE gate keeps judging the live names: a
+    // plain layout is pinned, a provider is asked at every judgment.
+    this.layoutOf = typeof layout === 'function' ? layout : () => layout;
+  }
+
+  private readonly layoutOf: () => KbLayout;
+
+  private get layout(): KbLayout {
+    return this.layoutOf();
+  }
 
   /**
    * The skill context of a write under the skills root: the KB-relative path,
@@ -425,16 +436,20 @@ export class SkillWriteGate {
       try {
         bytes = await readBytesStrict(path.join(workspaceDir, wsRelativePath));
       } catch (err) {
-        throw new SkillValidationError([unknownReadFailure(wsRelativePath, err)], 'The move');
+        // A denied caller learns nothing, not even that the read failed: the
+        // verdict is asked BEFORE the operational diagnostic (with the path)
+        // may leave.
+        if (readScope) await authorizeRead(readScope, moveSkillFolder(this.kbDirName, wsRelativePath), 'The move');
+        throw new SkillValidationError([unknownReadFailure(moveSkillFolder(this.kbDirName, wsRelativePath), err)], 'The move');
       }
       if (bytes === null) return null;
       const decoded = decodeSkillText(new Uint8Array(bytes), wsRelativePath);
       if (!decoded.ok) throw new SkillValidationError([decoded.error], 'The move');
       return decoded.text;
     };
-    // Every SKILL.md the move carries, KB-relative at its OLD path. A folder
-    // that cannot be listed is an operational failure, not an empty folder.
-    const moved: string[] = [];
+    // Every SKILL.md the move carries, KB-relative at its OLD path. A file
+    // source that IS a SKILL.md carries itself; a folder is walked below.
+    const moved: string[] = isSkillMd(srcRel) ? [srcRel] : [];
     const walk = async (absDir: string, rel: string): Promise<void> => {
       let entries: import('node:fs').Dirent[];
       try {
@@ -442,6 +457,8 @@ export class SkillWriteGate {
       } catch (err) {
         const code = (err as NodeJS.ErrnoException).code;
         if (code === 'ENOENT' || code === 'ENOTDIR') return;
+        // The verdict is asked before the path-naming diagnostic may leave.
+        if (readScope) await authorizeRead(readScope, `${rel}/SKILL.md`, 'The move');
         throw new SkillValidationError([unknownReadFailure(rel, err)], 'The move');
       }
       for (const e of entries) {
@@ -461,14 +478,24 @@ export class SkillWriteGate {
       if (err instanceof SkillValidationError) throw err;
       const code = (err as NodeJS.ErrnoException).code;
       if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-        // The carried set cannot even be determined: refuse the move.
+        // The carried set cannot even be determined: refuse the move, with
+        // the read verdict asked first so a denied caller stays generic.
+        if (readScope) await authorizeRead(readScope, folderOf(srcRel), 'The move');
         throw new SkillValidationError([unknownReadFailure(srcRel, err)], 'The move');
       }
-      // A missing source was refused elsewhere; a file move carries no folder.
+      // A missing source was refused elsewhere; a file move carries itself.
     }
     const refusal = await skillMoveRefusal(this.kbDirName, this.layout, readText, srcRel, destRel, moved, readScope);
     if (refusal !== null) throw refusal;
   }
+}
+
+/** The KB-relative skill folder of a workspace-relative SKILL.md read path. */
+function moveSkillFolder(kbDirName: string, wsRelativePath: string): string {
+  const rel = wsRelativePath.startsWith(`${kbDirName}/`)
+    ? wsRelativePath.slice(kbDirName.length + 1)
+    : wsRelativePath;
+  return rel === 'SKILL.md' ? '' : rel.slice(0, -'/SKILL.md'.length);
 }
 
 /** The diagnostic for a candidate nobody could read: refuse, never skip. */

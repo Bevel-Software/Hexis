@@ -3801,10 +3801,6 @@ export class WorkspaceService implements IWorkspaceService {
       }
 
       if (!(await allowEntry('file'))) continue;
-      // The skill gate is asked here: an archive entry may not land an
-      // invalid skill, and the landing's lock carries no skill validator.
-      // A refusal throws, so nothing of the archive is written.
-      await this.skillGate?.assertWritable(step.target, step.data, workspaceDir, 'The extraction', readScope);
       writes.push({ path: step.target, content: step.data });
       entryNameAt.set(step.target, step.name);
       extracted.push(step.target);
@@ -3851,6 +3847,16 @@ export class WorkspaceService implements IWorkspaceService {
       }
     }
     let sharingPending: PushNeedsAgentResolutionError | undefined;
+    // The WHOLE archive is judged as one write batch, at its final state,
+    // before anything lands: an archive that repairs a skill is judged with
+    // the entries that depend on the repair, not against the skill it
+    // replaces on disk. A refusal throws, so nothing of the archive is
+    // written (the landing's own lock carries no skill validator).
+    if (writes.length > 0 && this.skillGate) {
+      await this.skillGate
+        .writeValidator(workspaceDir, 'The extraction', readScope)
+        .runBatch!(writes, [], async () => undefined);
+    }
     // In the destination folder's turn, which `delete_folder` takes over the
     // same subtree: a folder delete running between the landing creating the
     // destination and its commit would remove the folder the files are
