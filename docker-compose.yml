@@ -169,6 +169,9 @@ services:
       # so UPDATE_CHECK=false actually reaches the app — air-gapped and
       # opt-out deployments disable the one outbound request with it.
       - UPDATE_CHECK
+      # Exact versions in every package.json a person or an agent writes
+      # (default off). Pass-through so the setting in .env reaches the app.
+      - PIN_PACKAGE_JSON_DEPENDENCIES
       # Public URLs for OAuth redirects + post-login bounces. Pass-throughs,
       # like everything optional: the defaults live in the app (same move as
       # DATABASE_URL below), which in production falls back to https://<DOMAIN>

@@ -208,6 +208,8 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
                 // the file tools and `update_branch`'s resolutions take the
                 // same one.
                 validateWrite: await getWriteValidator(branch),
+                // The deployment's content transform (package.json pinning).
+                transformWrites: deps.workspaceService.writeTransform,
                 creatorAccess: deps.creatorAccess,
                 // A batch answers once committed here, as a single file's write does; the commit queue pushes it.
                 queueBatchPush: true,

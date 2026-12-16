@@ -57,6 +57,7 @@ import { assertNoGitInternalsSegment } from '../../shared/git-internals.js';
 import { assertInsideRepo } from './repo-path.js';
 import { GitGuardedFilesystem } from './git-guarded-filesystem.js';
 import type { CreationGrantPlan, ICreatorAccess } from '../access-model/index.js';
+import type { WriteTransform } from './package-json-pin.js';
 
 /** How many times to retry a contended acquire before giving up. */
 const ACQUIRE_RETRY_ATTEMPTS = 3;
@@ -207,6 +208,14 @@ export interface LockingFilesystemContext {
    */
   validateWrite?: WriteValidator;
   /**
+   * Optional pre-disk content transform (see `package-json-pin.ts`). It runs
+   * before `validateWrite` on every whole-file write (`writeFile`,
+   * `rewriteFile`, `writeFiles`), once per operation with all of its writes,
+   * and what it answers is what the validator judges and what lands. Throw to
+   * refuse: nothing hits disk. Append, copy and move keep their bytes.
+   */
+  transformWrites?: WriteTransform;
+  /**
    * Optional creator read-grant planner (see `modules/access/creator-access`).
    * When present, a write/mkdir that starts a NEW FOLDER directly under one
    * of the three roots the acting user can't read gets an automatic `read:`
@@ -259,6 +268,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     // Runs OUTSIDE the lock first so an ordinary refusal never acquires one,
     // then again under the lock on the bytes that land (see withLock's check).
     const validate = this.lockContext.validateWrite;
+    content = await this.transformOne(inputPath, content);
     await validate?.(inputPath, content);
     // Creator read grant (see LockingFilesystemContext.creatorAccess): planned
     // BEFORE the write so the new-folder detection sees the pre-creation
@@ -314,7 +324,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       inputPath,
       () => this.rawWrite(inputPath, toWrite as FileContent),
       async () => {
-        const next = await rewrite(await this.readIfExists(inputPath));
+        const next = await this.transformOne(inputPath, await rewrite(await this.readIfExists(inputPath)));
         // The pre-disk gate judges the bytes that will land, as it does for
         // every other write, and here those exist only now.
         await validate?.(inputPath, next);
@@ -790,6 +800,12 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     for (const w of writes) assertNoGitInternalsSegment(w.path);
     for (const d of deletes) assertNoGitInternalsSegment(d);
     for (const w of writes) this.assertInsideRepo(w.path);
+    // The content transform sees the whole batch, so a manifest and the
+    // lockfile it is pinned from can arrive together. Before any plan,
+    // validator or lock: a refusal leaves nothing planned, held or on disk.
+    if (this.lockContext.transformWrites) {
+      writes = await this.lockContext.transformWrites(writes, (p) => this.readIfExists(p));
+    }
     // Creator read grants for the batch: fold any new-root-folder access.md
     // seeds into the SAME atomic batch (deduped — several files landing in
     // one new folder share one seed). Plans are computed against the
@@ -1437,6 +1453,14 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       if (isAbsence(err)) return null;
       throw err;
     }
+  }
+
+  /** `content` as the context's transform would land it at `inputPath`. */
+  private async transformOne(inputPath: string, content: FileContent): Promise<FileContent> {
+    const transform = this.lockContext.transformWrites;
+    if (!transform) return content;
+    const [out] = await transform([{ path: inputPath, content }], (p) => this.readIfExists(p));
+    return out.content;
   }
 
   /**

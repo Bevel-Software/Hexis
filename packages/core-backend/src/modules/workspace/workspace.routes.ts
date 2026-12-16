@@ -28,6 +28,7 @@ import type { KbContext } from '../../shared/kb-context.js';
 import type { AuthService } from '../auth/index.js';
 import { frontmatterHead, frontmatterHeadOfBytes, frontmatterHeadOfStart, type IAccessControl } from '../access/index.js';
 import { canReadWorkspacePath, resolveReadableMap, toKbRelative, isRolesYamlPath, assertRolesYamlParsable, decidesListing, fencedHead } from '../access-model/index.js';
+import { PackageJsonUnpinnedError } from '../kb-fs/index.js';
 import type { ICreatorAccess, IChangeReadGate } from '../access-model/index.js';
 import type { VersionControlEventBus } from '../version-control/index.js';
 import { PathTraversalError, PushNeedsAgentResolutionError, VersionControlDomainError } from '../../shared/domain-errors.js';
@@ -233,13 +234,18 @@ export function createWorkspaceRoutes(
    * keep, where the other mistake throws away bytes someone was told were
    * saved.
    *
+   * A `PackageJsonUnpinnedError` qualifies because the write it refuses throws
+   * before any byte and inside no lock of its own: the route checks before it
+   * plans a creator grant, and the write checks again inside the path's turn
+   * before the disk write. Nothing of the refused save is on disk or queued.
+   *
    * One type, not two: the move's lower-level `DestinationTakenError` never
    * reaches this layer — `moveEntry` converts it into `EntryExistsError`, the
    * refusal this surface answers 409 with — so recognising it here as well
    * would be a branch nothing can take.
    */
   function wroteNothing(err: unknown): boolean {
-    return err instanceof EntryExistsError;
+    return err instanceof EntryExistsError || err instanceof PackageJsonUnpinnedError;
   }
 
   /**
@@ -1454,6 +1460,10 @@ export function createWorkspaceRoutes(
       // (loadModel hard-throws). The dedicated App roles surface has its
       // own validate gate; this covers the raw-text editor path.
       if (isRolesYamlPath(filePath, kbDirName)) assertRolesYamlParsable(content);
+      // Refuse a manifest the deployment cannot pin before any look plans a
+      // creator grant for it: the write checks again inside the lock, because
+      // the lockfile can change meanwhile.
+      if (workspaceService.writeTransform) await workspaceService.transformWrite(id, filePath, content);
       // One turn for the whole sequence, because the DECISION spans three
       // steps that must agree about the same file: check the precondition,
       // plan a creator-access grant that COMMITS, then write. A save landing
@@ -1675,6 +1685,9 @@ export function createWorkspaceRoutes(
         chunks.push(buf);
       }
       const data = Buffer.concat(chunks);
+      // Refuse before the creator grant, as PUT /file does: the write checks
+      // again inside the turn, because the lockfile can change meanwhile.
+      if (workspaceService.writeTransform) await workspaceService.transformWrite(id, filePath, data);
       // Creator read grant, mirroring PUT /file: an upload that starts a new
       // folder at a root seeds that folder's access.md first. An upload into
       // a folder the caller cannot read never gets this far — the lock's read

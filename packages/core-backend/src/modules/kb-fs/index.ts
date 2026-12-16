@@ -19,6 +19,7 @@ export { ORIGIN_FETCH_REFSPEC, SAFE_IMPLICIT_FETCH_ARGS, cloneCredentialArgs, cl
 export type { FileChangeNotifier } from './file-change-notifier.js';
 export { GitGuardedFilesystem } from './git-guarded-filesystem.js';
 export { LockingFilesystem, MoveLockedError, MoveRacedError, PathHeldError, type LockingFilesystemContext } from './locking-filesystem.js';
+export { PackageJsonUnpinnedError, makePackageJsonPinTransform, type WriteTransform } from './package-json-pin.js';
 export { ReadOnlyFilesystem } from './read-only-filesystem.js';
 export { normalizeRepositoryAddress, sameRepository } from './remote-url.js';
 export { assertInsideRepo, assertKbDirNameFree, assertRepoRootNameFree, assertRepoRootNameFreeArgs, hasControlCharacter, isInsideRepo, normalizePathArgs } from './repo-path.js';

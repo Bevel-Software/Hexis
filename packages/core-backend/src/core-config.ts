@@ -106,6 +106,7 @@ export interface TenantConfig {
   readonly kbTemplateDir: string;
   readonly starterPacksDir: string;
   readonly updateCheckEnabled: boolean;
+  readonly pinPackageJsonDependencies: boolean;
   readonly loginPasswordEnabled: boolean;
   readonly allowedEmailDomains: string[];
   readonly secretsEncKey: string;
@@ -313,6 +314,17 @@ export class CoreConfig implements TenantConfig, ProcessConfig {
    * the phone-home; disabled, the server never makes the call.
    */
   readonly updateCheckEnabled: boolean;
+  /**
+   * `PIN_PACKAGE_JSON_DEPENDENCIES=true` pins the versions of a `package.json`
+   * that a person or an agent writes whole (file tools, editor save, upload,
+   * batch, archive landing): a range in `dependencies`, `devDependencies` or
+   * `optionalDependencies` takes the version its sibling `package-lock.json`
+   * installs, and a range no lockfile resolves refuses the write (422
+   * `package-json-unpinned`). Copies, moves and appends keep their bytes, and
+   * a save to a draft without a checkout is not pinned. For a knowledge base
+   * whose pipeline requires exact pins. Default off: bytes land as written.
+   */
+  readonly pinPackageJsonDependencies: boolean;
   /**
    * Password-login toggle for the login screen. Default enabled; set
    * `LOGIN_PASSWORD=false` to hide the method AND reject `/auth/login`
@@ -530,6 +542,8 @@ export class CoreConfig implements TenantConfig, ProcessConfig {
     this.starterPacksDir = process.env.STARTER_PACKS_DIR || defaultStarterPacksDir();
     this.updateCheckEnabled =
       (process.env.UPDATE_CHECK ?? 'true').trim().toLowerCase() !== 'false';
+    this.pinPackageJsonDependencies =
+      (process.env.PIN_PACKAGE_JSON_DEPENDENCIES ?? '').trim().toLowerCase() === 'true';
     this.allowedEmailDomains = parseEmailDomainList(process.env.ALLOWED_EMAIL_DOMAINS || '');
     // Which variable actually supplied the key decides whose name a bad key
     // is reported under: a legacy deploy still on the fallback chain must be

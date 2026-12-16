@@ -47,6 +47,7 @@ import { KbSyncService } from '../modules/kb-sync/kb-sync.service.js';
 import { StoreBranchSync } from '../modules/version-control/store-branch-sync.js';
 import { fetchInstant } from '../modules/workspace/fetch-instant.js';
 import { NodeFs } from '../modules/kb-fs/node-fs.js';
+import { makePackageJsonPinTransform } from '../modules/kb-fs/index.js';
 import type { LockingFilesystemContext } from '../modules/kb-fs/index.js';
 import type { LocalFilesystem } from '@mastra/core/workspace';
 import { assertKbDirNameFree } from '../modules/kb-fs/repo-path.js';
@@ -1406,6 +1407,9 @@ async function buildCoreServices(
   // the post-switch backup reseed — but switchBranch is gone with the
   // per-branch workspace model, so the injection no longer applies.)
   workspaceService.setDiffService(diffService);
+  // Exact versions in every package.json a person or an agent writes, for a
+  // knowledge base whose pipeline refuses ranges (PIN_PACKAGE_JSON_DEPENDENCIES).
+  if (config.pinPackageJsonDependencies) workspaceService.setWriteTransform(makePackageJsonPinTransform());
   const changeRequestReviewService = new ChangeRequestReviewService(
     db,
     accessControl,
