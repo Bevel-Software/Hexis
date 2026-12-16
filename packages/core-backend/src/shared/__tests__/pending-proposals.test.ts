@@ -85,7 +85,9 @@ describe('visibleProposedFiles', () => {
     });
     const pending = visibleProposedFiles(sources, email, (p) => p.endsWith('.md'));
     await delay(20);
-    expect(readFileAtRef).toHaveBeenCalledTimes(30);
+    // All 30 candidates were offered to the pool; the one denied by the access
+    // batch never reads, so the other 29 reads have all started meanwhile.
+    expect(readFileAtRef).toHaveBeenCalledTimes(29);
     release();
     const expected = crs.slice(0, 10).flatMap((cr) => cr.touchedNodePaths.flatMap((path) => {
       const isAuthor = cr.authorId === hashEmail(email);
