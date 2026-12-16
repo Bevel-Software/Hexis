@@ -252,6 +252,9 @@ function ViewerHarness({
    * leave the guard holds while the editor has unsaved text.
    */
   unsavedGuardNav,
+  /** Filenames of dirty tabs behind the one on screen: the workspace-wide
+   *  unsaved state the guard must also cover. */
+  backgroundDirtyFilenames,
 }: {
   initialContent?: string;
   /** What git reports about itself; the history views need `'ready'`. */
@@ -296,6 +299,7 @@ function ViewerHarness({
   routeSearch?: string;
   /** Renderers a deployment registers, as the enterprise overlay's `.html` one. */
   renderers?: FileRendererDef[];
+  backgroundDirtyFilenames?: string[];
   /** See `unsavedGuardNav` above. */
   unsavedGuardNav?: string;
 }) {
@@ -331,11 +335,11 @@ function ViewerHarness({
     retryBootstrap: () => {},
     openTabs: tab ? [tab] : [],
     activeTab: tab,
-    dirtyTabFilenames: [],
+    dirtyTabFilenames: backgroundDirtyFilenames ?? [],
     openFilePath: filePath,
     openFileContent,
     openFileSavedContent: effectiveSaved,
-    hasUnsavedFileChanges: false,
+    hasUnsavedFileChanges: (backgroundDirtyFilenames?.length ?? 0) > 0,
     pendingFileContent,
     setActiveTabContent: captureTyped ? (v: string) => setOpenFileContent(v) : () => {},
     uploadErrors: new Map(),
@@ -929,6 +933,25 @@ describe('FileViewer', () => {
     await waitFor(() => expect(screen.queryByText(/are not saved/)).toBeNull());
     expect(screen.getByTestId('location').textContent).toBe('/workspace/alice%2Fdraft');
     expect(screen.getByRole('textbox')).toHaveValue('Base content and more');
+  });
+
+  // The guard covers the whole workspace, not just the tab on screen: a
+  // draft in a background tab must hold a navigation from a clean tab too,
+  // and the question names the tab that holds the draft.
+  it('asks when a background tab holds unsaved text, naming that tab', async () => {
+    const user = userEvent.setup();
+    render(
+      <ViewerHarness
+        initialContent="Base content"
+        unsavedGuardNav="/elsewhere"
+        backgroundDirtyFilenames={['Bar.md']}
+      />,
+    );
+    await screen.findByRole('button', { name: 'leave-page' });
+
+    await user.click(screen.getByRole('button', { name: 'leave-page' }));
+    expect(await screen.findByText(/Bar\.md are not saved/)).toBeInTheDocument();
+    expect(screen.getByTestId('location').textContent).toBe('/workspace/alice%2Fdraft');
   });
 
   // WP1 regression. The document column moved: the viewer pane used to be

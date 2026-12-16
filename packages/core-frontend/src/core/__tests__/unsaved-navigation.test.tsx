@@ -43,6 +43,8 @@ function NavButtons() {
       {/* A same-place navigation: the address does not change, only the
           entry's state, the shape a tab strip re-render can produce. */}
       <button onClick={() => navigate('/a', { state: { rerender: true } })}>same-place</button>
+      {/* A hash-only step: what an in-page anchor click produces. */}
+      <button onClick={() => navigate('/a#docs')}>hash-step</button>
     </>
   );
 }
@@ -76,6 +78,9 @@ function tree(routes: React.ReactNode) {
   return (routeLocation: Location) => (
     <>
       <span data-testid="route-location">{routeLocation.pathname}</span>
+      <span data-testid="route-tail">
+        {routeLocation.hash} {routeLocation.state ? JSON.stringify(routeLocation.state) : ''}
+      </span>
       <Routes location={routeLocation}>{routes}</Routes>
     </>
   );
@@ -209,6 +214,8 @@ describe('UnsavedNavigationProvider', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Leave anyway' }));
     // Whatever the address says NOW goes through: the newest target.
     expect(await screen.findByTestId('page-c')).toBeInTheDocument();
+    // No queued duplicate asks again once the first answer went through.
+    expect(screen.queryByText(/are not saved\. Leave anyway\?/)).toBeNull();
   });
 
   it('never asks for a same-place navigation', async () => {
@@ -265,6 +272,59 @@ describe('UnsavedNavigationProvider', () => {
     fireEvent.change(screen.getByLabelText('draft-a'), { target: { value: 'draft' } });
     fireEvent.click(screen.getByRole('button', { name: 'close-editor' }));
     fireEvent.click(screen.getByRole('button', { name: 'to-b' }));
+    expect(await screen.findByTestId('page-b')).toBeInTheDocument();
+    expect(screen.queryByText(/are not saved/)).toBeNull();
+  });
+
+  it('restores the real history entry after a declined back step', async () => {
+    mountApp({ initialIndex: 1 });
+    await makeDirty();
+    fireEvent.click(screen.getByRole('button', { name: 'history-back' }));
+    expect(await question()).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitForTracked(() => expect(screen.getByTestId('route-location').textContent).toBe('/a'));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    // The declined step must not have rewritten history: back again reaches
+    // /home, the page that was behind the editor. Replacing the entry the
+    // popstate landed on would erase it for good.
+    fireEvent.click(screen.getByRole('button', { name: 'history-back' }));
+    expect(await question()).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Leave anyway' }));
+    expect(await screen.findByTestId('page-home')).toBeInTheDocument();
+  });
+
+  it('refreshes the held baseline on a same-place navigation and never asks for a hash-only step', async () => {
+    mountApp();
+    await makeDirty();
+    // A same-place navigation (new entry state) while no question is open:
+    // the held baseline must follow it, so a later decline restores the
+    // newest state and not a stale one.
+    fireEvent.click(screen.getByRole('button', { name: 'same-place' }));
+    fireEvent.click(screen.getByRole('button', { name: 'to-b' }));
+    expect(await question()).toBeInTheDocument();
+    expect(screen.getByTestId('route-tail').textContent).toContain('rerender');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitForTracked(() => expect(screen.getByTestId('route-location').textContent).toBe('/a'));
+
+    // A hash-only step (an in-page anchor) is the same page: it never asks,
+    // the address adopts the fragment, and the draft survives.
+    fireEvent.click(screen.getByRole('button', { name: 'hash-step' }));
+    expect(screen.queryByText(/are not saved/)).toBeNull();
+    await waitForTracked(() => expect(screen.getByTestId('route-tail').textContent).toContain('#docs'));
+    expect(screen.getByTestId('page-a')).toBeInTheDocument();
+    expect(screen.getByLabelText('draft-a')).toHaveValue('typed words');
+  });
+
+  it('withdraws the open question when the editor settles without an answer', async () => {
+    mountApp();
+    await makeDirty();
+    fireEvent.click(screen.getByRole('button', { name: 'to-b' }));
+    expect(await question()).toBeInTheDocument();
+    // The editor saves while the question stands: the guard clears and the
+    // navigation goes through. The open question must go with it, not stay
+    // on screen to answer Cancel into an already-completed navigation.
+    fireEvent.change(screen.getByLabelText('draft-a'), { target: { value: '' } });
     expect(await screen.findByTestId('page-b')).toBeInTheDocument();
     expect(screen.queryByText(/are not saved/)).toBeNull();
   });
