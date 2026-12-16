@@ -754,7 +754,12 @@ export async function createCoreServer(
       return (
         // The person's own writes: nothing of them is left for that person to review.
         ((await core.draftWrites.writerFor(workspaceId, lock, 'person')) as LockingFilesystem | null) ??
-        new LockingFilesystem({ basePath: await core.workspaceService.getWorkspacePath(workspaceId), contained: true }, lock)
+        new LockingFilesystem(
+          { basePath: await core.workspaceService.getWorkspacePath(workspaceId), contained: true },
+          // The deployment's content transform (package.json pinning) on the
+          // checkout path; a draft with no checkout keeps its bytes.
+          { ...lock, transformWrites: core.workspaceService.writeTransform },
+        )
       );
     },
   ));

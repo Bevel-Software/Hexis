@@ -14,6 +14,7 @@ import { realDisk } from '../../../__tests__/real-disk.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import { GitStoreObjects } from '../startup/store-tree.js';
 import { GitDraftStore, StoreLockingFilesystem, type DraftSaveRecord, type DraftSaveRows, type DraftSaveSink } from '../index.js';
+import { makePackageJsonPinTransform } from '../../kb-fs/index.js';
 import { registerWorkspaceTools } from '../workspace.tools.js';
 import { RoutineWritePolicyService } from '../routine-write-policy.js';
 import { ToolDescriptionNotes } from '../agent-access.gate.js';
@@ -339,6 +340,37 @@ describe('the read tools on a draft with no checkout', () => {
     expect([...rows.keys()]).toEqual(['KnowledgeBase/Team/Written.md']);
     const read = (await call(base, 'read_file', { path: 'KnowledgeBase/Team/Written.md' })) as { status: number; body: { content?: string } };
     expect(read.body.content).toBe('# Written by the agent\n');
+    expect(await exists(workspaceDir())).toBe(false);
+  }, 120_000);
+
+  it('saves a ranged package.json an agent writes to the draft as written, with pinning on', async () => {
+    const rows = new Map<string, DraftSaveRecord & { saveId: string }>();
+    let n = 0;
+    const saves = {
+      recordMany: async (inputs: ReadonlyArray<DraftSaveRecord>) => {
+        for (const r of inputs) rows.set(r.path, { ...r, saveId: `s${++n}` });
+      },
+      saveAt: async (_ws: string, p: string) => rows.get(p) ?? null,
+      forget: async (_ws: string, p: string) => void rows.delete(p),
+      savesOf: async (ws: string) => (ws === WS ? [...rows.values()] : []),
+    };
+    const versionControl = {
+      acquireLock: async (_w: string, b: string, p: string) => ({ acquired: true, lock: { branch: b, path: p, holderUserId: ME.id, holderName: 'Me', acquiredAt: 'a', lastHeartbeatAt: 'a', expiresAt: 'b' } }),
+      heartbeatLock: async () => ({ acquiredAt: 'a' }),
+      releaseLock: async () => undefined,
+      releaseLockNoCommit: async () => undefined,
+      releaseLockUntouched: async () => undefined,
+    };
+    const service = workspaces(saves);
+    service.setWriteTransform(makePackageJsonPinTransform());
+    const base = await start(service, { saves, versionControl });
+    // A draft with no checkout keeps its bytes: the pin transform rides the
+    // whole-file write paths, and a store save is not one.
+    const body = `${JSON.stringify({ dependencies: { a: '^1.0.0' } }, null, 2)}\n`;
+    const wrote = await call(base, 'write_file', { path: 'KnowledgeBase/Team/package.json', content: body });
+    expect(wrote.status, JSON.stringify(wrote.body)).toBe(200);
+    const read = (await call(base, 'read_file', { path: 'KnowledgeBase/Team/package.json' })) as { status: number; body: { content?: string } };
+    expect(read.body.content).toBe(body);
     expect(await exists(workspaceDir())).toBe(false);
   }, 120_000);
 

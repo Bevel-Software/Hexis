@@ -26,6 +26,7 @@ export interface TenantHostSettings {
   readonly starterPacksDir: string;
   readonly gitTimeoutMs: number;
   readonly updateCheckEnabled: boolean;
+  readonly pinPackageJsonDependencies: boolean;
   /** See `tenant-secrets.ts`. */
   readonly masterKey: string;
   /**
@@ -197,6 +198,7 @@ export function tenantConfigFrom(record: TenantRecord, settings: TenantHostSetti
     kbTemplateDir: settings.kbTemplateDir,
     starterPacksDir: settings.starterPacksDir,
     updateCheckEnabled: settings.updateCheckEnabled,
+    pinPackageJsonDependencies: settings.pinPackageJsonDependencies,
     allowedEmailDomains,
     trustProxy: settings.trustProxy,
     gitTimeoutMs: settings.gitTimeoutMs,
@@ -307,6 +309,7 @@ export function tenantHostEnv(env: NodeJS.ProcessEnv = process.env): TenantHostE
     gitTimeoutMs:
       Number.isFinite(gitTimeout) && gitTimeout > 0 && gitTimeout <= MAX_TIMER_MS ? gitTimeout : DEFAULT_GIT_TIMEOUT_MS,
     updateCheckEnabled: (env.UPDATE_CHECK ?? 'true').trim().toLowerCase() !== 'false',
+    pinPackageJsonDependencies: (env.PIN_PACKAGE_JSON_DEPENDENCIES ?? '').trim().toLowerCase() === 'true',
     idleMinutes: Number.isFinite(idle) && idle > 0 ? idle : 30,
     stateBackend: workersFromEnv(env).stateBackend,
     workerSlot: (env.SERVER_WORKER_SLOT || '').trim() || undefined,

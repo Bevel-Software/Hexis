@@ -4371,8 +4371,21 @@ export function registerWorkspaceTools(
 
       const writes: { path: string; content: Buffer }[] = [];
       const outcomes: Record<string, unknown>[] = [];
-      /** The `files` entry of each write handed to the batch, so a verdict under the lock can revise it. */
-      const entryOf = new Map<{ path: string; content: Buffer }, Record<string, unknown>>();
+      /**
+       * The `files` entry of each write handed to the batch, so a verdict under
+       * the lock can revise it. Kept by PATH, one slot per write of that path in
+       * upload order, and taken from the front in the recheck: the batch's
+       * content transform may REPLACE a write object (a pinned package.json),
+       * so an entry keyed by the object itself would not be found again under
+       * the lock. Two entries for one path (a zip may carry a name twice) keep
+       * their own slots and their own verdicts.
+       */
+      const entryOf = new Map<string, Record<string, unknown>[]>();
+      const rememberEntry = (writePath: string, entry: Record<string, unknown>): void => {
+        const slots = entryOf.get(writePath);
+        if (slots === undefined) entryOf.set(writePath, [entry]);
+        else slots.push(entry);
+      };
       /**
        * Record on `entry` that its path will not land, as `refuseEntry` says it
        * — an error that is no verdict about the path goes on, failing the whole
@@ -4403,7 +4416,7 @@ export function registerWorkspaceTools(
           await judge.entry(wsPathOf, 'file');
           const write = { path: wsPathOf, content: item.content };
           writes.push(write);
-          entryOf.set(write, entry);
+          rememberEntry(write.path, entry);
         } catch (err) {
           if (err instanceof ArchiveRefusedError) throw err;
           refuse(entry, wsPathOf, err);
@@ -4425,7 +4438,7 @@ export function registerWorkspaceTools(
       ): Promise<{ path: string; content: Buffer }[]> => {
         const kept: { path: string; content: Buffer }[] = [];
         for (const write of pending) {
-          const entry = entryOf.get(write) as Record<string, unknown>;
+          const entry = entryOf.get(write.path)!.shift()!;
           try {
             // What is on disk at and above the target: a link already there
             // must not redirect these bytes, and the git folder is no target.
@@ -4457,7 +4470,7 @@ export function registerWorkspaceTools(
       // judge says so.
       const refusedAtLock = (wsPath: string, err: unknown): void => {
         judge.refusedAtLock(wsPath, err);
-        for (const [write, entry] of entryOf) if (write.path === wsPath) refuse(entry, wsPath, err);
+        for (const entry of entryOf.get(wsPath) ?? []) refuse(entry, wsPath, err);
       };
       if (writes.length > 0) {
         // `writeFiles` lands the whole set as ONE commit and takes a Buffer as
