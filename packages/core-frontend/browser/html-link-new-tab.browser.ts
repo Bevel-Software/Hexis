@@ -20,8 +20,26 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 /** The origin the stand-in app is served from, so the tab the link opens has a real address to be read back. */
 const ORIGIN = 'http://app.test';
-const PAGE_URL = `${ORIGIN}/workspace/main/knowledge-base/Dashboards/Roadmap.html`;
-const TARGET_URL = `${ORIGIN}/workspace/main/knowledge-base/Plans/roadmap.md`;
+/**
+ * One space, the whole of the repository, as `/api/spaces` names it. The
+ * page and the file it links to are in it, so both have an address: a file
+ * in no space has none, and a link to it opens nothing.
+ */
+const SPACE = {
+  id: 'sp-company',
+  app: 'knowledge',
+  name: 'Company',
+  description: '',
+  owned: false,
+  kind: 'space',
+  source: 'hexis',
+  repositoryKey: 'primary',
+  defaultBranch: 'main',
+  folder: '',
+  mirror: null,
+} as const;
+const PAGE_URL = `${ORIGIN}/knowledge/Company/Dashboards/Roadmap.html`;
+const TARGET_URL = `${ORIGIN}/knowledge/Company/Plans/roadmap.md`;
 
 let pageBundle: string | undefined;
 async function bundle(): Promise<string> {
@@ -63,19 +81,20 @@ async function serve(page: Page): Promise<void> {
   });
 }
 
-async function mount(page: Page) {
+async function mount(page: Page, spaces: (typeof SPACE)[] = [SPACE]) {
   await serve(page);
   await page.goto(PAGE_URL);
   await page.addScriptTag({ content: await bundle() });
-  await page.evaluate(() =>
+  await page.evaluate((spaces) =>
     window.mountHtmlPage({
       content:
         '<h1 id="title">Roadmap</h1>' +
         '<p><a id="plan" href="../Plans/roadmap.md">The plan</a> · <a id="here" href="#title">Top</a></p>',
       filePath: 'knowledge-base/Dashboards/Roadmap.html',
       pagePath: 'Dashboards/Roadmap.html',
+      spaces,
     }),
-  );
+  spaces);
   const frame = page.frameLocator('iframe');
   await expect(frame.locator('#plan')).toBeVisible();
   return frame;
@@ -92,7 +111,7 @@ test('a click on a link to another file opens that file in a new tab, and this t
   const tab = await opened;
   await tab.waitForLoadState();
   expect(tab.url()).toBe(TARGET_URL);
-  await expect(tab.locator('#opened')).toHaveText('/workspace/main/knowledge-base/Plans/roadmap.md');
+  await expect(tab.locator('#opened')).toHaveText('/knowledge/Company/Plans/roadmap.md');
   // This tab: same address, same page, the frame still showing the document.
   expect(page.url()).toBe(PAGE_URL);
   await expect(frame.locator('#title')).toHaveText('Roadmap');
@@ -109,4 +128,17 @@ test('a link to a section of the same page scrolls in place and opens nothing', 
   await page.waitForTimeout(300);
   expect(opened).toBe(0);
   expect(page.url()).toBe(PAGE_URL);
+});
+
+test('a link to a file in no space opens nothing: such a file has no address', async ({ page }) => {
+  const frame = await mount(page, []);
+  let opened = 0;
+  page.context().on('page', () => {
+    opened += 1;
+  });
+  await frame.locator('#plan').click();
+  await page.waitForTimeout(300);
+  expect(opened).toBe(0);
+  expect(page.url()).toBe(PAGE_URL);
+  await expect(frame.locator('#title')).toHaveText('Roadmap');
 });
