@@ -1477,7 +1477,7 @@ export function createWorkspaceRoutes(
       // Refuse a manifest the deployment cannot pin before any look plans a
       // creator grant for it: the write checks again inside the lock, because
       // the lockfile can change meanwhile. Only for a caller the at-ref write
-      // rule lets through — the preflight's 422 tells them what the branch's
+      // rule lets through: the preflight's 422 tells them what the branch's
       // lockfile resolves, and the lock's 403 must be the first answer a
       // caller who cannot write the file at all gets.
       if (
