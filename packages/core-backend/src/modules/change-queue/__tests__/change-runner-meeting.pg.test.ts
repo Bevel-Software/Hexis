@@ -70,8 +70,10 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner meeting a change that reached git',
       fs.writeFileSync(file, text);
       git(work, 'hash-object', '-w', file);
     });
-    const differs = vi.fn(async () => {
+    const differs = vi.fn(async (entry: ChangeQueueEntry) => {
       order.push('differs');
+      // The nodes do not read the branch while an entry waits, and nobody asks them a second time.
+      expect(await queue.byId(entry.id)).toMatchObject({ status: 'applied' });
     });
     const runner = new ChangeRunner({
       queue,

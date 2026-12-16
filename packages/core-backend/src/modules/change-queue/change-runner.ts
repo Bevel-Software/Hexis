@@ -65,7 +65,7 @@ export interface ChangeRunnerDeps {
      * pass: the entry is settled either way, and the queue goes on (C11).
      */
     conflict: (entry: ChangeQueueEntry, item: ChangeQueueItem & { content: string }, theirs: string) => Promise<void>;
-    /** Told when what the branch holds is not what the entry said: the nodes read it again. */
+    /** Told, once the entry is settled, when what the branch holds is not what the entry said: the nodes read it again. */
     differs: (entry: ChangeQueueEntry) => Promise<void>;
     /**
      * Keep a text in the repository's objects under its content id. A text
@@ -149,8 +149,10 @@ export class ChangeRunner {
       const entry = await this.deps.queue.claimNext(workspaceId);
       if (!entry) return;
       try {
-        const commit = await this.apply(entry);
+        const { commit, differs } = await this.apply(entry);
         await this.deps.queue.markApplied(entry.id, { commitSha: commit });
+        // Only now: the nodes do not read the branch while an entry waits for it.
+        if (differs) await this.deps.meeting!.differs(entry);
         if (commit) await this.deps.committed?.(entry, commit);
       } catch (err) {
         if (err instanceof ClaimLost) {
@@ -170,8 +172,8 @@ export class ChangeRunner {
     }
   }
 
-  /** Put the entry's files into the working tree and commit them. */
-  private async apply(entry: ChangeQueueEntry): Promise<string | null> {
+  /** Put the entry's files into the working tree and commit them. `differs`: the branch does not hold what the entry said. */
+  private async apply(entry: ChangeQueueEntry): Promise<{ commit: string | null; differs: boolean }> {
     const dir = await this.deps.checkoutDir(entry);
     const at = (repoPath: string): string => path.join(dir, ...repoPath.split('/'));
     const touched: string[] = [];
@@ -187,9 +189,7 @@ export class ChangeRunner {
     // Still this runner's, asked just before the commit: an entry taken back
     // from a runner that was thought gone is the other runner's to commit.
     if (touched.length > 0 && !(await this.deps.queue.holds(entry))) throw new ClaimLost();
-    const commit = touched.length > 0 ? await this.deps.commit(entry, touched) : null;
-    if (differs) await this.deps.meeting!.differs(entry);
-    return commit;
+    return { commit: touched.length > 0 ? await this.deps.commit(entry, touched) : null, differs };
   }
 
   /**
