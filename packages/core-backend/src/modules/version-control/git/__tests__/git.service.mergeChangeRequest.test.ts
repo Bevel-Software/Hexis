@@ -55,6 +55,7 @@ async function seed(root: string, baseFiles: Record<string, string>) {
   await runGit(seedDir, ['init', '-b', BASE]);
   await runGit(seedDir, ['remote', 'add', 'origin', upstream]);
   for (const [name, content] of Object.entries(baseFiles)) {
+    await fs.mkdir(path.dirname(path.join(seedDir, name)), { recursive: true });
     await fs.writeFile(path.join(seedDir, name), content);
   }
   await runGit(seedDir, ['add', '-A']);
@@ -1011,5 +1012,32 @@ describe('GitService.mergeChangeRequest: the source commit the caller names', ()
     expect(result.kind).toBe('merged');
     const merged = (await gitOut(upstream, ['ls-tree', '-r', '--name-only', BASE])).split('\n');
     expect(merged).toEqual(expect.arrayContaining(['approved.md', 'second.md']));
+  });
+
+  it('bumps a changed skill in the merge commit when the target is the default branch only', async () => {
+    const skill = (v: string) => `---\nname: rfi\ndescription: RFI.\nmetadata:\n  version: ${v}\n  author: Jane Doe\n---\n`;
+    const rfi = 'Skills/Sales/rfi/SKILL.md';
+    const { upstream, baseWsId, baseRepo } = await seed(root, { [rfi]: skill('1.0.0') });
+    for (const name of ['alice/edit', 'alice/bumped']) {
+      await pushFeatureBranch(root, upstream, name, async (dir) => {
+        await fs.writeFile(path.join(dir, `Skills/Sales/rfi/${name.slice(6)}.md`), `${name}\n`);
+        if (name === 'alice/bumped') await fs.writeFile(path.join(dir, rfi), skill('1.1.0'));
+      });
+    }
+    const asDefault = testKbContext({ branchModel: { defaultBranch: BASE, protectedBranches: [BASE] } });
+    const shown = async () => gitOut(baseRepo, ['show', `origin/${BASE}:${rfi}`]);
+
+    const other = new GitService(stubWorkspaceService(baseWsId, baseRepo), new VersionControlHooks(), testKbContext());
+    await other.mergeChangeRequest(baseWsId, 'alice/edit', BASE, { subject: 'Edit (#1)', body: 'x' }, USER);
+    expect(await shown()).toBe(skill('1.0.0'));
+
+    await runGit(baseRepo, ['push', '-f', 'origin', `HEAD~1:refs/heads/${BASE}`]);
+    const git = new GitService(stubWorkspaceService(baseWsId, baseRepo), new VersionControlHooks(), asDefault);
+    // A change that has its own bump keeps it.
+    await git.mergeChangeRequest(baseWsId, 'alice/bumped', BASE, { subject: 'Bump (#2)', body: 'x' }, USER);
+    expect(await shown()).toBe(skill('1.1.0'));
+    const edit = await git.mergeChangeRequest(baseWsId, 'alice/edit', BASE, { subject: 'Edit (#1)', body: 'x' }, USER);
+    expect(edit.kind).toBe('merged');
+    expect(await shown()).toBe(skill('1.1.1'));
   });
 });

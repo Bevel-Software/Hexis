@@ -21,7 +21,8 @@ import type {
   ShareChangesRequest,
   WorkingTreeStatus,
 } from '@bevel-software/platform-shared';
-import { isFolderPlaceholder, isOwnBranch } from '@bevel-software/platform-shared';
+import { PLUGIN_MANIFEST_FILE, isFolderPlaceholder, isOwnBranch } from '@bevel-software/platform-shared';
+import { planVersionBumps } from '../../skills/version-bump.js';
 import { mergeCommitMessageNames } from './merge-commit.js';
 import type { FetchOptions, WorkspaceService } from '../../workspace/index.js';
 import type { VersionControlHooks, CommitValidationContext } from '../version-control-hooks.js';
@@ -2734,6 +2735,10 @@ export class GitService implements IGitService {
         // tree as it is; the reset of a later attempt or a later pull reports
         // their removal like any other move.
         const mergedPaths = staged.split('\0').filter(Boolean);
+        if (targetBranch === this.kb.defaultBranch) {
+          // The bumps are part of this merge's write set: report their paths like any other.
+          for (const p of await this.bumpChangedVersions(cwd, mergedPaths)) if (!mergedPaths.includes(p)) mergedPaths.push(p);
+        }
         this.accessControl?.filesChanged(baseWorkspaceId, mergedPaths);
 
         await this.git(cwd, [
@@ -2764,6 +2769,34 @@ export class GitService implements IGitService {
         `merge push to "${targetBranch}" kept being rejected after ${MAX_ATTEMPTS} attempts (base moving concurrently)`,
       );
     });
+  }
+
+  /**
+   * Fold the patch bumps of every changed skill and plugin into the staged
+   * merge (see `planVersionBumps`): a skill's declared version moves forward
+   * when its content changes, so a load by version stays unique. Best
+   * effort: a bump that cannot be worked out is logged and the merge lands
+   * without it. Returns the bumped paths.
+   */
+  private async bumpChangedVersions(cwd: string, changedPaths: readonly string[]): Promise<string[]> {
+    try {
+      const { stdout: listed } = await this.git(cwd, ['ls-files', '-z']);
+      const bumps = await planVersionBumps(this.kb, {
+        changedPaths,
+        manifestPaths: listed.split('\0').filter((p) => p.endsWith(`/${PLUGIN_MANIFEST_FILE}`)),
+        readBase: (p) => this.git(cwd, ['show', `HEAD:${p}`]).then((r) => r.stdout, () => null),
+        readNext: (p) => fs.readFile(path.join(cwd, p), 'utf-8').catch(() => null),
+      });
+      for (const bump of bumps) await fs.writeFile(path.join(cwd, bump.path), bump.content);
+      if (bumps.length > 0) {
+        await this.git(cwd, ['add', '--', ...bumps.map((b) => b.path)]);
+        log.info('merge bumps versions', { bumps: bumps.map((b) => `${b.path} ${b.from} -> ${b.to}`) });
+      }
+      return bumps.map((b) => b.path);
+    } catch (err) {
+      log.warn('merge version bump skipped:', { error: err instanceof Error ? err.message : String(err) });
+      return [];
+    }
   }
 
   /**

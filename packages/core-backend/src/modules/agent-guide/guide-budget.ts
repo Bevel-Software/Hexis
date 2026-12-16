@@ -90,7 +90,10 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
 });
 
 /**
- * Every core section at once: what `section: "all"` returns. 24,400 since
+ * Every core section at once: what `section: "all"` returns. 24,425 since
+ * `skills` says an applied change bumps each touched skill's version (about
+ * 15: the bump is otherwise invisible, and an agent could read a moved
+ * version as its own edit being lost); 24,400 since
  * `access-control` says that approving a change takes `write`, not `owner`,
  * with the one more approval a moved file takes, and that rules which already
  * do what was asked get no change offered (about 65: agents asked who may
@@ -134,7 +137,7 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
  * README); 23,000 since the `onboarding` section (about 1,200) was added;
  * 21,500 before.
  */
-export const WHOLE_GUIDE_TOKEN_BUDGET = 24_400;
+export const WHOLE_GUIDE_TOKEN_BUDGET = 24_425;
 
 /** One task: the start section plus the sections it routes the task to. */
 export const TASK_TOKEN_BUDGET = 6_000;
