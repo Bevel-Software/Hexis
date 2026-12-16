@@ -178,7 +178,7 @@ export function useGitState(workspaceId: string | null): GitContextValue {
         if (!wid) break;
         try {
           // Status is a cheap local call and is the ONLY thing the branch
-          // switcher's mid-switch label waits on — fire it up front so it
+          // switcher's mid-switch label waits on, so fire it up front so it
           // resolves in a single round-trip instead of queuing behind the
           // branch-list fetch (which carries a slow server-side `git fetch`).
           const initialStatus = refreshStatus();
