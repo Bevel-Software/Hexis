@@ -61,6 +61,12 @@ interface HarnessOpts {
   tools?: ToolManualSummary[];
   /** More plugins: folder path below `Plugins/` → manifest name. */
   extraPlugins?: Record<string, string>;
+  /** Per-plugin owners: folder path below `Plugins/` → the eligible-owners list. */
+  ownersByFolder?: Record<string, PluginSummary['owners']>;
+  /** The live-accounts lookup the route fills empty owner names from. */
+  findAccountsByEmail?: (
+    emails: readonly string[],
+  ) => Promise<ReadonlyMap<string, { name: string }>>;
 }
 
 function cr(over: Partial<ChangeRequest>): ChangeRequest {
@@ -134,7 +140,8 @@ async function makeHarness(opts: HarnessOpts = {}) {
     canOwner: vi.fn(async (_w: string, email: string, p: string) =>
       (opts.owner?.[email] ?? []).includes(p),
     ),
-    eligibleOwners: async () => ({ roles: [], users: [OLGA] }),
+    eligibleOwners: async (_w: string, folder: string) =>
+      opts.ownersByFolder?.[folder] ?? { roles: [], users: [OLGA] },
     eligibleWriters: async () => ({ roles: ['Admin'], users: [] }),
     eligibleReaders: async () => ({ restricted: true, roles: ['GTM Team'], users: [OLGA] }),
   } as unknown as IAccessControl;
@@ -232,6 +239,9 @@ async function makeHarness(opts: HarnessOpts = {}) {
       provision as never,
       async (req) => (req.userEmail ? { ...ALI_USER, email: req.userEmail } : null),
       testKbContext({ kbDirName: KB }),
+      undefined,
+      undefined,
+      opts.findAccountsByEmail,
     ),
   );
 
@@ -273,6 +283,57 @@ describe('/api/plugins routes', () => {
     const body = (await res.json()) as { plugins: PluginSummary[] };
     return { status: res.status, plugins: body.plugins, raw: JSON.stringify(body) };
   };
+
+  it('fills empty owner names in one lookup over the listed plugins only', async () => {
+    const nameless = { name: '', email: OLGA.email };
+    const unknown = { name: '', email: 'unknown@example.com' };
+    const findAccounts = vi.fn(async () => new Map([[OLGA.email, { name: OLGA.name }]]));
+    const h = await makeHarness({
+      readable: { [ALI]: ['Plugins/GTM', 'Plugins/Finance/access.md'] },
+      extraPlugins: { Hidden: 'hidden' },
+      ownersByFolder: {
+        'Plugins/GTM': { roles: [], users: [nameless] },
+        'Plugins/Finance': { roles: ['Finance Team'], users: [nameless, unknown] },
+        'Plugins/Hidden': { roles: [], users: [{ name: '', email: 'hidden@example.com' }] },
+      },
+      findAccountsByEmail: findAccounts,
+    });
+    server = h.server;
+
+    const { status, plugins } = await listPlugins(h.baseUrl);
+    expect(status).toBe(200);
+    // ONE batched call, and only addresses the answer already carries. The
+    // hidden plugin's owner is never asked for, and an address listed twice
+    // (here: the same owner of two plugins) is asked for once.
+    expect(findAccounts).toHaveBeenCalledExactlyOnceWith([OLGA.email, unknown.email]);
+    // The live account's name filled in; an address with no account stays empty.
+    expect(plugins).toMatchObject([
+      { name: 'finance', canRead: false, owners: { roles: ['Finance Team'], users: [OLGA, unknown] } },
+      { name: 'gtm', canRead: true, owners: { users: [OLGA] } },
+    ]);
+  });
+
+  it('keeps the plugin list available when the owner name lookup fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // Restored in finally so a failure here cannot swallow later warnings.
+    try {
+      const owner = { name: '', email: OLGA.email };
+      const h = await makeHarness({
+        readable: { [ALI]: ['Plugins/GTM'] },
+        ownersByFolder: { 'Plugins/GTM': { roles: [], users: [owner] } },
+        findAccountsByEmail: async () => {
+          throw new Error('lookup unavailable');
+        },
+      });
+      server = h.server;
+
+      const { status, plugins } = await listPlugins(h.baseUrl);
+      expect(status).toBe(200);
+      expect(plugins).toMatchObject([{ name: 'gtm', owners: { users: [owner] } }]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
 
   it('401s both endpoints when req.userEmail is absent', async () => {
     const h = await makeHarness({ email: null });

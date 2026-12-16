@@ -865,6 +865,7 @@ export async function createCoreServer(
     core.kb,
     core.pluginLinksService,
     core.pluginRenameService,
+    (emails) => core.authService.findActiveAccountsByEmail(emails),
   ));
   // The Library's "Your teams" lens: what each group can use, sliced from
   // the catalogs the caller already sees. Same JWT gate, same fail-closed
