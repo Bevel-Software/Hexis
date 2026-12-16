@@ -751,7 +751,7 @@ export function registerVersionControlTools(
       'user the `url` for its approvers. The refusal says what it waits on only when you may read every file of ' +
       'the request, and lists as `approved` the files this call approved. ' +
       'A merge that would leave an invalid SKILL.md in a skill the request touches is also refused: the answer ' +
-      'names the rule only when you may read every file of the request, and skills the request does not touch are not rechecked. ' + +
+      'names the rule only when you may read every file of the request, and skills the request does not touch are not rechecked. ' +
       'Returns `merged` with the merge commit, or `conflicts-need-resolution` with the conflicting paths (nothing ' +
       'is merged: sync the draft with `update_branch`, resolve, and merge again). A change to `roles.yaml` is ' +
       'never carried across. A request you may not see answers 404, as `get_change_request` does.',
