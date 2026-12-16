@@ -1068,19 +1068,26 @@ export class McpService {
     });
 
     server.setRequestHandler(GetPromptRequestSchema, async (request): Promise<GetPromptResult> => {
-      // The platform's own prompt is served exactly when `prompts/list`
-      // offered it: the connection is not narrowed and no released skill
-      // takes the name — judged on the skill LIST, the same answer the
-      // listing used, never on a read that failed. A workspace's own
-      // `onboard` skill is then read like any other prompt, and a read that
-      // fails is a failed read, not a reason to serve the platform's text.
+      // The platform's own prompt is served when no workspace skill holds
+      // the name. The deliverable list answers for a valid skill; an
+      // invalid one holds the name too but is invisible to that list, so
+      // the read settles it: `skill_invalid` keeps the name for the
+      // workspace's skill, and the refusal below (the failed rules,
+      // recorded as a read) is the answer. Anything else the probe says —
+      // not-found, a read that fails — leaves the platform's text standing.
+      // A workspace skill the listing DOES show is read like any other
+      // prompt, and a read that fails there is a failed read, never a
+      // reason to serve the platform's text.
       if (offerOnboard && request.params.name === ONBOARD_PROMPT.name) {
         const released = await this.skillListOf(loopbackBearer);
         if (!released.some((s) => s.name === ONBOARD_PROMPT.name)) {
-          return {
-            description: ONBOARD_PROMPT.description,
-            messages: [{ role: 'user', content: { type: 'text', text: ONBOARD_PROMPT.text } }],
-          };
+          const held = await this.skillOf(loopbackBearer, request.params.name);
+          if (held === null || !('invalid' in held)) {
+            return {
+              description: ONBOARD_PROMPT.description,
+              messages: [{ role: 'user', content: { type: 'text', text: ONBOARD_PROMPT.text } }],
+            };
+          }
         }
       }
       const started = performance.now();
