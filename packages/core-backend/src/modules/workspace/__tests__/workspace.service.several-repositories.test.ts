@@ -207,8 +207,15 @@ describe('WorkspaceService over several repositories', () => {
     expect((await git(main, ['rev-parse', 'HEAD'])).trim()).toBe(firstMain);
     expect(await svc.readFile(primaryBranch('main'), `${KB}/first.md`)).toBe('of the first repository');
     await expect(fs.access(path.join(main, 'docs.md'))).rejects.toThrow();
-    // The first repository knows its own branch and nothing of the other's.
-    expect((await git(firstRepository, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes'])).trim().split('\n').sort()).toEqual([
+    // The first repository knows its own branch and nothing of the other's. Git 2.48 and later
+    // also write `refs/remotes/origin/HEAD` on the first fetch, a symbolic ref to origin's default
+    // branch and no branch: it is not counted.
+    const firstRefs = (await git(firstRepository, ['for-each-ref', '--format=%(refname)%09%(symref)', 'refs/heads', 'refs/remotes']))
+      .split('\n')
+      .map((line) => line.split('\t'))
+      .filter(([name, symref]) => name && !symref)
+      .map(([name]) => name);
+    expect(firstRefs.sort()).toEqual([
       'refs/heads/main',
       'refs/remotes/origin/main',
     ]);
