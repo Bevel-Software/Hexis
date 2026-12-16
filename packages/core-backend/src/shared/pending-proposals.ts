@@ -114,18 +114,27 @@ export async function visibleProposedFiles(
   await sources.workspaceService.ensureRemotesFetched(wsId).catch(() => undefined);
 
   const out: ProposedFile[] = [];
-  for (const { cr, path } of candidates) {
-    const isAuthor = !!cr.authorId && cr.authorId === authorHash;
-    // Fail closed, matching the catalog: only an explicit `true` admits a
-    // reviewer. A missing entry (the batch skipped the path, the tree could not
-    // be read) means denied, never shown.
-    if (!isAuthor && writable.get(path) !== true) continue;
+  // A few reads at a time, not one per candidate at once: each read waits on
+  // git, and a shelf of 30 proposals must not hold 30 git calls open together.
+  for (let start = 0; start < candidates.length; start += 4) {
+    const files = await Promise.all(
+      candidates.slice(start, start + 4).map(async ({ cr, path }): Promise<ProposedFile | null> => {
+        const isAuthor = !!cr.authorId && cr.authorId === authorHash;
+        // Fail closed, matching the catalog: only an explicit `true` admits a
+        // reviewer. A missing entry (the batch skipped the path, the tree could
+        // not be read) means denied, never shown.
+        if (!isAuthor && writable.get(path) !== true) return null;
 
-    const content = await readAt(sources.workspaceService, wsId, cr.branch, path);
-    // Nothing to describe: the request touched the path but the file is gone at
-    // its head (proposed then withdrawn within the branch), or unreadable.
-    if (content === null) continue;
-    out.push({ cr, path, content, isAuthor });
+        const content = await readAt(sources.workspaceService, wsId, cr.branch, path);
+        // Nothing to describe: the request touched the path but the file is gone
+        // at its head (proposed then withdrawn within the branch), or unreadable.
+        return content === null ? null : { cr, path, content, isAuthor };
+      }),
+    );
+    // Promise.all keeps candidate order even when reads finish in another order.
+    for (const file of files) {
+      if (file !== null) out.push(file);
+    }
   }
   return out;
 }
