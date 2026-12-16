@@ -8,7 +8,7 @@ export function manifest(report, root) {
   assert.equal(report.success, true, 'incomplete Vitest run');
   assert(report.testResults.length, 'empty report');
   return report.testResults.map(test => {
-    const file = relative(root, test.name);
+    const file = relative(root, test.name).replaceAll('\\', '/');
     assert(file.startsWith('src/') && test.status !== 'failed', file);
     const cases = test.assertionResults.map(({ fullName, status }) => {
       assert(fullName && ['passed', 'pending', 'skipped', 'todo'].includes(status), file + ': ' + status);
@@ -83,11 +83,12 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   } else {
     assert.equal(mode, 'collect');
     const row = { revision, label };
-    if (label !== 'checks') row.backend = manifest(read('backend.json'), backend);
+    if (label !== 'checks') row.backend = manifest(read(resolve(dir, 'backend.json')), backend);
     if (label === 'reference' || label === 'checks') {
-      row.server = manifest(read('server.json'), server);
+      row.server = manifest(read(resolve(dir, 'server.json')), server);
       assert(row.server.some(({ file }) => file.endsWith('/server-workers.pg.test.ts')));
-      row.inventory = read('inventory.json').map(({ file }) => relative(backend, file));
+      row.inventory = read(resolve(dir, 'inventory.json'))
+        .map(({ file }) => relative(backend, file).replaceAll('\\', '/'));
       assert(row.inventory.some(file => file.endsWith('.pg.test.ts')));
       if (label === 'reference') compare(row.inventory, row.backend, [row.backend]);
     }
