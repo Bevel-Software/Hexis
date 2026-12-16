@@ -35,7 +35,7 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
   /** The deployment's own connection to its git host and what it reaches; null when it has none. */
   let connection: { token: string; reaches: Array<{ fullName: string; url: string }> } | null;
 
-  const build = (opts: { seal?: boolean } = {}) => {
+  const build = (opts: { seal?: boolean; moreFolders?: string[] } = {}) => {
     const kb = testKbContext({ branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } });
     const repositories = new DbRepositoryStore(db);
     const spaces = new DbSpaceStore(db, new DbNodeStore(db));
@@ -67,6 +67,7 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       first: {
         facts: () => ({ source: firstSource, url: firstSource === 'external' ? FIRST_URL : null, defaultBranch: firstDefaultBranch }),
         folders: () => ({ knowledge: 'KnowledgeBase', skills: 'Skills', plugins: 'Plugins', dashboards: 'Dashboards' }),
+        moreFolders: opts.moreFolders,
         rootNames: async () => rootNames,
       },
     });
@@ -127,6 +128,16 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       const { service } = build();
       await service.seedFirstSpaces();
       expect((await service.list('knowledge')).map((s) => s.name)).toEqual(['Dashboards', 'KnowledgeBase']);
+    });
+
+    it('include the folders the distribution kept pages in, those that are there', async () => {
+      const { service } = build({ moreFolders: ['Agents', 'Data', 'Workflows'] });
+      await service.seedFirstSpaces();
+      expect((await service.list('knowledge')).map((s) => [s.name, s.folder])).toEqual([
+        ['Agents', 'Agents'],
+        ['Data', 'Data'],
+        ['KnowledgeBase', 'KnowledgeBase'],
+      ]);
     });
 
     it('are none on a new deployment, which has none of the folders (D114), and the first repository is still written', async () => {

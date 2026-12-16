@@ -103,6 +103,13 @@ export interface CorePorts {
    */
   kbStartupSteps?: readonly OnServerStart[];
   /**
+   * Folders at the root of the repository in which THIS distribution kept
+   * pages before spaces, beside core's own. Each that is there when a
+   * deployment gets its first spaces becomes a Knowledge space named after
+   * it, so every path in it still leads where it led. Core default: none.
+   */
+  firstSpaceFolders?: readonly string[];
+  /**
    * THIS distribution's say over the agent guide — the text `get_agent_guide`
    * and a `read_file` of the guide's name serve. Called with core's sections
    * and the layout in effect on every composition; returns the sections the

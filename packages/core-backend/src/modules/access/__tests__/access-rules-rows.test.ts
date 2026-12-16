@@ -4,7 +4,7 @@ import { AccessMutationService, AccessMutationError } from '../access-mutation.s
 import { AccessRequestsService } from '../access-requests.service.js';
 import { CreatorAccessService } from '../creator-access.js';
 import { UserAccessRemovalService } from '../user-access-removal.service.js';
-import { importAccessRules } from '../access-import.js';
+import { importAccessRules, rulesOfFile } from '../access-import.js';
 import {
   MemoryAccessRules,
   type AccessRequestRecord,
@@ -365,6 +365,25 @@ describe('bringing rules in from files', () => {
     });
     access.rulesChanged([]);
     expect(await access.canOnKind('nobody@acme.test', 'role', 'read')).toBe(false);
+  });
+
+  it('says the rules one file was under, its own and those of the folders above, the stricter where they disagree', async () => {
+    const known = await (await rolesGroupsOf({ roles: { Admin: [ADMIN] }, groups: { Sales: [ANA] } })).current();
+    const root = rulesOf('read:\n  - everyone\nwrite:\n  - Admin');
+    const folder = rulesOf('read:\n  - group/Sales');
+    expect(rulesOfFile('# No frontmatter\n', [root, folder], known).rules).toEqual([
+      { principal: { kind: 'group', name: 'Sales' }, verb: 'read', deny: false },
+      { principal: { kind: 'everyone' }, verb: 'read', deny: false },
+      { principal: { kind: 'role', name: 'Admin' }, verb: 'write', deny: false },
+    ]);
+    // A folder that closes itself keeps the farther grants out, and its owner in.
+    const closed = rulesOf(`owner:\n  - Ben <${BEN}>\nread:\n  - deny everyone`);
+    const own = rulesOfFile('---\nid: note\n---\n', [root, closed], known);
+    expect(own.rules).toEqual([
+      { principal: { kind: 'everyone' }, verb: 'read', deny: true },
+      { principal: { kind: 'person', email: BEN, displayName: 'Ben' }, verb: 'owner', deny: false },
+    ]);
+    expect(own.skipped.join(' ')).toContain('Admin');
   });
 
   it('writes nothing the second time', async () => {

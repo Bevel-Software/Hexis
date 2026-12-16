@@ -26,6 +26,7 @@ import {
   type RuleChangeBy,
   type RulePrincipal,
   type RuleTarget,
+  type RuleWord,
   type RuleWriter,
 } from '../access-index/index.js';
 import { activeGroups, type RolesGroupsSnapshot } from '../roles-groups/index.js';
@@ -169,6 +170,37 @@ async function writeEntries(
       else out.skipped.push(`${label}: not kept (${done.reason === 'no-node' ? 'nothing is at this path' : 'the principal does not exist'})`);
     }
   }
+}
+
+/** One rule a file was under. */
+export interface FileRule extends RuleWord {
+  readonly principal: RulePrincipal;
+}
+
+/**
+ * The rules one file was under, from its own frontmatter and the `access.md`
+ * of every folder above it (`above`, farthest first), as the rules of a
+ * single node: for a distribution that takes a file out of git and keeps it
+ * as a node of no space. A plugin's group is not kept: it is none before the
+ * spaces are made.
+ */
+export function rulesOfFile(text: string, above: readonly string[], known: RolesGroupsSnapshot): { rules: FileRule[]; skipped: string[] } {
+  const skipped: string[] = [];
+  let entries = parseOwnAccessEntries(text) ?? emptyEntries();
+  for (const folder of [...above].reverse()) {
+    const parsed = parseAccessFile(folder, 'access.md');
+    if (parsed.ok) entries = foldAbove(entries, parsed.file.entries, 'a folder above', skipped);
+    else skipped.push(...parsed.errors);
+  }
+  const rules = KNOWN_VERBS.flatMap((verb) =>
+    entries[verb].flatMap((entry) => {
+      const principal = rulePrincipalOf(entry, known, new Set());
+      if (principal) return [{ principal, verb, deny: entry.deny }];
+      skipped.push(`'${entry.kind === 'user' ? entry.email : entry.displayRole}' names no role or group, so its rule is not kept`);
+      return [];
+    }),
+  );
+  return { rules, skipped };
 }
 
 function dirOf(path: string): string {

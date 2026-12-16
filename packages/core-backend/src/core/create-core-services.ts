@@ -1787,6 +1787,7 @@ async function buildCoreServices(
         plugins: kb.layout.pluginsDir,
         dashboards: 'Dashboards',
       }),
+      moreFolders: ports.firstSpaceFolders,
       rootNames: async () => {
         // No repository from before spaces: no root, so no name a space could clash with.
         if (!firstRepository) return [];

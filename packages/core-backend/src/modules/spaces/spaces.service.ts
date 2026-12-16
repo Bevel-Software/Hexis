@@ -182,6 +182,8 @@ export interface SpacesServiceDeps {
     facts: () => FirstRepositoryFacts;
     /** The folders the first spaces are: knowledge, skills, plugins, and the dashboards folder. */
     folders: () => { knowledge: string; skills: string; plugins: string; dashboards: string };
+    /** Folders the distribution kept pages in besides those, each a Knowledge space too when it is there. */
+    moreFolders?: readonly string[];
     /** The names of the files and folders at the root of the first repository's default branch. */
     rootNames: () => Promise<readonly string[]>;
     /**
@@ -387,6 +389,7 @@ export class SpacesService {
         { app: 'skills', folder: folders.skills },
         { app: 'skills', folder: folders.plugins },
         { app: 'knowledge', folder: folders.dashboards },
+        ...(this.deps.first.moreFolders ?? []).map((folder) => ({ app: 'knowledge' as const, folder })),
       ] satisfies Array<{ app: SpaceApp; folder: string }>
     ).filter(({ folder }) => rootNames.has(folder));
     if (wanted.length === 0) {

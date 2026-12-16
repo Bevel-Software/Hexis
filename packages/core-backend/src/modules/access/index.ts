@@ -11,6 +11,8 @@ export type { AccessDecisionSource, AccessTargetKind, HolderChange, HolderChange
 export type { AccessMutationService, IAccessMutation, TargetKind } from './access-mutation.service.js';
 // Who may change the rules of a path: the one rule every surface asks.
 export { mayChangeRules } from './access-mutation.service.js';
+// For a distribution that keeps files of its own as nodes: the rules such a file was under in git.
+export { rulesOfFile, type FileRule } from './access-import.js';
 export type { AccessRequestsService, AccessRequestSummary, IAccessRequests } from './access-requests.service.js';
 export { accessRoster, resolveAccessView } from './access-view.js';
 // What the agent's `get_access` and `set_access` run.
