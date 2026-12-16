@@ -349,6 +349,9 @@ describe('skill usage routes: degraded sources', () => {
     const base = await listen(makeApp(deps, { as: 'alice@example.com' }));
     const res = await fetch(`${base}/api/skill-usage`);
     expect(res.status).toBe(503);
+    // Every answer of this route carries the marker, so the browser can
+    // exempt this deliberate 503 from the maintenance-overlay signal.
+    expect(res.headers.get('x-hexis-skill-usage')).toBe('result');
   });
 });
 
