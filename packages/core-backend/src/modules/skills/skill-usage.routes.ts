@@ -50,6 +50,10 @@ async function pluginUsage(
   stats: ReadonlyMap<string, SkillUsageStats>,
 ) {
   const membership = await links.membership();
+  // A degraded read serves empty maps as a stand-in. Answering zeros for
+  // every plugin off them would dress a broken index up as an unused one,
+  // so the totals are omitted, like an index that failed to answer at all.
+  if (membership.degraded) throw new Error('the plugin link index is degraded');
   const folders = [...membership.byPlugin];
   if (folders.length === 0) return [];
   // Match GET /api/plugins' canRead verdict, not access to the access.md file.

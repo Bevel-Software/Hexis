@@ -66,6 +66,13 @@ export interface LinkMembership {
    * read from the value's `folder`, never from the key.
    */
   byPlugin: Map<string, PluginLinks>;
+  /**
+   * The build behind this answer degraded (no workspace yet), so the maps
+   * are a stand-in for the real links, not an empty catalog. A caller that
+   * must not count on a degraded read checks this flag instead of trusting
+   * the shape. Absent from a successful build.
+   */
+  degraded?: boolean;
 }
 
 /**
@@ -158,8 +165,9 @@ export class PluginLinkIndex implements IPluginLinkIndex {
     const built = await this.build();
     // A degraded read (no workspace yet) is served but not stored — the same
     // reasoning as the plugin index: caching a failure hides every link for
-    // a full TTL after its cause is gone.
-    if (built === null) return { bySkill: new Map(), byPlugin: new Map() };
+    // a full TTL after its cause is gone. The flag keeps the stand-in from
+    // reading as an empty catalog.
+    if (built === null) return { bySkill: new Map(), byPlugin: new Map(), degraded: true };
     this.cache.set(built, token);
     return built;
   }
