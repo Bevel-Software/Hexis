@@ -470,7 +470,8 @@ export function linkedFileUrl(target: Extract<KbHref, { kind: 'workspace' }>, on
   if (target.rooted && target.branch === null) {
     const { kbDirName, outside } = currentSpaceAddresses();
     const written = target.path.startsWith(`${kbDirName}/`) ? target.path.slice(kbDirName.length + 1) : target.path;
-    const there = addressOfSpacePath(target.path, onBranch) ?? outside?.(written);
+    // With the kb folder in front or without it: people leave it out.
+    const there = addressOfSpacePath(`${kbDirName}/${written}`, onBranch) ?? outside?.(written);
     if (there) return there;
   }
   return kbFileUrl(onBranch, target.path);
