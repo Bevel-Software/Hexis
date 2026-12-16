@@ -706,7 +706,7 @@ describe('ToolManualService', () => {
     release();
 
     const [local] = await Promise.all([registration, service.listAllSummaries({ fresh: true })]);
-    expect(display.map((tool) => tool.name)).not.toContain('loc');
+    expect(display.map((tool) => tool.name).sort()).toEqual(['billing', 'weather']);
     expect(returnedWhileHeld).toBe(false);
     expect(local).toEqual([{ slug: 'loc', name: 'loc', path: 'Plugins/loc.tool' }]);
   });
