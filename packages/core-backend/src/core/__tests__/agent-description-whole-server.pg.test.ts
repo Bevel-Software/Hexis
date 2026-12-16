@@ -23,7 +23,7 @@ async function eventually<T>(what: string, check: () => Promise<T | null | undef
   }
 }
 
-// Was pinned (see test-reports/agent-description.md); passes since the copy no
+// Was pinned; passes since the copy no
 // longer runs as the services are built. What it was: the one copy of the former
 // file runs as the services are built (`create-core-services.ts`, `void
 // agentDescription.importOnce(() => readFormerDescriptionFile(...))`), and

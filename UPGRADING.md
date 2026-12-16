@@ -27,6 +27,10 @@ steps, but the first start after an upgrade can take a little longer.
 
 ### Before you upgrade to spaces (next release)
 
+- **Back up the database and the backups volume first** (see
+  [Backups](#backups)). This release moves the content into the database and
+  commits to your repository once. There is no way back to an older version
+  without that backup.
 - **Stop the old version before the new one starts.** The old version cannot
   save a file against the new database: a rolling update, which keeps the
   old container running until the new one is healthy, makes every save on it
