@@ -90,7 +90,12 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
 });
 
 /**
- * Every core section at once: what `section: "all"` returns. 24,400 since
+ * Every core section at once: what `section: "all"` returns. 24,550 since
+ * `drafts-and-change-requests` says an apply that would leave an invalid
+ * `SKILL.md` in a skill the request touches is refused, naming the rule only
+ * when the caller may read every file of the request (about 55); 24,500 since
+ * `drafts-and-change-requests` said the refusal names the rule (about 45);
+ * 24,400 since
  * `access-control` says that approving a change takes `write`, not `owner`,
  * with the one more approval a moved file takes, and that rules which already
  * do what was asked get no change offered (about 65: agents asked who may
@@ -134,7 +139,7 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
  * README); 23,000 since the `onboarding` section (about 1,200) was added;
  * 21,500 before.
  */
-export const WHOLE_GUIDE_TOKEN_BUDGET = 24_400;
+export const WHOLE_GUIDE_TOKEN_BUDGET = 24_550;
 
 /** One task: the start section plus the sections it routes the task to. */
 export const TASK_TOKEN_BUDGET = 6_000;

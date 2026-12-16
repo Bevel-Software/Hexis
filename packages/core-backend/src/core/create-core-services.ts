@@ -112,6 +112,8 @@ import { makeRolesYamlWriteValidator } from '../modules/access-model/index.js';
 // The implementations, from their files: the module entries offer them as
 // types only, so nothing that imports an entry loads a service.
 import { SkillService } from '../modules/skills/skills.service.js';
+import { SkillWriteGate, SkillValidationError } from '../modules/skills/index.js';
+import { validateSkillMarkdown } from '@bevel-software/platform-shared';
 import { PendingSkillsService } from '../modules/skills/pending-skills.service.js';
 import { ToolManualService } from '../modules/tool-manuals/tool-manuals.service.js';
 import { PendingToolsService } from '../modules/tool-manuals/pending-tools.service.js';
@@ -353,6 +355,8 @@ export interface CoreServices {
   changeGate: ChangeReadGate;
   routineWritePolicy: RoutineWritePolicyService;
   skillService: SkillService;
+  /** The ONE Agent Skills write gate, shared by every write boundary that can carry a skill. */
+  skillWriteGate: SkillWriteGate;
   pendingSkillsService: PendingSkillsService;
   toolManualService: ToolManualService;
   pendingToolsService: PendingToolsService;
@@ -1250,6 +1254,13 @@ async function buildCoreServices(
   // except that new folder at a root (see `access-model/change-gate.ts`).
   const changeGate = new ChangeReadGate(workspaceService, accessControl, kb, disk);
 
+  // The ONE Agent Skills write gate: the workspace service's own writes and
+  // moves, and the agent tool filesystems, all judge through this one
+  // instance. Publication (a merge) and delivery (the catalog) are gated
+  // separately.
+  const skillWriteGate = new SkillWriteGate(kbDirName, kb.layout);
+  workspaceService.setSkillWriteGate(skillWriteGate);
+
   // Per-run write restriction (by file extension). Shared by the workspace tool
   // surface (which enforces it) and the routine runner (which sets it for
   // dashboard-only `watchlist_check` runs). In-memory: a restriction lives only
@@ -1379,6 +1390,19 @@ async function buildCoreServices(
   // has ever heard of — what tells a deleted branch (410) from one that never
   // existed (404) when a bootstrap finds no such ref on origin.
   gitService.setBranchesListedListener((names) => workspaceService.noteBranchesListed(names));
+  // The publication boundary for skills: every merge into a branch judges the
+  // affected resulting skill folders of its STAGED result through THE shared
+  // validator, before the merge commit exists. A merge that would land an
+  // invalid skill is refused with the diagnostics; unrelated legacy skills
+  // are not judged, and deleting an invalid skill stays possible.
+  gitService.setSkillPublicationGate(async (skill) => {
+    const result = validateSkillMarkdown({
+      text: skill.text,
+      expectedDirectoryName: skill.folder.split('/').pop() ?? skill.folder,
+      path: skill.path,
+    });
+    if (!result.valid) throw new SkillValidationError(result.errors, 'The publication');
+  });
   const pullRequestService = new PullRequestService(
     db,
     workspaceService,
@@ -2125,6 +2149,8 @@ async function buildCoreServices(
     creatorAccess,
     loadActiveGroups,
     draftWrites,
+    skillWriteGate,
+    canRead: (workspaceId, userEmail, kbRelativePath) => accessControl.canRead(workspaceId, userEmail, kbRelativePath),
   });
   const writeAccess = ports.writeAccess ?? alwaysWritable;
   // The branch every tool call runs on is resolved by the handler, before the
@@ -2507,6 +2533,7 @@ async function buildCoreServices(
     changeGate,
     routineWritePolicy,
     skillService,
+    skillWriteGate,
     pendingSkillsService,
     toolManualService,
     pendingToolsService,

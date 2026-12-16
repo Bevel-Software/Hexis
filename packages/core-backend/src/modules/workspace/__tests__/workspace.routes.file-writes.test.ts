@@ -287,6 +287,8 @@ describe('PUT /workspace/:id/file — ifMatch', () => {
       expectedContent: 'CONTENT',
       // As the signed-in person: on a draft with no checkout the write is their save.
       author: expect.objectContaining({ email: USER.email }),
+      // The gate's read verdict: the route always threads one.
+      readScope: expect.any(Function),
     });
     expect(h.lockedPaths).toEqual([FILE]);
     // The plan still runs on a save that is going ahead: once to learn which
@@ -304,6 +306,8 @@ describe('PUT /workspace/:id/file — ifMatch', () => {
       failIfExists: false,
       expectedContent: undefined,
       author: expect.objectContaining({ email: USER.email }),
+      // The gate's read verdict: the route always threads one.
+      readScope: expect.any(Function),
     });
   });
 
@@ -346,6 +350,8 @@ describe('PUT /workspace/:id/file — ifMatch', () => {
       expectedContent: 'CONTENT',
       // As the signed-in person: on a draft with no checkout the write is their save.
       author: expect.objectContaining({ email: USER.email }),
+      // The gate's read verdict: the route always threads one.
+      readScope: expect.any(Function),
     });
   });
 
@@ -500,7 +506,7 @@ describe('the mutating verbs share one file identity', () => {
     });
 
     expect(res.status).toBe(200);
-    expect(h.moveEntryMock).toHaveBeenCalledWith(WS, `${KB}/old.md`, `${KB}/new.md`, expect.objectContaining({ email: USER.email }));
+    expect(h.moveEntryMock).toHaveBeenCalledWith(WS, `${KB}/old.md`, `${KB}/new.md`, expect.objectContaining({ email: USER.email }), expect.any(Function));
     expect(h.lockedPaths.sort()).toEqual([`${KB}/new.md`, `${KB}/old.md`]);
   });
 

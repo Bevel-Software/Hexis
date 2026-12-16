@@ -719,6 +719,9 @@ describe('registerVersionControlTools', () => {
           const inputs = JSON.stringify(t.inputs);
           expect(inputs, t.name).not.toMatch(/"(bypass|approve|unapprove)"/);
         }
+        // One concatenated string: a stray unary plus between the parts spells `NaN` into the text.
+        const mergeCr = tools.find((t) => t.name === 'merge_change_request')!;
+        expect(mergeCr.description).toContain('not rechecked. Returns `merged`');
         const mergeBranch = tools.find((t) => t.name === 'merge_branch')!;
         expect(mergeBranch.description).toMatch(/never lands a change request/);
         expect(mergeBranch.description).toMatch(/`merge_change_request` applies that one/);

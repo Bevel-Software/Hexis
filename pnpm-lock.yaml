@@ -433,6 +433,9 @@ importers:
       ai:
         specifier: ^6.0.161
         version: 6.0.238(zod@4.4.3)
+      yaml:
+        specifier: ^2.9.0
+        version: 2.9.0
     devDependencies:
       typescript:
         specifier: ^5.8.0

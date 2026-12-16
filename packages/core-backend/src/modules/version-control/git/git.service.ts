@@ -21,7 +21,12 @@ import type {
   ShareChangesRequest,
   WorkingTreeStatus,
 } from '@bevel-software/platform-shared';
-import { isFolderPlaceholder, isOwnBranch } from '@bevel-software/platform-shared';
+import {
+  decodeSkillText,
+  isFolderPlaceholder,
+  isOwnBranch,
+} from '@bevel-software/platform-shared';
+import { SkillValidationError } from '../../skills/index.js';
 import { mergeCommitMessageNames } from './merge-commit.js';
 import type { FetchOptions, WorkspaceService } from '../../workspace/index.js';
 import type { VersionControlHooks, CommitValidationContext } from '../version-control-hooks.js';
@@ -2736,6 +2741,24 @@ export class GitService implements IGitService {
         const mergedPaths = staged.split('\0').filter(Boolean);
         this.accessControl?.filesChanged(baseWorkspaceId, mergedPaths);
 
+        // The publication boundary: every affected resulting skill folder in
+        // the STAGED tree must pass the shared skill validation before the
+        // merge commit exists. Inside the attempt, so every retry judges the
+        // exact bytes it would publish. A refusal throws out of the attempt
+        // and nothing is committed or pushed: the target keeps its old tree.
+        // The refusal unwinds the merge itself: a merge left mid-flight would
+        // keep MERGE_HEAD and the staged result in the shared checkout, where
+        // they block or pollute every later operation on it. The abort takes
+        // the merged bytes off the disk unreported, so the access model is
+        // dropped, the way the conflict path above does it.
+        try {
+          await this.validateStagedSkills(cwd);
+        } catch (err) {
+          await this.git(cwd, ['merge', '--abort']).catch(() => undefined);
+          this.accessControl?.invalidate(baseWorkspaceId);
+          throw err;
+        }
+
         await this.git(cwd, [
           'commit',
           `--author=${user.name} <${user.email}>`,
@@ -2764,6 +2787,105 @@ export class GitService implements IGitService {
         `merge push to "${targetBranch}" kept being rejected after ${MAX_ATTEMPTS} attempts (base moving concurrently)`,
       );
     });
+  }
+
+  /**
+   * The Agent Skills publication gate, late-bound by the composition root:
+   * asked with each affected skill folder of the STAGED merge result, before
+   * the merge commit is created (see {@link validateStagedSkills}). Null on a
+   * directly constructed service: no gate, as before it existed.
+   */
+  private skillPublicationGate:
+    | ((skill: { folder: string; path: string; text: string }) => Promise<void>)
+    | null = null;
+
+  /** Late-bind the Agent Skills publication gate. */
+  setSkillPublicationGate(gate: (skill: { folder: string; path: string; text: string }) => Promise<void>): void {
+    this.skillPublicationGate = gate;
+  }
+
+  /**
+   * Validate every skill folder the staged merge changes. Affected folders
+   * are the ancestors of the staged skill paths below the skills root. A
+   * folder whose SKILL.md the merge deletes is not a skill anymore and is
+   * skipped, so deleting an invalid skill stays possible. A legacy skill that
+   * the merge does not touch is never judged.
+   */
+  private async validateStagedSkills(cwd: string): Promise<void> {
+    const gate = this.skillPublicationGate;
+    if (!gate) return;
+    // NUL-delimited and with renames as a delete plus an add, exactly like
+    // the `mergedPaths` query above: the two lists are built the same way, so
+    // the folders judged are derived from the same paths the access model
+    // holds for the same merge.
+    const { stdout: staged } = await this.git(cwd, ['diff', '--cached', '--name-only', '--no-renames', '-z']);
+    const skillsDir = this.kb.layout.skillsDir;
+    const skillsPrefix = `${skillsDir}/`;
+    // Ancestors below the skills root only: the root itself is not a skill
+    // folder, and a file sitting at it (say `Skills/SKILL.md`) is not a skill
+    // named after the root, so judging it there would gate an unrelated file.
+    const rootSegments = skillsDir.split('/').length;
+    const changed = staged.split('\0').filter(Boolean).filter((p) => p.startsWith(skillsPrefix));
+    if (changed.length === 0) return;
+    const judged = new Set<string>();
+    for (const file of changed) {
+      const segments = file.split('/');
+      for (let end = rootSegments + 1; end < segments.length; end++) {
+        const folder = segments.slice(0, end).join('/');
+        if (judged.has(folder)) continue;
+        judged.add(folder);
+        await this.judgeStagedSkill(cwd, folder, gate);
+      }
+    }
+  }
+
+  /**
+   * One affected folder, judged on its STAGED bytes: the index's stage-0
+   * entry, never the working tree, which a concurrent writer could touch
+   * between the merge and the commit. A folder whose SKILL.md the merge
+   * deletes has no index entry anymore and is skipped. Any OTHER failure to
+   * read the staged bytes is an operational failure that STOPS the
+   * publication, fail closed, and names the repair: an unchecked skill is
+   * never published, and the merge attempt unwinds with nothing published.
+   */
+  private async judgeStagedSkill(
+    cwd: string,
+    folder: string,
+    gate: (skill: { folder: string; path: string; text: string }) => Promise<void>,
+  ): Promise<void> {
+    const skillMd = `${folder}/SKILL.md`;
+    let entries: string[];
+    try {
+      const { stdout } = await this.git(cwd, ['ls-files', '-z', '--stage', '--', skillMd]);
+      entries = stdout.split('\0').filter(Boolean);
+    } catch (err) {
+      throw stagedSkillUnreadable(skillMd, err);
+    }
+    if (entries.length === 0) return; // deleted by the merge: not a skill anymore
+    // `-z --stage` entries: "<mode> <oid> <stage>\t<path>".
+    const metaOf = (entry: string): [mode: string, oid: string, stage: string] => {
+      const [meta] = entry.split('\t');
+      const [mode, oid, stage] = meta.split(' ');
+      return [mode, oid, stage];
+    };
+    const stage0 = entries.find((e) => metaOf(e)[2] === '0');
+    if (stage0 === undefined || entries.length > 1) {
+      // Unmerged or otherwise unusable index state at this path: the staged
+      // result is not well-defined, so nothing may be published from it.
+      throw stagedSkillUnreadable(skillMd, new Error(`index entries: ${entries.join('; ')}`));
+    }
+    const oid = metaOf(stage0)[1];
+    let bytes: Buffer;
+    try {
+      bytes = (await this.gitRunner.run(cwd, ['cat-file', 'blob', oid], { encoding: 'buffer' })).stdout;
+    } catch (err) {
+      throw stagedSkillUnreadable(skillMd, err);
+    }
+    // The bytes are judged exactly as staged: malformed UTF-8 is a refusal,
+    // not a mangled pass.
+    const decoded = decodeSkillText(new Uint8Array(bytes), skillMd);
+    if (!decoded.ok) throw new SkillValidationError([decoded.error], 'The publication');
+    await gate({ folder, path: skillMd, text: decoded.text });
   }
 
   /**
@@ -5793,6 +5915,18 @@ export class GitService implements IGitService {
     const repository = (await this.workspaceService.repositoryOfCheckout?.(cwd)) ?? null;
     return repository ? repository.exclusive(run) : run();
   }
+}
+
+/**
+ * The operational failure for a staged skill nobody could read: publication
+ * stops (fail closed) and the caller is told to repair and retry. Never a
+ * silent skip, and never a validation verdict that was not made.
+ */
+function stagedSkillUnreadable(skillMd: string, err: unknown): Error {
+  return new Error(
+    `The publication stopped: the staged "${skillMd}" could not be read from the index ` +
+      `(${err instanceof Error ? err.message : String(err)}). Repair the repository and retry. Nothing was published.`,
+  );
 }
 
 /** Map a git status letter (`git diff --name-status`) to the DTO's `PrFileStatus`. */
