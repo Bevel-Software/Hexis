@@ -25,5 +25,9 @@ app-saves-without-checkout, workspace.routes.read-gate, workspace.routes.delete.
 - Three it.fails pins that becfa1dfb fixed now pass, and are ordinary tests (see the commit after a45d363bb): links-by-space-move B1 (own repository), move-links-on-nodes A3 (own repository), no-deployment-default-branch open_page of a path in no space. The pin expecting open_page to read a personal page is now a test of the decided refusal. B1 for a folder space is still a pin. 60/60 in those three files.
 - Left, another session's: workspace.routes.read-gate (2), workspace.routes.delete (1).
 
-## CI
-Run 49759195765 on b1719fe88 was in progress; it predates round 2.
+## CI: run 49759195765 on b1719fe88 (has none of round 2)
+mcp-core 502, hexis-mcp 348, core-frontend 4746/4746: green (AppChrome passed there too). core-backend: 9 failed of 10116, in 8 files:
+- Fixed on this branch, not yet merged: personal-folder-move (a8d107d2e), spaces-whole-server ignore rules (74fa90070), and the three pins becfa1dfb fixed: links-by-space-move B1, move-links-on-nodes A3, no-deployment-default-branch open_page (c808bcfe3).
+- New, fixed (see the commit after 8796b6d0e): move-links-on-nodes A1, own repository. main's tip was an 'Update access.md from the access settings' commit that landed after the move. The test now shows the last commit that is not the mirror's.
+- Another session's, left: app-saves-without-checkout (401 "Invalid or expired token"; a change of kind other than 'modified'), workspace.routes.delete (1), workspace.routes.read-gate (2). app-saves-without-checkout still fails after test/removal-on-a-draft was merged.
+- So once this branch is merged, CI's core-backend should fail only on those three files.
