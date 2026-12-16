@@ -246,9 +246,11 @@ export interface FileApprovalState {
      * For display: the people each entry of `roles` stands for on this file,
      * so the dialog can name who approves instead of only a role. Only
      * people with a live account. `admin` marks the Admin role. `everyone`
-     * has no members. Absent when the accounts could not be read, or the
-     * caller has no session. An empty roster names nobody, and the dialog
-     * needs it for its no-owner state.
+     * has no members. Absent when the accounts could not be read, when no
+     * accounts service is wired, when the eligibility is unresolved
+     * (`eligibilityResolved` false), or when the caller has no session. An
+     * empty roster names nobody, and the dialog needs it for its no-owner
+     * state.
      */
     roleMembers?: { role: string; admin: boolean; people: { name: string; email: string }[] }[];
   };
