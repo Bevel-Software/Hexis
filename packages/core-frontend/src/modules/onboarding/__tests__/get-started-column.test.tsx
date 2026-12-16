@@ -10,7 +10,7 @@ import { authValue } from '../../library/__tests__/auth-harness';
 import { AdminContext, type AdminContextValue } from '../../admin/state/admin.context';
 import { WorkspaceContext } from '../../workspace/state/workspace.context';
 import { SpacesContext, type SpacesState } from '../../spaces';
-import { firstSpaces } from '../../../__tests__/space-addresses';
+import { configureSpaces, firstSpaces, spaceFixture } from '../../../__tests__/space-addresses';
 import { makeWorkspaceFixture } from '../../workspace/__tests__/testFixtures';
 import { GetStartedColumn } from '../components/GetStartedColumn';
 import { InviteDialogProvider } from '../state/invite-dialog';
@@ -1246,6 +1246,20 @@ describe('GetStartedColumn: what an admin sees', () => {
 
     listPluginsMock.mockResolvedValue([plugin('Plugins/GTM')]);
     await mount({ admin: true });
+    await waitFor(() => expect(isDone('Create a plugin for your team')).toBe(true));
+  });
+
+  // FAULT (old-layout hunt, by space). `isTeamPlugin` (components/GetStartedColumn.tsx:80)
+  // asks `isPersonalPluginDir` of the plugin's folder, which reads a first
+  // segment `Plugins` as the old plugins root. In a new deployment a Skills &
+  // Tools space a person named "Plugins" has catalogue folders `Plugins/<folder>`,
+  // so its team plugin in a folder `personal-finance` reads as a personal
+  // shelf. Rendered: the step stays undone. Same class as F3 and F7.
+  it.fails('ticks the plugin step for a plugin of a space named Plugins in a folder called personal-finance', async () => {
+    const tools = spaceFixture({ id: 'tools', app: 'skills', name: 'Plugins', repositoryKey: 'team-tools', defaultBranch: '~team-tools~main', folder: '' });
+    configureSpaces([tools]);
+    listPluginsMock.mockResolvedValue([plugin('Plugins/personal-finance')]);
+    await mount({ admin: true, spaces: { spaces: [tools] } });
     await waitFor(() => expect(isDone('Create a plugin for your team')).toBe(true));
   });
 
