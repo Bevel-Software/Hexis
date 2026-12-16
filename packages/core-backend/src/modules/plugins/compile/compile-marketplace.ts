@@ -13,8 +13,11 @@ import type { ITreeWalker } from '../../../shared/fs.contract.js';
 import { containsVariableReference } from '../../../shared/variable-refs.js';
 import { judgeMcpServerEntry } from '../../tool-manuals/index.js';
 import type { SkillSummary } from '../../skills/index.js';
+import { isSafeSkillName } from '../../skills/index.js';
 import type { LinkMembership } from '../plugin-links.js';
 import type { DiscoveredPlugin } from '../discovery/plugin-source.js';
+import { folderDigest } from '../../../shared/marketplace-digest.js';
+import { MARKETPLACE_INDEX_FILE, type MarketplaceIndexPlugin } from '../../../shared/marketplace-index.js';
 
 /**
  * The compiler: SOURCE layout in, DISTRIBUTION layout out.
@@ -399,10 +402,88 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
     ].join('\n'),
   );
 
+  // 7. The delivery index: the metadata the marketplace HTTP interface serves
+  //    (see modules/marketplace), so a client can list plugins, skills and MCP
+  //    servers without reading any source file. One file at the tree root,
+  //    never inside a plugin folder, or its own digest would fold into the
+  //    folder it describes. Computed over the FINISHED tree, so it runs last.
+  //    The bundle is content, not a listing entry: it is excluded from the
+  //    index WHEN EMITTED. A bundle name a real plugin took is that real
+  //    plugin's name, and stays listed. The skills plugin is retained: its
+  //    skills are one install away too.
+  put(
+    MARKETPLACE_INDEX_FILE,
+    `${JSON.stringify(
+      {
+        version: 1,
+        name: options.name,
+        plugins: (bundleEmitted ? out.filter((p) => p.slug !== bundle) : out).map((p) => indexEntryFor(p, files, warnings)),
+      },
+      null,
+      2,
+    )}\n`,
+  );
+
   return { files, warnings, plugins: claudeEntries.map((e) => e.slug) };
 }
 
 // --- helpers ------------------------------------------------------------------
+
+/**
+ * The index entry for one compiled plugin, read back from the tree the
+ * compiler itself wrote: the vendor manifest's description and version, the
+ * emitted `.mcp.json` definitions, and digests over the finished tree. The
+ * index must describe what SHIPPED, so nothing here re-derives from `p` what
+ * the tree already says.
+ */
+function indexEntryFor(
+  p: { slug: string; displayName: string; skills: SkillSummary[] },
+  files: Map<string, Buffer>,
+  warnings: string[],
+): MarketplaceIndexPlugin {
+  const base = `plugins/${p.slug}`;
+  const vendor = JSON.parse(files.get(`${base}/.claude-plugin/plugin.json`)!.toString('utf-8')) as {
+    description?: unknown;
+    version?: unknown;
+  };
+  const mcpBytes = files.get(`${base}/.mcp.json`);
+  const mcpServers = mcpBytes
+    ? ((JSON.parse(mcpBytes.toString('utf-8')) as { mcpServers?: Record<string, unknown> }).mcpServers ?? {})
+    : {};
+  const extras: string[] = [];
+  if (hasFolder(files, `${base}/commands`)) extras.push('commands');
+  if (hasFolder(files, `${base}/hooks`)) extras.push('hooks');
+  return {
+    name: p.slug,
+    description: typeof vendor.description === 'string' ? vendor.description : p.displayName,
+    ...(typeof vendor.version === 'string' ? { version: vendor.version } : {}),
+    digest: folderDigest(files, base),
+    extras,
+    skills: p.skills
+      .filter((s) => {
+        // The delivery protocol refuses backslashes and dot segments in
+        // request paths (see resolveIndexedFolder), so a name failing the
+        // shared safe-name rule would be an indexed folder no request can
+        // ever fetch. The files stay in the tree: the plugin folder's digest
+        // still covers them, and a clone still delivers them.
+        if (isSafeSkillName(s.name)) return true;
+        warnings.push(`${p.slug}: skill "${s.name}" cannot be a request path segment, left out of the index`);
+        return false;
+      })
+      .map((s) => ({
+        name: s.name,
+        description: s.description,
+        digest: folderDigest(files, `${base}/skills/${s.name}`),
+      })),
+    mcpServers,
+  };
+}
+
+function hasFolder(files: Map<string, Buffer>, folder: string): boolean {
+  const prefix = `${folder}/`;
+  for (const key of files.keys()) if (key.startsWith(prefix)) return true;
+  return false;
+}
 
 /** The files of a plugin's own folder that are the platform's or another step's to write, never copied as they are. */
 const REWRITTEN_AT_ROOT = new Set([PLUGIN_MANIFEST_FILE, BUNDLE_MANIFEST_FILE, PLUGIN_MCP_FILE]);

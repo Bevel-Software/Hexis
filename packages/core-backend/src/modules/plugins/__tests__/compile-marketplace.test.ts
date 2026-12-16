@@ -11,6 +11,7 @@ import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { PluginLinkIndex } from '../plugin-links.js';
 import { MarketplaceCompilerService } from '../compile/marketplace-compiler.service.js';
 import { compileMarketplace } from '../compile/compile-marketplace.js';
+import { folderDigest } from '../../../shared/marketplace-digest.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import express from 'express';
 import { ToolRegistry } from '../../tool-registry/index.js';
@@ -579,5 +580,71 @@ describe('compileMarketplace', () => {
     );
     const tree = await compiler.compileFor({ userEmail: 'sam@x.io' });
     expect(json(tree, 'plugins/gtm/.codex-plugin/plugin.json').interface).toEqual({ category: 'Sales', displayName: 'Go To Market' });
+  });
+
+  describe('delivery index (marketplace-index.json)', () => {
+    it('lists every readable plugin at the tree root, with what a client needs, and never the bundle', async () => {
+      const tree = await compiler.compileFor({ userEmail: 'sam@x.io' });
+      const paths = [...tree.files.keys()];
+      expect(paths).toContain('marketplace-index.json');
+      // Never inside a plugin folder: its own digest would fold into the
+      // folder it describes.
+      expect(paths.some((p) => p !== 'marketplace-index.json' && p.endsWith('/marketplace-index.json'))).toBe(false);
+      const index = json(tree, 'marketplace-index.json');
+      expect(index.version).toBe(1);
+      expect(index.name).toBe('acme-hexis');
+      // The bundle is content, not a listing entry; the skills plugin is
+      // retained: its skills are one install away too.
+      expect(index.plugins.map((p: { name: string }) => p.name)).toEqual(['gtm', 'skills-and-knowledge']);
+      const gtm = index.plugins.find((p: { name: string }) => p.name === 'gtm');
+      // Read back from the tree the compiler wrote: the vendor manifest's
+      // description and version, the emitted `.mcp.json` servers.
+      expect(gtm.description).toBe('Go to market');
+      expect(gtm.version).toBe('2.1.0');
+      expect(gtm.mcpServers).toMatchObject({ notion: { url: 'https://mcp.notion.com' }, local: { command: 'npx' } });
+      expect(gtm.extras).toEqual([]);
+      expect(gtm.skills.map((s: { name: string; description: string }) => [s.name, s.description])).toEqual([
+        ['deploy', 'Ship it.'],
+        ['outreach', 'Reach out.'],
+      ]);
+      // The digests, recomputed here from the finished tree over the wire
+      // contract rather than from the implementation under test.
+      expect(gtm.digest).toBe(folderDigest(tree.files, 'plugins/gtm'));
+      for (const skill of gtm.skills) {
+        expect(skill.digest).toBe(folderDigest(tree.files, `plugins/gtm/skills/${skill.name}`));
+      }
+      const leftovers = index.plugins.find((p: { name: string }) => p.name === 'skills-and-knowledge');
+      expect(leftovers.skills.map((s: { name: string }) => s.name)).toEqual(['pitch']);
+    });
+
+    it('names commands and hooks as extras when the plugin folder carries them', async () => {
+      await write('Plugins/GTM/commands/ship.md', '---\ndescription: Ship.\n---\n');
+      await write('Plugins/GTM/hooks/on-save.json', '{}');
+      const tree = await compiler.compileFor({ userEmail: 'sam@x.io' });
+      const index = json(tree, 'marketplace-index.json');
+      expect(index.plugins.find((p: { name: string }) => p.name === 'gtm').extras).toEqual(['commands', 'hooks']);
+    });
+
+    it('leaves a skill the content interface cannot address out of the index, and says so', async () => {
+      // A skill folder name may carry a backslash on POSIX, but the delivery
+      // protocol refuses backslashes in request paths, so an indexed entry
+      // would be content no request can ever fetch.
+      await write('Plugins/GTM/skills/bad\\name/SKILL.md', '---\ndescription: Broken.\n---\n');
+      const tree = await compiler.compileFor({ userEmail: 'sam@x.io' });
+      const index = json(tree, 'marketplace-index.json');
+      const gtm = index.plugins.find((p: { name: string }) => p.name === 'gtm');
+      expect(gtm.skills.map((s: { name: string }) => s.name)).toEqual(['deploy', 'outreach']);
+      expect(tree.warnings.some((w: string) => w.includes('bad\\name') && w.includes('index'))).toBe(true);
+    });
+
+    it('describes a plugin from what shipped: a caller who may not read the manifest finds no entry', async () => {
+      // A stranger to GTM gets the leftovers plugin only, and no gtm anywhere.
+      const tree = await compiler.compileFor({ userEmail: 'nobody@x.io' });
+      const index = json(tree, 'marketplace-index.json');
+      // The positive assertion first: readable content stays listed, so the
+      // absence of `gtm` below cannot be satisfied by an empty index.
+      expect(index.plugins.map((p: { name: string }) => p.name)).toEqual(['skills-and-knowledge']);
+      expect(index.plugins.map((p: { name: string }) => p.name)).not.toContain('gtm');
+    });
   });
 });
