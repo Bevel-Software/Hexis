@@ -384,6 +384,17 @@ describe('get_access and set_access', () => {
     expect((await get(ENG, secret)).body).toMatchObject({ mayChange: true });
   });
 
+  it('a node whose writers all come from what it follows cannot be made private to nobody, and its rules stay as they were', async () => {
+    t = await toolWorld();
+    const open = `${KB}/Nodes/ticket/open`;
+    await set(ADMIN, `${KB}/Nodes/workflow/deploy`, 'grant', 'write', 'Engineer');
+    const before = await t.world.allRules();
+    const refused = await set(ENG, open, 'deny', 'read', 'everyone');
+    expect(refused.status).toBe(409);
+    expect(refused.body.kind).toBe('last-writer');
+    expect(await t.world.allRules()).toBe(before);
+  });
+
   it('records every change, with who made it and what it was', async () => {
     t = await toolWorld();
     const sales = (await t.world.rules.nodeAt({ spaceId: SPACE_ID, path: 'Sales' }))!;

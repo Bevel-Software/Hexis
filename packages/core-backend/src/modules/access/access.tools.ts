@@ -232,11 +232,14 @@ export function createAccessTools(deps: AccessToolsDeps) {
         throw new AccessMutationError(`Only an Admin, or whoever may write ${args.path}, changes its access.`, 403, { kind: 'access-denied', path: args.path });
       }
       if (action === 'grant') await assertGrantable(accessControl, workspaceIdForBranch(args.branch), user.email, named, verb);
+      const before = await nodeAnswer(args.path, chain, user.email);
       const { changed } = await mutation.changeOnNode(chain, action, verb, storedPrincipal(named), by);
       const answer = await nodeAnswer(args.path, chain, user.email);
       // A private node (everyone is denied on it) with no writer left is out of reach for good, for an Admin too.
-      if (changed && action !== 'grant' && answer.write.length === 0 && answer.denied.includes('deny everyone')) {
-        await mutation.changeOnNode(chain, 'grant', verb, storedPrincipal(named), by);
+      if (changed && before.write.length > 0 && answer.write.length === 0 && answer.denied.includes('deny everyone')) {
+        // Taken back: a grant this change removed is given again, a denial it added goes.
+        const removedGrant = action === 'revoke' || before[verb].some((holder) => holder.from === 'this item' && !answer[verb].some((left) => left.principal === holder.principal));
+        await mutation.changeOnNode(chain, removedGrant ? 'grant' : 'revoke', verb, storedPrincipal(named), by);
         throw new AccessMutationError('Nobody else may change this item. Give somebody else write access first.', 409, { kind: 'last-writer', path: args.path });
       }
       return { ...answer, changed };
