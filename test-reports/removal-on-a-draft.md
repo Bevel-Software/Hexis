@@ -19,3 +19,9 @@ What else moved (`draft-bundler*`, `*without-checkout*`, every `*draft*` suite: 
 - `draft-bundler.test.ts` 'keeps such a save a save while the merge has a conflict…' and `draft-bundler-queue.pg.test.ts` 'holds a save made before the default branch moved…' were red at the head: both asserted the old drop (`settle` commits the removal "as it is" and removes the save). Updated to the new rule: `{ kind: 'held', paths: ['KnowledgeBase/Added.md'] }`, the save and its queue entry (`waiting`, 1 item) stay. The second test's title said "settles it before a checkout"; renamed. Both files 27/27.
 - Everything else in that set passed unchanged.
 - Not asserted, noted: in (b) the child branch is cut from the draft's commits, which never held `News.md`, so the held removal is not in the child.
+
+## Job 2: the backend hunt's leftovers
+
+### Unit tests with plain workspace ids
+- `workspace.routes.delete.test.ts` 'refuses a reserved top-level folder…' now deletes on `~primary~feature-branch`; `workspace.routes.read-gate.test.ts` 'keeps the structural root folders visible…' and 'legacy layout: root-level Knowledge/…' read `/files` on `~primary~target-company-state`. All three green (they were red at the head).
+- The other side, added: in `~docs~main` a top folder `KnowledgeBase`, `Skills` or `Plugins` is deleted (200, its file goes through `deleteFile`), and the tree filter forces no name visible (`KnowledgeBase` shown because its rules allow it; `Data`, `Agents`, `Workflows`, `Plugins`, `Skills`, `Knowledge` hidden by the deny). Both files 26/26.
