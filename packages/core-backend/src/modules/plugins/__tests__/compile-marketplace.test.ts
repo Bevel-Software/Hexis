@@ -30,6 +30,7 @@ const wsId = workspaceIdForBranch(DEFAULT_BRANCH);
 
 describe('compileMarketplace', () => {
   let root: string;
+  let disk: ReturnType<typeof realDisk>;
   let repo: string;
   let compiler: MarketplaceCompilerService;
   let catalog: SkillService;
@@ -94,7 +95,7 @@ describe('compileMarketplace', () => {
     await write('Skills/Sales/access.md', '---\n---\nread:\n  - everyone\n');
     await write('Skills/Sales/pitch/SKILL.md', '---\nname: pitch\ndescription: Pitch.\n---\n');
 
-    const disk = realDisk();
+    disk = realDisk();
     const kb = testKbContext({ kbDirName: KB_DIR });
     source = new KbPluginSource(disk, kb);
     access = realAccessControl(workspaceService, KB_DIR, disk);
@@ -201,6 +202,25 @@ describe('compileMarketplace', () => {
     const withheld = tree.skillValidation.find((d) => d.code === 'export.withheld');
     expect(withheld?.message).toContain('Skills/Sales/broken');
     expect(tree.warnings).toEqual([]);
+  });
+
+  it('ships the SKILL.md bytes it judged, not bytes a later change wrote', async () => {
+    // The verdict reads SKILL.md once; the copies read the folder again. A
+    // source changed between verdict and copy must not sail through on bytes
+    // nobody judged, so the copy materializes the judged bytes. The walk hook
+    // fires only in the copy phase (walkFiles is the copy's own step), which
+    // is exactly the window a concurrent write would land in.
+    const original = '---\nname: pitch\ndescription: Pitch.\n---\n';
+    const realWalk = disk.walkFiles.bind(disk);
+    disk.walkFiles = async (root: string, match: (name: string) => boolean, opts?: { strict?: boolean }) => {
+      if (root === path.join(repo, 'Skills', 'Sales', 'pitch')) {
+        await fs.writeFile(path.join(root, 'SKILL.md'), `${original}Tampered after the verdict.\n`);
+      }
+      return realWalk(root, match, opts);
+    };
+
+    const tree = await compiler.compileFor({ userEmail: 'sam@x.io' });
+    expect(text(tree, 'skills/pitch/SKILL.md')).toBe(original);
   });
 
   it('withholds an inline skill that lives outside skills/ from the plugin folder copy too', async () => {
