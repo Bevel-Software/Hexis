@@ -156,7 +156,11 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
     const abs = path.join(kbRoot, folder);
     for (const rel of await disk.walkFiles(abs, (name) => !NEVER_SHIPPED.has(name))) {
       if (!ships(rel) || !(await readable(`${folder}/${rel}`))) continue;
-      put(`${dest}/${rel}`, await fs.readFile(path.join(abs, rel)));
+      // A SKILL.md the verdict loop judged is shipped from the judged bytes,
+      // never reread: the folder copy, the flat copy and the bundle copies
+      // must all materialize exactly what was validated.
+      const pinned = judged.get(`${folder}/${rel}`);
+      put(`${dest}/${rel}`, pinned ?? (await fs.readFile(path.join(abs, rel))));
     }
   };
 
@@ -169,6 +173,11 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
   // is a cache, and an external push can invalidate it under the TTL, so only
   // the bytes being shipped are the bytes judged.
   const portable = new Map<string, SkillSummary>();
+  // The SKILL.md bytes each verdict judged, by skill path. The copies below
+  // reread the folder, so a source changed between verdict and copy would
+  // otherwise ship bytes nobody judged; every copy materializes the judged
+  // bytes instead.
+  const judged = new Map<string, Buffer>();
   // The skill folders the standard refused (a read error, non-UTF-8 bytes, a
   // failed rule). Their files must reach no bundle through ANY path: the
   // plugin folder copy below is the one that could still carry them.
@@ -200,6 +209,7 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
       skillValidation.push(...checked.errors, withheldDiagnostic(s, 'its stored SKILL.md fails the Agent Skills validation'));
       continue;
     }
+    judged.set(`${s.path}/SKILL.md`, stored);
     portable.set(s.path, s);
   }
 
