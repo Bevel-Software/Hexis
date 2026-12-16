@@ -115,7 +115,7 @@ async function renderLibrary(
   response: Response | Promise<Response>,
   fixtureSkills = skills,
   page: React.ReactNode = <Gallery />,
-  fixturePlugins = plugins,
+  fixturePlugins: PluginSummary[] | Promise<PluginSummary[]> = plugins,
   fixtureTools = [tool('weather', 'Weather')],
 ) {
   vi.mocked(useLibraryData).mockReturnValue({
@@ -133,7 +133,7 @@ async function renderLibrary(
     myCrNumbers: new Set(),
     reload: vi.fn(),
   } as unknown as LibraryData);
-  vi.mocked(listPlugins).mockResolvedValue(fixturePlugins);
+  vi.mocked(listPlugins).mockReturnValue(Promise.resolve(fixturePlugins));
   const fetchUsage = vi.fn<typeof fetch>().mockImplementation(() => Promise.resolve(response));
   vi.stubGlobal('fetch', fetchUsage);
   setToken(tokenFor('alice'));
@@ -348,6 +348,38 @@ describe('Library skill usage', () => {
     expect(toolOrder()).toEqual(
       ['archery', 'atlas', 'weather'].map((slug) => `library-card-integration-${slug}`),
     );
+  });
+
+  it('keeps every row visible while the plugin index is still loading', async () => {
+    await renderLibrary(
+      Response.json({ error: 'Usage unavailable' }, { status: 503 }),
+      [
+        ...skills,
+        ...extraSkills.map((skill, i) => ({
+          ...skill,
+          plugins: [{ name: ['delta', 'echo', 'foxtrot'][i], linked: true, granted: true }],
+        })),
+      ],
+      <Gallery />,
+      new Promise<PluginSummary[]>(() => {}),
+    );
+    // Six named rows are already in hand from the catalog while the index
+    // loads, and a collapsed preview would hide one of them behind the note.
+    expect(band('Plugins').getByText('Loading plugins…')).toBeVisible();
+    for (const name of ['alpha', 'beta', 'charlie', 'delta', 'echo', 'foxtrot']) {
+      expect(row(name)).toBeVisible();
+    }
+    expect(band('Plugins').queryByRole('button', { name: /Show all/ })).not.toBeInTheDocument();
+  });
+
+  it('keeps a search result out of the plugin preview', async () => {
+    const user = userEvent.setup();
+    await renderLargeLibrary();
+    expect(band('Plugins').getByRole('button', { name: 'Show all 8 plugins' })).toBeVisible();
+    await user.type(screen.getByRole('textbox', { name: 'Search' }), 'e');
+    // Six plugins match: a search result is not a top list, so nothing collapses.
+    expect(pluginOrder()).toHaveLength(6);
+    expect(band('Plugins').queryByRole('button', { name: /Show all/ })).not.toBeInTheDocument();
   });
 
   it('changes the order without changing which lists are expanded', async () => {
