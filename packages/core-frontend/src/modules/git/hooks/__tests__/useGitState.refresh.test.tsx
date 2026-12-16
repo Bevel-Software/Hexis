@@ -115,7 +115,7 @@ describe('useGitState: what one refresh costs', () => {
     // At resolution the queued follow-up has run: two listings, and the
     // teammate's branch is in the state the caller reads after it settles.
     expect(callsAtResolve).toBe(2);
-    await settle();
+    await act(async () => {});
     expect(result.current.branches.map((b) => b.name)).toContain('bob/other');
   });
 
