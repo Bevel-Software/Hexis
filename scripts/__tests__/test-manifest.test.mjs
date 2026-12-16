@@ -1,3 +1,8 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { compare, manifest } from '../test-manifest.mjs';
@@ -37,4 +42,28 @@ test('normal validation rejects missing files, duplicate files and unexpected sk
   optional.assertionResults[0].fullName = 'a different case';
   assert.throws(() => verifyExecution([...inventory, 'src/modules/mcp/__tests__/mcp.e2e.test.ts'],
     [reference, report(optional)], server), /skip/);
+});
+
+test('normalizes the separators a report path may carry', () => {
+  const mixed = { name: '/repo/src\\foo.test.ts', status: 'passed',
+    assertionResults: [{ fullName: 'checks output', status: 'passed' }] };
+  assert.deepEqual(report(mixed).map(({ file }) => file), ['src/foo.test.ts']);
+});
+
+test('collect reads its reports from the directory it is given', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'test-manifest-'));
+  try {
+    const name = resolve(import.meta.dirname, '../../packages/core-backend/src/foo.test.ts');
+    const report = { success: true, testResults: [{ name, status: 'passed',
+      assertionResults: [{ fullName: 'checks output', status: 'passed' }] }] };
+    writeFileSync(join(dir, 'backend.json'), JSON.stringify(report));
+    const script = fileURLToPath(new URL('../test-manifest.mjs', import.meta.url));
+    const run = spawnSync(process.execPath, [script, '0', 'collect', dir, 'first'], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    const row = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+    assert.equal(row.label, 'first');
+    assert.deepEqual(row.backend.map(({ file }) => file), ['src/foo.test.ts']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
