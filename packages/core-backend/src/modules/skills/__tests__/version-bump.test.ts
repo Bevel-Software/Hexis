@@ -50,6 +50,21 @@ describe('planVersionBumps', () => {
     expect(own.map((b) => [b.path, b.to])).toEqual([['Plugins/HR/plugin.json', '1.0.1']]);
   });
 
+  it('bumps the metadata version, not a version nested in another metadata key', async () => {
+    const nested = `---\nname: rfi\ndescription: RFI.\nmetadata:\n  author:\n    version: 9.9.9\n  version: 1.0.0\n---\n\n# RFI\n`;
+    const bumps = await plan({ [RFI]: nested }, { [RFI]: nested }, [RFI]);
+    expect(bumps.map((b) => [b.from, b.to])).toEqual([['1.0.0', '1.0.1']]);
+    expect(bumps[0]!.content).toContain('version: 1.0.1');
+    expect(bumps[0]!.content).toContain('version: 9.9.9');
+  });
+
+  it('keeps the trailing whitespace of a version line that carries no comment', async () => {
+    const padded = `---\nname: rfi\ndescription: RFI.\nmetadata:\n  version: 1.0.0   \n---\n\n# RFI\n`;
+    const bumps = await plan({ [RFI]: padded }, { [RFI]: padded }, [RFI]);
+    expect(bumps).toHaveLength(1);
+    expect(bumps[0]!.content).toBe(padded.replace('1.0.0', '1.0.1'));
+  });
+
   it('bumps an inline skill and its plugin once each', async () => {
     const inline = 'Plugins/Sales/skills/quote/SKILL.md';
     const base = { [inline]: skill('0.1.0'), [SALES]: plugin('1.0.0') };
