@@ -527,9 +527,11 @@ describe('DraftBundler, for a draft read over the default branch as it stands no
       clock.mockRestore();
     }
 
-    // Before a checkout is made no save may stay one: it is committed as it is (here it changes nothing), and removed.
-    expect(await bundler.bundle(WS, DRAFT, { settle: true })).toEqual({ kind: 'unchanged' });
-    expect(rows.size).toBe(0);
+    // Even when every save is to become a commit (`settle`), a removal of the default branch's new file stays a
+    // save: committed as it is it would change nothing, and the draft would read the file again (1592bb893).
+    expect(await bundler.bundle(WS, DRAFT, { settle: true })).toEqual({ kind: 'held', paths: ['KnowledgeBase/Added.md'] });
+    expect([...rows.values()].map((r) => r.path)).toEqual(['KnowledgeBase/Added.md']);
+    expect(await git(upstream, ['ls-tree', DRAFT, 'KnowledgeBase/Added.md'])).toBe('');
   });
 
   it('weighs no save against the default branch when it is not told of one, as before', async () => {
