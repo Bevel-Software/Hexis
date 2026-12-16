@@ -11,7 +11,8 @@ import { spaceFixture } from '../../__tests__/space-addresses';
 import { toggleSidebar } from '../../modules/layout';
 import { CoreAppShell } from '../CoreAppShell';
 import { KnowledgeSurface } from '../KnowledgeSurface';
-import { makeRegistry, useActiveAppId, type AppDef, type FileRendererDef, type PaneDef } from '../registry';
+import { makeRegistry, useActiveAppId, type AppDef, type FileRendererDef, type OutsideSpaces, type PaneDef } from '../registry';
+import { configureSpaceAddresses, currentSpaceAddresses } from '../../modules/spaces';
 
 /*
  * The whole shell, mounted at a URL, with the session and the server stubbed:
@@ -537,5 +538,52 @@ describe('CoreAppShell: a claiming app with screens of its own, on a narrow scre
     expect(sidebar).toHaveAttribute('role', 'dialog');
     expect(sidebar).toHaveAttribute('aria-modal', 'true');
     expect(within(sidebar).getByRole('navigation', { name: 'Agents' })).toBeInTheDocument();
+  });
+});
+
+/*
+ * `AppRegistry.outsideSpaces`: the shell hands the distribution's pages of
+ * nodes in no space to whatever draws a link. Its `addressOf` is called on
+ * the object the distribution gave (a class keeps its state on `this`), and
+ * it goes with the registry that gave it.
+ */
+describe('CoreAppShell: a distribution’s pages of nodes in no space', () => {
+  /** A distribution's answer, as a class: `addressOf` reads its own field. */
+  class TicketPages implements OutsideSpaces {
+    readonly root = '/tickets';
+    addressOf(path: string): string | null {
+      return path.startsWith('Nodes/ticket/') ? `${this.root}/${path.split('/').at(-1)}` : null;
+    }
+    async find(): Promise<string | null> {
+      return null;
+    }
+  }
+  afterEach(() => configureSpaceAddresses({ outside: undefined }));
+
+  it('a link in a page to /Nodes/ticket/<id> opens the distribution’s page of it in a new tab', async () => {
+    session.workspace = workspaceOn(PAGE, '[Login is slow](/Nodes/ticket/login-slow)');
+    const opened: string[] = [];
+    const open = vi.spyOn(window, 'open').mockImplementation((url) => {
+      opened.push(String(url));
+      return {} as Window;
+    });
+    try {
+      window.history.replaceState(null, '', PAGE_URL);
+      render(<CoreAppShell registry={makeRegistry({ apps: [], outsideSpaces: new TicketPages() })} />);
+      fireEvent.click(await screen.findByRole('link', { name: 'Login is slow' }));
+    } finally {
+      open.mockRestore();
+    }
+    expect(opened).toEqual(['/tickets/login-slow']);
+  });
+
+  it('is dropped with the registry that gave it', async () => {
+    session.workspace = workspaceOn(PAGE, '# Home');
+    window.history.replaceState(null, '', PAGE_URL);
+    const { rerender } = render(<CoreAppShell registry={makeRegistry({ apps: [], outsideSpaces: new TicketPages() })} />);
+    await waitFor(() => expect(currentSpaceAddresses().outside?.('Nodes/ticket/login-slow')).toBe('/tickets/login-slow'));
+
+    rerender(<CoreAppShell registry={makeRegistry({ apps: [] })} />);
+    expect(currentSpaceAddresses().outside).toBeUndefined();
   });
 });

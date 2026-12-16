@@ -12,7 +12,7 @@ vi.mock('../../../../lib/api', async (importOriginal) => ({
 }));
 import type { WorkingTreeStatus } from '@bevel-software/platform-shared';
 import { nodeRoutes } from '../../../../__tests__/node-ids';
-import { AppRegistryContext, makeRegistry, type AppDef } from '../../../../core/registry';
+import { AppRegistryContext, makeRegistry, type AppDef, type OutsideSpaces } from '../../../../core/registry';
 import { FileRoute } from '../FileRoute';
 import { WorkspaceApiError } from '../../services/workspace.api';
 import { GitContext, type GitContextValue } from '../../../git';
@@ -172,6 +172,8 @@ function renderAt(
     apps?: AppDef[];
     /** The page the history holds before `url`, for Back to return to. */
     from?: string;
+    /** A distribution's pages of nodes in no space (`AppRegistry.outsideSpaces`). */
+    outsideSpaces?: OutsideSpaces;
   } = {},
 ): {
   workspace: WorkspaceContextValue;
@@ -201,7 +203,7 @@ function renderAt(
     logout: () => {},
   };
 
-  const registry = makeRegistry({ apps: opts.apps ?? [] });
+  const registry = makeRegistry({ apps: opts.apps ?? [], ...(opts.outsideSpaces ? { outsideSpaces: opts.outsideSpaces } : {}) });
   function Tree({ children }: { children: ReactNode }) {
     return (
       <AppRegistryContext.Provider value={registry}>
@@ -1420,5 +1422,81 @@ describe('FileRoute: a file deleted elsewhere', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
     });
     await waitFor(() => expect(address()).toBe(at('alice/draft')));
+  });
+});
+
+/**
+ * `AppRegistry.outsideSpaces.find`: an address that finds no file asks the
+ * distribution where what it names is now (a file that became a node, a node
+ * by its id), and goes on there in place of the address. Otherwise File not
+ * found stays.
+ */
+describe('FileRoute: an address that finds no file, and a distribution that may know where it is', () => {
+  const MISSING = 'knowledge-base/KnowledgeBase/Missing.md';
+  function missing() {
+    return makeWorkspace({ hydrateTabs: vi.fn(async () => makeHydrateResult({ dropped: [MISSING] })) });
+  }
+  function outside(find: OutsideSpaces['find']): OutsideSpaces & { find: ReturnType<typeof vi.fn> } {
+    return { addressOf: () => null, find: vi.fn(find) };
+  }
+
+  it('asks once, by the space and the path, and goes on there in place of the address', async () => {
+    const spaces = outside(async () => '/tickets/login-slow');
+    renderAt(at('main', 'Missing.md'), { git: makeGit({ status: makeStatus('main') }), workspace: missing(), outsideSpaces: spaces, from: '/knowledge' });
+
+    await waitFor(() => expect(address()).toBe('/tickets/login-slow'));
+    expect(spaces.find).toHaveBeenCalledTimes(1);
+    expect(spaces.find).toHaveBeenCalledWith('KnowledgeBase/Missing.md');
+    // Replaced, not added: Back goes to the page before the link.
+    fireEvent.click(screen.getByLabelText('back'));
+    await waitFor(() => expect(address()).toBe('/knowledge'));
+    await settle();
+    expect(spaces.find).toHaveBeenCalledTimes(1);
+  });
+
+  it('on a draft, asks by the same space and path', async () => {
+    const spaces = outside(async () => '/tickets/login-slow');
+    renderAt(at('alice/draft', 'Missing.md'), { workspace: missing(), outsideSpaces: spaces });
+
+    await waitFor(() => expect(address()).toBe('/tickets/login-slow'));
+    expect(spaces.find).toHaveBeenCalledWith('KnowledgeBase/Missing.md');
+  });
+
+  it.each([
+    ['answers null', async () => null],
+    ['fails', async () => {
+      throw new Error('unreachable');
+    }],
+  ])('stays on File not found when it %s', async (_label, find) => {
+    const spaces = outside(find);
+    renderAt(at('main', 'Missing.md'), { git: makeGit({ status: makeStatus('main') }), workspace: missing(), outsideSpaces: spaces });
+
+    expect(await screen.findByText(/File not found/i)).toBeInTheDocument();
+    await settle();
+    expect(spaces.find).toHaveBeenCalledTimes(1);
+    expect(address()).toBe(at('main', 'Missing.md'));
+    expect(screen.getByText(/File not found/i)).toBeInTheDocument();
+  });
+
+  it('goes nowhere when the person has left for another file before it answers', async () => {
+    let answer: (to: string | null) => void = () => undefined;
+    const spaces = outside(() => new Promise<string | null>((resolve) => {
+      answer = resolve;
+    }));
+    renderAt(at('main', 'Missing.md'), { git: makeGit({ status: makeStatus('main') }), workspace: missing(), outsideSpaces: spaces });
+    await waitFor(() => expect(spaces.find).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByLabelText('tree-click-bar'));
+    await waitFor(() => expect(address()).toBe(at('main', 'Bar.md')));
+    await act(async () => answer('/tickets/login-slow'));
+    await settle();
+    expect(address()).toBe(at('main', 'Bar.md'));
+  });
+
+  it('without a distribution that has such pages, File not found is all there is', async () => {
+    renderAt(at('main', 'Missing.md'), { git: makeGit({ status: makeStatus('main') }), workspace: missing() });
+    expect(await screen.findByText(/File not found/i)).toBeInTheDocument();
+    await settle();
+    expect(address()).toBe(at('main', 'Missing.md'));
   });
 });

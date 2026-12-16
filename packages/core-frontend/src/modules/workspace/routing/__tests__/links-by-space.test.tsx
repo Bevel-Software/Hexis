@@ -5,6 +5,7 @@ import { WorkspaceContext } from '../../state/workspace.context';
 import { makeWorkspaceFixture } from '../../__tests__/testFixtures';
 import { configureSpaces, firstSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
 import { useFileNav } from '../kb-routes';
+import { configureSpaceAddresses } from '../../../spaces';
 
 /**
  * D31: a link written from the root (`/<kb folder>/…` or `<kb folder>/…`)
@@ -174,5 +175,88 @@ describe('not taken as a space link', () => {
       href: `/knowledge/Sales%20Team/deal.md${DRAFT}`,
       newTab: true,
     });
+  });
+});
+
+describe('a rooted link WITHOUT the kb folder in front names a space the same way', () => {
+  it('another repository’s space, from the default branch and from a draft', () => {
+    expect(nav('main').current.linkTarget('/Team Handbook/guide/access.md', PAGE)).toEqual({ href: HB_DEFAULT, newTab: true });
+    expect(nav('alice/draft', '/knowledge/KnowledgeBase/Team/Foo.md', DRAFT).current.linkTarget('/Team Handbook/guide/access.md', PAGE)).toEqual({
+      href: HB_DEFAULT,
+      newTab: true,
+    });
+  });
+
+  it('a space of the same repository, on the default branch and on the reader’s draft', () => {
+    expect(nav('main').current.linkTarget('/Sales Team/deal.md', PAGE)).toEqual({ href: '/knowledge/Sales%20Team/deal.md', newTab: true });
+    const r = nav('alice/draft', '/knowledge/KnowledgeBase/Team/Foo.md', DRAFT);
+    expect(r.current.linkTarget('/Sales Team/deal.md#terms', PAGE)).toEqual({
+      href: `/knowledge/Sales%20Team/deal.md${DRAFT}#terms`,
+      newTab: true,
+    });
+    r.current.openLink('/Sales Team/deal.md', PAGE, { newTab: true });
+    expect(openMock).toHaveBeenCalledWith(`/knowledge/Sales%20Team/deal.md${DRAFT}`, '_blank');
+  });
+
+  it('the two forms lead to the same address', () => {
+    const r = nav('alice/draft', '/knowledge/KnowledgeBase/Team/Foo.md', DRAFT);
+    expect(r.current.linkTarget('/Sales Team/deal.md', PAGE)).toEqual(r.current.linkTarget('/knowledge-base/Sales Team/deal.md', PAGE));
+    expect(r.current.linkTarget('/Team Handbook/guide/access.md', PAGE)).toEqual(r.current.linkTarget('/knowledge-base/Team Handbook/guide/access.md', PAGE));
+  });
+});
+
+/**
+ * `AppRegistry.outsideSpaces`: a distribution has pages for nodes in no space
+ * (`Nodes/<kind>/<id>`). The shell hands its `addressOf` to the addresses
+ * (`configureSpaceAddresses({ outside })`), which `linkedFileUrl` asks for a
+ * rooted link that names no space.
+ */
+describe('a rooted link to a node in no space', () => {
+  const ticketPage = (path: string) => (path.startsWith('Nodes/') ? `/tickets/${path.split('/').at(-1)}` : null);
+  const addressOf = vi.fn(ticketPage);
+  beforeEach(() => {
+    addressOf.mockReset().mockImplementation(ticketPage);
+    configureSpaceAddresses({ outside: addressOf });
+  });
+  afterEach(() => configureSpaceAddresses({ outside: undefined }));
+
+  it.each([['/Nodes/ticket/login-slow'], ['/knowledge-base/Nodes/ticket/login-slow']])(
+    '%s leads to the page the distribution names, asked without the kb folder',
+    (href) => {
+      expect(nav('main').current.linkTarget(href, PAGE)).toEqual({ href: '/tickets/login-slow', newTab: true });
+      expect(addressOf).toHaveBeenCalledWith('Nodes/ticket/login-slow');
+    },
+  );
+
+  it('keeps its fragment, from a draft too, and openLink opens it in a new tab', () => {
+    const r = nav('alice/draft', '/knowledge/KnowledgeBase/Team/Foo.md', DRAFT);
+    expect(r.current.linkTarget('/Nodes/ticket/login-slow#steps', PAGE)).toEqual({ href: '/tickets/login-slow#steps', newTab: true });
+    r.current.openLink('/knowledge-base/Nodes/ticket/login-slow', PAGE, { newTab: true });
+    expect(openMock).toHaveBeenCalledWith('/tickets/login-slow', '_blank');
+  });
+
+  it('a space wins over it: a path that names a space is never asked of the distribution', () => {
+    addressOf.mockImplementation(() => '/tickets/anything');
+    expect(nav('main').current.linkTarget('/Sales Team/deal.md', PAGE)).toEqual({ href: '/knowledge/Sales%20Team/deal.md', newTab: true });
+    expect(nav('main').current.linkTarget('/knowledge-base/Sales Team/deal.md', PAGE)).toEqual({ href: '/knowledge/Sales%20Team/deal.md', newTab: true });
+    expect(addressOf).not.toHaveBeenCalled();
+  });
+
+  it('a path the distribution does not know, in no space, has no target', () => {
+    expect(nav('main').current.linkTarget('/Nowhere/x.md', PAGE)).toBeNull();
+    expect(addressOf).toHaveBeenCalledWith('Nowhere/x.md');
+  });
+
+  it('a relative link is not asked of it: it stays in the reader’s repository', () => {
+    expect(nav('main').current.linkTarget('Nodes/ticket/login-slow', PAGE)).toEqual({
+      href: '/knowledge/KnowledgeBase/Team/Nodes/ticket/login-slow',
+      newTab: true,
+    });
+    expect(addressOf).not.toHaveBeenCalled();
+  });
+
+  it('without a distribution that has such pages, the link has no target', () => {
+    configureSpaceAddresses({ outside: undefined });
+    expect(nav('main').current.linkTarget('/Nodes/ticket/login-slow', PAGE)).toBeNull();
   });
 });
