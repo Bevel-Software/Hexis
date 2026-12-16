@@ -330,7 +330,7 @@ describe('what the guide tells an agent', () => {
       expect(prose).toContain("`my_plugin`: the user's personal space for skills and tools (`<Name>'s Skills and Tools`), created on first use.");
       expect(prose).toContain('It is no plugin: their own skills go straight in it, each in a folder with a `SKILL.md`, and their own tools as `.tool` files.');
       expect(prose).toContain('It has no drafts and no MCP servers.');
-      expect(prose).toContain("A person's own skills and tools go in their personal space (`my_plugin`), which is no plugin.");
+      expect(prose).toContain("A person's own skills and tools go in their personal space (`my_plugin`), which only they can open and which is no plugin.");
       expect(prose).not.toContain(`${plugins}/personal/<email part>-<id>/`);
       expect(prose).toContain(
         "A person's personal folders grant their owner access and deny `everyone` outright, Admin included, so opening a parent folder never opens them.",

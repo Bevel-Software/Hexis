@@ -195,6 +195,16 @@ async function startPlatform(opts: { mirror?: boolean; spaces?: boolean } = {}) 
   return { call, ok, tool, checkedOut, published, repository, core, mainMovesOn, pushedElsewhere, shared };
 }
 
+const git = (repository: string, ...args: string[]) =>
+  run('git', gitArgsWithBranchNames('primary', args), { cwd: repository }).then((r) => r.stdout.trim());
+
+/** Waits until the default branch has given each of `paths` an id (its commit as the platform). */
+const givenIds = async (repository: string, paths: string[]) => {
+  for (const path of paths) {
+    await vi.waitFor(async () => expect(await git(repository, 'show', `main:${path}`)).toMatch(/^---\nid: /), { timeout: 20_000, interval: 100 });
+  }
+};
+
 describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with no checkout", () => {
   it(
     'are saves of that person, read at once, made with no checkout, and committed as theirs by the bundle',
@@ -364,14 +374,6 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
    * history holds after the bundle.
    */
   describe('with the spaces started, the removal of a file only the default branch has', () => {
-    const git = (repository: string, ...args: string[]) =>
-      run('git', gitArgsWithBranchNames('primary', args), { cwd: repository }).then((r) => r.stdout.trim());
-    /** Waits until the default branch has given each of `paths` an id (its commit as the platform). */
-    const givenIds = async (repository: string, paths: string[]) => {
-      for (const path of paths) {
-        await vi.waitFor(async () => expect(await git(repository, 'show', `main:${path}`)).toMatch(/^---\nid: /), { timeout: 20_000, interval: 100 });
-      }
-    };
     /** Someone else's commit on the default branch, taken in by a sync: its new pages are then given their ids. */
     const mainMovesOn = (p: Awaited<ReturnType<typeof startPlatform>>, files: Record<string, string>) => p.mainMovesOn(files, { bySync: true });
     /** The commits of the draft (not of the default branch) whose change removes `path`. */
@@ -492,10 +494,14 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
     async () => {
       // The agent writes `KnowledgeBase/…`: a path in the space of that name.
       const p = await startPlatform({ spaces: true });
+      // The pages have their ids before anything is compared: written later, one is a change of the default branch's.
+      await givenIds(p.repository, ['KnowledgeBase/Guide.md', 'KnowledgeBase/Old.md']);
       const draft = 'admin/review';
       await p.tool('create_branch', { branch: 'main', name: draft });
       const ws = primaryWorkspaceId(draft);
       const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
+      const guide = (await p.call('GET', file('KnowledgeBase/Guide.md'))).body.content;
+      expect(guide).toContain('# Guide\n\nAs committed.\n');
       const pending = async () => {
         const { session } = (await p.ok('GET', `/workspace/${ws}/review`)) as { session: { changes: Array<{ path: string; kind: string }> } | null };
         return (session?.changes ?? []).map((c) => `${c.kind} ${c.path}`);
@@ -517,7 +523,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
         `added ${KB}/KnowledgeBase/Kept.md`,
       ]);
       const diff = await p.ok('GET', `/workspace/${ws}/review/file?path=${encodeURIComponent(`${KB}/KnowledgeBase/Guide.md`)}`);
-      expect(diff).toMatchObject({ kind: 'modified', baseline: '# Guide\n\nAs committed.\n', current: '# Guide\n\nBy the agent.\n' });
+      expect(diff).toMatchObject({ kind: 'modified', baseline: guide, current: '# Guide\n\nBy the agent.\n' });
 
       // Accept one: it stays as the agent wrote it, and is no longer to review.
       await p.ok('POST', `/workspace/${ws}/review/accept`, { path: `${KB}/KnowledgeBase/Agent.md` });
@@ -525,7 +531,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       // Revert one: it is as it was before the agent, by the person's own save.
       await p.ok('POST', `/workspace/${ws}/review/reject`, { path: `${KB}/KnowledgeBase/Guide.md` });
       expect(await pending()).toEqual([`added ${KB}/KnowledgeBase/Kept.md`]);
-      expect((await p.call('GET', file('KnowledgeBase/Guide.md'))).body.content).toBe('# Guide\n\nAs committed.\n');
+      expect((await p.call('GET', file('KnowledgeBase/Guide.md'))).body.content).toBe(guide);
       expect((await p.call('GET', file('KnowledgeBase/Agent.md'))).body.content).toBe('# Agent\n');
       expect(await p.checkedOut(draft)).toBe(false);
 
