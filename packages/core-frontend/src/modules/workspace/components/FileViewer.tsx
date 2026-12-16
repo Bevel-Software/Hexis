@@ -101,7 +101,7 @@ export function FileViewer() {
     openFileContent,
     openFileSavedContent,
     // The workspace-wide unsaved state: any open tab, including tabs in the
-    // background. The guard must cover those too — switching to a clean tab
+    // background. The guard must cover those too: switching to a clean tab
     // keeps their drafts alive, and leaving the page would lose them.
     hasUnsavedFileChanges,
     dirtyTabFilenames,
