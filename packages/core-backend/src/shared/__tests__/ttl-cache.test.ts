@@ -158,4 +158,12 @@ describe('TtlCache.getOrLoad', () => {
     await expect(cache.getOrLoad('skills', () => { throw failure; })).rejects.toBe(failure);
     expect(await cache.getOrLoad('skills', async () => ({ value: 'retry', store: true }))).toBe('retry');
   });
+
+  it('serves a stored null value without starting a new load', async () => {
+    const cache = new TtlCache<string | null>(1000);
+    const load = vi.fn(async () => ({ value: null, store: true }));
+    expect(await cache.getOrLoad('skills', load)).toBeNull();
+    expect(await cache.getOrLoad('skills', load)).toBeNull();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
 });

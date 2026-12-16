@@ -28,8 +28,8 @@ export class TtlCache<T> {
 
   /** Share a load until it settles. Store its value only when the loader permits it. */
   getOrLoad(name: CacheName, loader: () => Promise<{ value: T; store: boolean }>): Promise<T> {
-    const cached = this.get();
-    if (cached !== null) return Promise.resolve(cached);
+    // Read the entry here, not through get(): a stored null is a hit, not a miss.
+    if (this.entry && this.now() - this.entry.at < this.ttlMs) return Promise.resolve(this.entry.value);
     if (this.inFlight?.generation === this.generation) return this.inFlight.promise;
 
     const token = this.begin();
