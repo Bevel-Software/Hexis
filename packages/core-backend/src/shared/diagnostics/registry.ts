@@ -69,14 +69,15 @@ export interface RequestProbe {
 
 /**
  * The part of a git argument list that may be shown: flags only. A leading
- * `-c key=value` pair (the credential helper rides there) is dropped. Every
- * argument after `--` is dropped. A flag keeps its name and loses any
- * `=value`. A bare word after the subcommand (a ref, a URL, a pathspec) is
- * dropped, because it can hold a path or a URL with credentials.
+ * `-c key=value` pair (the credential helper rides there) and a leading
+ * `-C <dir>` pair are dropped. Every argument after `--` is dropped. A flag
+ * keeps its name and loses any `=value`. A bare word after the subcommand
+ * (a ref, a URL, a pathspec) is dropped, because it can hold a path or a URL
+ * with credentials.
  */
 export function describeGitArgs(args: readonly string[]): { subcommand: string; flags: string[] } {
   let i = 0;
-  while (i < args.length && args[i] === '-c') i += 2;
+  while (i < args.length && (args[i] === '-c' || args[i] === '-C')) i += 2;
   const subcommand = (args[i] ?? 'git').split('=')[0] ?? 'git';
   const flags: string[] = [];
   for (let j = i + 1; j < args.length; j++) {
@@ -104,6 +105,7 @@ export function workspaceLabel(cwd: string): string {
 export class DiagnosticsRegistry {
   private nextGit = 0;
   private nextBuild = 0;
+  private nextTrack = 0;
   private nextRequest = 0;
   private readonly git = new Map<number, { subcommand: string; flags: string[]; workspace: string; startedAt: number }>();
   private gitDone: Array<{ subcommand: string; endedAt: number; ms: number }> = [];
@@ -161,10 +163,13 @@ export class DiagnosticsRegistry {
   /** Start counting a cache build. Call the result once, with whether it succeeded. */
   trackCacheBuild(build: number, scope: CacheBuildScope): (ok: boolean) => void {
     const startedAt = this.now();
+    // Keyed by a tracking id of our own, so callers that reuse or mix build
+    // numbers cannot overwrite each other's in-flight entry.
+    const id = ++this.nextTrack;
     const entry = { cache: scope.cache, workspaceId: scope.workspaceId, generation: scope.generation, build, startedAt };
-    this.builds.set(build, entry);
+    this.builds.set(id, entry);
     return (ok) => {
-      if (!this.builds.delete(build)) return;
+      if (!this.builds.delete(id)) return;
       this.buildsDone.push({
         cache: entry.cache,
         workspaceId: entry.workspaceId,
@@ -238,7 +243,13 @@ export class DiagnosticsRegistry {
 
   sseSessions(): number {
     let total = 0;
-    for (const source of this.sseSources) total += source();
+    for (const source of this.sseSources) {
+      try {
+        total += source();
+      } catch {
+        // One failing source must not break the whole snapshot.
+      }
+    }
     return total;
   }
 

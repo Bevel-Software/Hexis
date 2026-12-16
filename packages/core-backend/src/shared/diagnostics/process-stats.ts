@@ -76,7 +76,7 @@ export class ProcessStats {
   private started = false;
 
   constructor(
-    private readonly clock: () => number = () => Date.now(),
+    private readonly clock: () => number = () => globalThis.performance.now(),
     private readonly cpuUsage: () => NodeJS.CpuUsage = () => process.cpuUsage(),
   ) {
     this.delay = monitorEventLoopDelay({ resolution: 10 });
@@ -84,6 +84,11 @@ export class ProcessStats {
 
   start(): void {
     if (this.started) return;
+    // A run after a stop starts empty, so old buckets and samples cannot
+    // come back as current numbers.
+    this.buckets.length = 0;
+    this.cpu.length = 0;
+    this.delay.reset();
     this.started = true;
     this.delay.enable();
     this.takeCpu();
@@ -125,6 +130,11 @@ export class ProcessStats {
         break;
       }
     }
+    // A late tick can leave no sample in the window. Fall back to the
+    // previous sample, so a busy interval still shows its load.
+    if (oldest === newest && this.cpu.length > 1) {
+      oldest = this.cpu[this.cpu.length - 2] as { at: number; micros: number };
+    }
     const wall = (newest.at - oldest.at) * 1000;
     if (wall <= 0) return 0;
     return Math.round(((newest.micros - oldest.micros) / wall) * 1000) / 10;
@@ -132,14 +142,16 @@ export class ProcessStats {
 
   snapshot(): ProcessSnapshot {
     // The still-open bucket counts too, so the numbers are never up to 5 s old.
-    const merged = combine([...this.buckets, read(this.delay)]);
-    const last = this.buckets[this.buckets.length - 1] ?? EMPTY;
+    // With the open bucket in, 11 closed buckets keep the 60 s window at 60 s.
+    const open = read(this.delay);
+    const merged = combine([...this.buckets.slice(-(BUCKETS - 1)), open]);
+    const last5 = open.count > 0 ? open : (this.buckets[this.buckets.length - 1] ?? EMPTY);
     const mem = process.memoryUsage();
     return {
       uptimeS: Math.round(process.uptime()),
       cpuPercent: { last5s: this.cpuPercent(5_000), last60s: this.cpuPercent(60_000) },
       memory: { rssBytes: mem.rss, heapUsedBytes: mem.heapUsed, heapTotalBytes: mem.heapTotal },
-      eventLoopDelay: { last5s: summarize(last), last60s: summarize(merged) },
+      eventLoopDelay: { last5s: summarize(last5), last60s: summarize(merged) },
     };
   }
 }
