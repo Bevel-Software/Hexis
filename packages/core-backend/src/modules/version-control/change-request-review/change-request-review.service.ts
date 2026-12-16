@@ -530,7 +530,12 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
         for (const u of entry.users) members.add(u.email);
       }
       personByEmail = await this.accounts.findActiveAccountsByEmail([...members]).catch((err) => {
-        log.warn('the approver names stay out: the account lookup failed:', { err });
+        // The query's bound values are the addresses themselves: name and code
+        // only, never the whole error, so the log stays free of them.
+        log.warn('the approver names stay out: the account lookup failed:', {
+          name: err instanceof Error ? err.name : undefined,
+          code: (err as { code?: string } | null | undefined)?.code,
+        });
         return null;
       });
     }
