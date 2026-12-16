@@ -83,10 +83,11 @@ function makeDb(rows: ApprovalRow[]): Database {
   });
   // An approval write lands in `rows`, so the states read after it see it.
   const insert = () => ({
-    values: (values: Omit<ApprovalRow, 'approvedAt'>) => ({
+    // One row or many, as drizzle's `values` takes either.
+    values: (values: Omit<ApprovalRow, 'approvedAt'> | Omit<ApprovalRow, 'approvedAt'>[]) => ({
       returning: async () => [{ id: 'merge-log-1' }],
       onConflictDoNothing: async () => {
-        rows.push({ ...values, approvedAt: new Date('2026-11-25T00:00:00Z') });
+        for (const row of [values].flat()) rows.push({ ...row, approvedAt: new Date('2026-11-25T00:00:00Z') });
       },
     }),
   });

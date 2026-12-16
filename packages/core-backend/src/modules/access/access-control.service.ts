@@ -2842,10 +2842,11 @@ export class AccessControlService implements IAccessControl {
     ref: string,
     userEmail: string,
     relativePath: string,
+    opts?: { exactRef?: boolean },
   ): Promise<boolean | null> {
     const machineOwned = this.machineOwnedWriteRule(userEmail, relativePath);
     if (machineOwned !== null) return machineOwned;
-    const at = await this.rulesAtRef(workspaceId, ref, [relativePath]);
+    const at = await this.rulesAtRef(workspaceId, ref, [relativePath], opts?.exactRef);
     if (!at) return null;
     return hasPermissionResolved(at.model, 'write', userEmail, relativePath, at.owns.get(relativePath) ?? null);
   }
@@ -3063,8 +3064,11 @@ export class AccessControlService implements IAccessControl {
     workspaceId: string,
     ref: string,
     relativePaths: readonly string[],
+    exactRef = false,
   ): Promise<{ model: AccessModel; owns: ReadonlyMap<string, OwnEntries | null> } | null> {
-    const present = await this.presentBranchAt(workspaceId, ref);
+    // An exact ref is answered at its commit only: no present branch whose
+    // name the ref shares may stand in for it.
+    const present = exactRef ? null : await this.presentBranchAt(workspaceId, ref);
     if (present !== null) {
       try {
         const { model, owns } = await this.batchRules(present, relativePaths, () => true, true);
@@ -3074,7 +3078,7 @@ export class AccessControlService implements IAccessControl {
         throw err;
       }
     }
-    const loaded = await this.loadModelAtRef(workspaceId, ref);
+    const loaded = await this.loadModelAtRef(workspaceId, ref, exactRef);
     if (!loaded) return null;
     const repoDir = (await this.place(workspaceId)).gitDir;
     // One `git cat-file --batch` for the whole path set: a per-path `git
@@ -3590,7 +3594,7 @@ export class AccessControlService implements IAccessControl {
    * commit SHA, so the own-entries read callers do afterwards can never
    * straddle a push that lands between the two.
    */
-  private async loadModelAtRef(workspaceId: string, ref: string): Promise<AtRefModel | null> {
+  private async loadModelAtRef(workspaceId: string, ref: string, exactRef = false): Promise<AtRefModel | null> {
     const place = await this.place(workspaceId);
     const repoDir = place.gitDir;
 
@@ -3601,8 +3605,9 @@ export class AccessControlService implements IAccessControl {
 
     // Same candidate order as before the cache existed: the first candidate
     // that carries a roles.yaml wins, so a local branch without one still
-    // defers to `origin/<branch>`.
-    for (const candidate of this.refCandidates(ref)) {
+    // defers to `origin/<branch>`. An exact ref has no candidates: a branch
+    // named after the commit must not answer for it.
+    for (const candidate of exactRef ? [ref] : this.refCandidates(ref)) {
       // A branch with no checkout: git runs in the repository, whose `HEAD`
       // is the default branch's, so the branch's own commit stands for it.
       const asked = place.commit === null ? candidate : refAtCommit(candidate, place.commit);

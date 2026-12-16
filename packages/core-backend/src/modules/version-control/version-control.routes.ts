@@ -24,6 +24,7 @@ import { logger } from '../../shared/logging.js';
 const log = logger('workflow.routes');
 const crLog = logger('cr');
 import type {
+  ApproveChangeRequestFilesInput,
   AuthUser,
   ChangeInput,
   ChangeRequest,
@@ -31,6 +32,7 @@ import type {
   IVersionControlService,
   OpenChangeRequestInput,
 } from '@bevel-software/platform-shared';
+import { MAX_APPROVAL_BATCH_PATHS } from '@bevel-software/platform-shared';
 import type { AuthService } from '../auth/index.js';
 import type { IAccessControl } from '../access/index.js';
 import { canReadWorkspacePath, toKbRelative } from '../access-model/index.js';
@@ -66,6 +68,10 @@ function parsePrNumber(raw: string): number | null {
   if (!/^\d+$/.test(raw)) return null;
   const n = Number(raw);
   return n > 0 && Number.isSafeInteger(n) ? n : null;
+}
+
+function isCommitSha(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
 }
 
 function isTruthyQuery(v: unknown): boolean {
@@ -1030,10 +1036,26 @@ export function createVersionControlRoutes(
     }
     const user = await requireUser(req, res);
     if (!user) return;
-    const body = (req.body ?? {}) as { path?: string };
-    if (typeof body.path !== 'string' || !body.path) {
-      res.status(400).json({ error: 'path is required' });
-      return;
+    const { path, paths, headSha, baseSha } = (req.body ?? {}) as { path?: string } & Partial<ApproveChangeRequestFilesInput>;
+    // One click approves one file (as before) or many at once. A batch pins
+    // itself to the two commits the reviewer saw, so a push that lands mid-
+    // flight cannot have the approvals describe a diff nobody saw.
+    let input: { path: string } | ApproveChangeRequestFilesInput;
+    if (paths !== undefined) {
+      if (
+        path !== undefined || !Array.isArray(paths) || paths.length === 0 || paths.length > MAX_APPROVAL_BATCH_PATHS ||
+        paths.some((p) => typeof p !== 'string' || !p) || !isCommitSha(headSha) || !isCommitSha(baseSha)
+      ) {
+        res.status(400).json({ error: `Provide 1 to ${MAX_APPROVAL_BATCH_PATHS} paths and the source and target commit SHAs.` });
+        return;
+      }
+      input = { paths, headSha, baseSha };
+    } else {
+      if (typeof path !== 'string' || !path) {
+        res.status(400).json({ error: 'path is required' });
+        return;
+      }
+      input = { path };
     }
     try {
       const workspace = await workspaceService.getOrCreateForUser(user);
@@ -1050,16 +1072,11 @@ export function createVersionControlRoutes(
         res.status(404).json({ error: 'change request not found' });
         return;
       }
-      const approvals = await versionControl.approveFile(
-        num,
-        body.path,
-        user,
-        detail.files,
-        detail.headSha,
-        detail.base,
-        detail.authorId ?? null,
-        workspace.id,
-      );
+      const approvals = 'paths' in input
+        ? await versionControl.approveFiles(num, input, user, detail, workspace.id)
+        : await versionControl.approveFile(
+            num, input.path, user, detail.files, detail.headSha, detail.base, detail.authorId ?? null, workspace.id,
+          );
       res.json({ approvals });
     } catch (err) {
       const { status, body } = toHttpError(err);

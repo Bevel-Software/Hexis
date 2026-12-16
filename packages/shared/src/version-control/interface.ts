@@ -12,7 +12,7 @@
  */
 
 import type { AuthUser } from '../auth/types.js';
-import type { ChangeRequestApplyFailureKind, UpdateChangeRequestFields } from '../git/pr.types.js';
+import type { ApproveChangeRequestFilesInput, ChangeRequestApplyFailureKind, UpdateChangeRequestFields } from '../git/pr.types.js';
 import type {
   AcquireLockResult,
   Branch,
@@ -583,6 +583,14 @@ export interface IVersionControlService {
     headSha: string,
     baseBranch: string,
     authorIdHash: string | null,
+    workspaceId: string,
+  ): Promise<FileApproval[]>;
+  /** Approve many files of one open request in one request; see `IChangeRequestReviewService.approveFiles`. */
+  approveFiles(
+    number: number,
+    batch: ApproveChangeRequestFilesInput,
+    user: AuthUser,
+    detail: ChangeRequestDetail,
     workspaceId: string,
   ): Promise<FileApproval[]>;
   unapproveFile(

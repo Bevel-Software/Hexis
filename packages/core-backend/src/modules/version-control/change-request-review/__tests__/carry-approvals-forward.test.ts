@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import type { PullRequestFile } from '@bevel-software/platform-shared';
+import type { PullRequestDetail, PullRequestFile } from '@bevel-software/platform-shared';
 import { ChangeRequestReviewService } from '../change-request-review.service.js';
 import type { Database } from '../../../database/index.js';
 import type { WorkspaceService } from '../../../workspace/index.js';
@@ -454,6 +454,129 @@ describe('ChangeRequestReviewService.approveFile: written under the same lock', 
     expect(h.order).toEqual(['begin', 'timeout', 'gate', 'lock', 'select:users']);
     expect(h.inserted).toHaveLength(0);
     expect(h.stored).toHaveLength(0);
+  });
+});
+
+/**
+ * One click can approve many files at once. The batch rides the same
+ * per-request lock the single-file approval takes: one transaction, repeats
+ * collapsed, the caller's account re-read inside it. So a batch write
+ * cannot interleave with an erasure or a carry the way a single row could.
+ */
+describe('ChangeRequestReviewService.approveFiles: one write for the whole batch', () => {
+  const USER = { id: 'u1', email: 'bob@bevel.software', name: 'Bob' };
+  const BASE_SHA = 'b'.repeat(40);
+  const file = (path: string): PullRequestFile => ({
+    path,
+    status: 'added',
+    additions: 1,
+    deletions: 0,
+    isBinary: false,
+    sha: '',
+    rawUrl: '',
+  });
+  const seen = {
+    number: PR,
+    state: 'open',
+    base: 'current-company-state',
+    branch: 'ada/draft',
+    headSha: NEW_HEAD,
+    baseSha: BASE_SHA,
+    authorId: null,
+    files: [file('Sales/Deal.md'), file('Sales/Terms.md')],
+  } as unknown as PullRequestDetail;
+
+  const approver = (h: ReturnType<typeof makeService>) =>
+    new ChangeRequestReviewService(
+      h.db,
+      {
+        canWriteAtRef: async () => true,
+        eligibleWritersForPathsAtRef: async (_ws: string, _ref: string, paths: string[]) =>
+          new Map(
+            paths.map((p) => [
+              p,
+              {
+                roles: ['Sales'],
+                users: [{ name: 'Bob', email: 'bob@bevel.software' }],
+                emails: new Set(['bob@bevel.software']),
+                excludedEmails: new Set<string>(),
+              },
+            ]),
+          ),
+        canWriteBatchAtRef: async () => null,
+        isBot: () => false,
+      } as unknown as IAccessControl,
+      { ensureRemotesFetched: vi.fn(async () => undefined) } as unknown as WorkspaceService,
+      // What the published refs say when the batch re-checks them.
+      { resolvePrShas: async () => ({ baseSha: BASE_SHA, headSha: NEW_HEAD }) } as unknown as GitService,
+    );
+
+  it('writes every path in one locked insert, with repeats collapsed', async () => {
+    const h = makeService([]);
+    const states = await approver(h).approveFiles(
+      PR,
+      { paths: ['Sales/Deal.md', 'Sales/Deal.md', 'Sales/Terms.md'], headSha: NEW_HEAD, baseSha: BASE_SHA },
+      USER,
+      seen,
+      'ws-1',
+    );
+
+    expect(h.order).toEqual(['begin', 'timeout', 'gate', 'lock', 'select:users', 'insert', 'db.select']);
+    expect(h.inserted).toEqual([
+      [
+        {
+          prNumber: PR,
+          path: 'Sales/Deal.md',
+          approverEmail: 'bob@bevel.software',
+          approverEmailBidx: 'bob@bevel.software',
+          approverName: 'Bob',
+          madeByEmail: null,
+          madeByEmailBidx: null,
+          madeByName: null,
+          headSha: NEW_HEAD,
+        },
+        {
+          prNumber: PR,
+          path: 'Sales/Terms.md',
+          approverEmail: 'bob@bevel.software',
+          approverEmailBidx: 'bob@bevel.software',
+          approverName: 'Bob',
+          madeByEmail: null,
+          madeByEmailBidx: null,
+          madeByName: null,
+          headSha: NEW_HEAD,
+        },
+      ],
+    ]);
+    expect(states.filter((s) => s.isApproved).map((s) => s.path).sort()).toEqual(['Sales/Deal.md', 'Sales/Terms.md']);
+  });
+
+  it('refuses the whole batch when one path is not an item of the request', async () => {
+    const h = makeService([]);
+    await expect(
+      approver(h).approveFiles(
+        PR,
+        { paths: ['Sales/Deal.md', 'Sales/Other.md'], headSha: NEW_HEAD, baseSha: BASE_SHA },
+        USER,
+        seen,
+        'ws-1',
+      ),
+    ).rejects.toMatchObject({ status: 404 });
+    expect(h.inserted).toHaveLength(0);
+  });
+
+  it('refuses the whole batch when the request moved past the revision the reviewer saw', async () => {
+    const h = makeService([]);
+    await expect(
+      approver(h).approveFiles(
+        PR,
+        { paths: ['Sales/Deal.md'], headSha: 'e'.repeat(40), baseSha: BASE_SHA },
+        USER,
+        seen,
+        'ws-1',
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(h.inserted).toHaveLength(0);
   });
 });
 

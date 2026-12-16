@@ -4113,11 +4113,13 @@ export class GitService implements IGitService {
    * API. `head` is the source branch tip, `base` the target branch tip, both
    * resolved on `origin/*` after a fetch so a force-push is reflected. These are
    * what approvals pin against and what the diff range is built from.
+   * Strict callers require a successful fetch and never use local branches.
    */
   async resolvePrShas(
     workspaceId: string,
     baseBranch: string,
     headBranch: string,
+    opts: { strict?: boolean } = {},
   ): Promise<{ baseSha: string; headSha: string }> {
     assertValidBranchName(baseBranch);
     assertValidBranchName(headBranch);
@@ -4125,10 +4127,13 @@ export class GitService implements IGitService {
     // block unrelated local git ops on this workspace; the lock guards only the
     // local ref resolution + rev-parse below.
     const cwd = await this.refsCwd(workspaceId);
-    await this.fetchPrRefs(cwd, baseBranch, headBranch);
+    await this.fetchPrRefs(cwd, baseBranch, headBranch, opts.strict);
     return this.mutex.run(workspaceId, async () => {
-      const baseRef = await this.resolvePublishedBranchRef(cwd, baseBranch);
-      const headRef = await this.resolvePublishedBranchRef(cwd, headBranch);
+      const refFor = (branch: string) => opts.strict
+        ? `refs/remotes/origin/${branch}`
+        : this.resolvePublishedBranchRef(cwd, branch);
+      const baseRef = await refFor(baseBranch);
+      const headRef = await refFor(headBranch);
       const [{ stdout: baseSha }, { stdout: headSha }] = await Promise.all([
         this.git(cwd, ['rev-parse', baseRef]),
         this.git(cwd, ['rev-parse', headRef]),
@@ -4875,7 +4880,7 @@ export class GitService implements IGitService {
   }
 
   /** Fetch the two branches a CR spans so origin refs reflect the latest push. */
-  private async fetchPrRefs(cwd: string, baseBranch: string, headBranch: string): Promise<void> {
+  private async fetchPrRefs(cwd: string, baseBranch: string, headBranch: string, strict = false): Promise<void> {
     // Best-effort: a branch may be local-only (rare) or origin briefly
     // unreachable; `resolveBranchRef` still falls back to whatever is local.
     // `--no-write-fetch-head` — this runs on the CR-detail path (polled around
@@ -4887,9 +4892,14 @@ export class GitService implements IGitService {
     // "reflect the latest push" is exactly what a drifted `remote.origin.fetch`
     // silently stops delivering, and the CR diff would then be computed against
     // a stale head. Every caller `assertValidBranchName`s both branches.
+    // A strict caller has no fallback: its answer must describe the remote
+    // as it is now, so the failure is raised.
     await this.fetchPublished(cwd, [baseBranch, headBranch]).then(
       () => void this.prFetchFailureLoggedAt.delete(cwd),
-      (err: unknown) => this.notePrFetchFailure(cwd, err),
+      (err: unknown) => {
+        this.notePrFetchFailure(cwd, err);
+        if (strict) throw err;
+      },
     );
   }
 
