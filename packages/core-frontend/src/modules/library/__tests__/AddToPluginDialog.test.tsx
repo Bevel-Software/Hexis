@@ -184,6 +184,46 @@ describe('AddToPluginDialog: starting an empty SKILL.md', () => {
     expect(create()).toBeDisabled();
   });
 
+  it('will not create a skill without a description', () => {
+    const { field, create } = renderDialog();
+    fireEvent.change(field(), { target: { value: 'weekly-report' } });
+    // The standard requires a non-empty description, so Create holds.
+    expect(create()).toBeDisabled();
+    expect(apiMock.createEmptySkill).not.toHaveBeenCalled();
+  });
+
+  it('will not create a skill whose description breaks the standard', () => {
+    const { field, description, create } = renderDialog();
+    fireEvent.change(field(), { target: { value: 'weekly-report' } });
+    // One character over the description limit: the shared validator refuses.
+    fireEvent.change(description(), { target: { value: 'd'.repeat(1025) } });
+    expect(create()).toBeDisabled();
+    expect(apiMock.createEmptySkill).not.toHaveBeenCalled();
+  });
+
+  it('carries the description into the created skill', async () => {
+    const { field, description, create } = renderDialog();
+    fireEvent.change(field(), { target: { value: 'weekly-report' } });
+    fireEvent.change(description(), { target: { value: 'Drafts the weekly report.' } });
+    fireEvent.click(create());
+
+    await waitFor(() =>
+      expect(apiMock.createEmptySkill).toHaveBeenCalledWith(
+        expect.objectContaining({ description: 'Drafts the weekly report.' }),
+      ),
+    );
+  });
+
+  it('creates from Enter in the description field', async () => {
+    const { field, description } = renderDialog();
+    fireEvent.change(field(), { target: { value: 'weekly-report' } });
+    const desc = description();
+    fireEvent.change(desc, { target: { value: 'Drafts the weekly report.' } });
+    fireEvent.keyDown(desc, { key: 'Enter' });
+
+    await waitFor(() => expect(apiMock.createEmptySkill).toHaveBeenCalled());
+  });
+
   it('creates it in the plugin folder, opens the file, and closes', async () => {
     const { field, description, create, onClose, href } = renderDialog();
     fireEvent.change(field(), { target: { value: '  weekly-report  ' } });
@@ -191,13 +231,15 @@ describe('AddToPluginDialog: starting an empty SKILL.md', () => {
     fireEvent.change(description(), { target: { value: 'Drafts the weekly report.' } });
     fireEvent.click(create());
 
-    // Trimmed, addressed at the plugin's own folder, and carrying the writer
-    // verdict — the service decides direct-vs-change-request from it.
+    // Trimmed, addressed at the plugin's own folder, carrying the writer
+    // verdict — the service decides direct-vs-change-request from it — and
+    // the required description, verbatim.
     await waitFor(() =>
       expect(apiMock.createEmptySkill).toHaveBeenCalledWith(
         expect.objectContaining({
           parentPath: 'Plugins/GTM',
           name: 'weekly-report',
+          description: 'Drafts the weekly report.',
           canWrite: true,
         }),
       ),

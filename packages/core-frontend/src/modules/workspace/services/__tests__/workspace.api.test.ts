@@ -144,7 +144,10 @@ describe('skill-validation 422 parsing', () => {
         error: 'broken',
         kind: 'skill-validation',
         skillValidation: [
-          { field: 'name', code: 'name.length', message: 'kept' },
+          { field: 'name', code: 'name.length', message: 'kept', correction: 'Shorten the name.' },
+          // `correction` is a required field of a diagnostic; an entry
+          // without it would lose the fix silently, so it degrades to prose.
+          { field: 'name', code: 'name.length', message: 'dropped: no correction' },
           'a string',
           null,
           { no: 'fields that count' },
@@ -152,7 +155,9 @@ describe('skill-validation 422 parsing', () => {
       }),
     );
     const err = await writeFile('ws', 'kb/Skills/a/SKILL.md', 'x').catch((e) => e);
-    expect(err.skillValidation).toEqual([{ field: 'name', code: 'name.length', message: 'kept' }]);
+    expect(err.skillValidation).toEqual([
+      { field: 'name', code: 'name.length', message: 'kept', correction: 'Shorten the name.' },
+    ]);
   });
 
   it('leaves skillValidation unset when the refusal is not a skill-validation one', async () => {

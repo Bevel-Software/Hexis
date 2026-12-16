@@ -1549,8 +1549,9 @@ describe('dispatchUpload: the skill preflight', () => {
     expect(apiMocks.uploadFile).not.toHaveBeenCalled();
     const err = errorIn(result.current);
     expect(err).toMatchObject({ filename: 'SKILL.md', status: 422 });
-    expect(err?.reason).toContain('nothing was uploaded');
-    expect(err?.reason).toContain('description');
+    // The prose stays a headline; the rules render once, per rule, from the
+    // structured list under it.
+    expect(err?.reason).toBe('The upload was blocked; nothing was uploaded.');
     // The structured diagnostics ride along for the banner's per-rule list.
     expect(err?.validation?.length ?? 0).toBeGreaterThan(0);
     expect(err?.validation?.some((d) => d.field === 'description')).toBe(true);
@@ -1600,5 +1601,32 @@ describe('dispatchUpload: the skill preflight', () => {
       { defer: false },
     );
     expect(errorIn(result.current)).toBeNull();
+  });
+
+  /** A minimal stand-in for the FileSystemFileEntry the walker consumes. */
+  function fileEntry(name: string, file: File): FileSystemEntry {
+    return {
+      isFile: true,
+      isDirectory: false,
+      name,
+      file: (cb: (f: File) => void) => cb(file),
+    } as unknown as FileSystemEntry;
+  }
+
+  it('preflights a whole folder walk before any byte moves', async () => {
+    const result = await mountReady();
+    // The companion comes FIRST in the walk: under a lazy preflight it would
+    // already be uploaded by the time the invalid SKILL.md is judged.
+    const companion = new File(['# notes'], 'notes.md', { type: 'text/markdown' });
+    const skill = new File([INVALID_SKILL], 'SKILL.md', { type: 'text/markdown' });
+    await act(async () => {
+      await result.current.dispatchUpload(
+        { kind: 'items', entries: [fileEntry('notes.md', companion), fileEntry('SKILL.md', skill)] },
+        'knowledge-base/Skills/newsletter',
+      );
+    });
+    // The refusal holds the WHOLE drop home, folder walk included.
+    expect(apiMocks.uploadFile).not.toHaveBeenCalled();
+    expect(errorIn(result.current)?.status).toBe(422);
   });
 });
