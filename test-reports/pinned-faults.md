@@ -50,4 +50,35 @@ Residual risks (no code, for the lead):
 2. No heartbeat: an apply that is legitimately longer than 2 minutes (a slow `checkoutDir` clone, a push that keeps retrying) loses its claim and its work is redone by another runner. This is safe (`ClaimLost`), but files it already wrote stay in the shared working tree uncommitted until the next entry for that path overwrites them. A heartbeat that refreshes `claimedAt` during `apply` would fix both, at about 20 lines plus a test.
 
 ## Part 1: the pins
-(in progress)
+
+Each pinned file was run as it is and with every pin made an ordinary test (`it.fails` changed to `it`), at `5c0eecd0d`. One line per pin. "stale and turned" means its body passes now and it is an ordinary test on this branch.
+
+| Pin | Verdict | Note |
+|---|---|---|
+| `change-runner.pg.test.ts:552` revive of a live claim (2B) | stale and turned (`a76c290cc`) | fixed by `40bf61b0b`; the pin's middle step asserted the fault itself |
+| `app-saves-without-checkout.pg.test.ts:317` removal lost by the bundle (2A) | **open** | diagnosed above; also passes for a wrong reason about 3 runs in 4 (harness race) |
+| `branch-declaration.test.ts:240,306,330` (3 pins) | stale and turned (`ab7d79bee`) | fixed by `b424768e8`; the suite still wired `defaultBranch: () => ''`, now wired as the root (`kb.landingBranch`); the "unusable branch" loop also expected the old 503 |
+| `space-source-change.pg.test.ts:492` first spaces made again | stale and turned (`6f9989760`) | the suite had no `first.seeded`; wired through `DeploymentSettingsService` as `create-core-services.ts:1796` does; each test clears `deployment_settings` |
+| `grep-on-draft.pg.test.ts:160` | split (`f562aa4a4`) | the search with a path is fixed (`5c0eecd0d`) and is a test now; the root search at the cap still says `truncated: true` (`database-space-tools.ts:384`): **accepted**, kept pinned |
+| `tool-manuals.mcp-oauth.test.ts:443` sign-in start with no readable space | stale and turned (`6e72edd9d`) | fixed in `58a748b9b`; it rejects in its own words ("The tool files of a space could not be read…"), not 'workspace unavailable' |
+| `move-links-on-nodes.pg.test.ts:315` A6 (both kinds) | stale and turned (`8597a5aa0`) | fixed by `5a55c8104`: `edit_file` now answers 409 `space-file-stale`, and the test makes the edit again; the race is seen either way round (3 of 3 green) |
+| `links-by-space-move.pg.test.ts:88` B1 (both kinds) | **open** | `82cddc33d` set out to fix it, yet the default branch still writes `[repo](/knowledge-base/Old/Plan.md)` (own repository) and `/knowledge-base/KnowledgeBase/Old/Plan.md` (folder space) where the draft writes the space form; comment updated |
+| `links-by-space-move.pg.test.ts:110` P1 (both kinds) | accepted, turned (`0e2cc6181`) | now a test that the bare link is relative and left as written |
+| `md-links-rooted.test.ts:92` bare link | accepted, turned (`0e2cc6181`) | test of a relative link |
+| `links-by-space.test.tsx:79` F1 (frontend) | accepted, turned (`0e2cc6181`) | test: it opens `/knowledge/KnowledgeBase/Team/knowledge-base/Team%20Handbook/…` (relative). It still answers `newTab: true`; not asserted |
+| `no-deployment-default-branch.pg.test.ts:137` open_page of a path in no space | **open** | `embed.tools.ts:173` reads `branch \|\| kb.defaultBranchName`, so `branchOf` gives '' and the plain `main` goes to `readForTool`: 404 `branch-not-found`, not `space-not-found`. `b424768e8` fixed only a path in a space |
+| `no-deployment-default-branch.pg.test.ts:148` open_page of a personal space | **open** | same line: 404 `branch-not-found` for `main` |
+| `agent-tool-space-paths.pg.test.ts:184` folder zip by space | stale and turned (`e646ac4f3`) | fixed by `4c15a73d9` |
+| `agent-tool-space-paths.pg.test.ts:259` loop: 6 refusals in a space with its own repository | 5 stale and turned, 1 **open** (`e646ac4f3`) | open: move_file to a taken destination at the top of the space says "…already exists in knowledge-base." where it should say "in Sales." |
+| `search-every-space.pg.test.ts:224` LEAK | stale and turned (`e646ac4f3`) | fixed by `8e7dc4f5d`; the "LEAK, as it is today" test that asserted the leak was red and is folded into the turned one |
+| `reserved-roots-by-repository.pg.test.ts:140` download right after an upload | stale and turned (`e646ac4f3`) | fixed by `9f0435cc9` / `bef2c7c9a` |
+| `layout-names-in-spaces.pg.test.ts:151` agent guide names the old layout | **open** | the instructions part passes; the guide still has `knowledge-base/KnowledgeBase/Overview.md` (path example) and the section titles `Skills/<scope>/…`, `Plugins/<Plugin>/…`, despite `42093f2e9` |
+| `layout-names-in-spaces.pg.test.ts:110,135` (dynamic `tag === 'pl' ? it.fails : it`) | accepted, kept | comments now say ACCEPTED |
+| `can-write.tools.test.ts:323` | accepted, kept | comment says "ACCEPTED as minor" |
+| `FileExplorer.test.tsx:1437` Copy path on a whole-repository space | **skipped** | `origin/test/frontend-old-layout-hunt-2` (another session) changes this file (it adds a pin). Not touched; the lead's rewrite (it gives the space's path) is still to do |
+| `Dialog.focus`, `space-address` | nothing to do | no pin left in either at `5c0eecd0d` (turned earlier); both files green |
+| `move-links-on-nodes.pg.test.ts:212` A3 (dynamic `it.fails` for the own-repository kind) | not sorted | not in the grep list (a conditional `it.fails`); still pinned, untouched |
+
+Other red at head, not a pin: `md-links-rooted.test.ts:79` "an image root link in the space form is followed too" fails before and after this branch (`/knowledge-base/Sales/img/a.png` is left unrewritten). It is probably stale after `82cddc33d` ("a move no longer rewrites a picture's root path into the space form"), but the expected form is the owner's call, so it is not changed.
+
+All pinned backend files on this branch: 241 of 242 pass (the one red is the image test above). Frontend `links-by-space` + `FileExplorer`: 192 of 192 pass.

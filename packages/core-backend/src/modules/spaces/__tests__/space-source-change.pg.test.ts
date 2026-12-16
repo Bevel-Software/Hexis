@@ -12,6 +12,7 @@ import { setLogger } from '../../../shared/logging.js';
 import type { ILogger } from '../../../shared/logger.contract.js';
 import {
   changeRequests as changeRequestsTable,
+  deploymentSettings as deploymentSettingsTable,
   nodes as nodesTable,
   repositories as repositoriesTable,
   spaces as spacesTable,
@@ -19,6 +20,7 @@ import {
   type DbExecutor,
 } from '../../database/index.js';
 import { DbNodeStore } from '../../nodes/index.js';
+import { DeploymentSettingsService } from '../../settings/deployment-settings.service.js';
 import { DbRepositoryStore, RepositoryRegistry } from '../../repositories/index.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import { KbRepository } from '../../workspace/index.js';
@@ -128,6 +130,8 @@ describe.skipIf(!PG_ADMIN_URL)('where a space keeps its content, and removing on
       folders,
       author: { name: 'Hexis', email: 'hexis@example.com' },
     });
+    // The deployment's settings, where the composition root keeps that the first spaces were made (`firstSpacesSeeded`).
+    const settings = new DeploymentSettingsService(db, Buffer.alloc(32, 7).toString('base64'), undefined, { env: {} });
     const service = new SpacesService({
       spaces,
       repositories,
@@ -146,6 +150,16 @@ describe.skipIf(!PG_ADMIN_URL)('where a space keeps its content, and removing on
         folders: () => ({ knowledge: 'KnowledgeBase', skills: 'Skills', plugins: 'Plugins', dashboards: 'Dashboards' }),
         // A deployment set up before D114: the old template's folders are at its root.
         rootNames: async () => ['KnowledgeBase', 'Skills', 'Plugins'],
+        // As the composition root wires it: made once, so spaces all removed since do not come back.
+        seeded: {
+          was: async () => {
+            await settings.load();
+            return settings.resolve('firstSpacesSeeded') === 'true';
+          },
+          mark: async () => {
+            await settings.recordIfAbsent('firstSpacesSeeded', 'true', null);
+          },
+        },
       },
     });
     return { service, repositories, spaces, bin, managedDir, storeDir, workspaces, openRepository, forgotten };
@@ -205,6 +219,8 @@ describe.skipIf(!PG_ADMIN_URL)('where a space keeps its content, and removing on
     await db.delete(spacesTable);
     await db.delete(nodesTable);
     await db.delete(repositoriesTable);
+    // A new deployment each time: it has not made its first spaces yet.
+    await db.delete(deploymentSettingsTable);
     root = await mkdtemp(join(tmpdir(), 'space-source-'));
     hostSays = null;
     now = new Date();
@@ -487,9 +503,10 @@ describe.skipIf(!PG_ADMIN_URL)('where a space keeps its content, and removing on
       PG_TEST_TIMEOUT,
     );
 
-    // PINNED: `seedFirstSpaces` (spaces.service.ts) makes the first spaces again "while no space exists",
-    // counting removed ones; once the bin has purged every one of them, the next start makes them again.
-    it.fails(
+    // Was pinned: `seedFirstSpaces` made the first spaces again "while no space exists", so once the
+    // bin had purged every one of them the next start made them again. The deployment now remembers
+    // that they were made (`firstSpacesSeeded`, wired above as the composition root wires it).
+    it(
       'does not come back at the next start once every first space was removed and the bin purged them',
       async () => {
         const p = build();

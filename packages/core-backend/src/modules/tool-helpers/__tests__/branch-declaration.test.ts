@@ -95,7 +95,8 @@ describe('a tool declares how it treats its branch', () => {
     };
   }
 
-  async function start(): Promise<string> {
+  /** `unset`: a deployment with no repository, whose default branch is ''. */
+  async function start(opts: { unset?: boolean } = {}): Promise<string> {
     root = await mkdtemp(join(tmpdir(), 'branch-decl-'));
     const workspacesRoot = join(root, 'workspaces');
     await mkdir(workspacesRoot, { recursive: true });
@@ -134,9 +135,9 @@ describe('a tool declares how it treats its branch', () => {
       // As the composition root: a draft is written as saves, never checked out. These tools write nothing: the draft's reader stands in for its writer.
       draftWrites: { writerFor: async (workspaceId) => (await (await workspaces.storeWritePlaceOf(workspaceId))?.read.reader()) ?? null },
     });
-    // Wired exactly as the composition root wires it.
+    // Wired exactly as the composition root wires it (since b424768e8: `kb.landingBranch`).
     const toolHandler = createToolHandlerFactory(resolve, undefined, {
-      defaultBranch: () => '',
+      defaultBranch: () => (opts.unset ? '' : kb.landingBranch),
       inward: async (name) => {
         if (isBranchRef(name)) return name;
         const found = await workspaces.branchesNamed(name);
@@ -232,12 +233,10 @@ describe('a tool declares how it treats its branch', () => {
   const workspaceDirs = async (): Promise<string[]> => (await readdir(join(root, 'workspaces'))).sort();
 
   describe('defaults-to-default-branch', () => {
-    // PIN (61efda926): the composition root answers no default branch
-    // (`defaultBranch: () => ''`), so a tool declared
-    // 'defaults-to-default-branch' (an overlay may declare it: ToolSurfaceCtx)
-    // called with no branch answers 503 default-branch-unset, "This deployment
-    // has no default branch configured", on every deployment.
-    it.fails('PIN: runs a call without a branch on the default branch, and says so in the answer', async () => {
+    // Was pinned (61efda926: the composition root answered `defaultBranch: () => ''`,
+    // so every call with no branch was 503 default-branch-unset). Fixed in
+    // b424768e8: the default branch is `kb.landingBranch`.
+    it('PIN: runs a call without a branch on the default branch, and says so in the answer', async () => {
       const base = await start();
 
       const res = await call(base, 't_default', {});
@@ -298,12 +297,10 @@ describe('a tool declares how it treats its branch', () => {
       expect(received).toEqual([]);
     });
 
-    // PIN (61efda926): the composition root answers no default branch
-    // (`defaultBranch: () => ''`), so a tool declared
-    // 'defaults-to-default-branch' (an overlay may declare it: ToolSurfaceCtx)
-    // called with no branch answers 503 default-branch-unset, "This deployment
-    // has no default branch configured", on every deployment.
-    it.fails('PIN: leaves an answer that already has a `branch`, or is not an object, as the tool gave it', async () => {
+    // Was pinned (61efda926: the composition root answered `defaultBranch: () => ''`,
+    // so every call with no branch was 503 default-branch-unset). Fixed in
+    // b424768e8: the default branch is `kb.landingBranch`.
+    it('PIN: leaves an answer that already has a `branch`, or is not an object, as the tool gave it', async () => {
       const base = await start();
 
       expect((await call(base, 't_default_own_branch', {})).body).toEqual({ branch: 'its-own' });
@@ -322,12 +319,10 @@ describe('a tool declares how it treats its branch', () => {
       expect(await date.json()).toBe(new Date(0).toISOString());
     });
 
-    // PIN (61efda926): the composition root answers no default branch
-    // (`defaultBranch: () => ''`), so a tool declared
-    // 'defaults-to-default-branch' (an overlay may declare it: ToolSurfaceCtx)
-    // called with no branch answers 503 default-branch-unset, "This deployment
-    // has no default branch configured", on every deployment.
-    it.fails('PIN: names the branch used when the answer carries an undefined `branch`', async () => {
+    // Was pinned (61efda926: the composition root answered `defaultBranch: () => ''`,
+    // so every call with no branch was 503 default-branch-unset). Fixed in
+    // b424768e8: the default branch is `kb.landingBranch`.
+    it('PIN: names the branch used when the answer carries an undefined `branch`', async () => {
       const base = await start();
 
       const res = await call(base, 't_default_undefined_branch', {});
@@ -337,7 +332,7 @@ describe('a tool declares how it treats its branch', () => {
     });
 
     it('answers a call without a branch on a deployment with no default branch as unconfigured, not as the caller\'s mistake', async () => {
-      const base = await start();
+      const base = await start({ unset: true });
 
       const res = await call(base, 't_default', {});
 
@@ -444,8 +439,7 @@ describe('a tool declares how it treats its branch', () => {
           received = [];
           const res = await call(base, tool, body);
           if (received.length === 0) {
-            // No branch, under the default: refused as unconfigured, the composition root answering no default branch (61efda926).
-            expect(res.status, `${label}: refused`).toBe(label === 'missing' && declaration === 'defaults-to-default-branch' ? 503 : 400);
+            expect(res.status, `${label}: refused`).toBe(400);
             continue;
           }
           const [got] = received;
@@ -459,10 +453,10 @@ describe('a tool declares how it treats its branch', () => {
           }
         }
         if (declaration === 'defaults-to-default-branch') {
-          // No branch reaches the tool at all: the missing one is refused too (see the PIN above).
+          // A missing branch is the default branch (b424768e8).
           received = [];
           await call(base, tool, {});
-          expect(received).toEqual([]);
+          expect(received.map((r) => r.argBranch)).toEqual([primaryBranch(DEFAULT_BRANCH)]);
         }
       });
     }

@@ -132,12 +132,10 @@ describe.skipIf(!PG_ADMIN_URL)('a new deployment: what was written answers befor
     await dropScratchDatabases();
   }, PG_TEST_TIMEOUT);
 
-  // FAULT (write queue). request_file_upload, POST the bytes, apply_file_upload { branch: 'main', destination:
-  // 'knowledge-base/Docs' } answers 200 { files: [{ path: 'knowledge-base/Docs/up.txt', outcome: 'created' }] }; at
-  // once request_file_download { branch: 'main', paths: ['knowledge-base/Docs/up.txt'] } answers 200 { files: [],
-  // refused: [{ path: 'knowledge-base/Docs/up.txt', reason: 'not found' }] }. It is offered once the queued change is
-  // committed: the download reads git, not what was just written.
-  it.fails('a file just uploaded is offered for download at once', async () => {
+  // Was pinned (write queue): a file just uploaded was refused 'not found' by request_file_download until the
+  // queued change was committed, as the download read git, not what was just written. Fixed in 9f0435cc9
+  // ("a file just written can be downloaded") and bef2c7c9a.
+  it('a file just uploaded is offered for download at once', async () => {
     await busy('up');
     const issued = ok(await p.admin.tool('request_file_upload', {}));
     const sent = await fetch(`${String(issued.uploadUrl)}?filename=up.txt`, { method: 'POST', body: new Uint8Array(Buffer.from('uploaded\n')) });

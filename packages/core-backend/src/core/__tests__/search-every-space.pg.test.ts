@@ -208,20 +208,15 @@ describe.skipIf(!PG_ADMIN_URL)('search every space: GET /api/spaces/files', () =
     expect((await find(bob, 'kiwi', 'knowledge')).map((f) => f.name)).not.toContain('Kiwi.md');
   }, PG_TEST_TIMEOUT);
 
-  // FINDING (left open): the 400 nodes are taken before who may read them is
-  // judged. A person's own file is missing exactly when 400 or more files they
-  // may not read, in a shared space, have a shorter name (or as short and
-  // sorting first) with the same text: an oracle for how many such files
-  // exist and, by choosing the own file's name, for how their names sort.
-  it('LEAK, as it is today: 400 unreadable shared matches hide the own long name, not the own short one', async () => {
+  // Was a finding, pinned: the 400 nodes were taken before who may read them was
+  // judged, so a person's own file went missing when 400 or more files they may not
+  // read, in a shared space, matched first (an oracle). Fixed in 8e7dc4f5d: files
+  // the caller may not read take no place in the search.
+  it('LEAK closed: the own file is answered whatever files the caller may not read match first', async () => {
     for (let i = 0; i < 400; i++) {
       await nodes.upsertFile({ spaceId: kb.id, path: `Vault/Kiwi${i}.md`, kind: 'page', name: `Kiwi${i}.md`, content: 'x' });
     }
     expect(await find(gus, 'kiwi7', 'knowledge')).toEqual([]);
-    expect((await find(gus, 'kiwi', 'knowledge')).map((f) => f.name)).toEqual(['Kiwi.md']);
-  }, PG_TEST_TIMEOUT);
-
-  it.fails('LEAK: the own file is answered whatever files the caller may not read match first', async () => {
     expect((await find(gus, 'kiwi', 'knowledge')).map((f) => f.name)).toEqual(['Kiwi.md', 'Kiwi of Gus, a longer name.md']);
   }, PG_TEST_TIMEOUT);
 });
