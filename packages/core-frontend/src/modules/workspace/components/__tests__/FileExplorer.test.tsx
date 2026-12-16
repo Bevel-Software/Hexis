@@ -2371,13 +2371,14 @@ describe('FileExplorer: delete and move ask first', () => {
         expect(screen.queryAllByRole('note')).toHaveLength(0);
       });
 
-      // FAULT. Rendered: the move dialog carries the note "This moves it out
-      // of Skills/ into Data/ — the two roots are handled differently."
-      // `rootOf` (utils/treeConfirm.ts:98) reads any top folder named like a
-      // reserved root of the old layout as such a root. In a space of its own
+      // Was a FAULT (fixed in "fix: warn of a move between two spaces, not two
+      // folders named like roots"). Rendered: the move dialog carried the note
+      // "This moves it out of Skills/ into Data/ — the two roots are handled
+      // differently." `rootOf` (utils/treeConfirm.ts) read any top folder named
+      // like a reserved root of the old layout as such a root. In a space of its own
       // repository `Skills` and `Data` are two folders the person made, and
       // nothing handles them differently: the warning is false.
-      it.fails('moves a page out of a folder called Skills with no warning', async () => {
+      it('moves a page out of a folder called Skills with no warning', async () => {
         own();
         await openMoveDialog('Data', `${KB}/Skills/interviewing.md`);
         expect(screen.getByRole('dialog')).toHaveTextContent('Move interviewing.md to Data?');
