@@ -198,6 +198,12 @@ export interface EligibleHoldersOfPath {
    * `deny everyone` carve-out — not just direct user denials.
    */
   excludedEmails?: Set<string>;
+  /**
+   * For display only: the addresses of `emails` that each entry of `roles`
+   * stands for, in the order of `roles`. `admin` marks the Admin role, whose
+   * members include the deployment owners. `everyone` has no members.
+   */
+  roleMembers?: { role: string; admin: boolean; emails: string[] }[];
 }
 
 /** Holders per path at a ref, or null when the ref cannot be resolved. */

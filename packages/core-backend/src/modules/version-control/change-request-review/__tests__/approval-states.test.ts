@@ -21,6 +21,8 @@ import { computeViewerCanUpdate } from '../../git/pull-request.service.js';
 import type { IAccessControl } from '../../../access/index.js';
 import { hashEmail as hash } from '../../../../shared/email-identity.js';
 import { AccessUnreadableError } from '../../../access-model/index.js';
+import { setLogger } from '../../../../shared/logging.js';
+import type { ILogger, LogFields } from '../../../../shared/logger.contract.js';
 
 function file(overrides: Partial<PullRequestFile>): PullRequestFile {
   return {
@@ -128,6 +130,8 @@ type EligibilityByPath = Record<
     users: { name: string; email: string }[];
     emails: string[];
     excludedEmails?: string[];
+    /** The display members per role, as the access service sends them. */
+    roleMembers?: { role: string; admin: boolean; emails: string[] }[];
   }
 >;
 
@@ -177,6 +181,7 @@ function makeAccessControl(byPath: EligibilityByPath): IAccessControl {
             users: e.users,
             emails: new Set(e.emails.map((x) => x.toLowerCase())),
             excludedEmails: new Set((e.excludedEmails ?? []).map((x) => x.toLowerCase())),
+            ...(e.roleMembers ? { roleMembers: e.roleMembers } : {}),
           });
         } else {
           result.set(p, { roles: [], users: [], emails: new Set() });
@@ -190,13 +195,18 @@ function makeAccessControl(byPath: EligibilityByPath): IAccessControl {
   };
 }
 
-function makeService(rows: ApprovalRow[], byPath: EligibilityByPath, access: IAccessControl = makeAccessControl(byPath)) {
+function makeService(
+  rows: ApprovalRow[],
+  byPath: EligibilityByPath,
+  access: IAccessControl = makeAccessControl(byPath),
+  accounts?: { findActiveAccountsByEmail(emails: readonly string[]): Promise<Map<string, { id: string; email: string; name: string }>> },
+) {
   const workspace = {
     ensureRemotesFetched: vi.fn(async () => undefined),
     getOrCreateForBranch: vi.fn(async () => ({ id: 'ws-base' })),
   } as unknown as WorkspaceService;
   const git = { mergeChangeRequest: mergeChangeRequestMock } as unknown as GitService;
-  return new ChangeRequestReviewService(makeDb(rows), access, workspace, git);
+  return new ChangeRequestReviewService(makeDb(rows), access, workspace, git, accounts);
 }
 
 describe('ChangeRequestReviewService.getApprovalStates', () => {
@@ -614,6 +624,207 @@ describe('ChangeRequestReviewService.getApprovalStates', () => {
     expect(a.isApproved).toBe(true);
     expect(b.isApproved).toBe(false);
     expect(b.approvedBy).toHaveLength(0);
+  });
+
+  describe('roleMembers: who each approver role stands for', () => {
+    const PATH = 'Skills/ui-ux/SKILL.md';
+    const DAVE_EMAIL = 'dave@bevel.software';
+    const AGENT_EMAIL = 'release-helper@agent.hexis';
+    const eligibility = {
+      [PATH]: {
+        roles: ['Admin', 'UI/UX Owners'],
+        users: [] as { name: string; email: string }[],
+        emails: [ALICE_EMAIL, BOB_EMAIL, CAROL_EMAIL, AGENT_EMAIL],
+        roleMembers: [
+          { role: 'Admin', admin: true, emails: [ALICE_EMAIL] },
+          { role: 'UI/UX Owners', admin: false, emails: [AGENT_EMAIL, BOB_EMAIL, CAROL_EMAIL] },
+        ],
+      },
+    };
+
+    it('names the people with a live account, without bots', async () => {
+      // Carol has no live account, the agent is a bot: neither is named.
+      const accounts = {
+        findActiveAccountsByEmail: vi.fn(async () =>
+          new Map([
+            [ALICE_EMAIL, { id: 'u-alice', email: ALICE_EMAIL, name: 'Alice' }],
+            [BOB_EMAIL, { id: 'u-bob', email: BOB_EMAIL, name: 'Bob' }],
+          ]),
+        ),
+      };
+      const access = makeAccessControl(eligibility);
+      const svc = makeService([], eligibility, access, accounts);
+      const states = await svc.getApprovalStates(1, [file({ path: PATH })], HEAD, BASE, null, 'ws-1', ALICE_EMAIL);
+      expect(states[0].eligibleApprovers.roleMembers).toEqual([
+        { role: 'Admin', admin: true, people: [{ name: 'Alice', email: ALICE_EMAIL }] },
+        { role: 'UI/UX Owners', admin: false, people: [{ name: 'Bob', email: BOB_EMAIL }] },
+      ]);
+      // One name lookup for the whole request.
+      expect(accounts.findActiveAccountsByEmail).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves roleMembers out when the names cannot be read', async () => {
+      const accounts = {
+        findActiveAccountsByEmail: vi.fn(async () => {
+          throw new Error('database down');
+        }),
+      };
+      const svc = makeService([], eligibility, undefined, accounts);
+      const states = await svc.getApprovalStates(1, [file({ path: PATH })], HEAD, BASE, null, 'ws-1', ALICE_EMAIL);
+      expect(states[0].eligibleApprovers.roleMembers).toBeUndefined();
+      expect(states[0].eligibleApprovers.roles).toEqual(['Admin', 'UI/UX Owners']);
+    });
+
+    it('names no approver address in the log when the lookup fails', async () => {
+      // A failed query can carry its bound values: the addresses themselves.
+      const failed = Object.assign(new Error('Failed query: where "email_bidx" in ($1, $2)'), {
+        params: [ALICE_EMAIL, BOB_EMAIL],
+      });
+      const accounts = {
+        findActiveAccountsByEmail: vi.fn(async () => {
+          throw failed;
+        }),
+      };
+      const svc = makeService([], eligibility, undefined, accounts);
+      const logged: string[] = [];
+      const capturing = (fields: LogFields = {}): ILogger => {
+        const line = (message: string, more?: LogFields) =>
+          void logged.push(`${message} ${JSON.stringify({ ...fields, ...more })}`);
+        return { debug: line, info: line, warn: line, error: line, child: (m) => capturing({ ...fields, ...m }) };
+      };
+      const previous = setLogger(capturing());
+      try {
+        const states = await svc.getApprovalStates(1, [file({ path: PATH })], HEAD, BASE, null, 'ws-1', ALICE_EMAIL);
+        expect(states[0].eligibleApprovers.roleMembers).toBeUndefined();
+        // The failure is logged, but no address the lookup was given rides with it.
+        const line = logged.find((l) => l.includes('the account lookup failed'));
+        expect(line).toBeTruthy();
+        expect(line).not.toContain(ALICE_EMAIL);
+        expect(line).not.toContain(BOB_EMAIL);
+      } finally {
+        setLogger(previous);
+      }
+    });
+
+    it('sends no roster to a caller with no session', async () => {
+      const accounts = {
+        findActiveAccountsByEmail: vi.fn(
+          async () => new Map([[ALICE_EMAIL, { id: 'u-alice', email: ALICE_EMAIL, name: 'Alice' }]]),
+        ),
+      };
+      const svc = makeService([], eligibility, undefined, accounts);
+      const states = await svc.getApprovalStates(1, [file({ path: PATH })], HEAD, BASE, null, 'ws-1');
+      expect(states[0].eligibleApprovers.roleMembers).toBeUndefined();
+      // The set itself is unchanged: only the display rosters are gated.
+      expect(states[0].eligibleApprovers.roles).toEqual(['Admin', 'UI/UX Owners']);
+      expect(accounts.findActiveAccountsByEmail).not.toHaveBeenCalled();
+    });
+
+    it('shows every role roster to a signed-in viewer who is neither an Admin nor a member', async () => {
+      const accounts = {
+        findActiveAccountsByEmail: vi.fn(async () =>
+          new Map([
+            [ALICE_EMAIL, { id: 'u-alice', email: ALICE_EMAIL, name: 'Alice' }],
+            [BOB_EMAIL, { id: 'u-bob', email: BOB_EMAIL, name: 'Bob' }],
+          ]),
+        ),
+      };
+      const access = makeAccessControl(eligibility);
+      const svc = makeService([], eligibility, access, accounts);
+      const states = await svc.getApprovalStates(1, [file({ path: PATH })], HEAD, BASE, null, 'ws-1', DAVE_EMAIL);
+      // Anyone signed in can see whom to ask for an approval.
+      expect(states[0].eligibleApprovers.roleMembers).toEqual([
+        { role: 'Admin', admin: true, people: [{ name: 'Alice', email: ALICE_EMAIL }] },
+        { role: 'UI/UX Owners', admin: false, people: [{ name: 'Bob', email: BOB_EMAIL }] },
+      ]);
+    });
+
+    it('keeps an empty roster entry, so the row can say no owner left', async () => {
+      const emptyRole = {
+        [PATH]: {
+          roles: ['Design'],
+          users: [] as { name: string; email: string }[],
+          emails: [],
+          roleMembers: [{ role: 'Design', admin: false, emails: [] }],
+        },
+      };
+      const accounts = {
+        findActiveAccountsByEmail: vi.fn(async () => new Map()),
+      };
+      const access = makeAccessControl(emptyRole);
+      const svc = makeService([], emptyRole, access, accounts);
+      const states = await svc.getApprovalStates(1, [file({ path: PATH })], HEAD, BASE, null, 'ws-1', DAVE_EMAIL);
+      // The entry names nobody, so it is safe to send, and the dialog needs
+      // it to show the no-owner state instead of an empty role name.
+      expect(states[0].eligibleApprovers.roleMembers).toEqual([
+        { role: 'Design', admin: false, people: [] },
+      ]);
+    });
+
+    it("fills a direct approver's blank name from the same account lookup", async () => {
+      const direct = {
+        [PATH]: {
+          roles: [],
+          users: [{ name: '', email: CAROL_EMAIL }],
+          emails: [CAROL_EMAIL],
+        },
+      };
+      const accounts = {
+        findActiveAccountsByEmail: vi.fn(
+          async () => new Map([[CAROL_EMAIL, { id: 'u-carol', email: CAROL_EMAIL, name: 'Carol Nguyen' }]]),
+        ),
+      };
+      const svc = makeService([], direct, undefined, accounts);
+      const states = await svc.getApprovalStates(1, [file({ path: PATH })], HEAD, BASE, null, 'ws-1', DAVE_EMAIL);
+      expect(states[0].eligibleApprovers.users).toEqual([{ name: 'Carol Nguyen', email: CAROL_EMAIL }]);
+      // One lookup for the whole request, rosters and direct approvers alike.
+      expect(accounts.findActiveAccountsByEmail).toHaveBeenCalledTimes(1);
+    });
+
+    it("unions a moved file's rosters: its destination's, then its source's not already named", async () => {
+      const DEST = 'QA-Apply/Open/s2-moved.md';
+      const SRC = 'QA-Apply/Locked/s2.md';
+      const byPath = {
+        [DEST]: {
+          roles: ['Admin', 'Open Writers'],
+          users: [] as { name: string; email: string }[],
+          emails: [ALICE_EMAIL, BOB_EMAIL],
+          roleMembers: [
+            { role: 'Admin', admin: true, emails: [ALICE_EMAIL] },
+            { role: 'Open Writers', admin: false, emails: [BOB_EMAIL] },
+          ],
+        },
+        [SRC]: {
+          roles: ['Admin', 'Locked Owners'],
+          users: [] as { name: string; email: string }[],
+          emails: [ALICE_EMAIL, CAROL_EMAIL],
+          roleMembers: [
+            { role: 'Admin', admin: true, emails: [ALICE_EMAIL] },
+            { role: 'Locked Owners', admin: false, emails: [CAROL_EMAIL] },
+          ],
+        },
+      };
+      const accounts = {
+        findActiveAccountsByEmail: vi.fn(async () =>
+          new Map([
+            [ALICE_EMAIL, { id: 'u-alice', email: ALICE_EMAIL, name: 'Alice' }],
+            [BOB_EMAIL, { id: 'u-bob', email: BOB_EMAIL, name: 'Bob' }],
+            [CAROL_EMAIL, { id: 'u-carol', email: CAROL_EMAIL, name: 'Carol' }],
+          ]),
+        ),
+      };
+      const access = makeAccessControl(byPath);
+      const svc = makeService([], byPath, access, accounts);
+      const moved = [file({ path: DEST, previousPath: SRC, status: 'renamed' })];
+      const states = await svc.getApprovalStates(1, moved, HEAD, BASE, null, 'ws-1', DAVE_EMAIL);
+      // The roles union the same way the direct grants do, Admin once.
+      expect(states[0].eligibleApprovers.roles).toEqual(['Admin', 'Open Writers', 'Locked Owners']);
+      expect(states[0].eligibleApprovers.roleMembers).toEqual([
+        { role: 'Admin', admin: true, people: [{ name: 'Alice', email: ALICE_EMAIL }] },
+        { role: 'Open Writers', admin: false, people: [{ name: 'Bob', email: BOB_EMAIL }] },
+        { role: 'Locked Owners', admin: false, people: [{ name: 'Carol', email: CAROL_EMAIL }] },
+      ]);
+    });
   });
 });
 

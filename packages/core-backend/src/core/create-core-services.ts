@@ -1411,6 +1411,7 @@ async function buildCoreServices(
     accessControl,
     workspaceService,
     gitService,
+    authService,
   );
   // Late-bind the comment enricher so PullRequestService.getPrDetail includes
   // our DB-backed comments without forcing a circular constructor dependency.

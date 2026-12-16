@@ -77,8 +77,9 @@ export interface IChangeRequestReviewService {
     /**
      * Email of the user viewing the PR. When provided, each returned state
      * carries `viewerCanApprove` populated from the access tree at
-     * `origin/<baseBranch>`. Omitted (or absent workspace) → `viewerCanApprove`
-     * defaults to `false` everywhere.
+     * `origin/<baseBranch>`, and `roleMembers` carries the role rosters.
+     * Omitted (or absent workspace) → `viewerCanApprove` defaults to `false`
+     * everywhere and no `roleMembers` go out.
      */
     viewerEmail?: string,
   ): Promise<FileApprovalState[]>;
