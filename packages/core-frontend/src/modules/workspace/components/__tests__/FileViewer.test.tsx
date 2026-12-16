@@ -317,6 +317,12 @@ function ViewerHarness({
   }, [pendingValue]);
 
   const effectiveSaved = captureTyped ? savedContent : openFileContent;
+  // What the real workspace derives per tab: the on-screen tab is dirty when
+  // its live content drifted from the saved bytes.
+  const typedDirty = captureTyped && openFileContent !== effectiveSaved;
+  const dirtyTabFilenames = typedDirty
+    ? [(filePath.split('/').pop() ?? filePath)]
+    : (backgroundDirtyFilenames ?? []);
   const tab = filePath
     ? {
         path: filePath,
@@ -335,11 +341,11 @@ function ViewerHarness({
     retryBootstrap: () => {},
     openTabs: tab ? [tab] : [],
     activeTab: tab,
-    dirtyTabFilenames: backgroundDirtyFilenames ?? [],
+    dirtyTabFilenames,
     openFilePath: filePath,
     openFileContent,
     openFileSavedContent: effectiveSaved,
-    hasUnsavedFileChanges: (backgroundDirtyFilenames?.length ?? 0) > 0,
+    hasUnsavedFileChanges: dirtyTabFilenames.length > 0,
     pendingFileContent,
     setActiveTabContent: captureTyped ? (v: string) => setOpenFileContent(v) : () => {},
     uploadErrors: new Map(),

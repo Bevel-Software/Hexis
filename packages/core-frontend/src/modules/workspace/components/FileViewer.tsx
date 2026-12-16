@@ -100,6 +100,11 @@ export function FileViewer() {
     openFilePath,
     openFileContent,
     openFileSavedContent,
+    // The workspace-wide unsaved state: any open tab, including tabs in the
+    // background. The guard must cover those too — switching to a clean tab
+    // keeps their drafts alive, and leaving the page would lose them.
+    hasUnsavedFileChanges,
+    dirtyTabFilenames,
     setHasUnsavedFileChanges,
     setActiveTabContent,
     pendingFileContent,
@@ -306,21 +311,27 @@ export function FileViewer() {
     return () => window.removeEventListener('beforeunload', handler);
   }, [hasUnsavedWork]);
 
-  // The same signal the beforeunload handler arms, held for in-app
-  // navigation too: while the editor has unsaved work, leaving the page asks
-  // first. `describe` reads the open path through the ref the lock hook
-  // keeps current, by the guard contract in unsaved-navigation-context.
+  // The workspace-wide signal the beforeunload handler arms across ALL open
+  // tabs, held for in-app navigation too: while any open tab has unsaved
+  // work, leaving the page asks first. `describe` reads the dirty tabs
+  // through the ref the contract in unsaved-navigation-context asks for
+  // (the provider keeps the first guard object while the editor stays
+  // dirty), and names the tabs that actually hold the drafts.
   const setUnsavedGuard = useUnsavedNavigationGuardSetter();
+  const dirtyTabsRef = useRef<string[]>(dirtyTabFilenames);
   useEffect(() => {
-    if (!hasUnsavedWork) return;
+    dirtyTabsRef.current = dirtyTabFilenames;
+  }, [dirtyTabFilenames]);
+  useEffect(() => {
+    if (!hasUnsavedFileChanges) return;
     setUnsavedGuard({
-      describe: () =>
-        openFilePathRef.current
-          ? displayFileName(openFilePathRef.current, kbDirName)
-          : 'this page',
+      describe: () => {
+        const tabs = dirtyTabsRef.current;
+        return tabs.length > 0 ? tabs.join(', ') : 'this page';
+      },
     });
     return () => setUnsavedGuard(null);
-  }, [hasUnsavedWork, setUnsavedGuard, kbDirName]);
+  }, [hasUnsavedFileChanges, setUnsavedGuard]);
 
   // If the agent writes while the user has unsaved edits, keep the manual buffer
   // intact and defer the pending preview until the user explicitly reviews it.
