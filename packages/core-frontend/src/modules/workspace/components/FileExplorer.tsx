@@ -167,7 +167,8 @@ function FileName({ name }: { name: string }) {
   return (
     <span className="flex min-w-0" data-file-name>
       <span className="sr-only">{name}</span>
-      <span aria-hidden className="truncate" data-name-lead>
+      {/* whitespace-pre, not the nowrap of truncate: nowrap drops a space at the end of the lead. */}
+      <span aria-hidden className="overflow-hidden text-ellipsis whitespace-pre" data-name-lead>
         {chars.slice(0, -FILE_NAME_TAIL).join('')}
       </span>
       <span aria-hidden className="flex-none whitespace-pre" data-name-tail>

@@ -1485,12 +1485,28 @@ describe('FileExplorer rows: the prototype tree', () => {
     const tail = row.querySelector('[data-name-tail]')!;
     // The lead is what shrinks behind an ellipsis; the tail never does.
     expect(lead.textContent).toBe('Sidebar-Rows-Say-What-The');
-    expect(lead).toHaveClass('truncate');
+    expect(lead).toHaveClass('overflow-hidden', 'text-ellipsis');
     expect(tail.textContent).toBe('y-Are.md');
     expect(tail).toHaveClass('flex-none');
     expect(tail).not.toHaveClass('truncate');
     // Together they are the whole name, so a name that fits is unchanged.
     expect(`${lead.textContent}${tail.textContent}`).toBe(name);
+  });
+
+  it('keeps a space that ends the lead of a split file name', () => {
+    const name = 'Notes for March.md';
+    const tree: FileTreeEntry = {
+      name: '.',
+      relativePath: '.',
+      type: 'directory',
+      children: [{ name, relativePath: name, type: 'file' }],
+    };
+    renderExplorer({ fileTree: tree });
+    const lead = screen.getByRole('button', { name }).querySelector('[data-name-lead]')!;
+    expect(lead.textContent).toBe('Notes for ');
+    // truncate sets nowrap, and nowrap drops a space at the end of the lead on screen.
+    expect(lead).toHaveClass('whitespace-pre');
+    expect(lead).not.toHaveClass('truncate');
   });
 
   it('renders a short file name whole, in one piece', () => {
