@@ -12,7 +12,7 @@
  */
 
 import type { AuthUser } from '../auth/types.js';
-import type { ChangeRequestApplyFailureKind, UpdateChangeRequestFields } from '../git/pr.types.js';
+import type { ApproveChangeRequestFilesInput, ChangeRequestApplyFailureKind, UpdateChangeRequestFields } from '../git/pr.types.js';
 import type {
   AcquireLockResult,
   Branch,
@@ -583,6 +583,19 @@ export interface IVersionControlService {
     headSha: string,
     baseBranch: string,
     authorIdHash: string | null,
+    workspaceId: string,
+  ): Promise<FileApproval[]>;
+  /**
+   * Approve 1 to 500 files of one open request in one transaction. All or
+   * nothing: refused (404, 403, 422, or 409) with nothing written when any
+   * path fails the access check or the request has moved off
+   * `headSha`/`baseSha`. See `IChangeRequestReviewService.approveFiles`.
+   */
+  approveFiles(
+    number: number,
+    batch: ApproveChangeRequestFilesInput,
+    user: AuthUser,
+    detail: ChangeRequestDetail,
     workspaceId: string,
   ): Promise<FileApproval[]>;
   unapproveFile(

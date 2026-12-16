@@ -1,8 +1,10 @@
 import type {
+  ApproveChangeRequestFilesInput,
   AuthUser,
   CancelPrResult,
   FileApprovalState,
   MergePrResult,
+  PullRequestDetail,
   PullRequestFile,
   PullRequestState,
 } from '@bevel-software/platform-shared';
@@ -103,6 +105,25 @@ export interface IChangeRequestReviewService {
     headSha: string,
     baseBranch: string,
     prAuthorIdHash: string | null,
+    workspaceId: string,
+  ): Promise<FileApprovalState[]>;
+
+  /**
+   * Approve many files of one open request in one request, as one click.
+   * The whole batch is refused unless every path qualifies under the access
+   * tree at `baseSha` exactly (no branch of the same name may answer for the
+   * commit), and unless the request still sits at the `headSha`/`baseSha`
+   * pair the reviewer saw. 409 with nothing written when a check fails, and
+   * the same 409 when the request is not open. Idempotent per path on the
+   * same head. Errors: 404 when a path is not in the request; 403 when the
+   * caller may not write it; 422 (`no-eligible-approvers`) when no one can
+   * be judged eligible. Returns the fresh composite state for all files.
+   */
+  approveFiles(
+    prNumber: number,
+    batch: ApproveChangeRequestFilesInput,
+    user: AuthUser,
+    detail: PullRequestDetail,
     workspaceId: string,
   ): Promise<FileApprovalState[]>;
 

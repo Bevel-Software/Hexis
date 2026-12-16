@@ -715,13 +715,15 @@ export interface IAccessControl {
    *
    * Returns null when the ref doesn't resolve or required config files
    * (`roles.yaml`) are absent at that ref — the caller treats null as
-   * "can't determine eligibility, fall through to deny".
+   * "can't determine eligibility, fall through to deny". An exact ref
+   * does not fall back to a branch of the same name.
    */
   canWriteAtRef(
     workspaceId: string,
     ref: string,
     userEmail: string,
     relativePath: string,
+    opts?: { exactRef?: boolean },
   ): Promise<boolean | null>;
 
   /**

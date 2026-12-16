@@ -6,8 +6,13 @@ import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
-import type { ChangeRequestDetail, ChangeRequestUpdateResult } from '@bevel-software/platform-shared';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import type {
+  ApproveChangeRequestFilesInput,
+  ChangeRequestDetail,
+  ChangeRequestUpdateResult,
+  FileApprovalState,
+} from '@bevel-software/platform-shared';
 import {
   createCoreServices,
   createCoreServer,
@@ -16,6 +21,7 @@ import {
   defaultStarterPacksDir,
   type TenantConfig,
 } from '../../../index.js';
+import { prFileApprovals } from '../../database/index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../../__tests__/pg-scratch.js';
 
 /**
@@ -56,15 +62,19 @@ async function startPlatform() {
   const repository = join(root, 'repository.git');
   await run('git', ['clone', '-q', '--bare', seed, repository]);
 
-  /** Change one file on `main` behind the server's back, as another writer would. */
   let edits = 0;
-  const changeOnMain = async (path: string, change: (file: string) => Promise<void>) => {
+  const editBranch = async (branch: string, edit: (clone: string) => Promise<void>) => {
     const clone = join(root, `edit-${edits++}`);
-    await run('git', ['clone', '-q', '--branch', 'main', repository, clone]);
-    await change(join(clone, path));
-    await run('git', [...identity, 'commit', '-qam', `Change ${path} on main`], { cwd: clone });
-    await run('git', ['push', '-q', 'origin', 'main'], { cwd: clone });
+    await run('git', ['clone', '-q', '--branch', branch, repository, clone]);
+    await edit(clone);
+    await run('git', ['push', '-q', 'origin', branch], { cwd: clone });
   };
+  /** Change one file on `main` behind the server's back, as another writer would. */
+  const changeOnMain = (path: string, change: (file: string) => Promise<void>) =>
+    editBranch('main', async (clone) => {
+      await change(join(clone, path));
+      await run('git', [...identity, 'commit', '-qam', `Change ${path} on main`], { cwd: clone });
+    });
   const onBranch = async (branch: string, args: string[]) =>
     (await run('git', [...args.slice(0, 1), ...args.slice(1).map((a) => a.replace('<branch>', branch))], { cwd: repository })).stdout;
 
@@ -166,7 +176,7 @@ async function startPlatform() {
     if (!a) throw new Error(`${path} is not a file of the request: ${d.approvals.map((x) => x.path).join(', ')}`);
     return { approved: a.isApproved, entries: a.approvedBy.map((e) => (e.isStale ? 'out of date' : 'current')) };
   };
-  return { core, token, send, openRequest, detail, approveAll, apply, approvalOf, changeOnMain, onBranch };
+  return { core, token, send, openRequest, detail, approveAll, apply, approvalOf, changeOnMain, onBranch, editBranch, seed, identity, repository };
 }
 
 const addRole = (file: string) => appendFile(file, '  Sales:\n    - sam@example.com\n');
@@ -260,5 +270,191 @@ describe.skipIf(!PG_ADMIN_URL)('an approval survives a commit the server puts on
     // Nobody approves anything. Apply again.
     const applied = await p.apply(number);
     expect(applied.state).toBe('merged');
+  }, PG_TEST_TIMEOUT);
+});
+
+
+describe.skipIf(!PG_ADMIN_URL)('POST /workflow/change-requests/:number/files/approve batch', () => {
+  const draft = 'ada/batch';
+  const paths = ['KnowledgeBase/One.md', 'KnowledgeBase/Two.md'];
+  type Platform = Awaited<ReturnType<typeof startPlatform>>;
+
+  function approve(p: Platform, number: number, body: unknown) {
+    return p.send<{ approvals: FileApprovalState[] }>(p.token, 'POST', `/workflow/change-requests/${number}/files/approve`, body);
+  }
+
+  function batch(seen: ChangeRequestDetail): ApproveChangeRequestFilesInput {
+    return { paths, headSha: seen.headSha, baseSha: seen.baseSha };
+  }
+
+  async function makeBatch() {
+    const p = await startPlatform();
+    const number = await p.openRequest(draft, Object.fromEntries(paths.map((path) => [path, '# New page\n'])));
+    return { p, number, seen: await p.detail(number) };
+  }
+
+  it('approves every path, emits an event per path, and treats repeats as one approval per path', async () => {
+    const { p, number, seen } = await makeBatch();
+    const detail = vi.spyOn(p.core.versionControlService, 'getChangeRequestDetail');
+    const refs = vi.spyOn(p.core.gitService, 'resolvePrShas');
+    const emit = vi.spyOn(p.core.eventBus, 'emit');
+    const writes = vi.spyOn(p.core.db, 'transaction');
+    const states = vi.spyOn(p.core.changeRequestReviewService, 'getApprovalStates');
+
+    const result = await approve(p, number, { ...batch(seen), paths: [...paths, paths[0]] });
+    expect(result.approvals.map((a) => [a.path, a.isApproved])).toEqual(paths.map((path) => [path, true]));
+    expect(detail).toHaveBeenCalledTimes(1);
+    expect(refs.mock.calls.map((args) => args[3])).toEqual([undefined, { strict: true }]);
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(states).toHaveBeenCalledTimes(2);
+    expect(states.mock.invocationCallOrder[0]).toBeLessThan(writes.mock.invocationCallOrder[0]);
+    expect(states.mock.invocationCallOrder[1]).toBeGreaterThan(writes.mock.invocationCallOrder[0]);
+    expect(emit.mock.calls.map(([event]) => event).filter((event) => event.kind === 'approval-changed'))
+      .toEqual(paths.map((path) => expect.objectContaining({ path, change: 'added' })));
+
+    await approve(p, number, batch(seen));
+    const rows = await p.core.db.select().from(prFileApprovals);
+    expect(rows.map((row) => [row.path, row.headSha]).sort()).toEqual(paths.map((path) => [path, seen.headSha]));
+  }, PG_TEST_TIMEOUT);
+
+  it('requires both seen SHAs and rejects paths outside the diff or approval rules', async () => {
+    const { p, number, seen } = await makeBatch();
+    const invalid = [
+      { paths }, { ...batch(seen), headSha: undefined }, { ...batch(seen), baseSha: undefined },
+      { ...batch(seen), paths: [] }, { ...batch(seen), paths: Array(501).fill(paths[0]) },
+    ];
+    for (const body of invalid) await expect(approve(p, number, body)).rejects.toThrow('answered 400');
+    await expect(approve(p, number, { ...batch(seen), paths: [paths[0], SHARED] })).rejects.toThrow('answered 404');
+
+    const canWrite = p.core.accessControl.canWriteAtRef.bind(p.core.accessControl);
+    const check = vi.spyOn(p.core.accessControl, 'canWriteAtRef').mockImplementation((...args) =>
+      args[1] === seen.baseSha ? Promise.resolve(args[3] === paths[0]) : canWrite(...args),
+    );
+    await expect(approve(p, number, batch(seen))).rejects.toThrow('answered 403');
+    expect(check.mock.calls.filter((args) => args[1] === seen.baseSha).map((args) => args[3])).toEqual(paths);
+    expect(await p.core.db.select().from(prFileApprovals)).toEqual([]);
+  }, PG_TEST_TIMEOUT);
+
+  it.each(['before the request', 'during the checks'])('returns 409 without rows when the source moves %s', async (when) => {
+    const { p, number, seen } = await makeBatch();
+    const move = () => p.editBranch(draft, async (clone) => {
+      await appendFile(join(clone, paths[0]), '\nRevised page.\n');
+      await run('git', [...p.identity, 'commit', '-qam', 'Revise the first file'], { cwd: clone });
+    });
+    if (when === 'before the request') {
+      await move();
+    } else {
+      const canWrite = p.core.accessControl.canWriteAtRef.bind(p.core.accessControl);
+      vi.spyOn(p.core.accessControl, 'canWriteAtRef').mockImplementation(async (...args) => {
+        if (args[1] === seen.baseSha && args[3] === paths[0]) await move();
+        return canWrite(...args);
+      });
+    }
+
+    await expect(approve(p, number, batch(seen))).rejects.toThrow('answered 409');
+    expect((await p.detail(number)).headSha).not.toBe(seen.headSha);
+    expect(await p.core.db.select().from(prFileApprovals)).toEqual([]);
+  }, PG_TEST_TIMEOUT);
+
+  it.each(['before', 'after'])('handles a target merge that adds a file to the diff %s the final check', async (when) => {
+    const p = await startPlatform();
+    const removed = 'KnowledgeBase/Removed.md';
+    await writeFile(join(p.seed, removed), '# File on the shared commit\n');
+    await run('git', ['add', '--', removed], { cwd: p.seed });
+    await run('git', [...p.identity, 'commit', '-qm', 'Add a file on a shared commit'], { cwd: p.seed });
+    await run('git', ['push', '-q', p.repository, 'HEAD:refs/heads/shared'], { cwd: p.seed });
+    await run('git', ['rm', '--', removed], { cwd: p.seed });
+    await Promise.all(paths.map((path) => writeFile(join(p.seed, path), '# New page\n')));
+    await run('git', ['add', '--', ...paths], { cwd: p.seed });
+    await run('git', [...p.identity, 'commit', '-qm', 'Replace the file'], { cwd: p.seed });
+    await run('git', ['push', '-q', p.repository, `HEAD:refs/heads/${draft}`], { cwd: p.seed });
+    const { number } = await p.send<{ number: number }>(p.token, 'POST', '/workflow/change-requests', {
+      sourceBranch: draft, targetBranch: 'main', title: 'Replace the file',
+    });
+    const seen = await p.detail(number);
+    expect(seen.files.map((file) => file.path)).toEqual(paths);
+
+    const moveTarget = () => p.editBranch('main', async (clone) => {
+      await run('git', ['fetch', '-q', 'origin', 'shared'], { cwd: clone });
+      await run('git', [...p.identity, 'merge', '-q', '--no-ff', 'FETCH_HEAD'], { cwd: clone });
+    });
+    const refusal = when === 'after' ? (await p.apply(number)).lastApplyFailure : null;
+    if (when === 'before') {
+      const canWrite = p.core.accessControl.canWriteAtRef.bind(p.core.accessControl);
+      vi.spyOn(p.core.accessControl, 'canWriteAtRef').mockImplementation(async (...args) => {
+        if (args[1] === seen.baseSha && args[3] === paths[0]) await moveTarget();
+        return canWrite(...args);
+      });
+      await expect(approve(p, number, batch(seen))).rejects.toThrow('answered 409');
+      expect(await p.core.db.select().from(prFileApprovals)).toEqual([]);
+    } else {
+      expect(refusal?.reason).toMatch(/Waiting on approval/);
+      const transaction = p.core.db.transaction.bind(p.core.db);
+      vi.spyOn(p.core.db, 'transaction').mockImplementationOnce(async (...args) => {
+        await moveTarget();
+        return transaction(...args);
+      });
+      const result = await approve(p, number, batch(seen));
+      expect(result.approvals.map((a) => [a.path, a.isApproved])).toEqual(paths.map((path) => [path, true]));
+    }
+
+    const current = await p.detail(number);
+    expect(current.headSha).toBe(seen.headSha);
+    expect(current.baseSha).not.toBe(seen.baseSha);
+    expect(current.files).toContainEqual(expect.objectContaining({ path: removed, status: 'removed' }));
+    expect(current.lastApplyFailure).toEqual(refusal);
+    await expect(approve(p, number, batch(seen))).rejects.toThrow('answered 409');
+    const rows = await p.core.db.select().from(prFileApprovals);
+    expect(rows.map((row) => [row.path, row.headSha]).sort()).toEqual(
+      when === 'before' ? [] : paths.map((path) => [path, seen.headSha]),
+    );
+  }, PG_TEST_TIMEOUT);
+
+  it('does not use a branch named after the seen target commit to approve', async () => {
+    const { p, number } = await makeBatch();
+    await p.editBranch('main', async (clone) => {
+      await run('git', ['rm', '--', 'roles.yaml'], { cwd: clone });
+      await run('git', [...p.identity, 'commit', '-qm', 'Remove roles from the target'], { cwd: clone });
+      const { stdout } = await run('git', ['rev-parse', 'HEAD'], { cwd: clone });
+      await run('git', ['push', '-q', 'origin', `HEAD^:refs/heads/${stdout.trim()}`], { cwd: clone });
+    });
+    const workspaceId = 'main';
+    await p.core.workspaceService.ensureRemotesFetched(workspaceId, { force: true, strict: true });
+    const seen = await p.detail(number);
+    expect(await p.core.accessControl.canWriteAtRef(workspaceId, seen.baseSha, 'admin@example.com', paths[0])).toBe(true);
+
+    await expect(approve(p, number, batch(seen))).rejects.toThrow('answered 422');
+    expect(await p.core.db.select().from(prFileApprovals)).toEqual([]);
+  }, PG_TEST_TIMEOUT);
+
+  it('writes no rows when the final fetch fails even with matching cached refs', async () => {
+    const { p, number, seen } = await makeBatch();
+    const git = p.core.gitRunner.run.bind(p.core.gitRunner);
+    let prFetches = 0;
+    vi.spyOn(p.core.gitRunner, 'run').mockImplementation(async (dir, args, opts) => {
+      if (args.includes('fetch') && args.includes(`+refs/heads/${draft}:refs/remotes/origin/${draft}`) && ++prFetches === 2) {
+        throw new Error('test: refresh failed');
+      }
+      return git(dir, args, opts);
+    });
+
+    await expect(approve(p, number, batch(seen))).rejects.toThrow('answered 500');
+    expect(prFetches).toBe(2);
+    expect(await p.core.db.select().from(prFileApprovals)).toEqual([]);
+  }, PG_TEST_TIMEOUT);
+
+  it('checks two text files whose combined blobs exceed the Git output limit', async () => {
+    const p = await startPlatform();
+    const body = 'a'.repeat(33 * 1024 * 1024);
+    await Promise.all(paths.map((path) => writeFile(join(p.seed, path), `# ${path}\n\n${body}\n`)));
+    await run('git', ['add', '--', ...paths], { cwd: p.seed });
+    await run('git', [...p.identity, 'commit', '-qm', 'Add two large text files'], { cwd: p.seed });
+    await run('git', ['push', '-q', p.repository, `HEAD:refs/heads/${draft}`], { cwd: p.seed });
+    const seen = await p.send<ChangeRequestDetail>(p.token, 'POST', '/workflow/change-requests', {
+      sourceBranch: draft, targetBranch: 'main', title: 'Large files',
+    });
+
+    const { approvals } = await approve(p, seen.number, batch(seen));
+    expect(approvals.map((a) => [a.path, a.isApproved, a.approvedBy.length])).toEqual(paths.map((path) => [path, true, 1]));
   }, PG_TEST_TIMEOUT);
 });

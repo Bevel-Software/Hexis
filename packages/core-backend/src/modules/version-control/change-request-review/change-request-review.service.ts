@@ -3,11 +3,13 @@ import { logger } from '../../../shared/logging.js';
 
 const log = logger('review-workflow');
 import type {
+  ApproveChangeRequestFilesInput,
   AuthUser,
   CancelPrResult,
   FileApprovalEntry,
   FileApprovalState,
   MergePrResult,
+  PullRequestDetail,
   PullRequestFile,
   PullRequestState,
 } from '@bevel-software/platform-shared';
@@ -20,6 +22,7 @@ import { mergeCommitSubject } from '../git/merge-commit.js';
 import { redactSecret } from '../../../shared/redact-secret.js';
 import {
   ChangeRequestConflictsError,
+  isMissingRemoteBranchFailure,
   VersionControlDomainError,
   VersionControlValidationError,
 } from '../../../shared/domain-errors.js';
@@ -123,6 +126,13 @@ class ApprovalAuthError extends VersionControlDomainError {
     }[reason];
     super(msg, status);
     this.name = 'ApprovalAuthError';
+  }
+}
+
+class ApprovalRevisionChangedError extends VersionControlDomainError {
+  constructor() {
+    super('The change request changed. Review the current diff before you approve.', 409);
+    this.name = 'ApprovalRevisionChangedError';
   }
 }
 
@@ -554,7 +564,6 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     if (!file) {
       throw new ApprovalAuthError('path-not-in-pr');
     }
-    const sourcePath = sourceOf(file);
 
     // Resolve eligibility against `origin/<baseBranch>` — the canonical
     // access tree for the PR's target. Reading from the PR head or the
@@ -562,10 +571,73 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     // local edits to access.md. Fetch remotes first so the ref resolves
     // on a clone that hasn't seen recent base updates.
     await this.workspaceService.ensureRemotesFetched(workspaceId).catch(() => undefined);
-    const baseRef = `origin/${baseBranch}`;
+    await this.assertCanApprovePath(prNumber, workspaceId, `origin/${baseBranch}`, headSha, file, user.email);
+    await this.recordFileApprovals(prNumber, [path], headSha, user);
+
+    // WITH the caller as viewer: these approvals go straight back to the UI
+    // that just clicked, and omitting the viewer computed every
+    // `viewerCanApprove` as false, so one approval made the apply button and
+    // every remaining approve control vanish until a fresh detail fetch.
+    return this.getApprovalStates(prNumber, files, headSha, baseBranch, prAuthorIdHash, workspaceId, user.email);
+  }
+
+  async approveFiles(
+    prNumber: number,
+    batch: ApproveChangeRequestFilesInput,
+    user: AuthUser,
+    detail: PullRequestDetail,
+    workspaceId: string,
+  ): Promise<FileApprovalState[]> {
+    assertValidPrNumber(prNumber);
+    const { headSha, baseSha } = batch;
+    if (detail.state !== 'open' || detail.headSha !== headSha || detail.baseSha !== baseSha) {
+      throw new ApprovalRevisionChangedError();
+    }
+
+    const paths = [...new Set(batch.paths)];
+    const filesByPath = new Map(detail.files.map((file) => [file.path, file]));
+    const requestedFiles = paths.map((path) => {
+      assertValidPath(path);
+      const file = filesByPath.get(path);
+      if (!file) throw new ApprovalAuthError('path-not-in-pr');
+      return file;
+    });
+    // Pin both access checks to the reviewed target, even if a concurrent
+    // fetch moves its ref: the reviewer approved what the two commits showed.
+    for (const file of requestedFiles) {
+      await this.assertCanApprovePath(prNumber, workspaceId, baseSha, headSha, file, user.email, { exactRef: true });
+    }
+
+    const current = await this.git.resolvePrShas(workspaceId, detail.base, detail.branch, { strict: true })
+      .catch((err: unknown) => {
+        if (err instanceof Error && isMissingRemoteBranchFailure(err.message)) throw new ApprovalRevisionChangedError();
+        throw err;
+      });
+    if (current.headSha !== headSha || current.baseSha !== baseSha) throw new ApprovalRevisionChangedError();
+    await this.recordFileApprovals(prNumber, paths, headSha, user);
+    return this.getApprovalStates(
+      prNumber, detail.files, headSha, detail.base, detail.authorId ?? null, workspaceId, user.email,
+    );
+  }
+
+  /**
+   * May this person approve this file: the one rule `approveFile` and
+   * `approveFiles` enforce and `viewerCanApprove` reports. Throws the
+   * refusing error instead of returning a verdict.
+   */
+  private async assertCanApprovePath(
+    prNumber: number,
+    workspaceId: string,
+    baseRef: string,
+    headSha: string,
+    file: PullRequestFile,
+    email: string,
+    opts?: { exactRef?: boolean },
+  ): Promise<void> {
+    const sourcePath = sourceOf(file);
     const [canApprove, canApproveSource] = await Promise.all([
-      this.accessControl.canWriteAtRef(workspaceId, baseRef, user.email, path),
-      sourcePath ? this.accessControl.canWriteAtRef(workspaceId, baseRef, user.email, sourcePath) : null,
+      this.accessControl.canWriteAtRef(workspaceId, baseRef, email, file.path, opts),
+      sourcePath ? this.accessControl.canWriteAtRef(workspaceId, baseRef, email, sourcePath, opts) : null,
     ]);
     if (canApprove === null && canApproveSource === null) throw new ApprovalAuthError('no-eligible-approvers');
     const allowed = mayApproveFile({
@@ -580,13 +652,20 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
             // one counting for the destination alone.
             settled:
               canApprove === true && canApproveSource !== true
-                ? await this.sourceSettled(prNumber, path, sourcePath, headSha, workspaceId, baseRef)
+                ? await this.sourceSettled(prNumber, file.path, sourcePath, headSha, workspaceId, baseRef)
                 : false,
           }
         : null,
     });
     if (!allowed) throw new ApprovalAuthError('not-eligible');
+  }
 
+  private async recordFileApprovals(
+    prNumber: number,
+    paths: string[],
+    headSha: string,
+    user: AuthUser,
+  ): Promise<void> {
     // Unique index on (prNumber, path, approverEmail, headSha) makes this
     // idempotent — `onConflictDoNothing` turns a double-click into a no-op.
     //
@@ -624,24 +703,20 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
       const approver = canonicalEmail(user.email);
       await tx
         .insert(prFileApprovals)
-        .values({
-          prNumber,
-          path,
-          approverEmail: approver,
-          approverEmailBidx: approver,
-          approverName: user.name,
-          // A bot approving: the person behind the bot is in the approval too.
-          ...madeByColumns(user.madeBy),
-          headSha,
-        })
+        .values(
+          paths.map((path) => ({
+            prNumber,
+            path,
+            approverEmail: approver,
+            approverEmailBidx: approver,
+            approverName: user.name,
+            // A bot approving: the person behind the bot is in the approval too.
+            ...madeByColumns(user.madeBy),
+            headSha,
+          })),
+        )
         .onConflictDoNothing();
     });
-
-    // WITH the caller as viewer: these approvals go straight back to the UI
-    // that just clicked, and omitting the viewer computed every
-    // `viewerCanApprove` as false — one approval made the apply button and
-    // every remaining approve control vanish until a fresh detail fetch.
-    return this.getApprovalStates(prNumber, files, headSha, baseBranch, prAuthorIdHash, workspaceId, user.email);
   }
 
   /**

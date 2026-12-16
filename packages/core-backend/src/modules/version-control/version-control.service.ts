@@ -30,6 +30,7 @@ const SYSTEM_ACTOR: AuthUser = { id: 'system', email: 'system', name: 'system' }
 import { promises as fs } from 'node:fs';
 import type {
   AcquireLockResult,
+  ApproveChangeRequestFilesInput,
   AuthUser,
   Branch,
   BranchCounts,
@@ -3471,23 +3472,59 @@ export class VersionControlService implements IVersionControlService {
       authorIdHash,
       workspaceId,
     );
+    return this.finishFileApprovals(number, [path], user, baseBranch, approvals, approvedAfter);
+  }
+
+  async approveFiles(
+    number: number,
+    batch: ApproveChangeRequestFilesInput,
+    user: AuthUser,
+    detail: ChangeRequestDetail,
+    workspaceId: string,
+  ): Promise<FileApproval[]> {
+    // Taken BEFORE the approval lands (see `clearApplyFailure`).
+    const approvedAfter = new Date();
+    const approvals = await this.changeRequestReview.approveFiles(number, batch, user, detail, workspaceId);
+    return this.finishFileApprovals(number, batch.paths, user, detail.base, approvals, approvedAfter, async () => {
+      if (!detail.lastApplyFailure) return false;
+      // A late target move can add files that the approvals do not cover.
+      const current = await this.git.resolvePrShas(workspaceId, detail.base, detail.branch, { strict: true })
+        .catch((err: unknown) => {
+          crLog.warn(`could not re-read the commits of change request #${number}; keeping its refusal:`, { err });
+          return null;
+        });
+      return current !== null && current.baseSha === batch.baseSha && current.headSha === batch.headSha;
+    });
+  }
+
+  private async finishFileApprovals(
+    number: number,
+    paths: string[],
+    user: AuthUser,
+    baseBranch: string,
+    approvals: FileApproval[],
+    approvedAfter: Date,
+    canClearApplyFailure?: () => Promise<boolean>,
+  ): Promise<FileApproval[]> {
     // A recorded approval can answer a GATE refusal only — a conflict or a git
     // error still describes the request — and only once the gate that refused
     // would now pass: approving one file of several leaves the rest waiting,
     // and the refusal naming them still stands. Warnings count too, since an
     // apply without bypass is refused on them.
-    if (this.gateWouldPass(number, approvals)) {
+    if (this.gateWouldPass(number, approvals) && (!canClearApplyFailure || await canClearApplyFailure())) {
       await this.clearApplyFailure(number, { kinds: ['gate'], recordedBefore: approvedAfter });
     }
     this.prs.invalidateDetailCache(number);
-    this.events?.emit({
-      kind: 'approval-changed',
-      number,
-      path,
-      targetBranch: baseBranch,
-      approverUserId: user.id,
-      change: 'added',
-    });
+    for (const path of new Set(paths)) {
+      this.events?.emit({
+        kind: 'approval-changed',
+        number,
+        path,
+        targetBranch: baseBranch,
+        approverUserId: user.id,
+        change: 'added',
+      });
+    }
     return approvals;
   }
 

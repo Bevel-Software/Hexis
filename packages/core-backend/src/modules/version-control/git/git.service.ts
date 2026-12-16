@@ -4113,11 +4113,13 @@ export class GitService implements IGitService {
    * API. `head` is the source branch tip, `base` the target branch tip, both
    * resolved on `origin/*` after a fetch so a force-push is reflected. These are
    * what approvals pin against and what the diff range is built from.
+   * Strict callers require a successful fetch and never use local branches.
    */
   async resolvePrShas(
     workspaceId: string,
     baseBranch: string,
     headBranch: string,
+    opts: { strict?: boolean } = {},
   ): Promise<{ baseSha: string; headSha: string }> {
     assertValidBranchName(baseBranch);
     assertValidBranchName(headBranch);
@@ -4125,10 +4127,13 @@ export class GitService implements IGitService {
     // block unrelated local git ops on this workspace; the lock guards only the
     // local ref resolution + rev-parse below.
     const cwd = await this.refsCwd(workspaceId);
-    await this.fetchPrRefs(cwd, baseBranch, headBranch);
+    await this.fetchPrRefs(cwd, baseBranch, headBranch, opts.strict);
     return this.mutex.run(workspaceId, async () => {
-      const baseRef = await this.resolvePublishedBranchRef(cwd, baseBranch);
-      const headRef = await this.resolvePublishedBranchRef(cwd, headBranch);
+      const refFor = (branch: string) => opts.strict
+        ? `refs/remotes/origin/${branch}`
+        : this.resolvePublishedBranchRef(cwd, branch);
+      const baseRef = await refFor(baseBranch);
+      const headRef = await refFor(headBranch);
       const [{ stdout: baseSha }, { stdout: headSha }] = await Promise.all([
         this.git(cwd, ['rev-parse', baseRef]),
         this.git(cwd, ['rev-parse', headRef]),
@@ -4875,7 +4880,7 @@ export class GitService implements IGitService {
   }
 
   /** Fetch the two branches a CR spans so origin refs reflect the latest push. */
-  private async fetchPrRefs(cwd: string, baseBranch: string, headBranch: string): Promise<void> {
+  private async fetchPrRefs(cwd: string, baseBranch: string, headBranch: string, strict = false): Promise<void> {
     // Best-effort: a branch may be local-only (rare) or origin briefly
     // unreachable; `resolveBranchRef` still falls back to whatever is local.
     // `--no-write-fetch-head` — this runs on the CR-detail path (polled around
@@ -4887,19 +4892,37 @@ export class GitService implements IGitService {
     // "reflect the latest push" is exactly what a drifted `remote.origin.fetch`
     // silently stops delivering, and the CR diff would then be computed against
     // a stale head. Every caller `assertValidBranchName`s both branches.
+    // A strict caller has no fallback: its answer must describe the remote
+    // as it is now, so the failure is raised.
     await this.fetchPublished(cwd, [baseBranch, headBranch]).then(
-      () => void this.prFetchFailureLoggedAt.delete(cwd),
-      (err: unknown) => this.notePrFetchFailure(cwd, err),
+      () => void this.forgetPrFetchFailure(cwd),
+      (err: unknown) => {
+        this.notePrFetchFailure(cwd, err, strict);
+        if (strict) throw err;
+      },
     );
   }
 
   /**
-   * When each working copy's change-request fetch failure was last logged.
-   * Holds only the working copies that are failing NOW: an entry goes the
-   * moment that copy reaches the remote again, so the table never outgrows the
-   * clones that cannot fetch, however many come and go over a process's life.
+   * When each working copy's change-request fetch failure was last logged,
+   * one entry per working copy and caller kind: the strict refusal and the
+   * best-effort warning word the failure differently, and one kind failing
+   * must not keep the other kind silent. Holds only the working copies that
+   * are failing NOW: an entry goes the moment that copy reaches the remote
+   * again, so the table never outgrows the clones that cannot fetch, however
+   * many come and go over a process's life.
    */
   private readonly prFetchFailureLoggedAt = new Map<string, number>();
+
+  private prFetchFailureKey(cwd: string, strict: boolean): string {
+    return `${cwd}\u0000${strict}`;
+  }
+
+  /** The copy reached the remote again, or the remote answered: nothing logged about it stands. */
+  private forgetPrFetchFailure(cwd: string): void {
+    this.prFetchFailureLoggedAt.delete(this.prFetchFailureKey(cwd, true));
+    this.prFetchFailureLoggedAt.delete(this.prFetchFailureKey(cwd, false));
+  }
 
   /**
    * Say WHY a change request's branches could not be fetched, when the reason
@@ -4915,23 +4938,27 @@ export class GitService implements IGitService {
    * time. A deployment logged that for every open change request on every
    * list, and nothing in the log said the fetch had been refused.
    *
-   * Logged once a minute per working copy at most: the list asks once per open
-   * request, and the reason is the same for all of them.
+   * Logged once a minute per working copy and caller kind at most: the list
+   * asks once per open request, and the reason is the same for all of them.
    */
-  private notePrFetchFailure(cwd: string, err: unknown): void {
+  private notePrFetchFailure(cwd: string, err: unknown, strict = false): void {
     const message = err instanceof Error ? err.message : String(err);
     if (isMissingRemoteBranchFailure(message)) {
       // The remote answered, and said the branch is not there: this working
       // copy reaches it, so whatever was logged about it before is over.
-      this.prFetchFailureLoggedAt.delete(cwd);
+      this.forgetPrFetchFailure(cwd);
       return;
     }
+    const key = this.prFetchFailureKey(cwd, strict);
     const now = Date.now();
-    if (now - (this.prFetchFailureLoggedAt.get(cwd) ?? 0) < 60_000) return;
-    this.prFetchFailureLoggedAt.set(cwd, now);
+    if (now - (this.prFetchFailureLoggedAt.get(key) ?? 0) < 60_000) return;
+    this.prFetchFailureLoggedAt.set(key, now);
+    const consequence = strict
+      ? 'the strict check that asked for the fetch will refuse.'
+      : 'a branch it has not seen will be reported as unknown, though it may be on the remote.';
     log.warn(
       `could not fetch change-request branches in the working copy "${path.basename(path.dirname(cwd))}": ` +
-        'a branch it has not seen will be reported as unknown, though it may be on the remote.',
+        consequence,
       { detail: redactGitToken(message, this.credentials.token()) },
     );
   }

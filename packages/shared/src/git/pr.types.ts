@@ -315,6 +315,16 @@ export function viewerMayDecline(a: Pick<FileApprovalState, 'viewerCanApprove' |
   return a.viewerCanDecline ?? a.viewerCanApprove;
 }
 
+/** Upper bound on one batch approval: paths a reviewer could click through, far above any real diff. */
+export const MAX_APPROVAL_BATCH_PATHS = 500;
+
+/** Both commit SHAs must match the detail shown to the reviewer. */
+export interface ApproveChangeRequestFilesInput {
+  paths: string[];
+  headSha: string;
+  baseSha: string;
+}
+
 /**
  * Is this file approved once the requesting viewer has approved it — already
  * approved, or theirs to approve with nothing else left waiting? The one
