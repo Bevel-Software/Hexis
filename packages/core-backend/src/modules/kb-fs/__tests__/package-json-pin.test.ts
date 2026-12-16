@@ -287,11 +287,11 @@ describe('LockingFilesystem with the pin transform', () => {
     await fs.writeFile(path.join(root, LOCK), lockV3({ exceljs: '4.4.0' }));
     (versionControl.acquireLock as ReturnType<typeof vi.fn>).mockImplementation(async () => {
       // A lockfile save that lands while this write waits for its lock.
-      await fs.writeFile(path.join(root, LOCK), lockV3({ exceljs: '5.0.0' }));
+      await fs.writeFile(path.join(root, LOCK), lockV3({ exceljs: '4.9.0' }));
       return { acquired: true, lock: { holderUserId: USER.id, holderName: USER.name, acquiredAt: '', expiresAt: '' } };
     });
     await layer.writeFile(MANIFEST, manifest({ exceljs: '^4.4.0' }));
-    expect(JSON.parse(await read(MANIFEST)).dependencies.exceljs).toBe('5.0.0');
+    expect(JSON.parse(await read(MANIFEST)).dependencies.exceljs).toBe('4.9.0');
   });
 
   it('writeFiles re-pins a manifest whose same-batch lockfile lost its lock', async () => {
@@ -441,11 +441,11 @@ describe('WorkspaceService with the pin transform', () => {
     vi.spyOn(service, 'transformWrite').mockImplementation(async (id, p, content) => {
       const out = await realTransform(id, p, content);
       // A lockfile save that lands between the first pass and the write turn.
-      if (++passes === 1) await fs.writeFile(path.join(root, workspaceId, LOCK), lockV3({ a: '9.9.9' }));
+      if (++passes === 1) await fs.writeFile(path.join(root, workspaceId, LOCK), lockV3({ a: '1.9.9' }));
       return out;
     });
     await service.writeFile(workspaceId, MANIFEST, manifest({ a: '^1.0.0' }));
-    expect(JSON.parse(await read(MANIFEST)).dependencies.a).toBe('9.9.9');
+    expect(JSON.parse(await read(MANIFEST)).dependencies.a).toBe('1.9.9');
   });
 
   it('lands bytes as written without a transform', async () => {
