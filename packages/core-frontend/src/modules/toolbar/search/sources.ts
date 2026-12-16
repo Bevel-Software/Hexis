@@ -7,6 +7,7 @@ import type { LibrarySkillSummary, PluginSummary } from '../../library';
 import type { ToolSecrets } from '../../secrets-vault';
 import { pathForPlugin, urlForLibraryItem, pluginLabel, pluginNameForPath } from '../../library';
 import { displayFileName } from '../../workspace';
+import { currentSpaceAddresses, pathBelowKbDir, spaceHolding } from '../../spaces';
 
 /**
  * What the search palette lists, flattened out of the two places it reads:
@@ -41,11 +42,20 @@ function pageTitle(path: string, kbDirName: string | null): string {
 
 /**
  * The folder a page sits in, said the way the explorer says it: relative to
- * the Knowledge section, which hoists `KnowledgeBase/`'s children and folds
- * any other content folder in beside them. A page at the top of the section
- * sits in "Knowledge".
+ * the space that holds it on `branch`, its name for a page at the space's
+ * top, as a hit of another space names its space. With no space to ask (no
+ * branch), relative to the Knowledge section, which hoists `KnowledgeBase/`'s
+ * children and folds any other content folder in beside them: a page at its
+ * top sits in "Knowledge".
  */
-function pageLocation(relativePath: string, kbDirName: string | null): string {
+function pageLocation(relativePath: string, kbDirName: string | null, branch: string | null): string {
+  const repositoryPath = pathBelowKbDir(relativePath, kbDirName);
+  const space = repositoryPath === null ? null : spaceHolding(currentSpaceAddresses().spaces, branch, repositoryPath);
+  if (space && repositoryPath !== null) {
+    const inside = space.folder === '' ? repositoryPath : repositoryPath.slice(space.folder.length + 1);
+    const folders = inside.split('/').slice(0, -1);
+    return folders.length > 0 ? folders.join(' / ') : space.name;
+  }
   let segments = relativePath.split('/');
   if (kbDirName && segments[0] === kbDirName) segments = segments.slice(1);
   if (segments[0] === KNOWLEDGE_BASE_DIR) segments = segments.slice(1);
@@ -63,6 +73,8 @@ export function pageResults(
   files: readonly FileTreeEntry[],
   kbDirName: string | null,
   excluded: { has(path: string): boolean },
+  /** The branch on screen, whose spaces locate each page. */
+  branch: string | null = null,
 ): SearchResult[] {
   return files
     .filter((f) => !excluded.has(f.relativePath))
@@ -70,7 +82,7 @@ export function pageResults(
       key: `page:${f.relativePath}`,
       kind: 'page',
       name: pageTitle(f.relativePath, kbDirName),
-      location: pageLocation(f.relativePath, kbDirName),
+      location: pageLocation(f.relativePath, kbDirName, branch),
       target: { kind: 'workspace', path: f.relativePath },
     }));
 }

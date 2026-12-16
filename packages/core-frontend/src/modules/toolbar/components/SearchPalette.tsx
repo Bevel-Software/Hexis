@@ -351,6 +351,7 @@ function SearchPanel({
         knowledgeFiles(tree, kbDirName, (path) => fileIsKnowledge(branch, path)),
         kbDirName,
         suggestionOnlyPaths,
+        branch,
       ),
     [tree, kbDirName, suggestionOnlyPaths, branch],
   );
