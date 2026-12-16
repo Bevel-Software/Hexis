@@ -175,8 +175,8 @@ export interface PluginCatalogEntry {
 }
 
 export interface IPluginIndexService {
-  /** Caller-independent catalog part (folders, counts, principals) — cached 60s. */
-  catalog(): Promise<PluginCatalogEntry[]>;
+  /** Caller-independent catalog part (folders, counts, principals). With `fresh`, wait for the refresh when the catalog expires. */
+  catalog(options?: { fresh?: boolean }): Promise<PluginCatalogEntry[]>;
   /** Drop the cached catalog (call after a default-branch change under a plugin root). */
   invalidate(): void;
 }

@@ -60,7 +60,7 @@ export function createSkillAccessRequestRoutes(deps: {
       return null;
     }
     const name = String(req.params.name);
-    const skill = (await skillService.listSkills(user.email)).find((s) => s.name === name);
+    const skill = (await skillService.listSkills(user.email, { fresh: true })).find((s) => s.name === name);
     if (!skill) {
       res.status(404).json({ error: 'Unknown skill', kind: 'unknown-skill' });
       return null;

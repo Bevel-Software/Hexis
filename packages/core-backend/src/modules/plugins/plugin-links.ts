@@ -76,7 +76,7 @@ export interface LinkMembership {
  */
 export interface IPluginLinkIndex {
   /** Every plugin's links and every skill's memberships, from the released catalog. */
-  membership(): Promise<LinkMembership>;
+  membership(options?: { fresh?: boolean }): Promise<LinkMembership>;
   /** The memberships of one skill (empty when it is in no plugin). */
   pluginsOf(skillPath: string): Promise<PluginMembership[]>;
 }
@@ -148,19 +148,14 @@ export class PluginLinkIndex implements IPluginLinkIndex {
     this.cache.invalidate();
   }
 
-  async membership(): Promise<LinkMembership> {
-    const cached = this.cache.get();
-    if (cached) return cached;
-    // Token first, like the other catalogs: an `invalidate()` landing while
-    // the build reads the pre-change tree must not be undone by storing that
-    // read afterwards.
-    const token = this.cache.begin();
-    const built = await this.build();
+  async membership(options?: { fresh?: boolean }): Promise<LinkMembership> {
     // A degraded read (no workspace yet) is served but not stored — the same
     // reasoning as the plugin index: caching a failure hides every link for
     // a full TTL after its cause is gone.
-    if (built === null) return { bySkill: new Map(), byPlugin: new Map() };
-    this.cache.set(built, token);
+    const built = await this.cache.getOrLoad('plugin-links', async () => {
+      const built = await this.build();
+      return { value: built ?? { bySkill: new Map(), byPlugin: new Map() }, store: built !== null };
+    }, options);
     return built;
   }
 
@@ -180,7 +175,7 @@ export class PluginLinkIndex implements IPluginLinkIndex {
     } catch {
       return null;
     }
-    const skills = await this.skillService.listSkills(undefined);
+    const skills = await this.skillService.listSkills(undefined, { fresh: true });
     const bySkill = new Map<string, PluginMembership[]>();
     const byPlugin = new Map<string, PluginLinks>();
     const add = (skillPath: string, m: PluginMembership) => {

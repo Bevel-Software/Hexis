@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import { KbPluginSource } from '../discovery/kb-plugin-source.js';
 import fs from 'node:fs/promises';
@@ -128,6 +128,48 @@ describe('PluginLinksService', () => {
     // And the index reports the membership as linked and granted.
     expect(await index.pluginsOf('Skills/Eng/deploy')).toEqual([{ name: 'gtm', linked: true, granted: true }]);
     expect(await index.pluginsOf('Skills/Eng/rollback')).toEqual([]);
+  });
+
+  it('waits for a held skill refresh before storing plugin membership', async () => {
+    await write('Plugins/GTM/plugin.json', JSON.stringify(withLinkedSkillRoots({ name: 'gtm' }, ['Skills/Eng/plan'])));
+    let clock = 0;
+    const held = Promise.withResolvers<void>();
+    const skillsRequested = Promise.withResolvers<void>();
+    const disk = new NodeFs();
+    const kb = testKbContext({ kbDirName: KB_DIR });
+    const baseWorkspace = {
+      getOrCreateForBranch: async () => ({ id: wsId }),
+      getWorkspacePath: async (id: string) => path.join(root, id),
+    } as unknown as WorkspaceService;
+    const skillWorkspace = {
+      ...baseWorkspace,
+      getOrCreateForBranch: async () => {
+        if (clock > 0) await held.promise;
+        return { id: wsId };
+      },
+    } as unknown as WorkspaceService;
+    const timedSkills = new SkillService(skillWorkspace, access, kb, disk, () => clock);
+    const links = new PluginLinkIndex(baseWorkspace, timedSkills, access, kb, new KbPluginSource(disk, kb));
+    expect((await timedSkills.listSkills()).map((s) => s.name)).not.toContain('plan');
+    await write('Skills/Eng/plan/SKILL.md', '---\ndescription: Plan it.\n---\n');
+    clock = 60_001;
+    // The expired catalog still answers the plain listing while one refresh runs.
+    expect((await timedSkills.listSkills()).map((s) => s.name)).not.toContain('plan');
+
+    const list = timedSkills.listSkills.bind(timedSkills);
+    vi.spyOn(timedSkills, 'listSkills').mockImplementationOnce((...args) => {
+      const listing = list(...args);
+      skillsRequested.resolve();
+      return listing;
+    });
+    const membership = links.membership();
+    await skillsRequested.promise;
+    held.resolve();
+
+    const [built] = await Promise.all([membership, timedSkills.listSkills(undefined, { fresh: true })]);
+    // The membership is built from the catalog the refresh produced, not the expired one.
+    expect(built.byPlugin.get('gtm')?.linkedSkills).toEqual(['Skills/Eng/plan']);
+    expect((await links.membership()).byPlugin.get('gtm')?.linkedSkills).toEqual(['Skills/Eng/plan']);
   });
 
   it('a plugin whose folder is not its own slug links, re-links and unlinks through ONE spelling', async () => {

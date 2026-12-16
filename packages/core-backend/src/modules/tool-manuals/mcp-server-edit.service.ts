@@ -405,7 +405,7 @@ export class McpServerEditService {
     userEmail: string,
     slug: string,
   ): Promise<{ folder: string; name: string; wsId: string; mcpJsonPath: string } | null> {
-    const summaries = await this.toolManuals.listAccessible(userEmail);
+    const summaries = await this.toolManuals.listAccessible(userEmail, { fresh: true });
     const found = summaries.find((s) => s.slug === slug);
     if (!found || found.type !== 'mcp' || !found.path.endsWith(`/${PLUGIN_MCP_FILE}`)) return null;
     const segments = found.path.split('/');

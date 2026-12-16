@@ -126,7 +126,7 @@ export function createDeclaredVariableRoutes(
       // `listAccessible` already applies the per-file read verdict, so an
       // unreadable manual is simply absent — same fail-closed read model the
       // catalog uses.
-      const found = (await toolManualService.listAccessible(who.email)).find((m) => m.slug === slug);
+      const found = (await toolManualService.listAccessible(who.email, { fresh: true })).find((m) => m.slug === slug);
       // A connection that loads nothing is handed no variables; another is
       // judged for whom it acts as, which `listAccessible` already did.
       const scope = found ? connectionOf(req.toolAuth) : null;

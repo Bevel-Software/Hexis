@@ -404,7 +404,8 @@ export function createPluginsRoutes(
       return;
     }
     try {
-      const catalog = await pluginIndex.catalog();
+      const fresh = req.query.fresh === '1';
+      const catalog = await pluginIndex.catalog({ fresh });
       if (catalog.length === 0) {
         res.json({ plugins: [] });
         return;
@@ -565,7 +566,7 @@ export function createPluginsRoutes(
         return;
       }
       // By identity — the manifest name the catalog keys on.
-      const plugin = (await pluginIndex.catalog()).find((g) => g.name === req.params.name);
+      const plugin = (await pluginIndex.catalog({ fresh: true })).find((g) => g.name === req.params.name);
       const wsId = kb.defaultWorkspaceId();
       const ownerVerdicts = plugin
         ? await Promise.all(
@@ -604,7 +605,7 @@ export function createPluginsRoutes(
         res.status(401).json({ error: 'Unauthenticated' });
         return;
       }
-      const catalog = await pluginIndex.catalog();
+      const catalog = await pluginIndex.catalog({ fresh: true });
       // By identity — the manifest name the catalog keys on.
       const plugin = catalog.find((g) => g.name === req.params.name);
       const wsId = kb.defaultWorkspaceId();
@@ -674,7 +675,7 @@ export function createPluginsRoutes(
       res.status(401).json({ error: 'Unauthenticated' });
       return null;
     }
-    const plugin = (await pluginIndex.catalog()).find((g) => g.name === req.params.name);
+    const plugin = (await pluginIndex.catalog({ fresh: true })).find((g) => g.name === req.params.name);
     if (!plugin) {
       onDenied();
       return null;

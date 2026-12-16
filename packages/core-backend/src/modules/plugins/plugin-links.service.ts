@@ -315,9 +315,9 @@ export class PluginLinksService {
     // Read the work list ONCE, before the first write: `repair` invalidates
     // the index, and re-reading it per root would rebuild the whole membership
     // between every commit.
-    const work = (await this.links.membership()).byPlugin.get(folder)?.ungrantedRoots ?? [];
+    const work = (await this.links.membership({ fresh: true })).byPlugin.get(folder)?.ungrantedRoots ?? [];
     if (work.length === 0) return { repaired: [], skipped: [] };
-    const named = new Map((await this.skillService.listSkills(undefined)).map((s) => [s.path, s.name]));
+    const named = new Map((await this.skillService.listSkills(undefined, { fresh: true })).map((s) => [s.path, s.name]));
     const repaired: string[] = [];
     const skipped: UnrepairedLink[] = [];
     const leftBroken = async (item: (typeof work)[number], reason: UnrepairedLink['reason']) => {
@@ -433,7 +433,7 @@ export class PluginLinksService {
    * is reached by the link.
    */
   private async resolvedSkills(root: string): Promise<string[]> {
-    const under = (await this.skillService.listSkills(undefined)).filter((s) => skillUnderRoot(s.path, root));
+    const under = (await this.skillService.listSkills(undefined, { fresh: true })).filter((s) => skillUnderRoot(s.path, root));
     return under.map((s) => s.path);
   }
 
@@ -448,7 +448,7 @@ export class PluginLinksService {
     if (!trimmed || trimmed.includes('/') || trimmed.includes('\\')) {
       throw new PluginLinkError('Unknown plugin', 404, { kind: 'unknown-plugin' });
     }
-    const membership = await this.links.membership();
+    const membership = await this.links.membership({ fresh: true });
     const links = membership.byPlugin.get(trimmed);
     if (!links) {
       throw new PluginLinkError('Unknown plugin', 404, { kind: 'unknown-plugin' });
@@ -466,7 +466,7 @@ export class PluginLinksService {
 
   /** The repo-relative folder of a known plugin (any depth). */
   private async folderOf(plugin: string): Promise<string> {
-    const links = (await this.links.membership()).byPlugin.get(plugin);
+    const links = (await this.links.membership({ fresh: true })).byPlugin.get(plugin);
     if (!links) throw new PluginLinkError('Unknown plugin', 404, { kind: 'unknown-plugin' });
     return links.folder;
   }
