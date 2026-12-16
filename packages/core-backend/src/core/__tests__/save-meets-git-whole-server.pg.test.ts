@@ -273,7 +273,7 @@ describe.skipIf(!PG_ADMIN_URL)('a save left waiting while git moves, through the
       expect(added).toEqual(['gina@example.com', 'admin@example.com']);
       expect(await node()).toBe(BOTH);
       expect(ok(await p.tool('read_file', { branch: 'main', path: TOOL_PATH })).content).toBe(BOTH);
-      expect(await unsettled(p)).toBe(0);
+      await eventually('the save marked applied', async () => (await unsettled(p)) === 0, 10_000);
     },
     PG_TEST_TIMEOUT,
   );
@@ -326,7 +326,8 @@ describe.skipIf(!PG_ADMIN_URL)('a save left waiting while git moves, through the
       // A later save of another file commits.
       ok(await p.tool('write_file', { branch: 'main', path: `${KB}/KnowledgeBase/SMG/later.md`, content: '---\nid: smg-later\n---\nlater\n' }));
       await eventually('the later save in git', async () => (await p.committed(p.repository, 'KnowledgeBase/SMG/later.md')) === '---\nid: smg-later\n---\nlater\n');
-      expect(await unsettled(p)).toBe(0);
+      // The runner pushes the commit, then marks its entry applied (change-runner drainNow): a moment apart.
+      await eventually('the later save marked applied', async () => (await unsettled(p)) === 0, 10_000);
     },
     PG_TEST_TIMEOUT,
   );
