@@ -60,6 +60,8 @@ async function setup(deps?: {
   botUserId?: string | null;
   /** Released skills listed beside `rfi` — listed only: `get_skill` answers not-found for them. */
   listedOnly?: { name: string; description: string; path: string }[];
+  /** The workspace's `onboard` skill exists but fails the Agent Skills validation: `get_skill` answers `skill_invalid` for it. */
+  invalidOnboard?: boolean;
   /** `list_skills` accepts the request and never answers: a hung loopback. */
   skillsHang?: boolean;
 }) {
@@ -159,7 +161,7 @@ async function setup(deps?: {
     skillRequests.push({ tool: 'get_skill', body: b });
     // What the real route answers for a skill that fails the Agent Skills
     // standard: the skill exists and is readable, but nothing is served.
-    if (b.name === 'broken') {
+    if (b.name === 'broken' || (b.name === 'onboard' && deps?.invalidOnboard === true)) {
       res.json({
         ok: false,
         error: 'skill_invalid',
@@ -1083,6 +1085,19 @@ describe('McpService — the Audit log records what an agent calls', () => {
     const client = await setup();
     const got = await client.getPrompt({ name: 'onboard' });
     expect(got.messages[0].content.text).toContain('get_agent_guide({ body: { section: "onboarding" } })');
+  });
+
+  it("an invalid workspace onboard skill keeps the name, and its prompt answers the failed rules, never the platform text", async () => {
+    const recorder = spyRecorder();
+    const client = await setup({ auditRecorder: recorder, invalidOnboard: true });
+    // The deliverable list cannot see the broken skill, and still the name is
+    // the workspace's: the platform's onboarding text must not quietly stand
+    // in for an organisation's own while that one needs repair.
+    await expect(client.getPrompt({ name: 'onboard' })).rejects.toThrow(
+      /fails the Agent Skills validation: description: The description must be at most 1,024 characters/,
+    );
+    await settle();
+    expect(recorder.events[0]).toMatchObject({ kind: 'skill', name: 'onboard', outcome: 'error' });
   });
 
   it("serves a workspace's own onboard skill in the platform prompt's place, and never the platform text when reading it fails", async () => {
