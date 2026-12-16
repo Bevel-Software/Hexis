@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 
 /** Debounce event refreshes while visible. Retain one stale flag while hidden. */
 export function useVisibleRefetch(refetch: () => unknown, delayMs: number) {
@@ -6,7 +6,9 @@ export function useVisibleRefetch(refetch: () => unknown, delayMs: number) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const stale = useRef(false);
 
-  useEffect(() => { latestRefetch.current = refetch; }, [refetch]);
+  // Layout, not passive: an event that fires after commit and before paint
+  // must read the callback of that commit, as useLatestRef documents.
+  useLayoutEffect(() => { latestRefetch.current = refetch; }, [refetch]);
 
   const run = useCallback(() => {
     timer.current = undefined;
