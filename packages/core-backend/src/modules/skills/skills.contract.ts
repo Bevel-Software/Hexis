@@ -10,6 +10,8 @@
  * bundled file's content (level 3).
  */
 
+import type { SkillValidationDiagnostic } from '@bevel-software/platform-shared';
+
 /**
  * One plugin a skill belongs to — by sitting INSIDE the plugin folder
  * (`linked: false`) or by being LINKED from the plugin's manifest
@@ -21,8 +23,6 @@
  * external plugin format needs no grant (the skill's own scope decides who
  * reads it) and is always `true`; the flag never proves a principal exists.
  */
-import type { SkillValidationDiagnostic } from '@bevel-software/platform-shared';
-
 export interface PluginMembership {
   /** The plugin folder name. */
   name: string;
