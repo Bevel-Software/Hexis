@@ -1086,7 +1086,7 @@ export class McpService {
       const started = performance.now();
       const read = await this.skillOf(loopbackBearer, request.params.name);
       const served = read !== null && 'skill' in read ? read.skill : null;
-      // A prompt IS a skill read — the same event `get_skill` produces. A
+      // A prompt IS a skill read, the same event `get_skill` produces. A
       // refusal (an invalid skill) is recorded here too, before the MCP
       // error leaves: a failed read is still a read.
       audit?.emit(

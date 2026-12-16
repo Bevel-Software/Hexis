@@ -138,7 +138,7 @@ export function createCatalogRevisionReader(deps: CatalogRevisionSources): Catal
           connectors ? deps.toolManuals.catalogFingerprints(email, connectors) : deps.toolManuals.catalogFingerprints(email),
           // The deliverable listing: the tool descriptions a cached client
           // holds name deliverable skills only, so a skill that turns invalid
-          // in place — its line unchanged — must still move the revision.
+          // in place, with its line unchanged, must still move the revision.
           within
             ? deps.skills.listSkills(email, { agentDelivery: true, within })
             : deps.skills.listSkills(email, { agentDelivery: true }),

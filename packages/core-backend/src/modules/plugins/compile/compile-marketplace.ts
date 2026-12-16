@@ -170,7 +170,7 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
   // the bytes being shipped are the bytes judged.
   const portable = new Map<string, SkillSummary>();
   // The skill folders the standard refused (a read error, non-UTF-8 bytes, a
-  // failed rule). Their files must reach no bundle through ANY path — the
+  // failed rule). Their files must reach no bundle through ANY path: the
   // plugin folder copy below is the one that could still carry them.
   const withheld = new Set<string>();
   for (const s of skills) {

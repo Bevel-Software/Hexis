@@ -207,7 +207,7 @@ describe('compileMarketplace', () => {
     // The catalog scans the whole plugins root, so a skill folder need not sit
     // in `skills/`: `Plugins/GTM/handbook` is an inline skill. Its files would
     // reach the tree through the plugin's own-files copy, which never
-    // consulted the validation verdict — the one path a withheld skill could
+    // consulted the validation verdict, the one path a withheld skill could
     // still take into a bundle.
     await write('Plugins/GTM/handbook/SKILL.md', `---\nname: handbook\ndescription: ${'B'.repeat(1087)}\n---\n\n# Handbook\n`);
     await write('Plugins/GTM/handbook/scripts/run.py', 'print(1)\n');
