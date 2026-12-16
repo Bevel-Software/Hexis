@@ -122,4 +122,6 @@ export interface PluginSource {
    * discovered on its own and the caller walks separately.
    */
   walkWith?(kbRoot: string, listeners: readonly WalkListener[]): Promise<PluginSourceWalk>;
+  /** Same result as discover. May skip subtrees that cannot affect plugin declarations. */
+  discoverDeclarations?(kbRoot: string): Promise<Discovery>;
 }

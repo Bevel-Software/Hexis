@@ -89,6 +89,12 @@ export async function requestSkillAccess(name: string): Promise<{ number: number
 }
 
 export interface LibrarySkill extends LibrarySkillSummary {
+  /**
+   * The workspace a current skill's files read from, so the page reads them
+   * there directly instead of opening a workspace first. Absent from an older
+   * server, and never sent for a versioned read.
+   */
+  workspace?: { id: string; kbDirName: string };
   /** The SKILL.md markdown body. */
   body: string;
   allowedTools?: string[];

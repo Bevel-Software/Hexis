@@ -37,7 +37,7 @@ export interface SkillMembershipGate {
 export function createSkillsRoutes(
   skillService: ISkillService,
   /** The released branch's clone — where the discoverability verdicts are read. */
-  kb: Pick<KbContext, 'defaultWorkspaceId'>,
+  kb: Pick<KbContext, 'defaultWorkspaceId'> & Partial<Pick<KbContext, 'kbDirName'>>,
   pendingSkills?: IPendingSkillService,
   links?: SkillMembershipSource,
   /**
@@ -120,11 +120,21 @@ export function createSkillsRoutes(
     // version — the same option the agent tool takes.
     const version = typeof req.query.version === 'string' ? req.query.version : undefined;
     const result = await skillService.getSkill(email, req.params.name, file, { version });
-    if (!allowedTools || !result.ok || result.kind !== 'skill') {
+    if (!result.ok || result.kind !== 'skill') {
       res.json(result);
       return;
     }
-    res.json({ ...result, warnings: await allowedTools.check(email, result.skill.allowedTools) });
+    // Only the CURRENT release names the workspace its files read from, so the
+    // skill page reads them there directly instead of opening a workspace
+    // first. A versioned read answers an old clone, which is not this
+    // workspace, so it names none.
+    res.json({
+      ...result,
+      ...(!version && kb.kbDirName
+        ? { skill: { ...result.skill, workspace: { id: kb.defaultWorkspaceId(), kbDirName: kb.kbDirName } } }
+        : {}),
+      ...(allowedTools ? { warnings: await allowedTools.check(email, result.skill.allowedTools) } : {}),
+    });
   });
 
   return router;
