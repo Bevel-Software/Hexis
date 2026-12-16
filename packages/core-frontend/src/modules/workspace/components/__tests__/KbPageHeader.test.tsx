@@ -56,7 +56,8 @@ describe('KbPageHeader', () => {
   });
 
   it("titles a plugin's plugin.json Plugin settings, with the file name on hover", () => {
-    renderHeader({ path: 'knowledge-base/Plugins/GTM/plugin.json' });
+    // Its space is the one the address names: the old `Plugins` space, of Skills & Tools.
+    renderHeader({ path: 'knowledge-base/Plugins/GTM/plugin.json' }, '/skills-and-tools/Plugins/GTM/plugin.json');
     const h1 = screen.getByRole('heading', { level: 1 });
     expect(h1).toHaveTextContent('Plugin settings');
     expect(h1).toHaveAttribute('title', 'plugin.json');

@@ -571,7 +571,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       try {
         ({ confirmed } = await confirm({
           title: 'Unsaved changes',
-          message: UNSAVED_TAB_WARNING(displayFileName(tab.path, kbDirName)),
+          message: UNSAVED_TAB_WARNING(displayFileName(tab.path, kbDirName, workspaceBranch)),
           confirmLabel: 'Close anyway',
           destructive: true,
         }));
@@ -593,7 +593,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       setActiveTabPath(newActivePath);
     }
     return { closed: true, newActivePath };
-  }, [kbDirName, confirm]);
+  }, [kbDirName, workspaceBranch, confirm]);
 
   const closeAllTabs = useCallback(() => {
     setOpenTabs([]);
@@ -1331,7 +1331,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     if (dirty.length > 0) {
       const { confirmed } = await confirm({
         title: 'Unsaved changes',
-        message: UNSAVED_TABS_BULK_WARNING(dirty.map((t) => displayFileName(t.path, kbDirName))),
+        message: UNSAVED_TABS_BULK_WARNING(dirty.map((t) => displayFileName(t.path, kbDirName, workspaceBranch))),
         confirmLabel: 'Close anyway',
         destructive: true,
       });
@@ -1394,7 +1394,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     // `bumpFs()` either — the optimistic bump above already counted.
     // The caller moves the address there: this hook never navigates.
     return { activePath, closedActive };
-  }, [workspaceId, kbDirName, refreshFileTree, bumpFs, confirm]);
+  }, [workspaceId, kbDirName, workspaceBranch, refreshFileTree, bumpFs, confirm]);
 
   const isBeingDeleted = useCallback((id: string, path: string) => {
     if (!workspaceIdRef.current) return false;

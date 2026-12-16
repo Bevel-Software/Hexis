@@ -5,7 +5,9 @@
  * that know nothing of either. Other modules — the change-request views,
  * the history preview, the search — read it from here.
  */
-import { PLUGIN_MANIFEST_FILE, PLUGIN_SKILLS_DIR, currentKbLayout } from '@bevel-software/platform-shared';
+import { PLUGIN_MANIFEST_FILE, PLUGIN_SKILLS_DIR } from '@bevel-software/platform-shared';
+import { currentSpaceAddresses } from '../../spaces/utils/space-address';
+import { spaceHolding } from '../../spaces/utils/space-location';
 
 /**
  * What the app CALLS a file, wherever it names one: a row in the tree, a tab,
@@ -23,12 +25,11 @@ import { PLUGIN_MANIFEST_FILE, PLUGIN_SKILLS_DIR, currentKbLayout } from '@bevel
  * hovers, so it is never hidden from someone who needs it.
  *
  * Paths, not bare names: a `plugin.json` is the plugin's settings only in a
- * plugin's own folder under the plugins root, and the plugins root is the one
- * at the top of the repository — a folder a person happened to call `Plugins`
- * inside the knowledge tree holds no plugins. So a caller says what its path
- * is relative to: `kbDirName` for a workspace path (`<kbDirName>/Plugins/…`),
- * null for one that is already repository-relative (a change request's file
- * list). A plugin may sit under grouping folders, so its depth is not fixed;
+ * plugin's own folder in a Skills & Tools space, and which space holds a file
+ * is asked of the spaces, never of a folder's name: a folder a person called
+ * `Plugins` in a Knowledge space holds no plugins. So a caller says what its
+ * path is relative to (`kbDirName` for a workspace path, null for one that
+ * is already repository-relative) and the branch it is read on. A plugin may sit under grouping folders, so its depth is not fixed;
  * what is fixed is that a `plugin.json` inside a plugin's `skills/` is a
  * skill's bundled example and nothing more. An `access.md` governs its folder
  * at any depth, so its name alone is enough.
@@ -53,26 +54,29 @@ function repoSegments(path: string, kbDirName: string | null): string[] | null {
 }
 
 /**
- * Whether repository-relative `segments` name a plugin's own manifest: a
- * `plugin.json` under the plugins root, in a plugin's folder at any depth
+ * Whether repository-relative `segments` on `branch` name a plugin's own
+ * manifest: a `plugin.json` in a Skills & Tools space (asked of the space
+ * that holds it, never of a folder's name), in a plugin's folder at any depth
  * (plugins sit under grouping folders too), and not inside a plugin's
  * `skills/`, where one is a skill's bundled example. A skill's example sits
  * at least one folder below a `skills` segment (`<plugin>/skills/<skill>/…`),
  * so only a `skills` segment ABOVE the file's own folder excludes it: a
  * plugin that is itself called `skills` keeps its settings.
  */
-function isPluginManifest(segments: string[]): boolean {
-  if (segments.length < 3) return false;
-  if (segments[0] !== currentKbLayout().pluginsDir) return false;
+function isPluginManifest(segments: string[], branch: string | null): boolean {
   if (segments[segments.length - 1] !== PLUGIN_MANIFEST_FILE) return false;
-  return !segments.slice(1, -2).includes(PLUGIN_SKILLS_DIR);
+  const space = spaceHolding(currentSpaceAddresses().spaces, branch, segments.join('/'));
+  if (space?.app !== 'skills') return false;
+  const inside = space.folder === '' ? segments : segments.slice(space.folder.split('/').length);
+  if (inside.length < 2) return false;
+  return !inside.slice(0, -2).includes(PLUGIN_SKILLS_DIR);
 }
 
 /** The plain name of a platform file, or null for every other file. */
-function plainName(path: string, kbDirName: string | null): string | null {
+function plainName(path: string, kbDirName: string | null, branch: string | null): string | null {
   if (isAccessRulesFile(path)) return 'Who has access';
   const segments = repoSegments(path, kbDirName);
-  return segments && isPluginManifest(segments) ? 'Plugin settings' : null;
+  return segments && isPluginManifest(segments, branch) ? 'Plugin settings' : null;
 }
 
 /**
@@ -87,16 +91,21 @@ export function isAccessRulesFile(path: string): boolean {
 /**
  * The name to show for the file at `path`. `kbDirName` is the clone folder a
  * workspace path starts with; null (the default) says the path is already
- * repository-relative.
+ * repository-relative. `branch` is the one the file is read on: without it
+ * no space can be asked, and a `plugin.json` keeps its own name.
  */
-export function displayFileName(path: string, kbDirName: string | null = null): string {
-  return plainName(path, kbDirName) ?? baseName(path);
+export function displayFileName(path: string, kbDirName: string | null = null, branch: string | null = null): string {
+  return plainName(path, kbDirName, branch) ?? baseName(path);
 }
 
 /**
  * The file's real name, for a `title` — set only when {@link displayFileName}
  * shows something else, so an ordinary file keeps whatever tooltip it had.
  */
-export function fileNameTooltip(path: string, kbDirName: string | null = null): string | undefined {
-  return plainName(path, kbDirName) === null ? undefined : baseName(path);
+export function fileNameTooltip(
+  path: string,
+  kbDirName: string | null = null,
+  branch: string | null = null,
+): string | undefined {
+  return plainName(path, kbDirName, branch) === null ? undefined : baseName(path);
 }
