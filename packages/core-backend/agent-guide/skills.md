@@ -27,7 +27,11 @@ metadata:
   and enforces nothing.
 - **`metadata.version`** (or a top-level `version`) is reported by
   `list_skills`; `get_skill` with `version` loads the skill as it was when it
-  last declared that version. Other `metadata` keys are the author's notes.
+  last declared that version. When a change request lands on the default
+  branch, the platform bumps the `metadata.version` of each existing skill the
+  change touched, so a load by version stays unique. A new skill, a version
+  that is not `major.minor.patch`, or a change that already declares a greater
+  version is not bumped. Other `metadata` keys are the author's notes.
 
 The body is the instructions, in plain markdown.
 

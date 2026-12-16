@@ -21,7 +21,8 @@ import type {
   ShareChangesRequest,
   WorkingTreeStatus,
 } from '@bevel-software/platform-shared';
-import { isFolderPlaceholder, isOwnBranch } from '@bevel-software/platform-shared';
+import { PLUGIN_MANIFEST_FILE, isFolderPlaceholder, isOwnBranch } from '@bevel-software/platform-shared';
+import { planVersionBumps, type VersionBump } from '../../skills/index.js';
 import { mergeCommitMessageNames } from './merge-commit.js';
 import type { FetchOptions, WorkspaceService } from '../../workspace/index.js';
 import type { VersionControlHooks, CommitValidationContext } from '../version-control-hooks.js';
@@ -2734,6 +2735,10 @@ export class GitService implements IGitService {
         // tree as it is; the reset of a later attempt or a later pull reports
         // their removal like any other move.
         const mergedPaths = staged.split('\0').filter(Boolean);
+        if (targetBranch === this.kb.defaultBranch) {
+          // The bumps are part of this merge's write set: report their paths like any other.
+          for (const p of await this.bumpChangedVersions(cwd, mergedPaths)) if (!mergedPaths.includes(p)) mergedPaths.push(p);
+        }
         this.accessControl?.filesChanged(baseWorkspaceId, mergedPaths);
 
         await this.git(cwd, [
@@ -2764,6 +2769,59 @@ export class GitService implements IGitService {
         `merge push to "${targetBranch}" kept being rejected after ${MAX_ATTEMPTS} attempts (base moving concurrently)`,
       );
     });
+  }
+
+  /**
+   * Fold the patch bumps of every changed skill and plugin into the staged
+   * merge (see `planVersionBumps`): a skill's declared version moves forward
+   * when its content changes, so a load by version stays unique. Best
+   * effort: a bump that cannot be worked out is logged and the merge lands
+   * without it. Returns the bumped paths.
+   */
+  private async bumpChangedVersions(cwd: string, changedPaths: readonly string[]): Promise<string[]> {
+    const written: VersionBump[] = [];
+    try {
+      const { stdout: listed } = await this.git(cwd, ['ls-files', '-z']);
+      const bumps = await planVersionBumps(this.kb, {
+        changedPaths,
+        manifestPaths: listed.split('\0').filter((p) => p.endsWith(`/${PLUGIN_MANIFEST_FILE}`)),
+        // ONLY a path absent at HEAD reads as a new file (no bump); a failure
+        // of the repository itself is thrown, so the merge lands without a
+        // bump it cannot vouch for, with the reason logged below.
+        readBase: (p) =>
+          this.git(cwd, ['show', `HEAD:${p}`]).then((r) => r.stdout, (err) => {
+            const msg = (err as { stderr?: string }).stderr ?? (err instanceof Error ? err.message : String(err));
+            if (/does not exist in|exists on disk, but not in/i.test(msg)) return null;
+            throw err;
+          }),
+        readNext: (p) => fs.readFile(path.join(cwd, p), 'utf-8').catch(() => null),
+      });
+      // Written only where that stays inside the checkout: a path that is
+      // itself a link, or is reached through one, is skipped and gets no
+      // bump, never written through (the merge's conflict writes refuse a
+      // reached-through link the same way, see `applyResolution`).
+      for (const bump of bumps) {
+        const file = path.join(cwd, bump.path);
+        if ((await lstatOrNull(file))?.isSymbolicLink()) continue;
+        if ((await linkedAncestor(cwd, path.dirname(file))) !== null) continue;
+        await fs.writeFile(file, bump.content);
+        written.push(bump);
+      }
+      if (written.length > 0) {
+        await this.git(cwd, ['add', '--', ...written.map((b) => b.path)]);
+        log.info('merge bumps versions', { bumps: written.map((b) => `${b.path} ${b.from} -> ${b.to}`) });
+      }
+      return written.map((b) => b.path);
+    } catch (err) {
+      // A bump written and then abandoned would stay modified in the worktree
+      // the next commit is built from, so the files this helper wrote go back
+      // to the index (the merge without the bumps) before the merge lands.
+      if (written.length > 0) {
+        await this.git(cwd, ['checkout', '--', ...written.map((b) => b.path)]).catch(() => undefined);
+      }
+      log.warn('merge version bump skipped:', { error: err instanceof Error ? err.message : String(err) });
+      return [];
+    }
   }
 
   /**

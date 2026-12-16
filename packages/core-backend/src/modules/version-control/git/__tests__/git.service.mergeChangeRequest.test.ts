@@ -8,6 +8,8 @@ import os from 'node:os';
 import type { AuthUser, FilesChange } from '@bevel-software/platform-shared';
 import type { WorkspaceService } from '../../../workspace/index.js';
 import type { IGitRunner } from '../../../../shared/git.contract.js';
+import type { ILogger } from '../../../../shared/logger.contract.js';
+import { setLogger } from '../../../../shared/logging.js';
 import type { IAccessControl } from '../../../access/index.js';
 import { VersionControlHooks } from '../../version-control-hooks.js';
 import { GitService } from '../git.service.js';
@@ -55,6 +57,7 @@ async function seed(root: string, baseFiles: Record<string, string>) {
   await runGit(seedDir, ['init', '-b', BASE]);
   await runGit(seedDir, ['remote', 'add', 'origin', upstream]);
   for (const [name, content] of Object.entries(baseFiles)) {
+    await fs.mkdir(path.dirname(path.join(seedDir, name)), { recursive: true });
     await fs.writeFile(path.join(seedDir, name), content);
   }
   await runGit(seedDir, ['add', '-A']);
@@ -1011,5 +1014,130 @@ describe('GitService.mergeChangeRequest: the source commit the caller names', ()
     expect(result.kind).toBe('merged');
     const merged = (await gitOut(upstream, ['ls-tree', '-r', '--name-only', BASE])).split('\n');
     expect(merged).toEqual(expect.arrayContaining(['approved.md', 'second.md']));
+  });
+
+  it('bumps a changed skill in the merge commit when the target is the default branch only', async () => {
+    const skill = (v: string) => `---\nname: rfi\ndescription: RFI.\nmetadata:\n  version: ${v}\n  author: Jane Doe\n---\n`;
+    const rfi = 'Skills/Sales/rfi/SKILL.md';
+    const { upstream, baseWsId, baseRepo } = await seed(root, { [rfi]: skill('1.0.0') });
+    for (const name of ['alice/edit', 'alice/bumped']) {
+      await pushFeatureBranch(root, upstream, name, async (dir) => {
+        await fs.writeFile(path.join(dir, `Skills/Sales/rfi/${name.slice(6)}.md`), `${name}\n`);
+        if (name === 'alice/bumped') await fs.writeFile(path.join(dir, rfi), skill('1.1.0'));
+      });
+    }
+    const asDefault = testKbContext({ branchModel: { defaultBranch: BASE, protectedBranches: [BASE] } });
+    const shown = async () => gitOut(baseRepo, ['show', `origin/${BASE}:${rfi}`]);
+
+    const other = new GitService(stubWorkspaceService(baseWsId, baseRepo), new VersionControlHooks(), testKbContext());
+    await other.mergeChangeRequest(baseWsId, 'alice/edit', BASE, { subject: 'Edit (#1)', body: 'x' }, USER);
+    expect(await shown()).toBe(skill('1.0.0'));
+
+    await runGit(baseRepo, ['push', '-f', 'origin', `HEAD~1:refs/heads/${BASE}`]);
+    const git = new GitService(stubWorkspaceService(baseWsId, baseRepo), new VersionControlHooks(), asDefault);
+    // A change that has its own bump keeps it.
+    await git.mergeChangeRequest(baseWsId, 'alice/bumped', BASE, { subject: 'Bump (#2)', body: 'x' }, USER);
+    expect(await shown()).toBe(skill('1.1.0'));
+    const edit = await git.mergeChangeRequest(baseWsId, 'alice/edit', BASE, { subject: 'Edit (#1)', body: 'x' }, USER);
+    expect(edit.kind).toBe('merged');
+    expect(await shown()).toBe(skill('1.1.1'));
+  });
+
+  // Symbolic links need a privilege on Windows that a test runner does not have.
+  it.skipIf(process.platform === 'win32')('never writes a bump through a link, out of the checkout', async () => {
+    const skill = (v: string) => `---\nname: rfi\ndescription: RFI.\nmetadata:\n  version: ${v}\n---\n`;
+    const rfi = 'Skills/Sales/rfi/SKILL.md';
+    const outside = path.join(root, 'outside.md');
+    await fs.writeFile(outside, skill('1.0.0'));
+    const { upstream, baseWsId, baseRepo } = await seed(root, { [rfi]: skill('1.0.0') });
+    await pushFeatureBranch(root, upstream, 'alice/link', async (dir) => {
+      await runGit(dir, ['config', 'core.symlinks', 'true']);
+      await fs.rm(path.join(dir, rfi));
+      await fs.symlink(outside, path.join(dir, rfi));
+    });
+    const asDefault = testKbContext({ branchModel: { defaultBranch: BASE, protectedBranches: [BASE] } });
+    const git = new GitService(stubWorkspaceService(baseWsId, baseRepo), new VersionControlHooks(), asDefault);
+
+    const result = await git.mergeChangeRequest(baseWsId, 'alice/link', BASE, { subject: 'Link (#1)', body: 'x' }, USER);
+
+    expect(result.kind).toBe('merged');
+    // The link itself is what the merge lands, unchanged: no bump was written
+    // through it, so the file outside the checkout is untouched.
+    expect((await gitOut(baseRepo, ['ls-tree', `origin/${BASE}`, '--', rfi])).trim()).toMatch(/^120000 /);
+    await expect(fs.readFile(outside, 'utf8')).resolves.toBe(skill('1.0.0'));
+  });
+
+  it('leaves the checkout clean when a bump cannot be staged, restoring the files it wrote', async () => {
+    const skill = (v: string) => `---\nname: rfi\ndescription: RFI.\nmetadata:\n  version: ${v}\n---\n`;
+    const a = 'Skills/A/rfi/SKILL.md';
+    const b = 'Skills/B/rfi/SKILL.md';
+    const { upstream, baseWsId, baseRepo } = await seed(root, { [a]: skill('1.0.0'), [b]: skill('1.0.0') });
+    await pushFeatureBranch(root, upstream, 'alice/two', async (dir) => {
+      await fs.writeFile(path.join(dir, 'Skills/A/rfi/note.md'), 'a\n');
+      await fs.writeFile(path.join(dir, 'Skills/B/rfi/note.md'), 'b\n');
+    });
+    // The staging of the bumps fails, as an index lock would: the writes that
+    // already happened must be undone, not left dirty in the checkout.
+    const real = new NodeGitRunner();
+    const failing: IGitRunner = {
+      defaultTimeoutMs: real.defaultTimeoutMs,
+      credentials: real.credentials,
+      run: (async (cwd: string, args: string[], opts?: unknown) => {
+        if (args[0] === 'add' && args.slice(1).some((arg) => arg.includes('SKILL.md'))) {
+          throw new Error('fatal: Unable to create index.lock: File exists');
+        }
+        return real.run(cwd, args, opts as never);
+      }) as IGitRunner['run'],
+    };
+    const asDefault = testKbContext({ branchModel: { defaultBranch: BASE, protectedBranches: [BASE] } });
+    const git = new GitService(stubWorkspaceService(baseWsId, baseRepo), new VersionControlHooks(), asDefault, undefined, null, failing);
+
+    const result = await git.mergeChangeRequest(baseWsId, 'alice/two', BASE, { subject: 'Two (#1)', body: 'x' }, USER);
+
+    expect(result.kind).toBe('merged');
+    // The merge lands without the bumps and the checkout is left clean.
+    const status = await gitOut(baseRepo, ['status', '--porcelain=v1']);
+    expect(status.trim()).toBe('');
+    const shown = async (p: string) => gitOut(baseRepo, ['show', `origin/${BASE}:${p}`]);
+    expect(await shown(a)).toBe(skill('1.0.0'));
+    expect(await shown(b)).toBe(skill('1.0.0'));
+  });
+
+  it('lands without a bump, logged, when reading the tip version fails for a reason other than absence', async () => {
+    const skill = (v: string) => `---\nname: rfi\ndescription: RFI.\nmetadata:\n  version: ${v}\n---\n`;
+    const rfi = 'Skills/Sales/rfi/SKILL.md';
+    const { upstream, baseWsId, baseRepo } = await seed(root, { [rfi]: skill('1.0.0') });
+    await pushFeatureBranch(root, upstream, 'alice/edit', async (dir) => {
+      await fs.writeFile(path.join(dir, 'Skills/Sales/rfi/note.md'), 'note\n');
+    });
+    // Not an absence: a repository failure while reading the tip's version.
+    const real = new NodeGitRunner();
+    const failing: IGitRunner = {
+      defaultTimeoutMs: real.defaultTimeoutMs,
+      credentials: real.credentials,
+      run: (async (cwd: string, args: string[], opts?: unknown) => {
+        if (args[0] === 'show' && args[1] === `HEAD:${rfi}`) throw new Error('fatal: bad object');
+        return real.run(cwd, args, opts as never);
+      }) as IGitRunner['run'],
+    };
+    const warnings: string[] = [];
+    const sink: ILogger = {
+      debug: () => undefined,
+      info: () => undefined,
+      warn: (message, fields) => warnings.push(`${message} ${JSON.stringify(fields)}`),
+      error: () => undefined,
+      child: () => sink,
+    };
+    const asDefault = testKbContext({ branchModel: { defaultBranch: BASE, protectedBranches: [BASE] } });
+    const git = new GitService(stubWorkspaceService(baseWsId, baseRepo), new VersionControlHooks(), asDefault, undefined, null, failing);
+    const previous = setLogger(sink);
+    try {
+      const result = await git.mergeChangeRequest(baseWsId, 'alice/edit', BASE, { subject: 'Edit (#1)', body: 'x' }, USER);
+      expect(result.kind).toBe('merged');
+    } finally {
+      setLogger(previous);
+    }
+    expect(warnings.some((w) => w.includes('merge version bump skipped') && w.includes('bad object'))).toBe(true);
+    expect(await gitOut(baseRepo, ['show', `origin/${BASE}:${rfi}`])).toBe(skill('1.0.0'));
   });
 });

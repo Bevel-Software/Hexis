@@ -6,6 +6,8 @@ export type { PendingSkillsService } from './pending-skills.service.js';
 export { registerSkillsTools } from './skills.tools.js';
 export { createSkillsRoutes } from './skills.routes.js';
 export { AllowedToolsChecker } from './allowed-tools-check.js';
+export { planVersionBumps } from './version-bump.js';
+export type { VersionBump } from './version-bump.js';
 export type { IAllowedToolsChecker, AllowedToolWarning } from './allowed-tools-check.js';
 export { createSkillAccessRequestRoutes } from './skill-access-requests.routes.js';
 export type {
