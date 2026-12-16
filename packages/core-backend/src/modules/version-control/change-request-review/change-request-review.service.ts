@@ -24,6 +24,7 @@ import {
   VersionControlValidationError,
 } from '../../../shared/domain-errors.js';
 import { SourceHeadMovedError } from '../source-head-moved-error.js';
+import { SkillValidationError } from '../../skills/index.js';
 import type { WorkspaceService } from '../../workspace/index.js';
 import { canonicalEmail, hashEmail } from '../../../shared/email-identity.js';
 import { holdMaker, madeByColumns, writeNamingActor } from '../made-by.js';
@@ -887,6 +888,19 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
         await this.db
           .update(prMergeLog)
           .set({ succeeded: false, completedAt: new Date(), error: err instanceof Error ? err.message : String(err) })
+          .where(eq(prMergeLog.id, logRow.id));
+        throw err;
+      }
+      // A skill-validation refusal is a DIAGNOSTIC the author acts on, not a
+      // merge-execution failure: it carries the failed rules and says that
+      // nothing was published. The log row below still records the failure,
+      // but the typed error reaches the caller unchanged instead of being
+      // flattened into a generic MergeExecutionError.
+      if (err instanceof SkillValidationError) {
+        const redacted = redactTokens(err.message, this.git.credentials?.token());
+        await this.db
+          .update(prMergeLog)
+          .set({ succeeded: false, completedAt: new Date(), error: redacted })
           .where(eq(prMergeLog.id, logRow.id));
         throw err;
       }

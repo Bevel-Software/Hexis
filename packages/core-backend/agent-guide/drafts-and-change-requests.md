@@ -37,8 +37,10 @@ approval.
   who may approve every file may so merge their own request. It is live for
   everyone at once, like a direct write to that branch. It is refused while a
   file waits on someone else: give the person the `url` for those approvers.
-  An Admin may pass `bypass: true` to merge without them, only when the person
-  asked for exactly that.
+  A merge that would leave an invalid `SKILL.md` in a skill the request
+  touches is also refused: the refusal names the rule. Skills the request
+  does not touch are not rechecked. An Admin may pass `bypass: true` to merge
+  without them, only when the person asked for exactly that.
 - **Edit** an open request with `update_change_request`: `description`
   replaces the text whole, `appendDescription` adds a paragraph. Allowed for its
   author and anyone who may merge it.
