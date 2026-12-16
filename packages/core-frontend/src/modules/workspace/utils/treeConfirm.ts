@@ -12,7 +12,8 @@ import {
   type HolderChanges,
   type ProspectiveAccess,
 } from '../../access';
-import { KB_ROOT_DIRS } from './fileTree';
+import { currentSpaceAddresses } from '../../spaces/utils/space-address';
+import { pathBelowKbDir, spaceHolding, type ReachableSpace } from '../../spaces/utils/space-location';
 
 // What the tree's delete and move confirmations say — see
 // `components/TreeActionConfirm.tsx` for the dialog that says it.
@@ -88,14 +89,15 @@ export function countFiles(entry: FileTreeEntry, isProposed: (path: string) => b
 }
 
 /**
- * The reserved root a workspace-relative path sits in (`KnowledgeBase`,
- * `Skills`, `Data`, …), or null when it sits in none — outside the KB clone,
- * at its top level, or in a stray top-level folder.
+ * The space a workspace-relative path on `branch` lies in, or null when no
+ * space holds it (outside the KB clone, or no branch to ask). Asked of the
+ * spaces, never of a folder's name: in a space of its own repository a top
+ * folder called `Skills` or `Data` is a folder like any other.
  */
-export function rootOf(path: string, kbDirName: string | null): string | null {
-  if (!kbDirName || !path.startsWith(`${kbDirName}/`)) return null;
-  const first = path.slice(kbDirName.length + 1).split('/')[0];
-  return first && KB_ROOT_DIRS.has(first) ? first : null;
+function spaceOfPath(path: string, kbDirName: string | null, branch: string | null): ReachableSpace | null {
+  const repositoryPath = pathBelowKbDir(path, kbDirName);
+  if (repositoryPath === null) return null;
+  return spaceHolding(currentSpaceAddresses().spaces, branch, repositoryPath);
 }
 
 const possessive = (name: string) => (/s$/i.test(name) ? `${name}'` : `${name}'s`);
@@ -281,6 +283,8 @@ export function moveWarnings(opts: {
   targetDir: string;
   destinationLabel: string;
   kbDirName: string | null;
+  /** The branch the tree is on: which space holds each end is asked on it. */
+  branch: string | null;
   canWrite: boolean | null;
 }): string[] {
   const name = opts.sourcePath.split('/').pop() ?? opts.sourcePath;
@@ -291,10 +295,12 @@ export function moveWarnings(opts: {
   // No platform-file warning here: moving one out of its folder breaks the
   // workspace, so the tree refuses it outright (`platformFileMoveRefusal`)
   // instead of offering it as something to confirm.
-  const fromRoot = rootOf(opts.sourcePath, opts.kbDirName);
-  const toRoot = rootOf(opts.targetDir ? `${opts.targetDir}/${name}` : name, opts.kbDirName);
-  if (fromRoot && toRoot && fromRoot !== toRoot) {
-    warnings.push(`This moves it out of ${fromRoot}/ into ${toRoot}/ — the two roots are handled differently.`);
+  // Two spaces of one repository (before spaces: `KnowledgeBase/` and
+  // `Plugins/`) are handled differently; two folders of one space are not.
+  const from = spaceOfPath(opts.sourcePath, opts.kbDirName, opts.branch);
+  const to = spaceOfPath(opts.targetDir ? `${opts.targetDir}/${name}` : name, opts.kbDirName, opts.branch);
+  if (from && to && from.id !== to.id) {
+    warnings.push(`This moves it out of ${from.name} into ${to.name} — the two spaces are handled differently.`);
   }
   return warnings;
 }

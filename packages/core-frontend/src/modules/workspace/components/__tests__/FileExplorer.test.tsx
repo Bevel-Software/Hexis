@@ -2300,11 +2300,13 @@ describe('FileExplorer: delete and move ask first', () => {
       }
     });
 
-    it('warns when the move crosses from one root into another', async () => {
+    it('warns when the move crosses from one space of the repository into another', async () => {
+      // Before spaces, `Data/` was a root of its own; here it is a space of the repository.
+      configureSpaces([...firstSpaces(), spaceFixture({ id: 'sp-data', name: 'Data' })]);
       renderExplorer({ fileTree: TREE });
       await openMoveDialog('Data', CONTRACT);
       expect(screen.getByRole('note')).toHaveTextContent(
-        'This moves it out of KnowledgeBase/ into Data/ — the two roots are handled differently.',
+        'This moves it out of KnowledgeBase into Data — the two spaces are handled differently.',
       );
     });
 

@@ -1922,7 +1922,7 @@ export function TreeChrome({
   children: ReactNode;
 }) {
   const openChangeRequests = useOpenChangeRequests();
-  const { workspaceId, kbDirName } = useWorkspace();
+  const { workspaceId, kbDirName, workspaceBranch } = useWorkspace();
   /**
    * A clicked suggestion row opens the SHARED change-request dialog on the
    * request the path belongs to, AT that file — the row is a link to the
@@ -2182,7 +2182,7 @@ export function TreeChrome({
           request={confirmRequest}
           warnings={
             confirmRequest.kind === 'move'
-              ? moveWarnings({ ...confirmRequest, kbDirName, canWrite: destinationWritable })
+              ? moveWarnings({ ...confirmRequest, kbDirName, branch: workspaceBranch, canWrite: destinationWritable })
               : []
           }
           accessChange={moveAccessChange}
