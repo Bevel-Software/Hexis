@@ -98,6 +98,11 @@ export function UnsavedNavigationProvider({
    * to the held place closes the question instead of re-opening one.
    */
   const [settling, setSettling] = useState(false);
+  /** How the navigation the standing question is about arrived: the decline
+      restores differently for a browser back or forward step (a real history
+      entry to walk back onto) than for a push-style navigation (an entry to
+      replace). State, not a ref, because it is decided during render. */
+  const [pendingNavType, setPendingNavType] = useState<'POP' | 'PUSH' | 'REPLACE'>('POP');
   // Refs for the ask's async tail: it must judge and adopt whatever is live
   // THEN, not the values its closure captured before the dialog opened.
   // Synced in a layout effect, before paint and before any promise tail,
@@ -113,11 +118,11 @@ export function UnsavedNavigationProvider({
   useLayoutEffect(() => {
     liveRef.current = live;
     renderRef.current = render;
+    navTypeRef.current = pendingNavType;
     // While a question stands, the index points at the TARGET; the held
     // entry's index is the last one seen with no question open.
     if (pending === null) {
       indexRef.current = historyIndex(navigator);
-      navTypeRef.current = navigationType;
     }
   });
   /** The ask in flight, if any. One question at a time. */
@@ -169,7 +174,7 @@ export function UnsavedNavigationProvider({
       // `settling`), and must not clear that settle.
       setPending(live);
       setSettling(false);
-      navTypeRef.current = navigationType;
+      setPendingNavType(navigationType);
     }
   }
 
