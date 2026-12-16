@@ -1,16 +1,24 @@
 # CI green 3: feat/spaces-and-nodes
 
-Branch `test/ci-green-3`, cut from 44ee705a9. Current state only; history is in git.
+Branch `test/ci-green-3`, merged with e73f20401. Current state only; history is in git.
+All local runs: 2 workers, postgres 16.
 
-## Done (each suite green locally, 2 workers, postgres 16)
-1. save-meets-git-whole-server: green. New case (8e89b48df): a conflicting save whose draft is made inside the drain ends, the two saves queued behind it reach git, queue empty. Fails with becfa1dfb's ChangeRunner hunk reverted.
-2. Stale text (98374666b): agent-guide, guide-matches-code (no mcp-description.md, no reserved-folder names since 42093f2e9), workspace.tools 'delete_folder states …' (shared rules: "The root, a space's own top folder, git metadata").
-3. workspace.tools grep (98374666b): `truncated` false where nothing was left out (5c0eecd0d).
-5. search-every-space, reserved-roots-by-repository: green as they are. md-links-rooted: a move leaves a picture's root path as written (82cddc33d). agent-tool-space-paths: the last pin is an ordinary test, "already exists in knowledge-base." (accepted wording).
-6. several-repositories (640f58583): the third ref is `refs/remotes/origin/HEAD`. Git 2.48+ writes it on the first `fetch` into the repository `kb-repository.ts` makes with `init --bare` (remote.<name>.followRemoteHEAD=create). CI's git does; 2.39 does not (checked with git 2.56 in docker). No Hexis commit brought it; the assertion (c616888d0) counted every ref. Not a production fault: a symref to origin/main, and the server's branch listings (git.service, store-branch-sync) already skip origin/HEAD. The test now leaves symbolic refs out.
+## Round 2 (lead's list after e73f20401)
+1. AppChrome 'closes a manually opened sidebar…' (a6e28646c, pushed alone): the test now flushes pending renders and effects (`await act(async () => {})`) and confirms 'collapsed' before the Toggle click. The harness appears in the render of the first spaces answer, which lands outside act while findByRole waits. NOT reproduced locally: 12 runs of the file under CPU load and 3 full core-frontend passes (4738/4738) were all green. With logging, the narrow-screen effect ran exactly twice (mount, navigation) every time. I found no path where the component undoes a click, so nothing is pinned.
+2. spaces-whole-server 'ignore rules…' (74fa90070): a TEST race. `Skills/Team/access.md` was seeded as `---\n---\n` (grants nothing). The server writes access files from the rules in its own commit ('Update access.md from the access settings') and removes one that grants nothing. Reproduced every time by settling before the draft: host commit 5431008 deletes `Skills/Team/access.md`, and main's tree then lacks it too (`['Skills/.bevelignore','Skills/Team/Guide.md','Skills/access.md']`), so both views agree. The file now holds a rule, and the case waits for the server's access files on the host first. 3/3, plus 1/1 with the extra delay that failed before.
+3. save-meets-git 'conflicts' (30995d151): the runner pushes, then marks the entry applied (`drainNow`); the test now waits for that. The same wait is added in 'merges'. 18/18.
+4. change-runner.pg: 19/19 on e73f20401. Confirmed.
 
-## In progress
-7. personal-folder-move.pg.test.ts.
+## Round 1 (merged)
+1. save-meets-git: green. New case 8e89b48df (fails with becfa1dfb's ChangeRunner hunk reverted).
+2–3, 5. Stale text, grep truncation, md-links-rooted, agent-tool-space-paths: 98374666b.
+6. several-repositories (640f58583): the extra ref is `refs/remotes/origin/HEAD`, which git ≥2.48 writes on the first fetch into the repository made with `init --bare` (CI has a newer git; checked with 2.56). No Hexis commit brought it; the assertion came in with c616888d0. Not a production fault (the server's branch listings skip origin/HEAD).
+7. personal-folder-move (a8d107d2e): old folders are seeded as fixture set-up (committed on the git host, plus their private rules written with `seedFolderRules`, the writer the removed routes used); everything after uses public routes and tools. 12/12, three runs.
+   - **PIN, production, cause not found**: call `get_access({ path: "knowledge-base/Plugins/personal/lu-<id>" })` as Lu, whose account and rules name her "Lu Named". Answer: `"read":[{"principal":"lu <lu@example.com>",…}]`, while the folder's access.md says `Lu Named <lu@example.com>`. Later the access.md is rewritten with "lu", at a moment of its own.
+   - Lead to check: `create-core-services.ts` `grantOwner` names a space's maker `displayName: creator.email.split('@')[0]`, and a person's display name is one value shared by all their rules (the latest named write wins). The not-text case now allows that one access.md commit and checks every other file.
 
 ## Left to their session
 app-saves-without-checkout, workspace.routes.read-gate, workspace.routes.delete.
+
+## Next
+Full core-backend pass on this branch (running).
