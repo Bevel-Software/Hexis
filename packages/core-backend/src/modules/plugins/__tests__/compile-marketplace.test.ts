@@ -580,4 +580,51 @@ describe('compileMarketplace', () => {
     const tree = await compiler.compileFor({ userEmail: 'sam@x.io' });
     expect(json(tree, 'plugins/gtm/.codex-plugin/plugin.json').interface).toEqual({ category: 'Sales', displayName: 'Go To Market' });
   });
+
+  describe('delivery index (marketplace-index.json)', () => {
+    it('lists every readable plugin at the tree root, with what a client needs, and never the bundle', async () => {
+      const tree = await compiler.compileFor({ userEmail: 'sam@x.io' });
+      const paths = [...tree.files.keys()];
+      expect(paths).toContain('marketplace-index.json');
+      // Never inside a plugin folder: its own digest would fold into the
+      // folder it describes.
+      expect(paths.some((p) => p !== 'marketplace-index.json' && p.endsWith('/marketplace-index.json'))).toBe(false);
+      const index = json(tree, 'marketplace-index.json');
+      expect(index.version).toBe(1);
+      expect(index.name).toBe('acme-hexis');
+      // The bundle is content, not a listing entry; the skills plugin is
+      // retained: its skills are one install away too.
+      expect(index.plugins.map((p: { name: string }) => p.name)).toEqual(['gtm', 'skills-and-knowledge']);
+      const gtm = index.plugins.find((p: { name: string }) => p.name === 'gtm');
+      // Read back from the tree the compiler wrote: the vendor manifest's
+      // description and version, the emitted `.mcp.json` servers.
+      expect(gtm.description).toBe('Go to market');
+      expect(gtm.version).toBe('2.1.0');
+      expect(gtm.mcpServers).toMatchObject({ notion: { url: 'https://mcp.notion.com' }, local: { command: 'npx' } });
+      expect(gtm.extras).toEqual([]);
+      expect(gtm.skills.map((s: { name: string; description: string }) => [s.name, s.description])).toEqual([
+        ['deploy', 'Ship it.'],
+        ['outreach', 'Reach out.'],
+      ]);
+      expect(gtm.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+      for (const skill of gtm.skills) expect(skill.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+      const leftovers = index.plugins.find((p: { name: string }) => p.name === 'skills-and-knowledge');
+      expect(leftovers.skills.map((s: { name: string }) => s.name)).toEqual(['pitch']);
+    });
+
+    it('names commands and hooks as extras when the plugin folder carries them', async () => {
+      await write('Plugins/GTM/commands/ship.md', '---\ndescription: Ship.\n---\n');
+      await write('Plugins/GTM/hooks/on-save.json', '{}');
+      const tree = await compiler.compileFor({ userEmail: 'sam@x.io' });
+      const index = json(tree, 'marketplace-index.json');
+      expect(index.plugins.find((p: { name: string }) => p.name === 'gtm').extras).toEqual(['commands', 'hooks']);
+    });
+
+    it('describes a plugin from what shipped: a caller who may not read the manifest finds no entry', async () => {
+      // A stranger to GTM gets the leftovers plugin only, and no gtm anywhere.
+      const tree = await compiler.compileFor({ userEmail: 'nobody@x.io' });
+      const index = json(tree, 'marketplace-index.json');
+      expect(index.plugins.map((p: { name: string }) => p.name)).not.toContain('gtm');
+    });
+  });
 });

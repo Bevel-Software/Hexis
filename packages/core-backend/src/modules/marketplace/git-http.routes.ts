@@ -4,7 +4,7 @@ import { logger } from '../../shared/logging.js';
 const log = logger('marketplace');
 import { spawn } from 'node:child_process';
 import type { AuthUser } from '@bevel-software/platform-shared';
-import type { MarketplaceRepoService } from './marketplace-repo.service.js';
+import { MarketplaceDeliveryError, type MarketplaceDelivery } from './marketplace-delivery.js';
 import '../tool-auth/index.js'; // Express Request augmentation (req.externalApiKeyId)
 
 /** A connection key as the marketplace surfaces read it: who made it, and what it connects as. */
@@ -37,10 +37,19 @@ export function keyActsAsSomeoneElse(key: ResolvedMarketplaceKey): boolean {
 export const KEY_MADE_AS_BOT_REFUSAL =
   'This connection key was made as a bot or as an agent, and the marketplace serves a person their own skills: use a key made as Myself.';
 
+/** What the git route needs from the repository: `MarketplaceRepoService`'s shape. */
+export interface MarketplaceGitRepository {
+  readonly repoName: string;
+  readonly projectRoot: string;
+  ensureCompiled(user: { id: string; email: string }): Promise<{ namespace: string }>;
+}
+
 /**
- * The per-user marketplace as a git remote:
+ * The per-user marketplace as a git remote, and as metadata-first delivery:
  *
  *   git clone https://key:<connection-key>@<host>/git/marketplace.git
+ *   GET  /git/marketplace.git/hexis/v1/index
+ *   GET  /git/marketplace.git/hexis/v1/content?commit=<snapshot>&path=<folder>
  *
  * Anything that speaks git's smart HTTP protocol — Claude Code, Codex, `npx
  * skills`, plain git — clones a repository whose `main` is the caller's
@@ -49,6 +58,14 @@ export const KEY_MADE_AS_BOT_REFUSAL =
  * `git http-backend` with `GIT_NAMESPACE` set, so git itself serves the
  * protocol and only that namespace's refs exist as far as the client can tell.
  *
+ * The two JSON routes under `hexis/v1` serve the SAME tree without the git
+ * protocol, through the {@link MarketplaceDelivery} interface. The index
+ * envelope, and one indexed folder as base64 files. They are registered
+ * BEFORE the git wildcard, which would otherwise claim their paths as
+ * `PATH_INFO`. Both apply the existing Git authentication rules and both
+ * answer JSON with `Cache-Control: private, no-store`; neither redirects, and
+ * neither puts a credential into a body, a log line or a status message.
+ *
  * AUTH: HTTP Basic with the connection key as the password (the username is
  * anything — git sends whatever the URL carried), or the key as a Bearer
  * token. The same keys the MCP endpoint takes, the same service resolving
@@ -56,17 +73,34 @@ export const KEY_MADE_AS_BOT_REFUSAL =
  * `lastUsedAt` moves when an agent refreshes its plugins. A 401 challenges
  * with Basic so a client without credentials prompts for them.
  *
- * READ-ONLY: the receive-pack service is refused here by name, and the bare
- * repository pins `http.receivepack=false` for good measure — a push would
- * otherwise be enabled by http-backend the moment REMOTE_USER is set.
+ * READ-ONLY: only the smart protocol's two read endpoints are served:
+ * `GET /info/refs?service=git-upload-pack` and `POST /git-upload-pack`; every
+ * other path under the repository is a 404 before authentication. The
+ * receive-pack service is refused here by name with a 403, and the bare
+ * repository pins `http.receivepack=false` and `http.getanyfile=false` for
+ * good measure. A push would otherwise be enabled by http-backend the moment
+ * REMOTE_USER is set, and a dumb-HTTP object read has no backing at all.
  */
+
+/** Who a request authenticates as: the repo service's user shape. */
+type Caller = { id: string; email: string };
+
+/** An authentication outcome that is not a caller: status, message, whether to send the Basic challenge. */
+interface Refusal {
+  status: number;
+  message: string;
+  challenge: boolean;
+}
+
 export function createMarketplaceGitRoutes(deps: {
-  repo: MarketplaceRepoService;
+  repo: MarketplaceGitRepository;
+  /** The metadata/content delivery surface. `MarketplaceDeliveryService` implements it. */
+  delivery: MarketplaceDelivery;
   keys: MarketplaceKeyResolver;
   /** The URL path the router is mounted at, e.g. `/git`. Used for PATH_INFO. */
   mountPath: string;
 }): express.Router {
-  const { repo, keys, mountPath } = deps;
+  const { repo, delivery, keys, mountPath } = deps;
   const router = express.Router();
   const repoRoute = `/${repo.repoName}`;
 
@@ -100,6 +134,97 @@ export function createMarketplaceGitRoutes(deps: {
     return pass || user || null;
   };
 
+  /** The authenticated caller, or the refusal to send. The decision only. Each surface renders it. */
+  const resolveCaller = async (req: express.Request): Promise<{ caller: Caller } | { refusal: Refusal }> => {
+    const key = keyOf(req.headers.authorization);
+    if (!key || !keys.looksLikeExternalApiKey(key)) {
+      return {
+        refusal: {
+          status: 401,
+          message: 'A connection key is required: https://key:<connection-key>@<host>/git/marketplace.git',
+          challenge: true,
+        },
+      };
+    }
+    let resolved: ResolvedMarketplaceKey | null;
+    try {
+      resolved = await keys.verifyAndLoadToken(key);
+    } catch (err) {
+      log.error('connection-key verification failed:', { err });
+      return { refusal: { status: 500, message: 'Authentication backend unavailable', challenge: false } };
+    }
+    if (!resolved) {
+      return { refusal: { status: 401, message: 'Invalid or revoked connection key', challenge: true } };
+    }
+    if (keyActsAsSomeoneElse(resolved)) {
+      return { refusal: { status: 403, message: KEY_MADE_AS_BOT_REFUSAL, challenge: false } };
+    }
+    req.externalApiKeyId = resolved.tokenId;
+    return { caller: { id: resolved.user.id, email: resolved.user.email } };
+  };
+
+  /** One JSON answer on the delivery routes: private, no-store, no redirect. */
+  const sendJson = (res: express.Response, status: number, body: unknown) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.status(status).type('application/json').send(JSON.stringify(body));
+  };
+
+  const sendRefusal = (res: express.Response, refusal: Refusal) => {
+    if (refusal.challenge) res.setHeader('WWW-Authenticate', 'Basic realm="hexis-marketplace"');
+    sendJson(res, refusal.status, { error: refusal.message });
+  };
+
+  const sendDeliveryFailure = (res: express.Response, err: unknown) => {
+    if (err instanceof MarketplaceDeliveryError) {
+      sendJson(res, err.status, { error: err.message });
+      return;
+    }
+    log.error('marketplace delivery failed:', { err });
+    sendJson(res, 500, { error: 'Could not serve the marketplace' });
+  };
+
+  // The metadata/content surface, registered BEFORE the git wildcard below:
+  // the wildcard matches every path under the repository and would otherwise
+  // read `/hexis/v1/index` as a PATH_INFO for git.
+  const deliveryBase = `${repoRoute}/hexis/v1`;
+
+  const withCaller = (req: express.Request, caller: Caller) => {
+    req.userId = caller.id;
+    req.userEmail = caller.email;
+    return caller;
+  };
+
+  router.get(`${deliveryBase}/index`, async (req, res) => {
+    const resolved = await resolveCaller(req);
+    if ('refusal' in resolved) {
+      sendRefusal(res, resolved.refusal);
+      return;
+    }
+    try {
+      sendJson(res, 200, await delivery.index(withCaller(req, resolved.caller)));
+    } catch (err) {
+      sendDeliveryFailure(res, err);
+    }
+  });
+
+  router.get(`${deliveryBase}/content`, async (req, res) => {
+    const resolved = await resolveCaller(req);
+    if ('refusal' in resolved) {
+      sendRefusal(res, resolved.refusal);
+      return;
+    }
+    const { commit, path } = req.query;
+    if (typeof path !== 'string' || typeof commit !== 'string') {
+      sendJson(res, 400, { error: 'commit and path are required, each a single value' });
+      return;
+    }
+    try {
+      sendJson(res, 200, await delivery.content(withCaller(req, resolved.caller), { commit, path }));
+    } catch (err) {
+      sendDeliveryFailure(res, err);
+    }
+  });
+
   router.all(`${repoRoute}{/*rest}`, async (req, res) => {
     const service = String(req.query.service ?? '');
     const rest = `/${([] as string[]).concat((req.params as { rest?: string | string[] }).rest ?? []).join('/')}`;
@@ -109,35 +234,29 @@ export function createMarketplaceGitRoutes(deps: {
       res.status(403).type('text/plain').send('This repository is read-only.');
       return;
     }
+    // Smart HTTP's two read endpoints, and nothing else. The dumb-HTTP file
+    // fallback has no backing (`http.getanyfile` is pinned off at the
+    // repository) and no path under the repository serves anything else.
+    // Refused before authentication: there is nothing to authenticate FOR.
+    const smartRead =
+      (req.method === 'GET' && rest === '/info/refs' && service === 'git-upload-pack') ||
+      (req.method === 'POST' && rest === '/git-upload-pack');
+    if (!smartRead) {
+      res.status(404).type('text/plain').send('Not a git smart-HTTP endpoint.');
+      return;
+    }
 
-    const key = keyOf(req.headers.authorization);
-    if (!key || !keys.looksLikeExternalApiKey(key)) {
-      challenge(res, 'A connection key is required: https://key:<connection-key>@<host>/git/marketplace.git');
+    const resolved = await resolveCaller(req);
+    if ('refusal' in resolved) {
+      if (resolved.refusal.challenge) challenge(res, resolved.refusal.message);
+      else res.status(resolved.refusal.status).type('text/plain').send(resolved.refusal.message);
       return;
     }
-    let resolved: ResolvedMarketplaceKey | null;
-    try {
-      resolved = await keys.verifyAndLoadToken(key);
-    } catch (err) {
-      log.error('connection-key verification failed:', { err });
-      res.status(500).type('text/plain').send('Authentication backend unavailable');
-      return;
-    }
-    if (!resolved) {
-      challenge(res, 'Invalid or revoked connection key');
-      return;
-    }
-    if (keyActsAsSomeoneElse(resolved)) {
-      res.status(403).type('text/plain').send(KEY_MADE_AS_BOT_REFUSAL);
-      return;
-    }
-    req.userId = resolved.user.id;
-    req.userEmail = resolved.user.email;
-    req.externalApiKeyId = resolved.tokenId;
+    const caller = withCaller(req, resolved.caller);
 
     let ensured: { namespace: string };
     try {
-      ensured = await repo.ensureCompiled({ id: resolved.user.id, email: resolved.user.email });
+      ensured = await repo.ensureCompiled(caller);
     } catch (err) {
       log.error('compile failed:', { err });
       res.status(500).type('text/plain').send('Could not prepare your marketplace');
@@ -156,7 +275,7 @@ export function createMarketplaceGitRoutes(deps: {
       REQUEST_METHOD: req.method,
       QUERY_STRING: query,
       CONTENT_TYPE: req.headers['content-type'] ?? '',
-      REMOTE_USER: resolved.user.email,
+      REMOTE_USER: caller.email,
       REMOTE_ADDR: req.ip ?? '',
       SERVER_PROTOCOL: 'HTTP/1.1',
       HTTP_HOST: req.headers.host ?? '',

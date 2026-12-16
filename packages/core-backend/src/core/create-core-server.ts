@@ -85,7 +85,7 @@ import {
   isSyncRawBodyPath,
   SYNC_RESPONSE_HEADER,
 } from '../modules/kb-sync/kb-sync.routes.js';
-import { createMarketplaceGitRoutes } from '../modules/marketplace/index.js';
+import { createMarketplaceGitRoutes, MarketplaceDeliveryService } from '../modules/marketplace/index.js';
 import {
   createGitHubFacadeAdminRoutes,
   createGitHubFacadeRoutes,
@@ -358,6 +358,8 @@ export async function createCoreServer(
     '/git',
     createMarketplaceGitRoutes({
       repo: core.marketplaceRepo,
+      // The delivery service reads the SAME namespaces at the repo's head.
+      delivery: new MarketplaceDeliveryService(core.marketplaceRepo, core.gitRunner, core.marketplaceRepo.repoDir),
       keys: core.externalApiKeyService,
       mountPath: '/git',
     }),

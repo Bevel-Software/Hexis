@@ -8,6 +8,9 @@ import { LOCKS } from '../../contracts/locks.js';
 import type { VirtualTree } from '../plugins/index.js';
 import { type IGitRunner } from '../../shared/git.contract.js';
 
+/** The sidecar format tag; see `readSidecar` for why it exists. */
+const SIDECAR_FORMAT = 'index1';
+
 /** What the repo service asks the compiler for — the one seam it has. */
 export interface MarketplaceCompiler {
   sourceCommit(): Promise<string>;
@@ -50,6 +53,9 @@ export interface EnsureResult {
  * Read-only by construction: `http.receivepack` is pinned off (http-backend
  * would otherwise enable pushes for an authenticated REMOTE_USER), and the
  * route refuses the receive-pack service before git ever sees it.
+ *
+ * The SAME namespaces serve the metadata/content interface: see
+ * `MarketplaceDeliveryService`, which reads them at the head `headFor` gives.
  */
 export class MarketplaceRepoService {
   private readonly locks: WorkspaceMutex;
@@ -93,6 +99,10 @@ export class MarketplaceRepoService {
       if (!isRepo) await this.git(['init', '--bare', '--quiet', this.repoDir]);
       await this.git(['-C', this.repoDir, 'config', 'http.receivepack', 'false']);
       await this.git(['-C', this.repoDir, 'config', 'http.uploadpack', 'true']);
+      // Dumb-HTTP object reads are not part of the delivery surface: the git
+      // route serves the smart protocol's two read endpoints and nothing else
+      // (see git-http.routes.ts), so the file-level fallback is pinned off too.
+      await this.git(['-C', this.repoDir, 'config', 'http.getanyfile', 'false']);
       await fs.mkdir(this.sidecarDir(), { recursive: true });
     })().catch((err: unknown) => {
       // A failed initialisation is retried by the next request, not
@@ -251,10 +261,11 @@ export class MarketplaceRepoService {
   ): Promise<string> {
     const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'hexis-marketplace-'));
     // The throwaway index lives BESIDE the scratch worktree, never inside it:
-    // `git add -A` would otherwise stage the index (and its lock) into every
-    // compiled tree.
+    // staging reads the worktree, and the index (and its lock) must not be
+    // mistaken for compiled content.
     const indexDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hexis-marketplace-index-'));
     try {
+      const paths: string[] = [];
       for (const [rel, bytes] of tree.files) {
         // The compiler sanitises every segment it invents, but the tree is
         // built from repository content, so the sink checks containment
@@ -263,12 +274,37 @@ export class MarketplaceRepoService {
         if (!abs.startsWith(scratch + path.sep)) {
           throw new Error(`refusing to materialise "${rel}": escapes the scratch tree`);
         }
+        if (/[\r\n]/.test(rel)) {
+          // The staging plumbing names files one per line; such a name could
+          // not survive, so refuse it rather than stage a mangled tree.
+          throw new Error(`refusing to materialise "${rel}": the staging plumbing cannot carry a line break`);
+        }
         await fs.mkdir(path.dirname(abs), { recursive: true });
         await fs.writeFile(abs, bytes);
+        paths.push(rel);
       }
+      // Stage with PLUMBING, not `git add`: `add` applies ignore rules,
+      // autocrlf and any in-tree `.gitattributes` filter or EOL rule, so a
+      // plugin that ships those files would reach git as different bytes than
+      // the compiler hashed. `hash-object --no-filters --stdin-paths` names
+      // every file in one process (two for the whole staging: one to hash,
+      // one to index), and `update-index --index-info` writes the returned
+      // ids straight into the index: no filter, no ignore rule, no EOL
+      // conversion ever touches the bytes. Modes are plain 100644: a virtual
+      // tree carries no executable bit, and none of this content is one.
       const index = path.join(indexDir, 'index');
-      const env = { ...process.env, GIT_INDEX_FILE: index, GIT_DIR: this.repoDir, GIT_WORK_TREE: scratch };
-      await this.git(['add', '-A', '--', '.'], { cwd: scratch, env });
+      const env = { ...process.env, GIT_INDEX_FILE: index, GIT_DIR: this.repoDir };
+      const shas =
+        paths.length === 0
+          ? []
+          : (await this.git(['hash-object', '-w', '--no-filters', '--stdin-paths'], { cwd: scratch, env, input: `${paths.join('\n')}\n` }))
+              .stdout.split('\n')
+              .filter((line) => line !== '');
+      if (shas.length !== paths.length) {
+        throw new Error(`git hash-object returned ${shas.length} object ids for ${paths.length} files`);
+      }
+      const info = paths.map((rel, i) => `100644 ${shas[i] ?? ''}\t${rel}\0`).join('');
+      await this.git(['update-index', '-z', '--index-info'], { cwd: scratch, env, input: info });
       const treeSha = (await this.git(['write-tree'], { env })).stdout.trim();
       if (parent) {
         const parentTree = (await this.git(['-C', this.repoDir, 'rev-parse', `${parent}^{tree}`])).stdout.trim();
@@ -315,16 +351,25 @@ export class MarketplaceRepoService {
     return path.join(this.repoDir, 'hexis-namespaces');
   }
 
+  /**
+   * The sidecar's format is tagged, because the index-emitting compiler must
+   * force ONE recompile per existing namespace: a sidecar from the previous
+   * build holds a bare commit, which never matches the tag, so the first
+   * fetch after an upgrade recompiles and the namespace gains
+   * `marketplace-index.json`. The commit itself is unchanged by the upgrade:
+   * only the missing index forces the one extra compile.
+   */
   private async readSidecar(namespace: string): Promise<string | null> {
     try {
-      return (await fs.readFile(path.join(this.sidecarDir(), `${namespace}.json`), 'utf-8')).trim() || null;
+      const raw = (await fs.readFile(path.join(this.sidecarDir(), `${namespace}.json`), 'utf-8')).trim();
+      return raw.startsWith(`${SIDECAR_FORMAT} `) ? raw.slice(SIDECAR_FORMAT.length + 1) : null;
     } catch {
       return null;
     }
   }
 
   private async writeSidecar(namespace: string, sourceCommit: string): Promise<void> {
-    await fs.writeFile(path.join(this.sidecarDir(), `${namespace}.json`), sourceCommit);
+    await fs.writeFile(path.join(this.sidecarDir(), `${namespace}.json`), `${SIDECAR_FORMAT} ${sourceCommit}`);
   }
 
   /**
@@ -335,8 +380,8 @@ export class MarketplaceRepoService {
    * `ENOENT` on git itself, which reads as git being missing. The plumbing
    * that reads a scratch checkout passes its own `cwd`.
    */
-  private git(args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
-    return this.gitRunner.run(opts.cwd ?? process.cwd(), args, { env: opts.env });
+  private git(args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string } = {}) {
+    return this.gitRunner.run(opts.cwd ?? process.cwd(), args, { env: opts.env, input: opts.input });
   }
 }
 
