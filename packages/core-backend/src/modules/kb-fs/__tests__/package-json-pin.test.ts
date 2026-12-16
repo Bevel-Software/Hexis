@@ -105,6 +105,22 @@ describe('pinManifest', () => {
     });
   });
 
+  it('keeps a minified manifest minified', () => {
+    const text = '{"name":"x","dependencies":{"a":"^1.0.0"}}';
+    expect(pinManifest(text, lockV3({ a: '1.0.5' })).text).toBe('{"name":"x","dependencies":{"a":"1.0.5"}}');
+  });
+
+  it('refuses a dependency whose specifier is not a string', () => {
+    const text = JSON.stringify({ dependencies: { a: null, b: 5, c: '1.0.0' } });
+    const out = pinManifest(text, lockV3({ a: '1.0.0', c: '1.0.0' }));
+    expect(out.text).toBeNull();
+    expect(out.pinned).toEqual([]);
+    expect(out.unpinned.map((u) => [u.field, u.dep, u.specifier])).toEqual([
+      ['dependencies', 'a', 'null'],
+      ['dependencies', 'b', '5'],
+    ]);
+  });
+
   it('keeps the indentation, the CRLF line endings and the final newline', () => {
     const text = '{\r\n\t"name": "x",\r\n\t"dependencies": {\r\n\t\t"a": "^1.0.0"\r\n\t}\r\n}\r\n';
     expect(pinManifest(text, lockV3({ a: '1.0.5' })).text).toBe(
