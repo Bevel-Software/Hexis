@@ -42,7 +42,6 @@ import {
 } from '../services/workspace.api';
 import { contentChanged } from '../utils/diff';
 import {
-  describeSkillErrors,
   isGovernedSkillPath,
   preflightSkillUpload,
 } from '../utils/skill-validation';
@@ -1026,7 +1025,10 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       abort = true;
       firstError = {
         filename: fileNameOf(file.name),
-        reason: describeSkillErrors(check.errors, 'The upload was blocked; nothing was uploaded.'),
+        // The headline only. The rules render once, per line, from the
+        // structured `validation` list under it; repeating them in prose
+        // would say everything twice.
+        reason: 'The upload was blocked; nothing was uploaded.',
         status: 422,
         validation: check.errors,
       };
@@ -1119,29 +1121,6 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       inFlight.push(p);
     };
 
-    const consume = async (item: DroppedItem) => {
-      // OS-generated noise (`.DS_Store`, `__MACOSX/…`, `._*`) shouldn't be
-      // committed to the KB — silently skip, mirroring the unzip route's
-      // existing filter. Applied here so all three input modes share the
-      // same rule.
-      if (isUploadNoise(item.relativePath)) return;
-      if (item.kind === 'dir') {
-        discoveredDirs.add(item.relativePath);
-        const dirFull = fullPath(item.relativePath);
-        if (optimistic && !pendingUploadsRef.current.has(dirFull)) {
-          addPending({ fullPath: dirFull, type: 'directory' });
-        }
-        return;
-      }
-      if (total === null) total = 1; else total += 1;
-      setProgress();
-      recordFileAncestors(item.relativePath);
-      // The lazy walk cannot preflight the whole drop up front: each file is
-      // judged as the walk yields it, and a refusal stops the walk.
-      if (await preflightEnqueue(item.file, item.relativePath)) return;
-      await runWithCap(item.file, item.relativePath);
-    };
-
     try {
       // Refused before any byte moves: the banner carries the server's own
       // sentence and the 403 its gate would have answered, so the next-step
@@ -1178,12 +1157,37 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
           await runWithCap(it.file, it.relativePath);
         }
       } else {
-        // kind === 'items': lazy walk a snapshot of FileSystemEntry. Uploads
-        // start on the first yielded file so the UI doesn't wait for full
-        // enumeration.
+        // kind === 'items': walk the dropped folder FIRST, judging every
+        // governed SKILL.md as it is yielded, and only then upload. A lazy
+        // walk that uploads as it goes would land the early files before a
+        // later invalid SKILL.md stopped the drop, and the banner's
+        // "nothing was uploaded" would be a lie. The walk enumerates names
+        // only (a preflight reads just the SKILL.md bytes).
+        const walked: Extract<DroppedItem, { kind: 'file' }>[] = [];
         for await (const item of walkEntries(input.entries)) {
           if (abort) break;
-          await consume(item);
+          // OS-generated noise (`.DS_Store`, `__MACOSX/…`, `._*`) shouldn't
+          // be committed to the KB — silently skip, mirroring the unzip
+          // route's existing filter. Applied here so all three input modes
+          // share the same rule.
+          if (isUploadNoise(item.relativePath)) continue;
+          if (item.kind === 'dir') {
+            discoveredDirs.add(item.relativePath);
+            const dirFull = fullPath(item.relativePath);
+            if (optimistic && !pendingUploadsRef.current.has(dirFull)) {
+              addPending({ fullPath: dirFull, type: 'directory' });
+            }
+            continue;
+          }
+          if (total === null) total = 1; else total += 1;
+          setProgress();
+          recordFileAncestors(item.relativePath);
+          walked.push(item);
+          if (await preflightEnqueue(item.file, item.relativePath)) break;
+        }
+        for (const item of walked) {
+          if (abort) break;
+          await runWithCap(item.file, item.relativePath);
         }
       }
       // Drain remaining in-flight uploads.

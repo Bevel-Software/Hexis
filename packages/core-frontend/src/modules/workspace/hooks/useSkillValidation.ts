@@ -47,15 +47,21 @@ export function useSkillValidation(
     return () => window.clearTimeout(timer);
   }, [text, governed]);
 
-  return useMemo(() => {
-    if (!governed || repoRelativePath === null || text === null) return null;
+  // The parsed verdict is memoized on the SETTLED text only: a keystroke
+  // must not re-run the parser, that is what the debounce is for. `pending`
+  // is derived from the live text separately, so the returned object still
+  // follows every keystroke.
+  const settled = useMemo(() => {
+    if (!governed || repoRelativePath === null) return null;
     const result = validateSkillFile(repoRelativePath, validated ?? '');
     if (!result) return null;
     return {
       valid: result.valid,
       errors: result.errors,
       counters: skillCounters(result.values),
-      pending: validated !== text,
     };
-  }, [governed, repoRelativePath, text, validated]);
+  }, [governed, repoRelativePath, validated]);
+
+  if (!governed || repoRelativePath === null || text === null) return null;
+  return settled === null ? null : { ...settled, pending: validated !== text };
 }

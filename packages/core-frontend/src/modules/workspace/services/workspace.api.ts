@@ -3,8 +3,9 @@ import { authFetch } from '../../../lib/api';
 
 /**
  * The skill-validation diagnostics a 422 refusal carried, read defensively:
- * only entries with the three fields every diagnostic must name are kept, so
- * a malformed body degrades to prose instead of crashing the caller.
+ * only entries with the four fields every diagnostic must name are kept, so
+ * a malformed body degrades to prose instead of crashing the caller or
+ * silently losing the suggested fix.
  */
 function readSkillDiagnostics(value: unknown): SkillValidationDiagnostic[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -16,9 +17,11 @@ function readSkillDiagnostics(value: unknown): SkillValidationDiagnostic[] | und
       && 'field' in entry
       && 'code' in entry
       && 'message' in entry
+      && 'correction' in entry
       && typeof entry.field === 'string'
       && typeof entry.code === 'string'
       && typeof entry.message === 'string'
+      && typeof entry.correction === 'string'
     ) {
       out.push(entry as unknown as SkillValidationDiagnostic);
     }

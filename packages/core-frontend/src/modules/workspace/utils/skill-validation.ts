@@ -7,7 +7,6 @@ import {
   skillCodePointCount,
   validateSkillMarkdown,
   type SkillStandardValues,
-  type SkillValidationDiagnostic,
   type SkillValidationResult,
 } from '@bevel-software/platform-shared';
 
@@ -93,20 +92,6 @@ export function skillCounters(values: SkillStandardValues | null): SkillFieldCou
     });
   }
   return counts;
-}
-
-/**
- * Every error as one refusal text: the failed rule and its concrete
- * correction, per line, then the outcome. The lines name safe values and
- * counts only, never file content the reader may not see; the validator's
- * diagnostics carry no content by contract.
- */
-export function describeSkillErrors(
-  errors: readonly SkillValidationDiagnostic[],
-  outcome: string,
-): string {
-  const lines = errors.map((e) => [e.message, e.correction].filter(Boolean).join(' '));
-  return [...lines, outcome].join('\n');
 }
 
 /**

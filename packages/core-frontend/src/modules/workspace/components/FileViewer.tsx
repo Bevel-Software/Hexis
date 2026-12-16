@@ -239,6 +239,13 @@ export function FileViewer() {
    */
   const [proposeSeed, setProposeSeed] = useState<string | null>(null);
   /**
+   * The proposal buffer as STATE, beside the `proposeBufferRef` below: the
+   * live skill check judges this text, and a render cannot read a ref. Both
+   * are written together everywhere the buffer moves; the ref stays what
+   * Send reads (it must never lag a keystroke behind a state flush).
+   */
+  const [proposeText, setProposeText] = useState<string | null>(null);
+  /**
    * What Send actually sends. The tab's content ref lags the editor by one
    * state propagation and — when a seed is in play — starts out pointing at
    * THIS branch's text, not the proposed text on screen. This ref is set to
@@ -272,9 +279,18 @@ export function FileViewer() {
     const repoPath = openFilePath.slice(kbDirName.length + 1);
     return isGovernedSkillPath(repoPath) ? repoPath : null;
   }, [kbDirName, openFilePath]);
+  // What the live check judges: while propose mode edits a proposal, its
+  // buffer (the seed until the first keystroke), never the canonical text.
+  // An invalid skill on this branch must not hold Send on a proposal that
+  // passes, and the rules shown must be the proposal's rules. The buffer's
+  // state mirror (`proposeText`) follows every keystroke.
+  const skillCheckText =
+    proposeMode && proposeSeed !== null
+      ? (proposeText ?? proposeSeed)
+      : openFileContent;
   const openSkillValidation = useSkillValidation(
     openSkillRepoPath,
-    isReviewingPending ? null : openFileContent,
+    isReviewingPending ? null : skillCheckText,
   );
   // While validation is pending (the debounce has not judged this text) or
   // it judged and refused, the save exits are out of action. The exits
@@ -527,6 +543,7 @@ export function FileViewer() {
     setIsEnteringPropose(false);
     setProposeSeed(null);
     proposeBufferRef.current = null;
+    setProposeText(null);
   }, [openFilePath, currentBranch, workspaceId]);
 
   // Monotonic token to scope each enter-edit flow's async completion to
@@ -770,7 +787,16 @@ export function FileViewer() {
       // Either way we revert to edit mode so the user is back in the
       // editor (and can navigate to the failing path / retry).
       setEditMode(true);
-      const skillBody = (err instanceof LockApiError ? err.body : undefined) as
+      const skillBody = (
+        err instanceof LockApiError
+          ? err.body
+          // A workspace write refusal (422 with structured skill errors)
+          // surfaces as WorkspaceApiError; name the rules for it too, not a
+          // generic strip.
+          : err instanceof WorkspaceApiError && err.skillValidation && err.skillValidation.length > 0
+            ? { kind: 'skill-validation', skillValidation: err.skillValidation }
+            : undefined
+      ) as
         | { kind?: unknown; skillValidation?: unknown }
         | undefined;
       if (skillBody?.kind === 'skill-validation' && Array.isArray(skillBody.skillValidation)) {
@@ -854,6 +880,7 @@ export function FileViewer() {
       if (openFilePathRef.current !== targetPath) return;
       setProposeSeed(seed);
       proposeBufferRef.current = seed ?? openFileContentRef.current;
+      setProposeText(seed ?? openFileContentRef.current);
       setProposeMode(true);
     })().finally(() => setIsEnteringPropose(false));
   }, [proposeMode, isEnteringPropose, openFilePath, auth.user, kbDirName]);
@@ -863,6 +890,7 @@ export function FileViewer() {
     setProposeMode(false);
     setProposeSeed(null);
     proposeBufferRef.current = null;
+    setProposeText(null);
     if (openFilePath) {
       reloadTabFromDisk(openFilePath).catch((err) => {
         console.warn('[FileViewer] reload after discarding a proposal failed:', err);
@@ -907,6 +935,7 @@ export function FileViewer() {
       setProposeMode(false);
       setProposeSeed(null);
       proposeBufferRef.current = null;
+      setProposeText(null);
       if (openFilePathRef.current === path) {
         reloadTabFromDisk(path).catch(() => {});
       }
@@ -925,6 +954,7 @@ export function FileViewer() {
       setProposeMode(false);
       setProposeSeed(null);
       proposeBufferRef.current = null;
+      setProposeText(null);
       setProposalSent(true);
       // The same signal a share dialog or an agent turn sends: the open
       // change-request list just changed, so the tree dots and the page
@@ -1004,8 +1034,10 @@ export function FileViewer() {
   const handleValueChange = useCallback((value: string) => {
     recordActivity();
     // Keep the propose buffer current too — harmless in edit mode, and in
-    // propose mode it is what Send reads (see `proposeBufferRef`).
+    // propose mode it is what Send reads (see `proposeBufferRef`) and what
+    // the live skill check judges (see `proposeText`).
     proposeBufferRef.current = value;
+    setProposeText(value);
     setActiveTabContent(value);
   }, [recordActivity, setActiveTabContent]);
 
@@ -1803,35 +1835,6 @@ export function FileViewer() {
                   <span className="font-medium">{fileLock.externalLock.holderName}</span> is editing this page. You can edit it when they finish.
                 </>
               )}
-            </Banner>
-          )}
-
-          {/* Live skill validation, while the editor is open: the reasons a
-              save is blocked, beside the text they are about, the same
-              blocking rules the save is judged by, with the decoded counters
-              for the bounded fields. */}
-          {openSkillValidation && openSkillValidation.errors.length > 0 && !isReviewingPending && (
-            <Banner role="alert" tone="danger" icon={<AlertTriangle size={14} />} className="mb-4 flex-none">
-              <div>
-                <p className="font-medium">This skill does not pass validation; saving is blocked until it does.</p>
-                <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-detail">
-                  {openSkillValidation.errors.map((d, i) => (
-                    <li key={`${d.code}-${i}`}>
-                      {d.field}
-                      {d.line !== undefined ? ` (line ${d.line})` : ''}
-                      {': '}
-                      {[d.message, d.correction].filter(Boolean).join(' ')}
-                    </li>
-                  ))}
-                </ul>
-                {openSkillValidation.counters.length > 0 && (
-                  <p className="mt-1.5 text-detail text-ink-muted">
-                    {openSkillValidation.counters
-                      .map((c) => `${c.label} ${c.count.toLocaleString()}/${c.maximum.toLocaleString()} characters`)
-                      .join(' · ')}
-                  </p>
-                )}
-              </div>
             </Banner>
           )}
 

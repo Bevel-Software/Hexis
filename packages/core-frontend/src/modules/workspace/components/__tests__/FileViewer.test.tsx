@@ -1584,12 +1584,15 @@ describe('FileViewer: proposing a change without write access', () => {
     );
 
     await user.click(await screen.findByRole('button', { name: 'Propose changes' }));
+    // The check needs one settle to judge the seeded proposal text; until
+    // then the save exits correctly hold.
     const send = await screen.findByRole('button', { name: 'Send proposal' });
-    expect(send).toBeEnabled();
+    await waitFor(() => expect(send).toBeEnabled(), { timeout: 2000 });
 
     // The proposal text is what gets judged and what gets sent.
     const textarea = await screen.findByRole('textbox');
     await user.type(textarea, ' and ship it');
+    await waitFor(() => expect(send).toBeEnabled(), { timeout: 2000 });
     await user.click(send);
     await waitFor(() =>
       expect(proposeMock).toHaveBeenCalledWith(

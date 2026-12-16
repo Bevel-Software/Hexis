@@ -203,6 +203,11 @@ export function NewSkillPanel({
         value={description}
         disabled={busy}
         onChange={(e) => setDescription(e.target.value)}
+        onKeyDown={(e) => {
+          // Enter submits from either field, the same way; `create` holds
+          // while the panel is busy or the candidate fails the standard.
+          if (e.key === 'Enter') void create();
+        }}
       />
       <p className="mt-1 text-detail text-ink-muted">
         {skillCodePointCount(description).toLocaleString()} of {SKILL_DESCRIPTION_MAX_LENGTH.toLocaleString()} characters · one to three sentences, saying what the skill does and when to use it
