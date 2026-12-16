@@ -445,11 +445,10 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
       const space = await spaceOf(who, 'skills');
 
       await settled();
-      // Nothing of the folder moved. The one commit that may land is its
-      // access.md written again, naming its owner by their address's local
-      // part (see the PIN on get_access below): not the move's.
+      // Nothing of the folder moved, and its access.md is not written again:
+      // the space's owner rule keeps the name the person has (53cc6ea49).
       const since = (await git('log', '--format=', '--name-only', `${from}..HEAD`)).split('\n').filter(Boolean);
-      expect(since.filter((file) => file !== `${folder}/access.md`)).toEqual([]);
+      expect(since).toEqual([]);
       expect(await status()).toBe('');
       const withoutAccess = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([file]) => file !== 'access.md'));
       expect(withoutAccess((await tree(folder))!)).toEqual(withoutAccess(before!));
@@ -485,6 +484,31 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
     expect(await git('show', `HEAD:${folder}/access.md`)).toContain('Lu Named <lu@example.com>');
     const holders = JSON.stringify(ok(await lu.tool('get_access', { path: `${KB}/${folder}` })));
     expect(holders).toContain('Lu Named <lu@example.com>');
+  }, PG_TEST_TIMEOUT);
+
+  // Was pinned: making a space wrote its owner rule under the local part of
+  // their address ("lu"), and a person has one name across all their rules,
+  // so get_access and the folder's access.md said "lu" from then on. Fixed in
+  // 53cc6ea49 (the owner rule is written with no name). The folder stays
+  // here, for its mcp.json, so its access.md is there to read after.
+  it('making a personal space keeps the name a person\'s other rules hold: in get_access and in its folder\'s access.md', async () => {
+    const lu = await person('lu.kept@example.com', 'Lu Named');
+    const folder = await oldPlugin(lu, {
+      'skills/lu-kept/SKILL.md': SKILL('lu-kept', 'Lu keeps it'),
+      'mcp.json': `${JSON.stringify({ mcpServers: { local: { command: 'echo' } } })}\n`,
+    });
+    await settled();
+    const holders = async () => JSON.stringify(ok(await lu.tool('get_access', { path: `${KB}/${folder}` })));
+    expect(await holders()).toContain('Lu Named <lu.kept@example.com>');
+
+    const space = await spaceOf(lu, 'skills');
+    await settled();
+    expect(space.name).toBe("Lu Named's Skills and Tools");
+    expect(await holders()).toContain('Lu Named <lu.kept@example.com>');
+    expect(await holders()).not.toContain('lu.kept <lu.kept@example.com>');
+    const access = await git('show', `HEAD:${folder}/access.md`);
+    expect(access).toContain('Lu Named <lu.kept@example.com>');
+    expect(access).not.toContain('lu.kept <');
   }, PG_TEST_TIMEOUT);
 
   // Was pinned: a refused commit was marked 'failed' and never claimed again. Fixed in 8f6178d1f.

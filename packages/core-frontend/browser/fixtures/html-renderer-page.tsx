@@ -11,20 +11,27 @@ import { MemoryRouter } from 'react-router-dom';
 import { SignedIn } from './SignedIn';
 import { GitContext, type GitContextValue } from '../../src/modules/git';
 import { PageToolsContext, WorkspaceContext, pickFileRenderer, type WorkspaceContextValue } from '../../src/modules/workspace';
+import { configureSpaceAddresses, type ReachableSpace } from '../../src/modules/spaces';
 
 declare global {
   interface Window {
-    /** Mount the renderer on `#root` showing `content` as `filePath`. */
-    mountHtmlPage(opts: { content: string; filePath: string; pagePath: string; signedIn?: boolean }): void;
+    /**
+     * Mount the renderer on `#root` showing `content` as `filePath`.
+     * `spaces` are the spaces the app knows, as the shell says them once
+     * `/api/spaces` answers: a file in no space has no address, so a link
+     * to another file leads nowhere without them.
+     */
+    mountHtmlPage(opts: { content: string; filePath: string; pagePath: string; signedIn?: boolean; spaces?: ReachableSpace[] }): void;
   }
 }
 
 const workspace = { workspaceId: 'main', kbDirName: 'knowledge-base' } as unknown as WorkspaceContextValue;
 const git = { status: { branch: 'main' } } as unknown as GitContextValue;
 
-window.mountHtmlPage = ({ content, filePath, pagePath, signedIn }) => {
+window.mountHtmlPage = ({ content, filePath, pagePath, signedIn, spaces }) => {
   const host = document.getElementById('root');
   if (!host) throw new Error('no #root to mount on');
+  if (spaces) configureSpaceAddresses({ spaces, kbDirName: 'knowledge-base' });
   const HtmlRenderer = pickFileRenderer(filePath);
   const page = (
     <MemoryRouter initialEntries={[`/workspace/main/${filePath}`]}>

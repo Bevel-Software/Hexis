@@ -527,7 +527,11 @@ describe('ChangeRequestDialog: never names the default branch to a business user
   it('on a deleted file — the note says whose version would go, in plain words', async () => {
     const c = await rendered(
       {
+        // Nothing to update: `needsUpdate` is what makes the dialog act, and
+        // the update's answer (this suite's detail of `Sales/deal.yaml`)
+        // would replace this one, racing the note.
         behind: false,
+        needsUpdate: false,
         // The note only has something to sit above for a file the dialog
         // can actually SHOW the doomed version of — a document with a
         // viewer, read from the target because the request's branch no
