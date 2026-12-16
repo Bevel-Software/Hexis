@@ -5,10 +5,12 @@ import { useGitState } from '../useGitState';
 import { fetchBranches, fetchStatus } from '../../services/git.api';
 
 /**
- * One refresh of the git state asks for the branch status ONCE. The status
- * is read up front, beside the branch listing (which carries the slow
- * server-side fetch); it is read again only when that listing moved the
- * current branch, so `unmergedFromUpstream` still follows a teammate's push.
+ * What one refresh costs: the status is read ONCE up front (it is the only
+ * thing the branch switcher's mid-switch label waits on), then the branch
+ * listing runs with its slow server-side `git fetch`, and the status is read
+ * a second time after it so `unmergedFromUpstream` reflects the
+ * freshly-fetched refs. Two status reads and one listing per cycle, and no
+ * more, however many triggers asked.
  */
 
 vi.mock('../../services/git.api', () => ({
@@ -32,8 +34,6 @@ const WS = encodeURIComponent(BRANCH);
 const branch = (over: Partial<BranchInfo> = {}): BranchInfo => ({
   name: BRANCH,
   isProtected: false,
-  ahead: 0,
-  behind: 0,
   hasRemote: true,
   ...over,
 });
@@ -54,7 +54,7 @@ async function nextRefresh(now: { t: number }) {
   });
 }
 
-describe('useGitState: one status request per refresh', () => {
+describe('useGitState: what one refresh costs', () => {
   let now = { t: 1_000_000 };
   beforeEach(() => {
     vi.clearAllMocks();
@@ -65,7 +65,7 @@ describe('useGitState: one status request per refresh', () => {
     vi.restoreAllMocks();
   });
 
-  it('a refresh whose listing leaves the current branch alone asks for status once', async () => {
+  it('a refresh reads the status up front and again after the listing, once each', async () => {
     mockFetchStatus.mockResolvedValue(status(false));
     mockFetchBranches.mockResolvedValue([branch(), branch({ name: 'main', isProtected: true })]);
     const { result } = renderHook(() => useGitState(WS));
@@ -73,37 +73,42 @@ describe('useGitState: one status request per refresh', () => {
     await waitFor(() => expect(result.current.availability).toBe('ready'));
 
     expect(mockFetchBranches).toHaveBeenCalledTimes(1);
-    expect(mockFetchStatus).toHaveBeenCalledTimes(1);
+    expect(mockFetchStatus).toHaveBeenCalledTimes(2);
 
-    // The next refresh: the same listing, again one status request.
+    // The next refresh, same shape: two status reads, one listing.
     await nextRefresh(now);
     await waitFor(() => expect(mockFetchBranches).toHaveBeenCalledTimes(2));
     await act(async () => {});
-    expect(mockFetchStatus).toHaveBeenCalledTimes(2);
+    expect(mockFetchStatus).toHaveBeenCalledTimes(4);
   });
 
-  it('a listing that shows the current branch behind its upstream refreshes the status', async () => {
-    // The status read up front predates the fetch; the listing after it
-    // shows the teammate's commit.
+  it('the status read after the listing carries what the fetch brought', async () => {
+    // The status read up front predates the fetch; the one after it shows
+    // the teammate's commit.
     mockFetchStatus.mockResolvedValueOnce(status(false)).mockResolvedValue(status(true));
-    mockFetchBranches.mockResolvedValue([branch({ behind: 1 })]);
+    mockFetchBranches.mockResolvedValue([branch()]);
     const { result } = renderHook(() => useGitState(WS));
 
     await waitFor(() => expect(result.current.status?.unmergedFromUpstream).toBe(true));
     expect(mockFetchStatus).toHaveBeenCalledTimes(2);
   });
 
-  it('a later listing that changed the current branch refreshes the status too', async () => {
+  it('a focus and a visibility change that arrive together still cost one refresh', async () => {
     mockFetchStatus.mockResolvedValue(status(false));
     mockFetchBranches.mockResolvedValue([branch()]);
     const { result } = renderHook(() => useGitState(WS));
     await waitFor(() => expect(result.current.availability).toBe('ready'));
-    expect(mockFetchStatus).toHaveBeenCalledTimes(1);
+    expect(mockFetchBranches).toHaveBeenCalledTimes(1);
 
-    // Pushed from elsewhere: ahead moved, and the next status says so.
-    mockFetchBranches.mockResolvedValue([branch({ ahead: 2 })]);
-    await nextRefresh(now);
-    await waitFor(() => expect(mockFetchStatus).toHaveBeenCalledTimes(3));
-    expect(mockFetchBranches).toHaveBeenCalledTimes(2);
+    now.t += 31_000;
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(mockFetchBranches).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    // One refresh for both triggers: 2 listings, 4 status reads, not a pair
+    // per trigger.
+    expect(mockFetchStatus).toHaveBeenCalledTimes(4);
   });
 });

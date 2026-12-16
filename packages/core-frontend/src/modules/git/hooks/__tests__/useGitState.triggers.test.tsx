@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import type {
   BranchInfo,
-  VersionControlEvent,
+  VersionControlEventPayload,
   WorkingTreeStatus,
 } from '@bevel-software/platform-shared';
 import { useGitState } from '../useGitState';
@@ -40,8 +40,6 @@ const WS = encodeURIComponent(BRANCH);
 const branch = (name: string, isProtected = false): BranchInfo => ({
   name,
   isProtected,
-  ahead: 0,
-  behind: 0,
   hasRemote: true,
 });
 const status: WorkingTreeStatus = { branch: BRANCH, hasUpstream: true, unmergedFromUpstream: false };
@@ -59,7 +57,7 @@ function makeBus() {
     setFocus: () => {},
     watchWorkspace: () => () => {},
   };
-  const emit = (event: VersionControlEvent) => {
+  const emit = (event: VersionControlEventPayload) => {
     for (const h of handlers.get(event.kind) ?? []) h(event as never);
   };
   return { value, emit };
@@ -98,13 +96,13 @@ describe('useGitState: no branch poll, refresh on triggers', () => {
 
   it('mount reads the remote state once', async () => {
     await mount();
-    expect(requests()).toEqual({ branches: 1, status: 1 });
+    expect(requests()).toEqual({ branches: 1, status: 2 });
   });
 
   it('10 idle visible minutes send no request', async () => {
     await mount();
     await advance(10 * 60_000);
-    expect(requests()).toEqual({ branches: 1, status: 1 });
+    expect(requests()).toEqual({ branches: 1, status: 2 });
   });
 
   it('focus after more than 30 s refreshes once', async () => {
@@ -113,7 +111,7 @@ describe('useGitState: no branch poll, refresh on triggers', () => {
     act(() => { window.dispatchEvent(new Event('focus')); });
     await advance(0);
     await settle();
-    expect(requests()).toEqual({ branches: 2, status: 2 });
+    expect(requests()).toEqual({ branches: 2, status: 4 });
   });
 
   it('focus within 30 s refreshes nothing', async () => {
@@ -122,7 +120,7 @@ describe('useGitState: no branch poll, refresh on triggers', () => {
     act(() => { window.dispatchEvent(new Event('focus')); });
     await advance(0);
     await settle();
-    expect(requests()).toEqual({ branches: 1, status: 1 });
+    expect(requests()).toEqual({ branches: 1, status: 2 });
   });
 
   it('the tab becoming visible after more than 30 s refreshes once; a hidden tab sends nothing', async () => {
@@ -133,13 +131,13 @@ describe('useGitState: no branch poll, refresh on triggers', () => {
     act(() => { window.dispatchEvent(new Event('focus')); });
     await advance(0);
     await settle();
-    expect(requests()).toEqual({ branches: 1, status: 1 });
+    expect(requests()).toEqual({ branches: 1, status: 2 });
 
     setVisibility('visible');
     act(() => { document.dispatchEvent(new Event('visibilitychange')); });
     await advance(0);
     await settle();
-    expect(requests()).toEqual({ branches: 2, status: 2 });
+    expect(requests()).toEqual({ branches: 2, status: 4 });
   });
 
   it('a focus and a visibility change that arrive together make one refresh', async () => {
@@ -151,13 +149,13 @@ describe('useGitState: no branch poll, refresh on triggers', () => {
     });
     await advance(0);
     await settle();
-    expect(requests()).toEqual({ branches: 2, status: 2 });
+    expect(requests()).toEqual({ branches: 2, status: 4 });
   });
 
   it('opening the picker (refreshRemote) refreshes once with a forced fetch, with no 30 s floor', async () => {
     const { result } = await mount();
     await act(async () => { await result.current.refreshRemote({ fresh: true }); });
-    expect(requests()).toEqual({ branches: 2, status: 2 });
+    expect(requests()).toEqual({ branches: 2, status: 4 });
     expect(mockFetchBranches).toHaveBeenLastCalledWith(WS, { fresh: true });
   });
 
@@ -168,7 +166,7 @@ describe('useGitState: no branch poll, refresh on triggers', () => {
     act(() => bus.emit({ kind: 'file-changed', workspaceId: BRANCH, branch: BRANCH, path: 'README.md', newSha: 'abc123', byUserId: 'u1', byUserName: 'U1' }));
     await advance(0);
     await settle();
-    expect(requests()).toEqual({ branches: 2, status: 2 });
+    expect(requests()).toEqual({ branches: 2, status: 4 });
   });
 
   it('a disk-only write (newSha null) refreshes nothing', async () => {
@@ -176,7 +174,7 @@ describe('useGitState: no branch poll, refresh on triggers', () => {
     await advance(10_000);
     act(() => bus.emit({ kind: 'file-changed', workspaceId: BRANCH, branch: BRANCH, path: 'README.md', newSha: null, byUserId: 'u1', byUserName: 'U1' }));
     await advance(60_000);
-    expect(requests()).toEqual({ branches: 1, status: 1 });
+    expect(requests()).toEqual({ branches: 1, status: 2 });
   });
 
   it('a commit on another workspace refreshes nothing, now or later', async () => {
@@ -184,7 +182,7 @@ describe('useGitState: no branch poll, refresh on triggers', () => {
     await advance(10_000);
     act(() => bus.emit({ kind: 'file-changed', workspaceId: 'bob/other', branch: 'bob/other', path: 'README.md', newSha: 'abc123', byUserId: 'u2', byUserName: 'U2' }));
     await advance(60_000);
-    expect(requests()).toEqual({ branches: 1, status: 1 });
+    expect(requests()).toEqual({ branches: 1, status: 2 });
   });
 
   it('a merged change request refreshes once', async () => {
@@ -193,7 +191,7 @@ describe('useGitState: no branch poll, refresh on triggers', () => {
     act(() => bus.emit({ kind: 'change-request-merged', number: 7 }));
     await advance(0);
     await settle();
-    expect(requests()).toEqual({ branches: 2, status: 2 });
+    expect(requests()).toEqual({ branches: 2, status: 4 });
   });
 
   it('a resync refreshes once', async () => {
@@ -202,7 +200,7 @@ describe('useGitState: no branch poll, refresh on triggers', () => {
     act(() => bus.emit({ kind: 'resync', reason: 'buffer truncated' }));
     await advance(0);
     await settle();
-    expect(requests()).toEqual({ branches: 2, status: 2 });
+    expect(requests()).toEqual({ branches: 2, status: 4 });
   });
 
   it('a recovered sync on the current workspace refreshes once', async () => {
@@ -211,7 +209,7 @@ describe('useGitState: no branch poll, refresh on triggers', () => {
     act(() => bus.emit({ kind: 'git-sync-recovered', workspaceId: BRANCH, branch: BRANCH }));
     await advance(0);
     await settle();
-    expect(requests()).toEqual({ branches: 2, status: 2 });
+    expect(requests()).toEqual({ branches: 2, status: 4 });
   });
 
   it('a burst of events inside the 5 s floor makes one trailing refresh, not one per event', async () => {
@@ -260,14 +258,14 @@ describe('useGitState: no branch poll, refresh on triggers', () => {
     mockFetchStatus.mockRejectedValue(new Error('down'));
     const { result } = await mount();
     expect(result.current.availability).toBe('error');
-    expect(requests().status).toBe(1);
+    expect(requests().status).toBe(2);
 
     await advance(29_000);
-    expect(requests().status).toBe(1);
-    await advance(2_000);
     expect(requests().status).toBe(2);
+    await advance(2_000);
+    expect(requests().status).toBe(4);
     await advance(30_000);
-    expect(requests().status).toBe(3);
+    expect(requests().status).toBe(6);
 
     mockFetchStatus.mockResolvedValue(status);
     await advance(30_000);
@@ -282,13 +280,13 @@ describe('useGitState: no branch poll, refresh on triggers', () => {
     await mount();
     setVisibility('hidden');
     await advance(5 * 60_000);
-    expect(requests().status).toBe(1);
+    expect(requests().status).toBe(2);
 
     setVisibility('visible');
     act(() => { document.dispatchEvent(new Event('visibilitychange')); });
     await advance(0);
     await settle();
-    expect(requests().status).toBe(2);
+    expect(requests().status).toBe(4);
   });
 
   it('counts the branch-list requests of one visible tab in one hour: 1 (was 120)', async () => {

@@ -41,6 +41,7 @@ vi.mock('../../modules/git/hooks/useGitState', () => ({
     lastError: null,
     refreshStatus: async () => null,
     refreshBranches: async () => {},
+    refreshRemote: async () => {},
     createBranch: async () => {},
     deleteBranch: async () => {},
     pull: async () => {},

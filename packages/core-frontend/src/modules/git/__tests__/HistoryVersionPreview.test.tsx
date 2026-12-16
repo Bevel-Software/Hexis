@@ -89,6 +89,7 @@ function makeGit(overrides: Partial<GitContextValue> = {}): GitContextValue {
     lastError: null,
     refreshStatus: async () => null,
     refreshBranches: async () => {},
+    refreshRemote: async () => {},
     createBranch: async () => {},
     pull: async () => {},
     deleteBranch: async () => {},

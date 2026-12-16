@@ -139,8 +139,8 @@ function AuthenticatedAppInner() {
   }, [pendingFileContent, refreshStatus]);
 
   // Same idea for direct FS mutations (create, delete, rename, upload, save) — the
-  // 30s status poll in useGitState would otherwise leave the Share Changes button
-  // stale until the next tick. Skip the initial mount (fsRevision === 0) since the
+  // status would otherwise stay as it was until the next trigger (nothing polls it
+  // any more). Skip the initial mount (fsRevision === 0) since the
   // effect above already covers the first-load refresh.
   useEffect(() => {
     if (fsRevision > 0) refreshStatus();

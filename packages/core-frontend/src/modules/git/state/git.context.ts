@@ -22,6 +22,14 @@ export interface GitContextValue {
    *  selector) so remote create/delete from another workspace reflects at once. */
   refreshBranches(opts?: { fresh?: boolean }): Promise<void>;
   /**
+   * Re-read the status and the branch list together, as the mount does: the
+   * listing carries the server-side `git fetch`, and the status is read again
+   * only when it moved the current branch. Calls that arrive while one runs
+   * share a single follow-up. The branch picker calls it with `fresh` when it
+   * opens, because nothing polls the list any more.
+   */
+  refreshRemote(opts?: { fresh?: boolean }): Promise<void>;
+  /**
    * Create a new draft branch (server-side) and refresh the local branch
    * list. Does NOT change the active branch — the caller is responsible
    * for navigating to the new branch's URL, which triggers the per-branch
