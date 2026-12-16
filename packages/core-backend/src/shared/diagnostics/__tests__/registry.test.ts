@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DiagnosticsRegistry, describeGitArgs, workspaceLabel } from '../registry.js';
 
@@ -14,6 +15,11 @@ describe('git entries', () => {
   it('keeps no bare word after the subcommand, so a URL with credentials cannot show', () => {
     const shown = describeGitArgs(['fetch', '--prune', 'https://user:pw@host/repo.git', 'refs/heads/*:refs/x']);
     expect(shown).toEqual({ subcommand: 'fetch', flags: ['--prune'] });
+  });
+
+  it('skips a leading -C directory pair, so the option is not the subcommand', () => {
+    const shown = describeGitArgs(['-C', '/repos/main', 'status', '--porcelain']);
+    expect(shown).toEqual({ subcommand: 'status', flags: ['--porcelain'] });
   });
 
   it('adds on start and removes on end, and counts the finished call for 60 s', () => {
@@ -39,18 +45,18 @@ describe('git entries', () => {
   });
 
   it('labels a workspace by the last two path segments', () => {
-    expect(workspaceLabel('/data/workspaces/main/kb')).toBe('main/kb');
+    expect(workspaceLabel(join('data', 'workspaces', 'main', 'kb'))).toBe('main/kb');
   });
 });
 
 describe('cache builds', () => {
   it('adds an entry while the build runs and keeps the last 50 finished builds', () => {
     const reg = new DiagnosticsRegistry();
-    reg.trackCacheBuild(1, { cache: 'skills', workspaceId: 'main', generation: 3 });
+    const endFirst = reg.trackCacheBuild(1, { cache: 'skills', workspaceId: 'main', generation: 3 });
     expect(reg.buildsInFlight()).toMatchObject([{ cache: 'skills', workspaceId: 'main', generation: 3, build: 1 }]);
     expect(reg.nextBuildNumber()).toBe(1); // its own sequence, for a caller that has no build number
 
-    reg.trackCacheBuild(1, { cache: 'skills', workspaceId: 'main', generation: 3 })(true);
+    endFirst(true);
     expect(reg.buildsInFlight()).toEqual([]);
     expect(reg.recentBuilds()).toMatchObject([{ cache: 'skills', generation: 3, ok: true }]);
 
@@ -62,6 +68,21 @@ describe('cache builds', () => {
     const recent = reg.recentBuilds();
     expect(recent).toHaveLength(50);
     expect(recent[0]?.generation).toBe(59);
+  });
+
+  it('keeps two builds apart when a caller reuses a build number', () => {
+    const reg = new DiagnosticsRegistry();
+    const endFirst = reg.trackCacheBuild(7, { cache: 'skills', generation: 1 });
+    const endSecond = reg.trackCacheBuild(7, { cache: 'tools', generation: 2 });
+    expect(reg.buildsInFlight()).toHaveLength(2);
+
+    endFirst(true);
+    expect(reg.recentBuilds()).toMatchObject([{ cache: 'skills', build: 7, ok: true }]);
+    expect(reg.buildsInFlight()).toMatchObject([{ cache: 'tools', build: 7 }]);
+
+    endSecond(false);
+    expect(reg.buildsInFlight()).toEqual([]);
+    expect(reg.recentBuilds()[0]).toMatchObject({ cache: 'tools', build: 7, ok: false });
   });
 });
 
@@ -123,6 +144,15 @@ describe('SSE sessions', () => {
     reg.addSseSessionSource(() => 4);
     expect(reg.sseSessions()).toBe(7);
     remove();
+    expect(reg.sseSessions()).toBe(4);
+  });
+
+  it('skips a source that throws, so one bad source cannot break the snapshot', () => {
+    const reg = new DiagnosticsRegistry();
+    reg.addSseSessionSource(() => {
+      throw new Error('boom');
+    });
+    reg.addSseSessionSource(() => 4);
     expect(reg.sseSessions()).toBe(4);
   });
 });
