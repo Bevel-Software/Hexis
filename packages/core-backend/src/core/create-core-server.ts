@@ -235,8 +235,8 @@ export async function createCoreServer(
       origin: true,
       credentials: true,
       // `SYNC_RESPONSE_HEADER` and `SKILL_USAGE_RESPONSE_HEADER` are how the
-      // browser tells those endpoints' own 503s from a reverse proxy's —
-      // see `kb-sync.routes.ts` and `skill-usage.routes.ts`.
+      // browser tells those endpoints' own 503s from a reverse proxy's. See
+      // `kb-sync.routes.ts` and `skill-usage.routes.ts`.
       exposedHeaders: [
         'Mcp-Protocol-Version',
         'WWW-Authenticate',

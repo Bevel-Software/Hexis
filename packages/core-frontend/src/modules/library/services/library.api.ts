@@ -167,11 +167,12 @@ export async function listSkillUsage(signal: AbortSignal): Promise<SkillUsage> {
       { signal },
       {
         // The endpoint answers 503 when the audit catalog or the plugin link
-        // index cannot be read — an ordinary result here, not the backend
-        // being down. It marks every response it writes with the header
-        // above, which a reverse proxy answering for a dead backend never
-        // sets, so only a marked 503 is exempt from the maintenance-overlay
-        // signal. A proxy 503, a 502/504 or a network failure still signals.
+        // index cannot be read, which is an ordinary result here, not the
+        // backend being down. It marks every response it writes with the
+        // header above, which a reverse proxy answering for a dead backend
+        // never sets, so only a marked 503 is exempt from the
+        // maintenance-overlay signal. A proxy 503, a 502/504 or a network
+        // failure still signals.
         isApplicationResponse: (r) =>
           r.headers.get(SKILL_USAGE_RESPONSE_HEADER) === SKILL_USAGE_RESPONSE_MARKER,
       },

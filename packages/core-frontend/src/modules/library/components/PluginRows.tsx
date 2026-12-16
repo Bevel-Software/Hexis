@@ -88,11 +88,12 @@ export function PluginRows({
   /**
    * The band's preview, deferred while the ranking is: a collapsed list would
    * hide exactly the rows the answer will move. It also stays off while the
-   * plugin index is still loading with no summaries in hand — the rows the
-   * catalog already proves are on screen, and the loading note sits under
-   * all of them — and while a search holds the page. `useListPreview` keys
-   * on the location, so the deferral ends when usage settles and the reader
-   * sees the ranked top at once, never a top that reshuffles after expanding.
+   * plugin index is still loading with no summaries in hand, so the rows the
+   * catalog already proves are on screen and the loading note sits under
+   * all of them. And it stays off while a search holds the page.
+   * `useListPreview` keys on the location, so the deferral ends when usage
+   * settles and the reader sees the ranked top at once, never a top that
+   * reshuffles after expanding.
    */
   const preview = useListPreview(
     previewEnabled && !(pluginsLoading && pluginSummaries.length === 0) && !waitingForUsage,

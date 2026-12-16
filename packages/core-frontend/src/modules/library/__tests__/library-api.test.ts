@@ -18,7 +18,7 @@ function unreachableEvents() {
 }
 
 /**
- * The usage endpoint answers 503 when one of its sources is degraded — an
+ * The usage endpoint answers 503 when one of its sources is degraded, an
  * ordinary result of the endpoint, not the backend being down. Its answers
  * carry `X-Hexis-Skill-Usage: result`, which a reverse proxy answering for a
  * dead backend never sets, so only a marked 503 stays out of the
