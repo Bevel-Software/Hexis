@@ -453,7 +453,9 @@ export function PluginItemSections({
   skillControlsActive?: boolean;
   /**
    * The page's skill sort: `most-used` keeps the usage ranking, `name` the
-   * alphabetical order. Absent (plugin page): catalog order only.
+   * alphabetical order. Absent (a plugin page, which has no sort control):
+   * the usage ranking, when counts are on hand, else catalog order — the
+   * same ranking a gallery page shows on its default sort.
    */
   sort?: LibrarySort;
   /** The collapsed preview, off while a search result (a top list under a query is noise). */
