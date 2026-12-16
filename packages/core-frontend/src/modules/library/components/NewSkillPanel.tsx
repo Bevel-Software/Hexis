@@ -182,7 +182,7 @@ export function NewSkillPanel({
           disabled={busy}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && description.trim().length > 0) void create();
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && description.trim().length > 0) void create();
           }}
         />
         <Button variant="primary" onClick={() => void create()} disabled={!canCreate}>
@@ -206,7 +206,9 @@ export function NewSkillPanel({
         onKeyDown={(e) => {
           // Enter submits from either field, the same way; `create` holds
           // while the panel is busy or the candidate fails the standard.
-          if (e.key === 'Enter') void create();
+          // Enter that only commits an IME composition (CJK input) is not
+          // a submit: it fires while the final text is still being entered.
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) void create();
         }}
       />
       <p className="mt-1 text-detail text-ink-muted">
