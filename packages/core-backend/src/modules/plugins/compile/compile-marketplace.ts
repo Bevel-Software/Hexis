@@ -13,7 +13,7 @@ import type { ITreeWalker } from '../../../shared/fs.contract.js';
 import { containsVariableReference } from '../../../shared/variable-refs.js';
 import { judgeMcpServerEntry } from '../../tool-manuals/index.js';
 import type { SkillSummary } from '../../skills/index.js';
-import { isSafeSkillName } from '../../skills/skills.service.js';
+import { isSafeSkillName } from '../../skills/index.js';
 import type { LinkMembership } from '../plugin-links.js';
 import type { DiscoveredPlugin } from '../discovery/plugin-source.js';
 import { folderDigest } from '../../../shared/marketplace-digest.js';
