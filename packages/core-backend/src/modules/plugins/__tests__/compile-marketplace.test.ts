@@ -11,6 +11,7 @@ import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { PluginLinkIndex } from '../plugin-links.js';
 import { MarketplaceCompilerService } from '../compile/marketplace-compiler.service.js';
 import { compileMarketplace } from '../compile/compile-marketplace.js';
+import { folderDigest } from '../../../shared/marketplace-digest.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import express from 'express';
 import { ToolRegistry } from '../../tool-registry/index.js';
@@ -606,8 +607,12 @@ describe('compileMarketplace', () => {
         ['deploy', 'Ship it.'],
         ['outreach', 'Reach out.'],
       ]);
-      expect(gtm.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
-      for (const skill of gtm.skills) expect(skill.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+      // The digests, recomputed here from the finished tree over the wire
+      // contract rather than from the implementation under test.
+      expect(gtm.digest).toBe(folderDigest(tree.files, 'plugins/gtm'));
+      for (const skill of gtm.skills) {
+        expect(skill.digest).toBe(folderDigest(tree.files, `plugins/gtm/skills/${skill.name}`));
+      }
       const leftovers = index.plugins.find((p: { name: string }) => p.name === 'skills-and-knowledge');
       expect(leftovers.skills.map((s: { name: string }) => s.name)).toEqual(['pitch']);
     });
@@ -624,6 +629,9 @@ describe('compileMarketplace', () => {
       // A stranger to GTM gets the leftovers plugin only, and no gtm anywhere.
       const tree = await compiler.compileFor({ userEmail: 'nobody@x.io' });
       const index = json(tree, 'marketplace-index.json');
+      // The positive assertion first: readable content stays listed, so the
+      // absence of `gtm` below cannot be satisfied by an empty index.
+      expect(index.plugins.map((p: { name: string }) => p.name)).toEqual(['skills-and-knowledge']);
       expect(index.plugins.map((p: { name: string }) => p.name)).not.toContain('gtm');
     });
   });
