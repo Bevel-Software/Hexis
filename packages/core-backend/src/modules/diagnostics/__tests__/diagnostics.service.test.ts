@@ -53,7 +53,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date', 'performance'] });
 });
 afterEach(() => {
-  service.stop();
+  service?.stop();
   vi.useRealTimers();
   vi.restoreAllMocks();
   setLogger(restore);

@@ -79,6 +79,13 @@ describe('server timing', () => {
   it('runs a step outside a request without recording it', async () => {
     await expect(timed('model', async () => 42)).resolves.toBe(42);
     expect(timedSync('resolver', () => 7)).toBe(7);
+    // The outside steps left nothing behind: the next request's header
+    // carries exactly its own steps, once each.
+    const base = await start({ header: true });
+    const res = await fetch(`${base}/api/plugins`);
+    expect(res.headers.get('server-timing')).toMatch(
+      /^model;dur=[\d.]+, catalog;dur=[\d.]+;desc="x2", resolver;dur=[\d.]+, total;dur=[\d.]+$/,
+    );
   });
 
   it('logs a slow request with its steps at info', async () => {
