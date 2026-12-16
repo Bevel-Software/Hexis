@@ -17,6 +17,12 @@ describe('git entries', () => {
     expect(shown).toEqual({ subcommand: 'fetch', flags: ['--prune'] });
   });
 
+  it('keeps only the first letter of a short flag, so an attached value cannot show', () => {
+    const shown = describeGitArgs(['clone', '-uhttps://user:pw@host/x', 'refs/heads/main']);
+    expect(shown).toEqual({ subcommand: 'clone', flags: ['-u'] });
+    expect(JSON.stringify(shown)).not.toMatch(/user:pw|host/);
+  });
+
   it('skips a leading -C directory pair, so the option is not the subcommand', () => {
     const shown = describeGitArgs(['-C', '/repos/main', 'status', '--porcelain']);
     expect(shown).toEqual({ subcommand: 'status', flags: ['--porcelain'] });
