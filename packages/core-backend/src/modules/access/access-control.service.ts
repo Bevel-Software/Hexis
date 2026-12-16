@@ -655,6 +655,30 @@ function isAdminEmail(model: AccessModel, email: string): boolean {
 }
 
 /**
+ * For display: the addresses of `emails` that each name in `roles` stands
+ * for. A name can belong to a role, a group and a plugin principal at once,
+ * so every principal with that display name adds its members. The Admin role
+ * also adds the deployment owners, as `isAdminEmail` does.
+ */
+function roleMembersOf(
+  model: AccessModel,
+  roles: string[],
+  emails: ReadonlySet<string>,
+): { role: string; admin: boolean; emails: string[] }[] {
+  const adminName = model.roles.byCanonical.get(ADMIN_ROLE_KEY)?.displayName ?? null;
+  return roles.map((role) => {
+    const admin = role === adminName;
+    const members = new Set<string>();
+    for (const record of model.roles.byCanonical.values()) {
+      if (record.displayName !== role) continue;
+      for (const email of record.emails) if (emails.has(email)) members.add(email);
+    }
+    if (admin) for (const email of emails) if (isAdminEmail(model, email)) members.add(email);
+    return { role, admin, emails: [...members].sort() };
+  });
+}
+
+/**
  * Resolve whether `userEmail` has `verb` on `relativePath`.
  *
  * Precedence is **closeness first, tier second**: scopes are walked from the
@@ -3036,7 +3060,13 @@ export class AccessControlService implements IAccessControl {
       const display = eligibleHoldersResolved(at.model, verb, p, own);
       const emails = new Set(eligibleHolderEmailsResolved(at.model, verb, p, own).keys());
       const excludedEmails = ineligibleNamedEmailsResolved(at.model, verb, p, own);
-      result.set(p, { roles: display.roles, users: display.users, emails, excludedEmails });
+      result.set(p, {
+        roles: display.roles,
+        users: display.users,
+        emails,
+        excludedEmails,
+        roleMembers: roleMembersOf(at.model, display.roles, emails),
+      });
     }
     return result;
   }

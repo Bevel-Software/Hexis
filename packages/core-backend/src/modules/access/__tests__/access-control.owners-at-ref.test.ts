@@ -112,6 +112,19 @@ describe('AccessControlService.eligibleOwnersForPathsAtRef', () => {
     expect([...writers!.get(SYNCED)!.emails]).toEqual([DIRECTORY_SYNC_BOT_EMAIL]);
   });
 
+  it('names the members of each holder role for display, and marks the Admin role', async () => {
+    const writers = await svc.eligibleWritersForPathsAtRef(workspaceId, 'main', [LEGAL, LEADS]);
+    const legal = writers!.get(LEGAL)!.roleMembers!;
+    // The `owner: role/Legal` grant confers write, so the role names its
+    // members from the same eligible set the gate answers from.
+    expect(legal.find((m) => m.role === 'Legal')).toEqual({ role: 'Legal', admin: false, emails: ['lee@x.io', 'lou@x.io'] });
+    expect(legal.find((m) => m.role === 'Admin')).toEqual({ role: 'Admin', admin: true, emails: ['admin@x.io'] });
+    expect(legal.find((m) => m.role === 'everyone')?.emails).toEqual([]);
+    // A group is named by its members too.
+    const leads = writers!.get(LEADS)!.roleMembers!;
+    expect(leads.find((m) => m.role === 'Sales Leads')?.emails).toEqual(['alice@x.io', 'carol@x.io']);
+  });
+
   it('answers null for a ref that cannot be resolved', async () => {
     expect(await svc.eligibleOwnersForPathsAtRef(workspaceId, 'origin/no-such-branch', [SALES])).toBeNull();
   });

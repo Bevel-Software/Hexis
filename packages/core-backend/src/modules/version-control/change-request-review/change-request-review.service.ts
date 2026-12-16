@@ -16,6 +16,7 @@ import { changeRequests, prFileApprovals, prMergeLog, users } from '../../databa
 import { AccessUnreadableError } from '../../access-model/index.js';
 import type { IAccessControl } from '../../access/index.js';
 import type { GitService } from '../git/git.service.js';
+import type { ApproverAccounts } from '../version-control.service.js';
 import { mergeCommitSubject } from '../git/merge-commit.js';
 import { redactSecret } from '../../../shared/redact-secret.js';
 import {
@@ -247,6 +248,8 @@ interface PathEligibility {
   users: { name: string; email: string }[];
   emails: Set<string>;
   excludedEmails?: Set<string>;
+  /** For display: the addresses of `emails` that each entry of `roles` stands for. */
+  roleMembers?: { role: string; admin: boolean; emails: string[] }[];
 }
 
 const NO_ELIGIBILITY: PathEligibility = { roles: [], users: [], emails: new Set<string>() };
@@ -309,6 +312,53 @@ function unionApprovers(
 }
 
 /**
+ * The named rosters of one path's eligibility, for display only: each role's
+ * members reduced to the people with a live account. `people` is null for a
+ * caller with no session, when there is no account service, or when the
+ * lookup failed; the rosters stay out in every one of those cases, and the
+ * rest of the answer is unchanged.
+ */
+function rostersOf(
+  e: PathEligibility,
+  people: ReadonlyMap<string, { name: string }> | null,
+): FileApprovalState['eligibleApprovers']['roleMembers'] {
+  if (!people) return undefined;
+  return (e.roleMembers ?? [])
+    .filter((m) => e.roles.includes(m.role))
+    .map((m) => ({
+      role: m.role,
+      admin: m.admin,
+      people: m.emails
+        .filter((email) => e.emails.has(email) && people.has(canonicalEmail(email)))
+        .map((email) => ({ name: people.get(canonicalEmail(email))?.name ?? '', email })),
+    }));
+}
+
+/**
+ * The rosters of a moved file: its destination's, then its source's not
+ * already named. The same union `unionApprovers` applies to the roles and
+ * the direct grants.
+ */
+function unionRoleMembers(
+  destination: NonNullable<ReturnType<typeof rostersOf>>,
+  source: NonNullable<ReturnType<typeof rostersOf>>,
+): NonNullable<ReturnType<typeof rostersOf>> {
+  const byRole = new Map<string, { role: string; admin: boolean; people: { name: string; email: string }[] }>();
+  for (const roster of [destination, source]) {
+    for (const entry of roster) {
+      const kept = byRole.get(entry.role);
+      if (!kept) {
+        byRole.set(entry.role, { ...entry, people: [...entry.people] });
+        continue;
+      }
+      const have = new Set(kept.people.map((p) => p.email.toLowerCase()));
+      for (const p of entry.people) if (!have.has(p.email.toLowerCase())) kept.people.push(p);
+    }
+  }
+  return [...byRole.values()];
+}
+
+/**
  * May this person approve this file — the one rule `approveFile` enforces and
  * `viewerCanApprove` reports.
  *
@@ -345,6 +395,13 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     private readonly accessControl: IAccessControl,
     private readonly workspaceService: WorkspaceService,
     private readonly git: GitService,
+    /**
+     * Who turns the addresses the access model names into live accounts, for
+     * the approver rosters (`roleMembers`) and the names of direct grants.
+     * Absent (a harness without accounts), no rosters go out and blank grant
+     * names stay blank.
+     */
+    private readonly accounts?: ApproverAccounts,
   ) {}
 
   async getApprovalStates(
@@ -460,6 +517,24 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
       }
     }
 
+    // The person accounts behind the rosters and the direct grants, for
+    // display only. Null when there is no lookup or it failed: `roleMembers`
+    // then stays out and blank grant names stay blank. Only a caller with a
+    // session gets the lookup at all, so an anonymous caller reads exactly
+    // what it read before. One indexed read for the whole request.
+    let personByEmail: ReadonlyMap<string, { name: string }> | null = null;
+    if (eligibilityResolved && viewerEmail && this.accounts) {
+      const members = new Set<string>();
+      for (const entry of eligibilityByPath.values()) {
+        for (const m of entry.roleMembers ?? []) for (const email of m.emails) members.add(email);
+        for (const u of entry.users) members.add(u.email);
+      }
+      personByEmail = await this.accounts.findActiveAccountsByEmail([...members]).catch((err) => {
+        log.warn('the approver names stay out: the account lookup failed:', { err });
+        return null;
+      });
+    }
+
     return files.map((file): FileApprovalState => {
       const destination = eligibilityByPath.get(file.path) ?? NO_ELIGIBILITY;
       const sourcePath = sourceOf(file);
@@ -516,11 +591,34 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
       // An approval counts for each end its giver may write, so it finishes
       // the file only when every other end is already settled.
       const leavesWaiting = !isApproved && viewerCanApprove && !ends.every((e) => e.viewerWrites || settled(e));
+      // Only people with a live account, and only for the roles still in the
+      // set. Every signed-in viewer reads the rosters, so anyone can see whom
+      // to ask for an approval; a caller with no session reads none.
+      const destinationRoster = rostersOf(destination, personByEmail);
+      const sourceRoster = source ? rostersOf(source, personByEmail) : undefined;
+      const roster =
+        destinationRoster && sourceRoster
+          ? unionRoleMembers(destinationRoster, sourceRoster)
+          : (destinationRoster ?? sourceRoster);
+      const eligibleApprovers = source
+        ? unionApprovers(destination, source)
+        : { roles: destination.roles, users: destination.users };
+      // Direct approvers get their account name when the grant spelled none:
+      // the row names people, and an email is not a name.
+      const namedUsers = personByEmail
+        ? eligibleApprovers.users.map((u) => {
+            if (u.name) return u;
+            const name = personByEmail.get(canonicalEmail(u.email))?.name;
+            return name ? { ...u, name } : u;
+          })
+        : eligibleApprovers.users;
       return {
         path: file.path,
-        eligibleApprovers: source
-          ? unionApprovers(destination, source)
-          : { roles: destination.roles, users: destination.users },
+        eligibleApprovers: {
+          roles: eligibleApprovers.roles,
+          users: namedUsers,
+          ...(roster ? { roleMembers: roster } : {}),
+        },
         approvedBy,
         eligibilityResolved,
         isApproved,
