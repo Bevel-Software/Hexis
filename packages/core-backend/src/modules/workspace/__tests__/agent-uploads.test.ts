@@ -15,6 +15,7 @@ import type { ToolAuth } from '../../tool-auth/index.js';
 import type { IAccessControl } from '../../access/index.js';
 import { AccessDeniedError, toKbRelative, type IChangeReadGate } from '../../access-model/index.js';
 import { normalizeWorkspacePath, PathHeldError } from '../../kb-fs/index.js';
+import { makePackageJsonPinTransform, type WriteTransform } from '../../kb-fs/package-json-pin.js';
 import { PushNeedsAgentResolutionError } from '../../../shared/domain-errors.js';
 import { READ_ONLY_CODE, type IWriteAccess } from '../../write-access/index.js';
 import { registerWorkspaceTools } from '../workspace.tools.js';
@@ -120,6 +121,8 @@ let announceFolderTurnAsked: () => void;
 let lockHeldBy: string | undefined;
 /** When set, the next batch's commit lands and its push needs resolution. */
 let pushNeedsResolution = false;
+/** The deployment's content transform the batch stand-in applies, when a test brings one. */
+let writeTransform: WriteTransform | undefined;
 
 interface StartOptions {
   access?: IAccessControl;
@@ -146,6 +149,13 @@ interface StartOptions {
    * core’s own: always writable.
    */
   writeAccess?: IWriteAccess;
+  /**
+   * The deployment's content transform (the package.json pin), applied by the
+   * batch stand-in the way `LockingFilesystem.writeFiles` applies it: once
+   * before the locks, with the whole batch in hand. Absent, bytes are written
+   * through untouched.
+   */
+  writeTransform?: WriteTransform;
 }
 
 async function start(options: StartOptions = {}): Promise<string> {
@@ -162,6 +172,7 @@ async function start(options: StartOptions = {}): Promise<string> {
     folderTurnAsked = new Promise<void>((resolve) => (announceFolderTurnAsked = resolve));
     lockHeldBy = undefined;
     pushNeedsResolution = false;
+    writeTransform = options.writeTransform;
   }
   fs = new LocalFilesystem({ basePath: tempDir, contained: true });
   // The harness speaks the paths the TOOLS speak: a fixture written here as
@@ -215,6 +226,13 @@ async function start(options: StartOptions = {}): Promise<string> {
     };
     if (lockHeldBy !== undefined) throw new PathHeldError([...writes.map((w) => w.path), ...deletes].sort()[0], lockHeldBy);
     let locked = writes;
+    // The content transform, where the real batch runs it: before any lock,
+    // with the whole batch in hand, so a manifest and the lockfile uploaded
+    // beside it are pinned together. Its read of the disk sees this test's
+    // files; a test that uploads the lockfile beside the manifest never asks.
+    if (writeTransform) {
+      locked = await writeTransform(locked, async () => null);
+    }
     for (const w of [...writes].sort((x, y) => (x.path < y.path ? -1 : 1))) {
       const refusal = await lockRefusal(w.path);
       if (refusal === null) continue;
@@ -881,6 +899,27 @@ describe('apply_file_upload', () => {
     expect(batches).toHaveLength(1);
     expect(batches[0]).toHaveLength(3);
     expect(await readFile(join(tempDir, KB_DIR, 'Skills/my-skill/references/guide.md'), 'utf8')).toBe('guide\n');
+  });
+
+  it('lands a ranged package.json pinned by the deployment transform, with its per-file outcomes', async () => {
+    // The transform replaces the manifest's write object (its content changes),
+    // so the under-lock recheck must still find the entry that write belongs to.
+    const base = await start({ writeTransform: makePackageJsonPinTransform() });
+    const { token } = await request(base);
+    await send(base, token, 'pkg.zip', zipOf({
+      'package.json': '{"dependencies":{"left-pad":"^1.3.0"}}',
+      'package-lock.json': JSON.stringify({
+        lockfileVersion: 3,
+        packages: { '': {}, 'node_modules/left-pad': { version: '1.3.0' } },
+      }),
+    }));
+    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/pkg` });
+    expect(answer.count).toBe(2);
+    expect(outcomeAt(answer, `${KB_DIR}/pkg/package.json`)).toMatchObject({ outcome: 'created' });
+    expect(outcomeAt(answer, `${KB_DIR}/pkg/package-lock.json`)).toMatchObject({ outcome: 'created' });
+    expect(await readFile(join(tempDir, KB_DIR, 'pkg/package.json'), 'utf8')).toBe(
+      '{"dependencies":{"left-pad":"1.3.0"}}',
+    );
   });
 
   it('lands a single file under the name it was sent with', async () => {

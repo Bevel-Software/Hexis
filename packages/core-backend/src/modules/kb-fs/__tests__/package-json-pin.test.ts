@@ -283,6 +283,59 @@ describe('LockingFilesystem with the pin transform', () => {
     expect(JSON.parse(await read(MANIFEST)).dependencies.exceljs).toBe('4.4.0');
   });
 
+  it('writeFile re-pins under the lock when the lockfile changed since the first pass', async () => {
+    await fs.writeFile(path.join(root, LOCK), lockV3({ exceljs: '4.4.0' }));
+    (versionControl.acquireLock as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      // A lockfile save that lands while this write waits for its lock.
+      await fs.writeFile(path.join(root, LOCK), lockV3({ exceljs: '5.0.0' }));
+      return { acquired: true, lock: { holderUserId: USER.id, holderName: USER.name, acquiredAt: '', expiresAt: '' } };
+    });
+    await layer.writeFile(MANIFEST, manifest({ exceljs: '^4.4.0' }));
+    expect(JSON.parse(await read(MANIFEST)).dependencies.exceljs).toBe('5.0.0');
+  });
+
+  it('writeFiles re-pins a manifest whose same-batch lockfile lost its lock', async () => {
+    // The lockfile on the branch says 4.4.0; the upload carries 4.9.0, whose
+    // lock another writer holds. The batch drops the lockfile and keeps the
+    // rest, so the manifest must be pinned from what will actually be there.
+    await fs.writeFile(path.join(root, LOCK), lockV3({ exceljs: '4.4.0' }));
+    (versionControl.acquireLock as ReturnType<typeof vi.fn>).mockImplementation(async (_w: string, _b: string, p: string) => {
+      if (p === LOCK) throw new Error('lock store refused this path');
+      return { acquired: true, lock: { holderUserId: USER.id, holderName: USER.name, acquiredAt: '', expiresAt: '' } };
+    });
+    await layer.writeFiles(
+      [
+        { path: MANIFEST, content: Buffer.from(manifest({ exceljs: '^4.4.0' })) },
+        { path: LOCK, content: Buffer.from(lockV3({ exceljs: '4.9.0' })) },
+      ],
+      'Upload 2 files',
+      [],
+      undefined,
+      () => {},
+    );
+    expect(JSON.parse(await read(MANIFEST)).dependencies.exceljs).toBe('4.4.0');
+  });
+
+  it('writeFiles refuses a manifest whose same-batch lockfile lost its lock and no lockfile resolves the range', async () => {
+    (versionControl.acquireLock as ReturnType<typeof vi.fn>).mockImplementation(async (_w: string, _b: string, p: string) => {
+      if (p === LOCK) throw new Error('lock store refused this path');
+      return { acquired: true, lock: { holderUserId: USER.id, holderName: USER.name, acquiredAt: '', expiresAt: '' } };
+    });
+    await expect(
+      layer.writeFiles(
+        [
+          { path: MANIFEST, content: Buffer.from(manifest({ exceljs: '^4.4.0' })) },
+          { path: LOCK, content: Buffer.from(lockV3({ exceljs: '4.9.0' })) },
+        ],
+        'Upload 2 files',
+        [],
+        undefined,
+        () => {},
+      ),
+    ).rejects.toBeInstanceOf(PackageJsonUnpinnedError);
+    await expect(fs.access(path.join(root, MANIFEST))).rejects.toThrow();
+  });
+
   it('writeFiles pins a manifest from the lockfile uploaded beside it, in one batch', async () => {
     await layer.writeFiles(
       [
@@ -380,6 +433,19 @@ describe('WorkspaceService with the pin transform', () => {
       PackageJsonUnpinnedError,
     );
     await expect(fs.access(path.join(root, workspaceId, MANIFEST))).rejects.toThrow();
+  });
+
+  it('re-pins in the write turn when the lockfile changed since the first pass', async () => {
+    const realTransform = service.transformWrite.bind(service);
+    let passes = 0;
+    vi.spyOn(service, 'transformWrite').mockImplementation(async (id, p, content) => {
+      const out = await realTransform(id, p, content);
+      // A lockfile save that lands between the first pass and the write turn.
+      if (++passes === 1) await fs.writeFile(path.join(root, workspaceId, LOCK), lockV3({ a: '9.9.9' }));
+      return out;
+    });
+    await service.writeFile(workspaceId, MANIFEST, manifest({ a: '^1.0.0' }));
+    expect(JSON.parse(await read(MANIFEST)).dependencies.a).toBe('9.9.9');
   });
 
   it('lands bytes as written without a transform', async () => {
