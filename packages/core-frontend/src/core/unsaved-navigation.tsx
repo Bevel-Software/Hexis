@@ -250,6 +250,18 @@ export function UnsavedNavigationProvider({
     life?.abort();
   }, [guard, pending]);
 
+  // The provider itself going away takes its open question with it. Aborting
+  // withdraws the dialog from the confirm host, and the token check above
+  // turns the late answer into a no-op, so nothing navigates or sets state
+  // for a provider that is gone.
+  useEffect(() => {
+    return () => {
+      const life = askLifeRef.current;
+      askLifeRef.current = null;
+      life?.abort();
+    };
+  }, []);
+
   const value = useMemo<UnsavedNavigationContextValue>(
     () => ({
       setGuard,
