@@ -99,7 +99,7 @@ export function PluginRows({
     entries.filter((entry) => entry.name !== null).length,
   );
   const sortedEntries = rankByUsage && skillUsage?.countsByPlugin
-    ? [...entries].sort((a, b) => (skillUsage.countsByPlugin!.get(b.name ?? '')?.uses ?? 0) - (skillUsage.countsByPlugin!.get(a.name ?? '')?.uses ?? 0))
+    ? [...entries].sort((a, b) => (usageOf(b)?.uses ?? 0) - (usageOf(a)?.uses ?? 0))
     : entries;
   const shownEntries = preview && !preview.expanded
     ? sortedEntries.filter((entry) => entry.name !== null).slice(0, preview.limit)
@@ -108,7 +108,9 @@ export function PluginRows({
   /** Usage belongs only on a row the reader can open: a member row, or a
    * catalog row the listing vouched for with `canRead`. A row the caller
    * cannot read gets no counts (what it is used for is not their business,
-   * and the server never sent a number for it anyway. */
+   * and the server never sent a number for it anyway. The ranking sorts by
+   * the same read, so a count that reached the answer for a row the caller
+   * cannot read moves no row and labels none. */
   function usageOf(entry: PluginEntry) {
     if (!skillUsage?.countsByPlugin || entry.name === null) return undefined;
     if (entry.summary ? entry.summary.canRead !== true : !entry.member) return undefined;
