@@ -333,26 +333,6 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner meeting a change that reached git',
     expect(r.shown('q.md')).toBe('q');
   }, PG_TEST_TIMEOUT);
 
-  // Windows makes no links without a privilege; CI runs this on Linux.
-  it.skipIf(process.platform === 'win32')('writes a file over a link and never through one', async () => {
-    const r = newRepo();
-    const outside = path.join(root, 'outside');
-    fs.mkdirSync(outside, { recursive: true });
-    fs.writeFileSync(path.join(outside, 'secret.txt'), 'untouched');
-    fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(r.work, 'note.md'));
-    fs.symlinkSync(outside, path.join(r.work, 'folder'));
-    git(r.work, 'add', '-A');
-    git(r.work, 'commit', '-q', '-m', 'Links');
-    await r.save([{ operation: 'write', path: 'note.md', content: 'a note' }]);
-    await r.save([{ operation: 'delete', path: 'folder/secret.txt' }]);
-    await r.save([{ operation: 'write', path: 'folder/new.md', content: 'x' }]);
-    await r.drain();
-    expect(fs.readFileSync(path.join(outside, 'secret.txt'), 'utf-8')).toBe('untouched');
-    expect(fs.readdirSync(outside)).toEqual(['secret.txt']);
-    expect(r.shown('note.md')).toBe('a note');
-    expect(r.shown('folder/new.md')).toBe('x');
-  }, PG_TEST_TIMEOUT);
-
   it('never asks headBlob for an item with no base, a blob-only write, a delete or a move', async () => {
     const r = newRepo();
     r.commitInGit({ 'n.md': BASE, 'u.md': BASE, 'd.md': BASE, 'm.md': BASE });

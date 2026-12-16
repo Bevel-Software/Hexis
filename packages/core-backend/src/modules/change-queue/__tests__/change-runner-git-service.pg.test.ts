@@ -119,6 +119,29 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner with GitService.commitQueuedChange'
     expect(ws.dirty()).toBe('');
   });
 
+  // Windows makes no links without a privilege; CI runs this on Linux.
+  it.skipIf(process.platform === 'win32')('puts files in the place of links and never reaches through one', async () => {
+    const ws = newWorkspace({});
+    const outside = path.join(root, 'outside');
+    fs.mkdirSync(outside, { recursive: true });
+    fs.writeFileSync(path.join(outside, 'secret.txt'), 'untouched');
+    fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(ws.repo, 'note.md'));
+    fs.symlinkSync(outside, path.join(ws.repo, 'folder'));
+    git(ws.repo, 'add', '-A');
+    git(ws.repo, 'commit', '-q', '-m', 'Links');
+    const ids = [
+      await ws.save('Write note.md', [{ operation: 'write', path: 'note.md', content: 'a note' }]),
+      await ws.save('Delete folder/secret.txt', [{ operation: 'delete', path: 'folder/secret.txt' }]),
+      await ws.save('Add folder/new.md', [{ operation: 'write', path: 'folder/new.md', content: 'x' }]),
+    ];
+    await ws.runner.drain(ws.workspaceId);
+    for (const id of ids) expect((await queue.byId(id))!.status).toBe('applied');
+    expect(fs.readdirSync(outside)).toEqual(['secret.txt']);
+    expect(fs.readFileSync(path.join(outside, 'secret.txt'), 'utf-8')).toBe('untouched');
+    expect(ws.head()).toEqual({ 'README.md': 'seed', 'note.md': 'a note', 'folder/new.md': 'x' });
+    expect(ws.dirty()).toBe('');
+  });
+
   it('commits the removal of a folder, queued as one item naming the folder', async () => {
     const ws = newWorkspace({ 'f/box/x.md': 'x', 'f/box/y.md': 'y', 'f/box/deep/z.md': 'z', 'f/keep.md': 'k' });
     const id = await ws.save('Delete f/box', [{ operation: 'delete', path: 'f/box' }]);

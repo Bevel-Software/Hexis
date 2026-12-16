@@ -130,7 +130,7 @@ function sentenceOfFailure(text: string): string {
 function kindOf(outcome: BranchSyncOutcome | undefined): RepositorySyncErrorKind {
   switch (outcome?.outcome) {
     case 'conflict':
-      return 'conflict';
+      return outcome.conflictedPaths.length > 0 ? 'conflict' : 'other';
     case 'remote-gone':
       return 'branch-gone';
     default:

@@ -279,10 +279,10 @@ export class ChangeRunner {
 
   private async put(entry: ChangeQueueEntry, item: ChangeQueueItem, dir: string): Promise<void> {
     if (item.operation === 'write') {
-      const at = (await placeIn(dir, item.path, true))!;
-      await fs.mkdir(path.dirname(at), { recursive: true });
       // The text rides in the entry; a file that is not text is named by its blob.
       const bytes = item.content == null && item.blobId ? await this.deps.bytes(entry, item.blobId) : Buffer.from(item.content ?? '', 'utf-8');
+      const at = (await placeIn(dir, item.path, true))!;
+      await fs.mkdir(path.dirname(at), { recursive: true });
       await fs.writeFile(at, bytes);
       return;
     }
