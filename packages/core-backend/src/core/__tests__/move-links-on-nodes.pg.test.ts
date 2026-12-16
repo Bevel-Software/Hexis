@@ -175,7 +175,9 @@ describe.skipIf(!PG_ADMIN_URL).each([
     await settled();
     expect(await queueEntries()).toBe(queued + 1);
     expect(await commitCount()).toBe(commits + 1);
-    const show = (await git(s.remote, 'show', '--name-status', '--no-renames', '--format=%s', 'main')).trim().split('\n').filter(Boolean);
+    // The last commit that is not the access mirror's, which may land after the move (see commitCount).
+    const moveCommit = (await git(s.remote, 'log', '-1', '--format=%H', '--invert-grep', '--grep=^Update access.md from the access settings$', 'main')).trim();
+    const show = (await git(s.remote, 'show', '--name-status', '--no-renames', '--format=%s', moveCommit)).trim().split('\n').filter(Boolean);
     expect(show[0]).toBe('Move M1/Docs/target.md to M1/Archive/2026/renamed.md');
     // The folder the file left is kept by a .gitkeep (a folder is a node of its own since 54944219e).
     expect(show.slice(1).sort()).toEqual([
@@ -207,9 +209,9 @@ describe.skipIf(!PG_ADMIN_URL).each([
     expect(await committed('M2/Out/o.md')).toBe(await textOf('M2/Out/o.md'));
   }, PG_TEST_TIMEOUT);
 
-  // Pinned for a space kept in a repository of its own: a draft takes `/knowledge-base/<path in the repository>`
-  // as root-absolute, a default branch `/knowledge-base/<space name>/<path in space>`; each rewrites the form the other leaves.
-  (label.startsWith('a folder') ? it : it.fails)('A3 every link form gives the same report and the same text on a default branch as on a draft', async () => {
+  // Was pinned for a space kept in a repository of its own (a draft and a default branch each
+  // rewrote the form the other left); the same since becfa1dfb.
+  it('A3 every link form gives the same report and the same text on a default branch as on a draft', async () => {
     const enc = encodeURI(s.name);
     const repoPath = `${s.prefix}`;
     const links = [

@@ -134,7 +134,8 @@ describe.skipIf(!PG_ADMIN_URL)('a deployment from before spaces: a call naming m
   // named main. A branch belongs to the repository of a space: ...", on a
   // deployment with ONE repository. read_file { branch: 'main' } of the same
   // path answers space-not-found.
-  it.fails('PIN: open_page of a path in no space is refused in read_file\'s own words', async () => {
+  // Was a pin; fixed in becfa1dfb.
+  it('open_page of a path in no space is refused in read_file\'s own words', async () => {
     const read = await p.admin.tool('read_file', { branch: 'main', path: `${KB}/roles.yaml` });
     expect(read.body.kind).toBe('space-not-found');
     const opened = await p.admin.tool('open_page', { path: `${KB}/roles.yaml` });
@@ -143,17 +144,17 @@ describe.skipIf(!PG_ADMIN_URL)('a deployment from before spaces: a call naming m
     expect(opened.body.error).toBe(read.body.error);
   }, PG_TEST_TIMEOUT);
 
-  // PIN: the same for a page of a personal space (kept in the database): 404
-  // branch-not-found for `main`, where the page should be read with branch ''.
-  it.fails('PIN: open_page of a page of a personal space reads it, and answers branch \'\'', async () => {
+  // Was a pin that expected the page read with branch ''. Decided in becfa1dfb:
+  // a page shown in a chat has an address anyone in the chat could open, and a
+  // personal space has none, so open_page refuses it and points at read_file.
+  it('open_page of a page of a personal space is refused, pointing at read_file', async () => {
     const own = await p.admin.call('POST', '/spaces/personal', { app: 'knowledge' });
     expect(own.status, JSON.stringify(own.body)).toBeLessThan(300);
     const space = (own.body.space as { name: string }).name;
     ok(await p.admin.tool('write_file', { branch: 'main', path: `${KB}/${space}/mine.md`, content: 'my own page\n' }));
     const opened = await p.admin.tool('open_page', { path: `${KB}/${space}/mine.md` });
-    expect(opened.status, JSON.stringify(opened.body)).toBe(200);
-    expect(opened.body.content).toBe('my own page\n');
-    expect(opened.body.branch).toBe('');
+    expect(opened.status, JSON.stringify(opened.body)).toBe(400);
+    expect(opened.body.error).toBe('A page of a personal space is not shown in a chat. Read it with read_file.');
   }, PG_TEST_TIMEOUT);
 
   describe('with SEVERAL repositories (a space kept by Hexis added)', () => {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { AppChrome } from '../CoreAppShell';
@@ -117,8 +117,15 @@ beforeEach(() => {
 describe('AppChrome: narrow navigation', () => {
   it('closes a manually opened sidebar after a narrow-screen navigation', async () => {
     renderChrome(375);
-    expect(await screen.findByRole('status', { name: 'sidebar state' })).toHaveTextContent(
-      'collapsed',
+    await screen.findByRole('status', { name: 'sidebar state' });
+    // The harness appears in the render of the first answer of the spaces,
+    // which lands outside act while findByRole waits; its effects may not
+    // have run yet. Let every pending render and effect land, and the
+    // narrow-screen collapse with them, before the gesture: the click is then
+    // the last thing to touch the sidebar.
+    await act(async () => {});
+    await waitFor(() =>
+      expect(screen.getByRole('status', { name: 'sidebar state' })).toHaveTextContent('collapsed'),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Toggle sidebar' }));

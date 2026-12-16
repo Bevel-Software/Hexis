@@ -85,9 +85,9 @@ describe.skipIf(!PG_ADMIN_URL)('move_file writes root links by their space, on a
     // PIN B1: on the default branch a root link in the repository form is not
     // followed (it stays `/knowledge-base/<folder>/Old/Plan.md`, stale); the draft
     // rewrites it into the space form. Every other line is the same.
-    // Still open at 5c0eecd0d, though 82cddc33d set out to fix it: the default branch writes
-    // `[repo](/knowledge-base/Old/Plan.md)` (own repository) and `/knowledge-base/KnowledgeBase/Old/Plan.md` (folder space).
-    it.fails(`PIN B1 ${k.how}: the draft and the default branch write the same text`, () => {
+    // Fixed for a space with its own repository by becfa1dfb; still open for a folder space, where
+    // the default branch writes `/knowledge-base/KnowledgeBase/Old/Plan.md`.
+    (k === OWN ? it : it.fails)(`${k === OWN ? 'B1' : 'PIN B1'} ${k.how}: the draft and the default branch write the same text`, () => {
       expect(after[k.space].draft).toBe(after[k.space].main);
     });
 
