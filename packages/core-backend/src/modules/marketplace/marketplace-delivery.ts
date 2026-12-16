@@ -148,8 +148,15 @@ export function isMarketplaceIndexFile(value: unknown): value is MarketplaceInde
         Array.isArray((p as MarketplaceIndexPlugin).extras) &&
         Array.isArray((p as MarketplaceIndexPlugin).skills) &&
         (p as MarketplaceIndexPlugin).skills.every(
-          (s) => typeof s === 'object' && s !== null && typeof (s as { name?: unknown }).name === 'string',
+          (s) =>
+            typeof s === 'object' &&
+            s !== null &&
+            typeof (s as { name?: unknown }).name === 'string' &&
+            typeof (s as { description?: unknown }).description === 'string' &&
+            typeof (s as { digest?: unknown }).digest === 'string',
         ) &&
+        Array.isArray((p as MarketplaceIndexPlugin).extras) &&
+        (p as MarketplaceIndexPlugin).extras.every((e) => typeof e === 'string') &&
         typeof (p as MarketplaceIndexPlugin).mcpServers === 'object' &&
         (p as MarketplaceIndexPlugin).mcpServers !== null,
     )
