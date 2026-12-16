@@ -1567,9 +1567,20 @@ export class GitService implements IGitService {
    * 22). The one caller is the change runner. A path may name a folder
    * (an entry removes or moves one as one item): it stands for every file
    * below it.
+   *
+   * `write` puts the files there. It runs under the same hold of the
+   * checkout as the commit, and is given the branch's last commit (null when
+   * it has none), so what it decided from that commit is still so. When it
+   * throws, nothing is committed.
    */
-  async commitQueuedChange(workspaceId: string, author: AuthUser, summary: string, paths: string[]): Promise<CommitAttribution | null> {
-    return this.commitBatch(workspaceId, author, summary, paths, false, true);
+  async commitQueuedChange(
+    workspaceId: string,
+    author: AuthUser,
+    summary: string,
+    paths: string[],
+    write?: (head: string | null) => Promise<void>,
+  ): Promise<CommitAttribution | null> {
+    return this.commitBatch(workspaceId, author, summary, paths, false, true, write);
   }
 
   /** `commitChanges`'s body. `gated` false leaves out the protected-branch write gate (see {@link commitAccessFiles}). */
@@ -1581,6 +1592,8 @@ export class GitService implements IGitService {
     gated: boolean,
     /** A path of `onlyPaths` may be a folder, holding every file below it. */
     foldersInScope = false,
+    /** Puts the files into the checkout, under the hold the commit is made in (see {@link commitQueuedChange}). */
+    write?: (head: string | null) => Promise<void>,
   ): Promise<CommitAttribution | null> {
     assertValidAuthor(user);
     const subject = summary?.trim();
@@ -1591,6 +1604,10 @@ export class GitService implements IGitService {
     return this.mutex.run(workspaceId, async () => {
       const cwd = await this.repoDir(workspaceId);
       const branch = await this.currentBranch(cwd);
+      if (write) {
+        const head = await this.git(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).then(({ stdout }) => stdout.trim() || null, () => null);
+        await write(head);
+      }
 
       // Nothing dirty → no-op (idempotent). Compute touched BEFORE `git add` so
       // the protected-branch gate sees the same path set `commit()` would.

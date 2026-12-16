@@ -58,6 +58,8 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner meeting a change that reached git',
     git(work, 'push', '-q', 'origin', 'HEAD:main');
     const workspaceId = `~repo-${name}~main`;
     let breakNext = false;
+    /** What happens, once, after the runner looked at the branch and before it writes: a pull, a merge. */
+    const beforeWrite: Array<() => void> = [];
     const commitCalls: Array<{ id: number; paths: string[] }> = [];
     const order: string[] = [];
     const headAsked: string[] = [];
@@ -79,7 +81,9 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner meeting a change that reached git',
       queue,
       checkoutDir: async () => work,
       bytes: async (_entry, blobId) => execFileSync('git', ['cat-file', 'blob', blobId], { cwd: work, stdio: ['ignore', 'pipe', 'ignore'] }),
-      commit: async (entry, paths) => {
+      commit: async (entry, paths, put) => {
+        beforeWrite.splice(0).forEach((happen) => happen());
+        await put(git(work, 'rev-parse', 'HEAD'));
         commitCalls.push({ id: entry.id, paths: [...paths] });
         if (breakNext) {
           breakNext = false;
@@ -93,11 +97,12 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner meeting a change that reached git',
         return git(work, 'rev-parse', 'HEAD');
       },
       meeting: {
-        // As the wiring: `git rev-parse HEAD:<path>` in the working copy, null on exit 1.
-        headBlob: async (_entry, repoPath) => {
+        head: async () => git(work, 'rev-parse', 'HEAD'),
+        // As the wiring: `git rev-parse <commit>:<path>` in the working copy, null on exit 1.
+        headBlob: async (_entry, repoPath, head) => {
           headAsked.push(repoPath);
           try {
-            return (await gitRunner.run(work, ['rev-parse', '--verify', '--quiet', `HEAD:${repoPath}`])).stdout.trim() || null;
+            return (await gitRunner.run(work, ['rev-parse', '--verify', '--quiet', `${head}:${repoPath}`])).stdout.trim() || null;
           } catch (err) {
             if ((err as { exitCode?: number }).exitCode === 1) return null;
             throw err;
@@ -148,6 +153,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner meeting a change that reached git',
       commitCalls,
       order,
       headAsked,
+      beforeWrite,
       breakCommitOnce: () => {
         breakNext = true;
       },
@@ -300,6 +306,51 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner meeting a change that reached git',
     expect(await queue.byId(id)).toMatchObject({ status: 'applied', attempts: 0, lastError: null });
     expect(r.remember).not.toHaveBeenCalled();
   }, PG_TEST_TIMEOUT);
+
+  it('a change that reaches the branch after the runner looked at it and before it writes is merged with, not written over', async () => {
+    const r = newRepo();
+    r.commitInGit({ 'p.md': 'one\ntwo\nthree\nfour\nfive\n' });
+    r.beforeWrite.push(() => void r.commitInGit({ 'p.md': 'one\ntwo\nthree\nfour\nFIVE\n' }, 'Pulled meanwhile'));
+    await r.save([{ operation: 'write', path: 'p.md', content: 'ONE\ntwo\nthree\nfour\nfive\n', baseBlobId: gitBlobIdOf('one\ntwo\nthree\nfour\nfive\n') }]);
+    await r.drain();
+    expect(r.shown('p.md')).toBe('ONE\ntwo\nthree\nfour\nFIVE\n');
+    expect(r.log().map((c) => c.message)).toEqual(['In git', 'Pulled meanwhile', 'Save']);
+    expect(r.conflict).not.toHaveBeenCalled();
+  });
+
+  it('leaves a conflicting item to its author once, though the branch moves again before the rest is written', async () => {
+    const r = newRepo();
+    r.commitInGit({ 'p.md': BASE });
+    r.commitInGit({ 'p.md': THEIRS });
+    r.beforeWrite.push(() => void r.commitInGit({ 'other.md': 'x' }, 'Pulled meanwhile'));
+    await r.save([
+      { operation: 'write', path: 'p.md', content: CLASH, baseBlobId: gitBlobIdOf(BASE) },
+      { operation: 'write', path: 'q.md', content: 'q' },
+    ]);
+    await r.drain();
+    expect(r.conflict).toHaveBeenCalledTimes(1);
+    expect(r.shown('p.md')).toBe(THEIRS);
+    expect(r.shown('q.md')).toBe('q');
+  });
+
+  // Windows makes no links without a privilege; CI runs this on Linux.
+  it.skipIf(process.platform === 'win32')('writes a file over a link and never through one', async () => {
+    const r = newRepo();
+    const outside = path.join(root, 'outside');
+    fs.mkdirSync(outside, { recursive: true });
+    fs.writeFileSync(path.join(outside, 'secret.txt'), 'untouched');
+    fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(r.work, 'note.md'));
+    fs.symlinkSync(outside, path.join(r.work, 'folder'));
+    git(r.work, 'add', '-A');
+    git(r.work, 'commit', '-q', '-m', 'Links');
+    await r.save([{ operation: 'write', path: 'note.md', content: 'a note' }]);
+    const through = await r.save([{ operation: 'write', path: 'folder/new.md', content: 'x' }]);
+    await r.drain();
+    expect(fs.readFileSync(path.join(outside, 'secret.txt'), 'utf-8')).toBe('untouched');
+    expect(r.shown('note.md')).toBe('a note');
+    expect(fs.readdirSync(outside)).toEqual(['secret.txt']);
+    expect((await queue.byId(through))!.status).toBe('failed');
+  });
 
   it('never asks headBlob for an item with no base, a blob-only write, a delete or a move', async () => {
     const r = newRepo();

@@ -44,6 +44,7 @@ import {
   SpaceSync,
   SpacesService,
   ensureManagedSpaceRepository,
+  personalSpaceErasure,
   type SpaceSummary,
   type SpaceView,
 } from '../modules/spaces/index.js';
@@ -2007,19 +2008,32 @@ async function buildCoreServices(
     projectAll: () => nodeProjection.projectAll().then(afterProjection(null)),
     beforeAll: () => kbStartupRunner.prepareOtherRepositories({ onlyNew: true }),
   });
+  /** What git calls `revision` in the checkout of `branch`, or null when there is no such thing. */
+  const revisionIn = async (branch: string, revision: string): Promise<string | null> => {
+    const workspace = await workspaceService.getOrCreateForBranch(branch);
+    const dir = path.join(await workspaceService.getWorkspacePath(workspace.id), kbDirName);
+    try {
+      return (await gitRunner.run(dir, ['rev-parse', '--verify', '--quiet', revision])).stdout.trim() || null;
+    } catch (err) {
+      // Exit 1 is git's "there is no such revision"; anything else is a failure to ask.
+      if ((err as { exitCode?: number }).exitCode === 1) return null;
+      throw err;
+    }
+  };
   const changeRunner = new ChangeRunner({
     queue: changeQueue,
     checkoutDir: async (entry) => {
       const workspace = await workspaceService.getOrCreateForBranch(entry.branch);
       return path.join(await workspaceService.getWorkspacePath(workspace.id), kbDirName);
     },
-    commit: (entry, paths) =>
+    commit: (entry, paths, write) =>
       versionControlService.commitQueuedChange(
         entry.workspaceId,
         { id: '', name: entry.author.name, email: entry.author.email, ...(entry.madeBy ? { madeBy: entry.madeBy } : {}) },
         // A commit's subject is one line of at most 200 characters.
         ((entry.message ?? '').split('\n')[0] ?? '').trim().slice(0, 200) || 'Update',
         paths.map((repoPath) => `${kbDirName}/${repoPath}`),
+        write,
       ),
     bytes: (entry, blobId) => storeObjectsOf(entry.branch).blob(blobId),
     // A default branch's entries. A draft's are its saves, which the bundler commits.
@@ -2030,17 +2044,8 @@ async function buildCoreServices(
     // A save whose file changed in git while it waited (a merge, a pull) is
     // merged with that change, or goes to its author as a draft (D21).
     meeting: {
-      headBlob: async (entry, repoPath) => {
-        const workspace = await workspaceService.getOrCreateForBranch(entry.branch);
-        const dir = path.join(await workspaceService.getWorkspacePath(workspace.id), kbDirName);
-        try {
-          return (await gitRunner.run(dir, ['rev-parse', '--verify', '--quiet', `HEAD:${repoPath}`])).stdout.trim() || null;
-        } catch (err) {
-          // Exit 1 is git's "no such path in that commit"; anything else is a failure to ask.
-          if ((err as { exitCode?: number }).exitCode === 1) return null;
-          throw err;
-        }
-      },
+      head: (entry) => revisionIn(entry.branch, 'HEAD^{commit}'),
+      headBlob: (entry, repoPath, head) => revisionIn(entry.branch, `${head}:${repoPath}`),
       merge: (base, ours, theirs) => mergeTexts(gitRunner, base, ours, theirs),
       remember: async (entry, text) => {
         await draftStoreOf(entry.branch).putContent(Buffer.from(text, 'utf-8'));
@@ -2661,6 +2666,14 @@ async function buildCoreServices(
     managedSignInErasure(secretsVaultService),
     // Files in transit: their records are in the shared state and name the account.
     agentTransferErasure([agentUploadStore, agentDownloadStore]),
+    personalSpaceErasure({
+      spaces: spaceStore,
+      principals: principalStore,
+      gone: async (spaceIds) => {
+        accessControl.rulesChanged(spaceIds);
+        await spaceDirectory.changed();
+      },
+    }),
   ]);
 
   // MCP (remote agent access). ExternalApiKeyService handles connection-key

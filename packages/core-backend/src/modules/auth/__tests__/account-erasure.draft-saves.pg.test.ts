@@ -139,7 +139,8 @@ describe.skipIf(!PG_ADMIN_URL)('account erasure and a draft\'s saves held in the
         const runner = new ChangeRunner({
           queue,
           checkoutDir: async () => dir,
-          commit: async (entry, paths) => {
+          commit: async (entry, paths, put) => {
+            await put(null);
             await run('git', ['add', '--', ...paths], { cwd: dir });
             const by = entry.madeBy ? ['-m', `Made-by: ${entry.madeBy.name} <${entry.madeBy.email}>`] : [];
             await run('git', ['-c', 'user.name=Hexis', '-c', 'user.email=hexis@x.io', 'commit', '-q', `--author=${entry.author.name} <${entry.author.email}>`, '-m', entry.message ?? 'Update', ...by], { cwd: dir });

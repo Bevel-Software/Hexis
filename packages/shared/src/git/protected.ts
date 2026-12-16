@@ -1,3 +1,5 @@
+import { gitBranchOf, isBranchRef } from './branch-ref.js';
+
 /**
  * The default branch + the set of protected branch slugs in the KB repo, and
  * their user-visible display names. Single source of truth for BOTH sides of
@@ -158,7 +160,7 @@ export function resolveBranchModel(model: BranchModel): BranchModelValue {
     defaultBranch: model.defaultBranch.trim(),
     protectedBranches: new Set(list),
     // A name may be a branch reference (`~key~branch`): what a person reads is made from the branch's own name.
-    displayNames: Object.freeze(Object.fromEntries(list.map((slug) => [slug, deriveDisplayName(slug.replace(/^~[^~]*~/, ''))]))),
+    displayNames: Object.freeze(Object.fromEntries(list.map((slug) => [slug, deriveDisplayName(gitBranchOf(slug))]))),
   });
 }
 
@@ -189,7 +191,7 @@ export function currentBranchModel(): BranchModelValue {
     };
   }
   const displayNames: Record<string, string> = { ...PROTECTED_BRANCH_DISPLAY_NAMES };
-  for (const ref of OTHER_REPOSITORY_DEFAULTS) displayNames[ref] = deriveDisplayName(ref.replace(/^~[^~]*~/, ''));
+  for (const ref of OTHER_REPOSITORY_DEFAULTS) displayNames[ref] = deriveDisplayName(gitBranchOf(ref));
   return {
     defaultBranch: DEFAULT_BRANCH,
     protectedBranches: new Set([...PROTECTED_BRANCHES, ...OTHER_REPOSITORY_DEFAULTS]),
@@ -208,7 +210,7 @@ let OTHER_REPOSITORY_DEFAULTS: readonly string[] = [];
  * through a change request. Called whenever the list of spaces is read.
  */
 export function configureOtherRepositoryDefaults(branchRefs: readonly string[]): void {
-  OTHER_REPOSITORY_DEFAULTS = [...new Set(branchRefs.filter((ref) => /^~[^~]+~.+/.test(ref)))].sort();
+  OTHER_REPOSITORY_DEFAULTS = [...new Set(branchRefs.filter((ref) => isBranchRef(ref) && gitBranchOf(ref) !== ''))].sort();
 }
 
 /**

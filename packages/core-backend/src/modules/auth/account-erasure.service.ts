@@ -12,6 +12,7 @@ export const BOT_ERASURE_REFUSAL =
   'This is a bot, not a person: it is retired when its definition is removed, and its row is kept for the history that names it.';
 import type { IChangeRequestReviewService } from '../version-control/index.js';
 import {
+  accessChanges,
   changeQueue,
   changeRequests,
   externalApiKeys,
@@ -86,8 +87,9 @@ export interface IErasureParticipant {
  *
  *  - Rows that ARE the user's personal data are hard-deleted: API/OAuth
  *    tokens, held file locks, the user row itself, and every registered
- *    participant's module-owned rows (chat threads incl. message memory,
- *    Microsoft connection, feedback, revalidation requests, upload tokens).
+ *    participant's module-owned rows (their personal spaces with every file
+ *    in them, chat threads incl. message memory, Microsoft connection,
+ *    feedback, revalidation requests, upload tokens).
  *    Deleting the user row cascades whatever FKs onto it with ON DELETE
  *    CASCADE (account links, watchlist sources/findings, connector configs,
  *    vault secrets); deleting a connection key cascades its usage metering.
@@ -262,6 +264,13 @@ export class AccountErasureService implements IAccountErasureService {
         .update(changeQueue)
         .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })
         .where(eq(changeQueue.authorEmailBidx, emailBidx));
+      // The record of changes to access rules keeps what was changed and loses
+      // whose address it was. A rule that still names the person is the
+      // knowledge base's own, and goes with the option to remove them from it.
+      await tx
+        .update(accessChanges)
+        .set({ principalEmail: null, principalEmailBidx: null })
+        .where(eq(accessChanges.principalEmailBidx, emailBidx));
       for (const table of [changeQueue, changeRequests, prMergeLog] as const) {
         await tx
           .update(table)

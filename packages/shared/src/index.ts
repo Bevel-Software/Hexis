@@ -27,6 +27,7 @@ export * from './hash/sha384.js';
 // Git
 export * from './git/types.js';
 export * from './git/pr.types.js';
+export * from './git/branch-ref.js';
 export * from './git/protected.js';
 export * from './git/branchAuthor.js';
 export * from './git/review.types.js';

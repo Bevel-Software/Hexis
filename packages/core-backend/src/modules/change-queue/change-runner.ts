@@ -23,6 +23,9 @@ const STALE_CLAIM_MS = 2 * 60_000;
 /** The entry this runner took is no longer its own. */
 class ClaimLost extends Error {}
 
+/** The branch got another commit between the look at it and the writing: the look is taken again. */
+class BranchMoved extends Error {}
+
 /** An entry is tried this many times in a row before it is left `failed`, holding its place. */
 const ATTEMPTS = 3;
 
@@ -31,10 +34,13 @@ export interface ChangeRunnerDeps {
   /** The folder the branch of this workspace is checked out in, made when it is not there. */
   checkoutDir: (entry: ChangeQueueEntry) => Promise<string>;
   /**
-   * Commit the paths the entry changed, as its author, and push. Answers the
-   * commit, or null when the working tree held nothing new.
+   * Run `write`, which puts the entry's files into the working tree, then
+   * commit the paths it changed, as its author, and push. Both under the
+   * checkout's one lock, so no pull or merge lands between them. `write` is
+   * given the branch's last commit. Answers the commit, or null when the
+   * working tree held nothing new.
    */
-  commit: (entry: ChangeQueueEntry, paths: string[]) => Promise<string | null>;
+  commit: (entry: ChangeQueueEntry, paths: string[], write: (head: string | null) => Promise<void>) => Promise<string | null>;
   /**
    * The bytes an entry's file names by blob id: a file that is not text has
    * them in the repository's objects, not in the entry (D29).
@@ -54,8 +60,10 @@ export interface ChangeRunnerDeps {
    * item is written as it is.
    */
   meeting?: {
-    /** The content id of the file at `repoPath` in the branch's last commit; null when it holds none. */
-    headBlob: (entry: ChangeQueueEntry, repoPath: string) => Promise<string | null>;
+    /** The branch's last commit; null when it has none. Read without the checkout's lock: `commit` hands `write` the one it holds, and the two are compared. */
+    head: (entry: ChangeQueueEntry) => Promise<string | null>;
+    /** The content id of the file at `repoPath` in the commit `head`; null when it holds none. */
+    headBlob: (entry: ChangeQueueEntry, repoPath: string, head: string) => Promise<string | null>;
     /** The three-way merge of two texts over what both started from; null when they conflict. */
     merge: (base: string, ours: string, theirs: string) => Promise<string | null>;
     /**
@@ -78,6 +86,23 @@ export interface ChangeRunnerDeps {
      */
     remember: (entry: ChangeQueueEntry, text: string) => Promise<void>;
   };
+}
+
+/**
+ * Where `repoPath` is in the working tree `dir`. Refused when a folder on the
+ * way is a symbolic link: a repository from a git host can hold one that
+ * leads out of it, onto this server's own files.
+ */
+async function placeIn(dir: string, repoPath: string): Promise<string> {
+  const parts = repoPath.split('/');
+  let at = dir;
+  for (const part of parts.slice(0, -1)) {
+    at = path.join(at, part);
+    if ((await fs.lstat(at).catch(() => null))?.isSymbolicLink()) {
+      throw new Error(`"${repoPath}" is reached through a symbolic link in the repository, which nothing is written through`);
+    }
+  }
+  return path.join(dir, ...parts);
 }
 
 /**
@@ -179,31 +204,51 @@ export class ChangeRunner {
   /** Put the entry's files into the working tree and commit them. `differs`: the branch does not hold what the entry said. */
   private async apply(entry: ChangeQueueEntry): Promise<{ commit: string | null; differs: boolean }> {
     const dir = await this.deps.checkoutDir(entry);
-    const at = (repoPath: string): string => path.join(dir, ...repoPath.split('/'));
-    const touched: string[] = [];
-    let differs = false;
-    for (const item of await this.deps.queue.itemsOf(entry.id)) {
-      const met = await this.meet(entry, item);
-      if (met !== 'as-it-is') differs = true;
-      // Git's version stays: nothing of this item is written.
-      if (met === 'conflict') continue;
-      await this.put(entry, met === 'as-it-is' ? item : { ...item, content: met.merged }, at);
-      touched.push(item.path, ...(item.newPath ? [item.newPath] : []));
+    const items = await this.deps.queue.itemsOf(entry.id);
+    /** Left to their author as a draft: once, however often the branch is looked at. */
+    const leftOut = new Set<number>();
+    for (;;) {
+      const head = (await this.deps.meeting?.head(entry)) ?? null;
+      const puts: ChangeQueueItem[] = [];
+      const touched: string[] = [];
+      let differs = leftOut.size > 0;
+      for (const [n, item] of items.entries()) {
+        // Git's version stays: nothing of this item is written.
+        if (leftOut.has(n)) continue;
+        const met = await this.meet(entry, item, head);
+        if (met !== 'as-it-is') differs = true;
+        if (met === 'conflict') {
+          leftOut.add(n);
+          continue;
+        }
+        puts.push(met === 'as-it-is' ? item : { ...item, content: met.merged });
+        touched.push(item.path, ...(item.newPath ? [item.newPath] : []));
+      }
+      if (touched.length === 0) return { commit: null, differs };
+      // Still this runner's, asked just before the commit: an entry taken back
+      // from a runner that was thought gone is the other runner's to commit.
+      if (!(await this.deps.queue.holds(entry))) throw new ClaimLost();
+      try {
+        const commit = await this.deps.commit(entry, touched, async (now) => {
+          if (this.deps.meeting && now !== head) throw new BranchMoved();
+          for (const item of puts) await this.put(entry, item, dir);
+        });
+        return { commit, differs };
+      } catch (err) {
+        if (!(err instanceof BranchMoved)) throw err;
+        log.info(`change ${entry.id}: the branch got another commit while the change was being prepared; it is looked at again.`);
+      }
     }
-    // Still this runner's, asked just before the commit: an entry taken back
-    // from a runner that was thought gone is the other runner's to commit.
-    if (touched.length > 0 && !(await this.deps.queue.holds(entry))) throw new ClaimLost();
-    return { commit: touched.length > 0 ? await this.deps.commit(entry, touched) : null, differs };
   }
 
   /**
    * What to do with a text whose file changed in git while its entry
    * waited: write it as it is, write the two merged, or leave git's.
    */
-  private async meet(entry: ChangeQueueEntry, item: ChangeQueueItem): Promise<'as-it-is' | 'conflict' | { merged: string }> {
+  private async meet(entry: ChangeQueueEntry, item: ChangeQueueItem, at: string | null): Promise<'as-it-is' | 'conflict' | { merged: string }> {
     const meeting = this.deps.meeting;
-    if (!meeting || item.operation !== 'write' || item.content == null || !item.baseBlobId) return 'as-it-is';
-    const head = await meeting.headBlob(entry, item.path);
+    if (!meeting || at === null || item.operation !== 'write' || item.content == null || !item.baseBlobId) return 'as-it-is';
+    const head = await meeting.headBlob(entry, item.path, at);
     // What it was made over is still there, the file is gone from git (the
     // save puts it back), or an earlier attempt already wrote this very text.
     if (head === null || head === item.baseBlobId || head === gitBlobIdOf(item.content)) return 'as-it-is';
@@ -227,22 +272,25 @@ export class ChangeRunner {
     return 'conflict';
   }
 
-  private async put(entry: ChangeQueueEntry, item: ChangeQueueItem, at: (repoPath: string) => string): Promise<void> {
+  private async put(entry: ChangeQueueEntry, item: ChangeQueueItem, dir: string): Promise<void> {
+    const at = await placeIn(dir, item.path);
     if (item.operation === 'write') {
-      await fs.mkdir(path.dirname(at(item.path)), { recursive: true });
+      await fs.mkdir(path.dirname(at), { recursive: true });
       // The text rides in the entry; a file that is not text is named by its blob.
       const bytes = item.content == null && item.blobId ? await this.deps.bytes(entry, item.blobId) : Buffer.from(item.content ?? '', 'utf-8');
-      await fs.writeFile(at(item.path), bytes);
+      // A link is replaced by the file, never written through: it may lead out of the repository.
+      if ((await fs.lstat(at).catch(() => null))?.isSymbolicLink()) await fs.rm(at);
+      await fs.writeFile(at, bytes);
       return;
     }
     if (item.operation === 'delete') {
-      await fs.rm(at(item.path), { recursive: true, force: true });
+      await fs.rm(at, { recursive: true, force: true });
       return;
     }
     // A move. Already where it goes (an attempt that broke after this): nothing to do.
-    const from = at(item.path);
-    const to = at(item.newPath!);
-    if (!(await fs.stat(from).then(() => true, () => false))) return;
+    const from = at;
+    const to = await placeIn(dir, item.newPath!);
+    if (!(await fs.lstat(from).then(() => true, () => false))) return;
     await fs.mkdir(path.dirname(to), { recursive: true });
     await fs.rename(from, to);
   }

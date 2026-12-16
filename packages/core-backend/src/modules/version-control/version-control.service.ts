@@ -1567,8 +1567,14 @@ export class VersionControlService implements IVersionControlService {
    * it goes out with the next push of the branch. Called by the change
    * runner alone (build note 22).
    */
-  async commitQueuedChange(workspaceId: string, author: AuthUser, summary: string, paths: string[]): Promise<string | null> {
-    const change = await this.git.commitQueuedChange(workspaceId, author, summary, paths);
+  async commitQueuedChange(
+    workspaceId: string,
+    author: AuthUser,
+    summary: string,
+    paths: string[],
+    write?: (head: string | null) => Promise<void>,
+  ): Promise<string | null> {
+    const change = await this.git.commitQueuedChange(workspaceId, author, summary, paths, write);
     if (!change) return null;
     await this.pushWithRecovery(workspaceId, branchForWorkspaceId(workspaceId), '(queued change)', author, { systemAuthorized: true }).catch(
       (err: unknown) => log.warn(`a queued change was committed on workspace=${workspaceId} but not pushed; it goes out with the next push:`, { err }),

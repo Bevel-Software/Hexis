@@ -905,7 +905,7 @@ export const repositories = pgTable('repositories', {
   // (`credentials`: ask for a new token). Null with no error.
   lastSyncErrorKind: text('last_sync_error_kind'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
-  createdBy: uuid('created_by').references(() => users.id),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
 }, (t) => ({
   keyUnq: uniqueIndex('repositories_key_unq').on(t.key),
   sourceCheck: check('repositories_source', sql`${t.source} IN ('managed', 'external')`),
@@ -990,7 +990,7 @@ export const nodes = pgTable('nodes', {
   version: integer('version').notNull().default(1),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
-  updatedBy: uuid('updated_by').references(() => users.id),
+  updatedBy: uuid('updated_by').references(() => users.id, { onDelete: 'set null' }),
   deletedAt: timestamp('deleted_at'),
 }, (t) => ({
   // One live node per path of a space.
@@ -1027,6 +1027,7 @@ export const spaces = pgTable('spaces', {
   // One line on what the space is for, shown on its card and in its settings.
   description: text('description').notNull().default(''),
   kind: text('kind').notNull().default('space'),
+  // No action on delete: erasing an account deletes its spaces first (`personalSpaceErasure`), and one missed stops it.
   ownerUserId: uuid('owner_user_id').references(() => users.id),
   repositoryId: uuid('repository_id').references(() => repositories.id, { onDelete: 'restrict' }),
   folder: text('folder').notNull().default(''),
@@ -1038,7 +1039,7 @@ export const spaces = pgTable('spaces', {
   // rows. Null: never, so the import runs once the space's nodes are there.
   accessImportedAt: timestamp('access_imported_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
-  createdBy: uuid('created_by').references(() => users.id),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
   deletedAt: timestamp('deleted_at'),
 }, (t) => ({
   // Names are compared without case: a space is the first part of a path.
@@ -1081,7 +1082,7 @@ export const nodeVersions = pgTable('node_versions', {
   content: text('content'),
   meta: jsonb('meta').notNull().default({}).$type<Record<string, unknown>>(),
   deleted: boolean('deleted').notNull().default(false),
-  savedBy: uuid('saved_by').references(() => users.id),
+  savedBy: uuid('saved_by').references(() => users.id, { onDelete: 'set null' }),
   savedAt: timestamp('saved_at').defaultNow().notNull(),
 }, (t) => ({
   pk: primaryKey({ columns: [t.nodeId, t.version] }),

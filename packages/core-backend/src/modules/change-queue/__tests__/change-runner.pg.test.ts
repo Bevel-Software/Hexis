@@ -46,7 +46,8 @@ const addAll = (cwd: string, paths: string[]): void => {
 };
 
 /** Add the paths, commit as the entry's author, push; the commit, or null when nothing changed. */
-const commitAs = async (repo: { work: string }, entry: ChangeQueueEntry, paths: string[]): Promise<string | null> => {
+const commitAs = async (repo: { work: string }, entry: ChangeQueueEntry, paths: string[], put: (head: string | null) => Promise<void>): Promise<string | null> => {
+  await put(null);
   addAll(repo.work, paths);
   if (git(repo.work, 'status', '--porcelain', '--untracked-files=no') === '') return null;
   git(repo.work, '-c', `user.name=${entry.author.name}`, '-c', `user.email=${entry.author.email}`, 'commit', '-q', '-m', entry.message ?? 'Update');
@@ -119,7 +120,8 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
       checkoutDir: async () => work,
       // A file that is not text: its bytes, by blob id, from the objects of the checkout (3cbd4729c).
       bytes: async (_entry: ChangeQueueEntry, blobId: string) => execFileSync('git', ['cat-file', 'blob', blobId], { cwd: work }),
-      commit: async (entry: ChangeQueueEntry, paths: string[]): Promise<string | null> => {
+      commit: async (entry: ChangeQueueEntry, paths: string[], put: (head: string | null) => Promise<void>): Promise<string | null> => {
+        await put(null);
         repo.commits.push({ id: entry.id, paths: [...paths] });
         repo.breakCommit(entry);
         addAll(work, paths);
@@ -320,7 +322,8 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
       queue,
       checkoutDir: async () => repo.work,
       bytes: noBytes,
-      commit: async (entry, paths) => {
+      commit: async (entry, paths, put) => {
+        await put(null);
         repo.commits.push({ id: entry.id, paths });
         addAll(repo.work, paths);
         git(repo.work, '-c', 'user.name=Ann', '-c', 'user.email=ann@x.io', 'commit', '-q', '-m', entry.message ?? '');
@@ -379,7 +382,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
       await repo.runner.drain(repo.workspaceId);
       expect(history(repo)).toEqual([]);
       // A new process: its first slow look.
-      const fresh = new ChangeRunner({ queue, bytes: noBytes, checkoutDir: async () => repo.work, commit: (entry, paths) => commitAs(repo, entry, paths) });
+      const fresh = new ChangeRunner({ queue, bytes: noBytes, checkoutDir: async () => repo.work, commit: (entry, paths, put) => commitAs(repo, entry, paths, put) });
       await fresh.drainAll();
       expect(history(repo).map((c) => c.message)).toEqual(['Left half-taken', 'Behind it']);
       expect((await queue.byId(left))!.status).toBe('applied');
@@ -388,7 +391,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
 
     it('not at a later call of the same runner', async () => {
       const repo = newRepo();
-      const runner = new ChangeRunner({ queue, bytes: noBytes, checkoutDir: async () => repo.work, commit: (entry, paths) => commitAs(repo, entry, paths) });
+      const runner = new ChangeRunner({ queue, bytes: noBytes, checkoutDir: async () => repo.work, commit: (entry, paths, put) => commitAs(repo, entry, paths, put) });
       await runner.drainAll();
       const id = await save(repo, 'Taken', [write('f/a.md', 'a')]);
       expect((await queue.claimNext(repo.workspaceId))!.id).toBe(id);
@@ -417,13 +420,13 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
         queue,
         checkoutDir: async () => repo.work,
         bytes: noBytes,
-        commit: async (entry, paths) => {
+        commit: async (entry, paths, put) => {
           calls.push(entry.id);
           if (entry.id === first && calls.filter((id) => id === first).length === 1) {
             inside();
             await gate;
           }
-          return commitAs(repo, entry, paths);
+          return commitAs(repo, entry, paths, put);
         },
       });
       const running = live.drain(repo.workspaceId);
@@ -432,9 +435,9 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
         queue,
         checkoutDir: async () => repo.work,
         bytes: noBytes,
-        commit: async (entry, paths) => {
+        commit: async (entry, paths, put) => {
           calls.push(entry.id);
-          return commitAs(repo, entry, paths);
+          return commitAs(repo, entry, paths, put);
         },
       });
       await started.drainAll();
@@ -460,9 +463,9 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
         queue,
         bytes: noBytes,
         checkoutDir: async () => repo.work,
-        commit: (entry, paths) => {
+        commit: (entry, paths, put) => {
           commits.push(entry.id);
-          return commitAs(repo, entry, paths);
+          return commitAs(repo, entry, paths, put);
         },
       });
       await fresh.drainAll();
@@ -482,9 +485,9 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
         queue,
         bytes: noBytes,
         checkoutDir: async () => repo.work,
-        commit: (entry, paths) => {
+        commit: (entry, paths, put) => {
           commits.push(entry.id);
-          return commitAs(repo, entry, paths);
+          return commitAs(repo, entry, paths, put);
         },
       });
       await fresh.drainAll();
@@ -516,9 +519,9 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
           await gate;
           return repo.work;
         },
-        commit: (entry, paths) => {
+        commit: (entry, paths, put) => {
           slowCommits.push(entry.id);
-          return commitAs(repo, entry, paths);
+          return commitAs(repo, entry, paths, put);
         },
         committed: async (entry) => {
           slowTold.push(entry.id);
@@ -528,7 +531,7 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
       await reached;
       // Its claim grows old: another runner takes the entry back and commits it.
       await claimedAgo(id, 3 * 60_000);
-      const other = new ChangeRunner({ queue, bytes: noBytes, checkoutDir: async () => repo.work, commit: (entry, paths) => commitAs(repo, entry, paths) });
+      const other = new ChangeRunner({ queue, bytes: noBytes, checkoutDir: async () => repo.work, commit: (entry, paths, put) => commitAs(repo, entry, paths, put) });
       await other.drainAll();
       const settled = (await queue.byId(id))!;
       expect(settled.status).toBe('applied');
@@ -572,11 +575,11 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
           }
           return repo.work;
         },
-        commit: (entry, paths) => commitAs(repo, entry, paths),
+        commit: (entry, paths, put) => commitAs(repo, entry, paths, put),
       });
       const running = live.drain(repo.workspaceId);
       await reached;
-      const started = new ChangeRunner({ queue, bytes: noBytes, checkoutDir: async () => repo.work, commit: (entry, paths) => commitAs(repo, entry, paths) });
+      const started = new ChangeRunner({ queue, bytes: noBytes, checkoutDir: async () => repo.work, commit: (entry, paths, put) => commitAs(repo, entry, paths, put) });
       await started.drainAll();
       // Nothing: the first entry is the live runner's, and the second waits behind it.
       expect(history(repo).map((c) => c.message)).toEqual([]);
@@ -614,7 +617,8 @@ describe.skipIf(!PG_ADMIN_URL)('ChangeRunner over real git', () => {
         queue: racing,
         checkoutDir: async () => repo.work,
         bytes: noBytes,
-        commit: async (entry, paths) => {
+        commit: async (entry, paths, put) => {
+          await put(null);
           addAll(repo.work, paths);
           git(repo.work, '-c', 'user.name=Ann', '-c', 'user.email=ann@x.io', 'commit', '-q', '-m', entry.message ?? '');
           git(repo.work, 'push', '-q', 'origin', 'HEAD:main');

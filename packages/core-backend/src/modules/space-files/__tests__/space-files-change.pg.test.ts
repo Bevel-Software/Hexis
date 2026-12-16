@@ -400,7 +400,8 @@ describe.skipIf(!PG_ADMIN_URL)('SpaceFiles.change: the runner applies grouped en
       queue: h.queue,
       checkoutDir: async (entry) => work.get(entry.workspaceId)!,
       bytes: async (_entry, blobId) => h.blobs.get(blobId)!,
-      commit: async (entry, paths) => {
+      commit: async (entry, paths, put) => {
+        await put(null);
         const dir = work.get(entry.workspaceId)!;
         for (const p of paths) {
           try {

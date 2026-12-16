@@ -61,9 +61,14 @@ export class SpaceSync {
     if (outcome?.outcome === 'updated' || outcome?.outcome === 'up-to-date') {
       await this.deps.repositories.recordSync(repository.id, { commit: outcome.to, error: null });
     } else {
+      const said = failure ?? (outcome?.outcome === 'error' ? outcome.error : null);
+      // What git said, and which files conflict, are for the log: everyone who
+      // may open the space reads the recorded sentence.
+      if (said !== null) log.warn(`the repository "${repository.key}" could not be brought up to its host: ${said}`);
+      if (outcome?.outcome === 'conflict') log.warn(`the repository "${repository.key}" conflicts with its host in: ${outcome.conflictedPaths.join(', ')}`);
       await this.deps.repositories.recordSync(repository.id, {
-        error: failure ?? problemOf(outcome, repository.defaultBranch),
-        errorKind: failure !== null ? kindOfFailure(failure) : kindOf(outcome),
+        error: said !== null ? sentenceOfFailure(said) : problemOf(outcome, repository.defaultBranch),
+        errorKind: said !== null ? kindOfFailure(said) : kindOf(outcome),
       });
     }
     // Whatever the exchange came to: the nodes follow what the branch holds now.
@@ -114,14 +119,20 @@ function kindOfFailure(text: string): RepositorySyncErrorKind {
   return 'other';
 }
 
+/** The failure as a fixed sentence: what git said can name this server's folders. */
+function sentenceOfFailure(text: string): string {
+  const { kind, cause } = classifyGitFailure(text);
+  return kind === 'unknown' || kind === 'step-failed'
+    ? 'The repository could not be brought up to date. The server log has the full error.'
+    : cause;
+}
+
 function kindOf(outcome: BranchSyncOutcome | undefined): RepositorySyncErrorKind {
   switch (outcome?.outcome) {
     case 'conflict':
       return 'conflict';
     case 'remote-gone':
       return 'branch-gone';
-    case 'error':
-      return kindOfFailure(outcome.error);
     default:
       return 'other';
   }
@@ -130,9 +141,7 @@ function kindOf(outcome: BranchSyncOutcome | undefined): RepositorySyncErrorKind
 function problemOf(outcome: BranchSyncOutcome | undefined, branch: string): string {
   switch (outcome?.outcome) {
     case 'conflict':
-      return `Changes made here and in the repository touch the same files: ${outcome.conflictedPaths.join(', ')}.`;
-    case 'error':
-      return outcome.error;
+      return 'Changes made here and in the repository touch the same files.';
     case 'remote-gone':
       return `The branch "${branch}" is no longer in the repository.`;
     default:

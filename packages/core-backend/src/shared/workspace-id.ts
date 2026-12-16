@@ -1,3 +1,5 @@
+import { repositoryKeyOfBranch } from '@bevel-software/platform-shared';
+
 /**
  * The branch ↔ workspace-directory naming convention. Workspaces are
  * per-branch (one on-disk clone per branch name), and the workspace id IS the
@@ -37,72 +39,18 @@
  */
 export const PRIMARY_REPOSITORY_KEY = 'primary';
 
-const REPOSITORY_KEY_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
-
-/** Whether `key` may name a repository: lowercase letters, digits and inner hyphens, at most 40 characters. */
-export function isRepositoryKey(key: string): boolean {
-  return REPOSITORY_KEY_RE.test(key);
-}
-
-/** A branch reference taken apart: the repository it is in, and its name in git. */
-export interface BranchRefParts {
-  repositoryKey: string;
-  /** The branch's name as git knows it. */
-  branch: string;
-}
-
-/** The reference of the git branch `branch` in the repository `repositoryKey`: `~<key>~<name>`. */
-export function branchRefFor(repositoryKey: string, branch: string): string {
-  return `~${repositoryKey}~${branch}`;
-}
-
-/**
- * The repository and the git branch a reference names. Anything else (a bare
- * git name, or a `~` with no well-formed key after it) names no repository:
- * `repositoryKey` is `''`, the whole string is the branch, and the caller's
- * own lookup fails with its normal not-found path.
- */
-export function partsOfBranchRef(ref: string): BranchRefParts {
-  if (ref.startsWith('~')) {
-    const end = ref.indexOf('~', 1);
-    if (end > 0) {
-      const repositoryKey = ref.slice(1, end);
-      if (isRepositoryKey(repositoryKey)) return { repositoryKey, branch: ref.slice(end + 1) };
-    }
-  }
-  return { repositoryKey: '', branch: ref };
-}
-
-const REF_PREFIX_IN_TEXT = /~[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?~(?=[A-Za-z0-9])/g;
-
-/**
- * `text` with every branch reference in it as a person names the branch: the
- * git name, with no repository part. For a sentence written for a person or
- * an agent (a refusal, a notice), never for a value code reads back.
- */
-export function withPlainBranchNames(text: string): string {
-  return text.includes('~') ? text.replace(REF_PREFIX_IN_TEXT, '') : text;
-}
-
-/** Whether `ref` is a branch reference: it names a repository. */
-export function isBranchRef(ref: string): boolean {
-  return partsOfBranchRef(ref).repositoryKey !== '';
-}
-
-/** The name git knows the referenced branch by. What every git command, ref path and remote is given. */
-export function gitBranchOf(ref: string): string {
-  return partsOfBranchRef(ref).branch;
-}
-
-/** The key of the repository a branch reference is in. */
-export function repositoryKeyOfBranch(ref: string): string {
-  return partsOfBranchRef(ref).repositoryKey;
-}
-
-/** The reference of the git branch `branch` in the same repository as `ref`. */
-export function siblingBranchRef(ref: string, branch: string): string {
-  return branchRefFor(repositoryKeyOfBranch(ref), branch);
-}
+// The grammar of a reference is the app's too, so it lives in the shared package.
+export {
+  branchRefFor,
+  gitBranchOf,
+  isBranchRef,
+  isRepositoryKey,
+  partsOfBranchRef,
+  repositoryKeyOfBranch,
+  siblingBranchRef,
+  withPlainBranchNames,
+  type BranchRefParts,
+} from '@bevel-software/platform-shared';
 
 /**
  * Map a branch name to the directory that contains its workspace clone.
