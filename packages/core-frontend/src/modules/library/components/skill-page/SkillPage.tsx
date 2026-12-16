@@ -22,6 +22,7 @@ import { useWorkspace, kbFileUrl, useFileNav, useFileNodeId, useNodeIdNav, useWo
 import { DeletedFileNotice } from '../../../workspace/components/DeletedFileNotice';
 import { useGit } from '../../../git';
 import { FileHistoryPanel } from '../../../git/components/FileHistoryPanel';
+import { useUnsavedNavigationGuardSetter } from '../../../../core/unsaved-navigation-context';
 import { cancelPullRequest } from '../../../pr';
 import { useFileAccess, offersManageAccess } from '../../../access';
 import { proposeChange, suggestionBranchFor, listSkillAccessRequests, reconcileSkillAccessRequest } from '../../services/library.api';
@@ -559,6 +560,23 @@ export function SkillPage({
   });
   const [draft, setDraft] = useState<string | null>(null);
   if (!editing && draft !== null) setDraft(null);
+
+  // The editor's unsaved text holds in-app navigation the way the Knowledge
+  // editor's dirty flag does: leaving the page asks first. `describe` reads
+  // the open file through the ref, by the guard contract in
+  // unsaved-navigation-context (the provider keeps the first guard object
+  // while the editor stays dirty).
+  const dirtyDraft = editing && draft !== null;
+  const setUnsavedGuard = useUnsavedNavigationGuardSetter();
+  const draftFileRef = useRef(fileRepoPath);
+  useEffect(() => {
+    draftFileRef.current = fileRepoPath;
+  }, [fileRepoPath]);
+  useEffect(() => {
+    if (!dirtyDraft) return;
+    setUnsavedGuard({ describe: () => draftFileRef.current });
+    return () => setUnsavedGuard(null);
+  }, [dirtyDraft, setUnsavedGuard]);
 
   /**
    * A heading's citation deep-link — the file's KNOWLEDGE URL plus `#slug`,

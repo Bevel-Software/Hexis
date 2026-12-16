@@ -13,6 +13,7 @@ import { KbPageHeader } from './KbPageHeader';
 import { useOpenChangeRequests } from '../hooks/useOpenChangeRequests';
 import { Banner, Button, IconButton, Surface, useFocusHandoff } from '../../../shared/components';
 import { displayFileName, fileNameTooltip, isAccessRulesFile } from '../utils/display-file-name';
+import { useUnsavedNavigationGuardSetter } from '../../../core/unsaved-navigation-context';
 import { useGit } from '../../git';
 import { LayoutContext } from '../../layout';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -304,6 +305,22 @@ export function FileViewer() {
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
   }, [hasUnsavedWork]);
+
+  // The same signal the beforeunload handler arms, held for in-app
+  // navigation too: while the editor has unsaved work, leaving the page asks
+  // first. `describe` reads the open path through the ref the lock hook
+  // keeps current, by the guard contract in unsaved-navigation-context.
+  const setUnsavedGuard = useUnsavedNavigationGuardSetter();
+  useEffect(() => {
+    if (!hasUnsavedWork) return;
+    setUnsavedGuard({
+      describe: () =>
+        openFilePathRef.current
+          ? displayFileName(openFilePathRef.current, kbDirName)
+          : 'this page',
+    });
+    return () => setUnsavedGuard(null);
+  }, [hasUnsavedWork, setUnsavedGuard, kbDirName]);
 
   // If the agent writes while the user has unsaved edits, keep the manual buffer
   // intact and defer the pending preview until the user explicitly reviews it.

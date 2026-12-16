@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Routes, Route, useLocation, useNavigationType } from 'react-router-dom';
+import { MemoryRouter, Routes, Route, useLocation, useNavigationType, useNavigate, type Location } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { PAGE_HEADER_TESTID } from '../../../../shared/theme/header';
 import type {
@@ -156,7 +156,8 @@ import { AuthContext, type AuthContextValue } from '../../../auth/state/auth.con
 import { OpenChangeRequestsContext } from '../../state/open-change-requests.context';
 import { OPEN_COMPARISON_EVENT } from '../../../../core/events';
 import { AppRegistryContext, makeRegistry, type FileRendererDef } from '../../../../core/registry';
-import { Dialog } from '../../../../shared/components';
+import { ConfirmProvider, Dialog } from '../../../../shared/components';
+import { UnsavedNavigationProvider } from '../../../../core/unsaved-navigation';
 import type { FileRendererProps } from '../renderers';
 
 let injectPendingFromTest: ((value?: string) => void) | null = null;
@@ -207,6 +208,12 @@ function makeGit(
  * navigation — the URL is the observable contract, and this makes it
  * assertable without a route tree.
  */
+/** The in-app leave that the unsaved-changes guard asks about. */
+function GuardNavButton({ to }: { to: string }) {
+  const navigate = useNavigate();
+  return <button type="button" onClick={() => navigate(to)}>leave-page</button>;
+}
+
 function LocationEcho() {
   const location = useLocation();
   const navigationType = useNavigationType();
@@ -239,6 +246,12 @@ function ViewerHarness({
   onSaveFile,
   routeSearch,
   renderers,
+  /**
+   * When set, wrap the tree in the confirm dialog the unsaved-changes guard
+   * asks through, and add a button that navigates to this path: the in-app
+   * leave the guard holds while the editor has unsaved text.
+   */
+  unsavedGuardNav,
 }: {
   initialContent?: string;
   /** What git reports about itself; the history views need `'ready'`. */
@@ -283,6 +296,8 @@ function ViewerHarness({
   routeSearch?: string;
   /** Renderers a deployment registers, as the enterprise overlay's `.html` one. */
   renderers?: FileRendererDef[];
+  /** See `unsavedGuardNav` above. */
+  unsavedGuardNav?: string;
 }) {
   const [openFileContent, setOpenFileContent] = useState(initialContent);
   const [savedContent, setSavedContent] = useState(initialContent);
@@ -418,6 +433,7 @@ function ViewerHarness({
                   <button type="button" onClick={() => setPendingFileContent(pendingValue)}>
                     Inject pending
                   </button>
+                  {unsavedGuardNav && <GuardNavButton to={unsavedGuardNav} />}
                   <FileViewer />
                   <LocationEcho />
                 </OpenChangeRequestsContext.Provider>
@@ -425,6 +441,23 @@ function ViewerHarness({
           </GitContext.Provider>
         </WorkspaceContext.Provider>
       </AuthContext.Provider>
+  );
+  // The wiring test asks through the real confirm dialog, under the real
+  // hold provider, in the shell's shape: router, then the providers, then
+  // <Routes location={routeLocation}>. Above Routes is what lets the provider
+  // hold the route while the question is open; inside the route element it
+  // would unmount with it.
+  const routes = (routeLocation?: Location) => (
+    <Routes location={routeLocation}>
+      <Route path="/workspace/:branch/*" element={tree} />
+    </Routes>
+  );
+  const wired = unsavedGuardNav ? (
+    <ConfirmProvider>
+      <UnsavedNavigationProvider>{routes}</UnsavedNavigationProvider>
+    </ConfirmProvider>
+  ) : (
+    routes()
   );
   const routed = (
     <MemoryRouter
@@ -446,9 +479,7 @@ function ViewerHarness({
           : `/workspace/${encodeURIComponent(urlBranch)}`,
       ]}
     >
-      <Routes>
-        <Route path="/workspace/:branch/*" element={tree} />
-      </Routes>
+      {wired}
     </MemoryRouter>
   );
   return renderers ? (
@@ -874,6 +905,30 @@ describe('FileViewer', () => {
     );
     // No write of the unsaved text happened on the way out.
     expect(saved).toEqual([]);
+  });
+
+  // The unsaved-changes guard (core/unsaved-navigation) hooks the same dirty
+  // state the beforeunload test above arms: with unsaved text in the editor,
+  // an in-app navigation asks first, and staying keeps the typed text.
+  it('asks before an in-app navigation leaves unsaved text, and staying keeps it', async () => {
+    const user = userEvent.setup();
+    render(
+      <ViewerHarness initialContent="Base content" captureTyped unsavedGuardNav="/elsewhere" />,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const textarea = await screen.findByRole('textbox');
+    await user.type(textarea, ' and more');
+
+    await user.click(screen.getByRole('button', { name: 'leave-page' }));
+    // The question names the file, and the file page is still the one shown.
+    expect(await screen.findByText(/Foo\.md are not saved/)).toBeInTheDocument();
+    expect(screen.getByTestId('location').textContent).toBe('/workspace/alice%2Fdraft');
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    // Staying: the address is back on the file page and the text survives.
+    await waitFor(() => expect(screen.queryByText(/are not saved/)).toBeNull());
+    expect(screen.getByTestId('location').textContent).toBe('/workspace/alice%2Fdraft');
+    expect(screen.getByRole('textbox')).toHaveValue('Base content and more');
   });
 
   // WP1 regression. The document column moved: the viewer pane used to be
