@@ -179,6 +179,23 @@ describe('LibraryProvider', () => {
       });
       expect(status).toBe('Key saved');
     });
+
+    it('waits for the tab to be visible before a credential event reloads', async () => {
+      const reload = vi.fn();
+      dataMock.useLibraryData.mockReturnValue(emptyData(reload));
+      const visibility = vi.spyOn(document, 'visibilityState', 'get');
+      visibility.mockReturnValue('hidden');
+      const view = render(<LibraryProvider>x</LibraryProvider>);
+      await act(async () => undefined);
+      act(() => { window.dispatchEvent(new Event(TOOL_CREDENTIALS_STALE_EVENT)); });
+      await act(async () => { await settled(); });
+      expect(reload).not.toHaveBeenCalled();
+      visibility.mockReturnValue('visible');
+      act(() => document.dispatchEvent(new Event('visibilitychange')));
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+      view.unmount();
+      visibility.mockRestore();
+    });
   });
 
   it('waits for the tab to be visible before a stale event reloads', async () => {
