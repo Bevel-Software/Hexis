@@ -46,8 +46,18 @@ const listingRecord = (oid: string, size: number, path: string): Buffer =>
 
 const hexOid = (i: number): string => i.toString(16).padStart(40, '0');
 
-/** A runner that answers only what the delivery service asks for on this path. */
-function stubRunner(files: Map<string, Buffer>, listing: Buffer, index: Buffer): IGitRunner {
+/**
+ * A runner that answers only what the delivery service asks for on this path.
+ * `reads` counts every CONTENT blob served (never the index blob), so a test
+ * can prove git was left untouched, e.g. a refusal raised from the listing
+ * alone.
+ */
+function stubRunner(
+  files: Map<string, Buffer>,
+  listing: Buffer,
+  index: Buffer,
+  reads: { blobs: number } = { blobs: 0 },
+): IGitRunner {
   return {
     run: async (_cwd: string, args: string[], opts: { input?: string }) => {
       const [cmd, sub, spec] = args as [string, string, string | undefined];
@@ -55,6 +65,7 @@ function stubRunner(files: Map<string, Buffer>, listing: Buffer, index: Buffer):
         if (spec.endsWith(':marketplace-index.json')) return { stdout: index, stderr: '' };
         const bytes = files.get(spec);
         if (!bytes) throw new Error(`stub holds no blob ${spec}`);
+        reads.blobs += 1;
         return { stdout: bytes, stderr: '' };
       }
       if (cmd === 'cat-file' && sub === '--batch') {
@@ -64,6 +75,7 @@ function stubRunner(files: Map<string, Buffer>, listing: Buffer, index: Buffer):
           if (!bytes) throw new Error(`stub holds no blob ${oid}`);
           parts.push(Buffer.concat([Buffer.from(`${oid} blob ${bytes.length}\n`, 'utf-8'), bytes, Buffer.from('\n')]));
         }
+        reads.blobs += 1;
         return { stdout: Buffer.concat(parts), stderr: '' };
       }
       if (cmd === 'ls-tree' && sub === '-r') return { stdout: listing, stderr: '' };
@@ -72,9 +84,14 @@ function stubRunner(files: Map<string, Buffer>, listing: Buffer, index: Buffer):
   } as unknown as IGitRunner;
 }
 
-function serviceFor(files: Map<string, Buffer>, listing: Buffer, index: Buffer): MarketplaceDeliveryService {
+function serviceFor(
+  files: Map<string, Buffer>,
+  listing: Buffer,
+  index: Buffer,
+  reads?: { blobs: number },
+): MarketplaceDeliveryService {
   const heads: MarketplaceHeadSource = { headFor: async () => ({ namespace: 'u-user-x', sha: SHA }) };
-  return new MarketplaceDeliveryService(heads, stubRunner(files, listing, index), '/stub/marketplace.git');
+  return new MarketplaceDeliveryService(heads, stubRunner(files, listing, index, reads), '/stub/marketplace.git');
 }
 
 /** The refusal the service must raise, read back field by field. */
@@ -155,11 +172,14 @@ describe('marketplace delivery bounds', () => {
       files.set(oid, Buffer.from('x'));
       records.push(listingRecord(oid, 1, `plugins/gtm/f${i}.txt`));
     }
+    const reads = { blobs: 0 };
     const err = await refusalOf(
-      serviceFor(files, Buffer.concat(records), indexBytes()).content(USER, { commit: SHA, path: 'plugins/gtm' }),
+      serviceFor(files, Buffer.concat(records), indexBytes(), reads).content(USER, { commit: SHA, path: 'plugins/gtm' }),
     );
     expect(err.status).toBe(500);
     expect(err.message).toMatch(new RegExp(`${MARKETPLACE_CONTENT_MAX_FILES}-file bound`));
+    // The refusal was settled from the listing alone: no blob was read.
+    expect(reads.blobs).toBe(0);
   });
 
   it('refuses a folder past the decoded-bytes bound, from the listing, before any blob is read', async () => {
@@ -173,11 +193,14 @@ describe('marketplace delivery bounds', () => {
       listingRecord('b'.repeat(40), MARKETPLACE_CONTENT_MAX_DECODED_BYTES, 'plugins/gtm/big.bin'),
       listingRecord('c'.repeat(40), 1, 'plugins/gtm/tail.txt'),
     ]);
+    const reads = { blobs: 0 };
     const err = await refusalOf(
-      serviceFor(files, listing, indexBytes()).content(USER, { commit: SHA, path: 'plugins/gtm' }),
+      serviceFor(files, listing, indexBytes(), reads).content(USER, { commit: SHA, path: 'plugins/gtm' }),
     );
     expect(err.status).toBe(500);
     expect(err.message).toMatch(new RegExp(`${MARKETPLACE_CONTENT_MAX_DECODED_BYTES}-byte content bound`));
+    // The refusal was settled from the listing alone: no blob was read.
+    expect(reads.blobs).toBe(0);
   });
 
   it('refuses an index file past its byte bound, before parsing it', async () => {
