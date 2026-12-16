@@ -252,6 +252,47 @@ describe('GitService.mergeChangeRequest - the skill publication gate', () => {
     expect((err as Error).message).toContain('Repair the repository and retry');
   });
 
+  it('unwinds the mid-merge checkout when the publication gate refuses', async () => {
+    const { upstream, baseWsId, baseRepo } = await seed(root);
+    await pushFeatureBranch(root, upstream, 'alice/unwind', async (dir) => {
+      await fs.mkdir(path.join(dir, 'Skills/Sales/bad'), { recursive: true });
+      await fs.writeFile(
+        path.join(dir, 'Skills/Sales/bad/SKILL.md'),
+        `---\nname: bad\ndescription: ${longDescription}\n---\nbody\n`,
+      );
+    });
+    const git = serviceWithGate(baseWsId, baseRepo);
+    const err = await git
+      .mergeChangeRequest(baseWsId, 'alice/unwind', BASE, { subject: 'Unwind (#8)', body: 'x' }, USER)
+      .then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(SkillValidationError);
+    // The shared checkout is not left mid-merge: no MERGE_HEAD, nothing
+    // staged, so the next operation on it starts from a clean tree.
+    const mergeHead = await execFileAsync('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd: baseRepo })
+      .then(() => 'present', () => 'absent');
+    expect(mergeHead).toBe('absent');
+    const { stdout: status } = await execFileAsync('git', ['status', '--porcelain'], { cwd: baseRepo });
+    expect(status.trim()).toBe('');
+  });
+
+  it('does not judge the skills root itself as a skill folder', async () => {
+    const { upstream, baseWsId, baseRepo } = await seed(root);
+    await pushFeatureBranch(root, upstream, 'alice/rootstray', async (dir) => {
+      // A stray file at the skills root is not inside a skill folder: whatever
+      // it contains, it must not refuse a merge that touches a real skill.
+      await fs.writeFile(path.join(dir, 'Skills', 'SKILL.md'), invalidSkill);
+      await fs.writeFile(
+        path.join(dir, 'Skills/Sales/rfi/SKILL.md'),
+        validSkill.replace('Does one thing well.', 'Does one thing well, now with fewer steps.'),
+      );
+    });
+    const git = serviceWithGate(baseWsId, baseRepo);
+    const err = await git
+      .mergeChangeRequest(baseWsId, 'alice/rootstray', BASE, { subject: 'Root stray (#9)', body: 'x' }, USER)
+      .then(() => null, (e: unknown) => e);
+    expect(err).toBeNull();
+  });
+
   it('judges the STAGED bytes: malformed UTF-8 in the index is refused, not mangled', async () => {
     const { upstream, baseWsId, baseRepo } = await seed(root);
     await pushFeatureBranch(root, upstream, 'alice/binary', async (dir) => {
