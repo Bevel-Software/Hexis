@@ -116,18 +116,11 @@ async function renderLibrary(
   fixtureSkills = skills,
   page: React.ReactNode = <Gallery />,
   fixturePlugins = plugins,
+  fixtureTools = [tool('weather', 'Weather')],
 ) {
   vi.mocked(useLibraryData).mockReturnValue({
     skills: fixtureSkills,
-    tools: [{
-      slug: 'weather',
-      name: 'Weather',
-      path: 'Tools/weather.tool',
-      type: 'inline',
-      setup: null,
-      canWrite: false,
-      variables: [],
-    }],
+    tools: fixtureTools,
     pendingSkills: [],
     pendingTools: [],
     ownedSkills: new Set(fixtureSkills.map(({ name }) => name)),
@@ -195,6 +188,18 @@ function skillOrder() {
     const id = button.getAttribute('data-testid');
     return id?.startsWith('library-card-skill-') ? [id] : [];
   });
+}
+
+function toolOrder() {
+  return band('Tools').getAllByRole('button').flatMap((button) => {
+    const id = button.getAttribute('data-testid');
+    return id?.startsWith('library-card-integration-') ? [id] : [];
+  });
+}
+
+/** One `.tool` manual in the catalog, by its slug and display name. */
+function tool(slug: string, name: string) {
+  return { slug, name, path: `Tools/${slug}.tool`, type: 'inline' as const, setup: null, canWrite: false, variables: [] };
 }
 
 const usageTitle = /^Last \d+ days/;
@@ -306,6 +311,43 @@ describe('Library skill usage', () => {
     expect(band(section).queryByRole('button', { name: showFewer })).not.toBeInTheDocument();
     expect(heading).toHaveFocus();
     expect(order()).toHaveLength(5);
+  });
+
+  it('shows the forced A–Z order in the sort toggle while a search is active', async () => {
+    const user = userEvent.setup();
+    await renderLargeLibrary();
+    const sort = within(screen.getByRole('group', { name: 'Sort by' }));
+    const mostUsed = sort.getByRole('button', { name: 'Most used' });
+    const alphabetic = sort.getByRole('button', { name: 'A–Z' });
+    expect(mostUsed).toHaveAttribute('aria-pressed', 'true');
+
+    await user.type(screen.getByRole('textbox', { name: 'Search' }), 'a');
+    // A search forces A–Z, so the pressed state follows the effective sort.
+    expect(alphabetic).toHaveAttribute('aria-pressed', 'true');
+    expect(mostUsed).toHaveAttribute('aria-pressed', 'false');
+    // And a click changes nothing while the search holds the order.
+    await user.click(mostUsed);
+    expect(alphabetic).toHaveAttribute('aria-pressed', 'true');
+    expect(mostUsed).toHaveAttribute('aria-pressed', 'false');
+
+    await user.clear(screen.getByRole('textbox', { name: 'Search' }));
+    expect(mostUsed).toHaveAttribute('aria-pressed', 'true');
+    expect(alphabetic).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('shows tools in A–Z order under a search, like the skills', async () => {
+    const user = userEvent.setup();
+    await renderLibrary(
+      Response.json(skillUsage), skills, <Gallery />, plugins,
+      [tool('weather', 'Weather'), tool('atlas', 'Atlas'), tool('archery', 'Archery')],
+    );
+    expect(toolOrder()).toEqual(
+      ['weather', 'atlas', 'archery'].map((slug) => `library-card-integration-${slug}`),
+    );
+    await user.type(screen.getByRole('textbox', { name: 'Search' }), 'a');
+    expect(toolOrder()).toEqual(
+      ['archery', 'atlas', 'weather'].map((slug) => `library-card-integration-${slug}`),
+    );
   });
 
   it('changes the order without changing which lists are expanded', async () => {
