@@ -166,7 +166,8 @@ describe('POST /api/sync — body and result', () => {
     const res = await post(base, { headers: { authorization: `Bearer ${SECRET}` } });
     expect(res.status).toBe(200);
     expect(sync).toHaveBeenCalledWith(expect.objectContaining({ branches: 'all' }));
-    expect(await res.json()).toEqual(SYNCED);
+    // A branch of the repository from before spaces is answered by git's own name, as it always was.
+    expect(await res.json()).toEqual({ ...SYNCED, results: [{ ...SYNCED.results[0], branch: 'main' }] });
   });
 
   it('an explicit body names the branches', async () => {

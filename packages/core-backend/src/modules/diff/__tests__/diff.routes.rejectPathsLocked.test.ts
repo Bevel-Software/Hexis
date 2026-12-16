@@ -57,9 +57,9 @@ describe('rejectPathsLocked', () => {
     expect(h.draftWriter).not.toHaveBeenCalled();
   });
 
-  it('puts nothing back where there is no draft writer (a default branch has no plan to keep)', async () => {
+  it('is refused where there is no draft writer: nothing was put back, and it says so', async () => {
     const h = harness({ noWriter: true });
-    await expect(reject(h, ['knowledge-base/a.md'])).resolves.toBeUndefined();
+    await expect(reject(h, ['knowledge-base/a.md'])).rejects.toThrow('No changes were made.');
     expect(h.writeFiles).not.toHaveBeenCalled();
   });
 

@@ -192,13 +192,12 @@ describe.skipIf(!PG_ADMIN_URL)('personal skills in the marketplace tree', () => 
     }
   });
 
-  it('still compiles the shared tree when the reader throws', async () => {
+  it('compiles nothing for a person whose own skills cannot be read: a tree without them would take them away', async () => {
     const ada = await account('ada');
     const broken: PersonalSkillsReader = { of: async () => { throw new Error('database down'); } };
     const c = compiler(broken);
-    expect(await c.sourceCommit({ userEmail: ada })).toBe(HEAD);
-    const tree = await c.compileFor({ userEmail: ada });
-    expect(text(tree, `${LEFTOVERS}/pitch/SKILL.md`)).toContain('Shared pitch.');
+    await expect(c.sourceCommit({ userEmail: ada })).rejects.toThrow('database down');
+    await expect(c.compileFor({ userEmail: ada })).rejects.toThrow('database down');
   });
 
   it('a binary file bundled with a personal skill does not break the person\'s whole tree', async () => {
