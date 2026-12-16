@@ -240,4 +240,23 @@ describe('marketplace delivery bounds', () => {
       expect(err.message, label).toMatch(/v1 shape/);
     }
   });
+
+  it('refuses a truncated listing: an unterminated record would silently hide files', async () => {
+    // git terminates every `ls-tree -z` record with NUL. If the listing ever
+    // ends without one, a record was truncated or corrupted, and parsing it
+    // as-is would serve the folder with files missing.
+    const files = new Map([
+      ['b'.repeat(40), Buffer.from('hi')],
+      ['c'.repeat(40), Buffer.from('yo')],
+    ]);
+    const listing = Buffer.concat([
+      listingRecord('b'.repeat(40), 2, 'plugins/gtm/a.txt'),
+      listingRecord('c'.repeat(40), 2, 'plugins/gtm/b.txt'),
+    ]).subarray(0, -1); // drop the final NUL: the last record is now unterminated
+    const err = await refusalOf(
+      serviceFor(files, listing, indexBytes()).content(USER, { commit: SHA, path: 'plugins/gtm' }),
+    );
+    expect(err.status).toBe(500);
+    expect(err.message).toMatch(/truncated|unterminated|record/i);
+  });
 });
