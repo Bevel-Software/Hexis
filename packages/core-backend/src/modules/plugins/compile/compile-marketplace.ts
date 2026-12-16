@@ -342,7 +342,7 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
     // hexis-only `.tool` manuals under their extension folder.
     if (p.folder) {
       // The catalog scans the whole plugins root, so an inline skill need not
-      // sit in `skills/` — and the folder copy below would ship its files
+      // sit in `skills/`, and the folder copy below would ship its files
       // whatever the validation said. A folder the standard refused is
       // excluded here, so a withheld skill reaches no bundle by any path.
       const refused = [...withheld].filter((w) => w.startsWith(`${p.folder}/`));

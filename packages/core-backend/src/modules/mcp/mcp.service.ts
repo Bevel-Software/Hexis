@@ -1073,8 +1073,8 @@ export class McpService {
       // invalid one holds the name too but is invisible to that list, so
       // the read settles it: `skill_invalid` keeps the name for the
       // workspace's skill, and the refusal below (the failed rules,
-      // recorded as a read) is the answer. Anything else the probe says —
-      // not-found, a read that fails — leaves the platform's text standing.
+      // recorded as a read) is the answer. Anything else the probe says,
+      // not-found or a read that fails, leaves the platform's text standing.
       // A workspace skill the listing DOES show is read like any other
       // prompt, and a read that fails there is a failed read, never a
       // reason to serve the platform's text.
