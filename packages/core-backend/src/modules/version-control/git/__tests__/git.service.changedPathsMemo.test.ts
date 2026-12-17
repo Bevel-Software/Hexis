@@ -220,14 +220,37 @@ describe('a change request is diffed once per pair of commits', () => {
     expect(spawnLog).toEqual([]);
   });
 
-  it('answers what it has read while a merge holds the workspace', async () => {
-    await svc.readChangedPathsTogether(workspaceId, [{ baseBranch: 'main', headBranch: 'feature' }]);
+  it('lists and opens a request, and an applied one, while a merge holds the workspace', async () => {
+    await runGit(other, ['merge', '--no-ff', '-m', 'one (#7)', 'origin/feature']);
+    await fs.writeFile(path.join(other, 'later.md'), 'later\n');
+    await runGit(other, ['add', '-A']);
+    await runGit(other, ['commit', '-m', 'later']);
+    await runGit(other, ['push', 'origin', 'HEAD:refs/heads/next']);
+    await runGit(repo, ['fetch', 'origin']);
+    const sha = async (rev: string) => (await execFileAsync('git', ['rev-parse', rev], { cwd: repo })).stdout.trim();
+    const baseSha = await sha('origin/main');
+    const headSha = await sha('origin/feature');
+    const applied = { mergeSha: await sha('origin/next~1'), number: 7 };
+
     let release!: () => void;
     const held = mutex.run(workspaceId, () => new Promise<void>((resolve) => (release = resolve)));
     try {
+      // The list's reads.
       const got = await svc.changedPathsAndPairsForPr(workspaceId, 'main', 'feature', { fetch: false });
       expect(got.paths).toEqual(['one.md']);
       expect(await svc.changedPathsForPr(workspaceId, 'main', 'feature', { fetch: false })).toEqual(['one.md']);
+      // An open request's page.
+      expect(await svc.resolvePrShas(workspaceId, 'main', 'feature', { fetch: false })).toEqual({ baseSha, headSha });
+      const files = await svc.changedFilesForPr(workspaceId, 'main', 'feature', { at: { baseSha, headSha } });
+      expect(files.map((f) => f.path)).toEqual(['one.md']);
+      expect(files[0]!.patch).toContain('+one');
+      expect(await svc.forkPointForPr(workspaceId, { baseSha, headSha })).toEqual({ mergeBaseSha: baseSha, behind: false });
+      expect(await svc.pathsChangedBetween(workspaceId, baseSha, headSha)).toEqual(['one.md']);
+      expect(await svc.readFileAtForkPoint(workspaceId, 'main', baseSha, 'knowledge-base/base.md')).toBe('base\n');
+      // An applied one's.
+      expect(await svc.appliedChangeShas(workspaceId, applied)).toEqual({ baseSha, headSha });
+      expect((await svc.changedFilesOfAppliedChange(workspaceId, applied)).map((f) => f.path)).toEqual(['one.md']);
+      expect((await svc.changedPathsAndPairsOfAppliedChange(workspaceId, applied)).paths).toEqual(['one.md']);
     } finally {
       release();
       await held;
