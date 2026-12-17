@@ -1,7 +1,5 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { addCollection } from '@iconify/react'
-import materialIconTheme from '@iconify-json/material-icon-theme/icons.json'
 import './index.css'
 import {
   CoreAppShell,
@@ -9,8 +7,6 @@ import {
   loadServerConfig,
   renderConfigFailure,
 } from '@bevel-software/platform-core-frontend'
-
-addCollection(materialIconTheme)
 
 /**
  * Core-only registry: no extra contributions — the shell runs the core
