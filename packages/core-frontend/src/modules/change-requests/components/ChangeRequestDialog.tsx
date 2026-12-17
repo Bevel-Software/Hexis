@@ -1556,7 +1556,7 @@ export function ChangeRequestDialog({
                 // bytes on the checked-out tree are not the request's, and a
                 // screenshot the request adds is not there at all (`?ref=` in
                 // TODOS.md).
-                <MarkdownDiffViewer payload={mdPayload} />
+                <MarkdownDiffViewer payload={mdPayload} alwaysShowFrontmatter />
               ) : (
               <MarkedFile
                 diff={diff}
