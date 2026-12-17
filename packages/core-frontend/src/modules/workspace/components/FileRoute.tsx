@@ -226,6 +226,30 @@ export function FileRoute({ canonicalize = true }: { canonicalize?: boolean } = 
 
     let cancelled = false;
     const branchKnown = currentBranch !== null;
+
+    /**
+     * A 404 on a path URL can name a skill FOLDER: a folder has no bytes to
+     * read, so its `SKILL.md` on the same branch is the page the link meant.
+     * Open that and put it in the URL. True when it opened. An id URL, or a
+     * path whose last segment has a dot (`Missing.md`, `SKILL.md`), names a
+     * file, not a folder.
+     */
+    const openSkillFile = async (): Promise<boolean> => {
+      if (segmentIsId || basename(pathFromUrl.replace(/\/$/, '')).includes('.')) return false;
+      const skillPath = `${pathFromUrl.replace(/\/$/, '')}/SKILL.md`;
+      try {
+        await addTab(skillPath);
+      } catch {
+        return false;
+      }
+      if (cancelled) return true;
+      setError(null);
+      navigate(
+        `${location.pathname.replace(/\/$/, '')}/SKILL.md${location.search}${location.hash}`,
+        { replace: true },
+      );
+      return true;
+    };
     // BOTH the workspace and the status it reported have to be on the URL's
     // branch. They are two different facts:
     //   - `workspaceBranch` is what `workspaceId` IS (decoded straight off the
@@ -347,7 +371,9 @@ export function FileRoute({ canonicalize = true }: { canonicalize?: boolean } = 
           if (pathFromUrl && denied.includes(pathFromUrl)) {
             setError({ kind: 'file-denied', path: pathFromUrl });
           } else if (pathFromUrl && dropped.includes(pathFromUrl)) {
-            setError({ kind: 'file-missing', path: pathFromUrl });
+            if (!(await openSkillFile()) && !cancelled) {
+              setError({ kind: 'file-missing', path: pathFromUrl });
+            }
           } else {
             setError(null);
           }
@@ -384,7 +410,9 @@ export function FileRoute({ canonicalize = true }: { canonicalize?: boolean } = 
           trace('add-tab:failed', { cancelled, ...describeError(err) });
           if (cancelled) return;
           if (err instanceof WorkspaceApiError && err.status === 404) {
-            setError({ kind: 'file-missing', path: pathFromUrl });
+            if (!(await openSkillFile()) && !cancelled) {
+              setError({ kind: 'file-missing', path: pathFromUrl });
+            }
           } else if (err instanceof WorkspaceApiError && err.status === 403) {
             setError({ kind: 'file-denied', path: pathFromUrl });
           } else if (err instanceof WorkspaceApiError && err.status === 410) {
