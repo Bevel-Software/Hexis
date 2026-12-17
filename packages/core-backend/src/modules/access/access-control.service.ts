@@ -1,5 +1,9 @@
 import { refAtCommit } from '../../shared/ref-at-commit.js';
-import { canonicalWorkspaceId, workspaceIdForBranch } from '../../shared/workspace-id.js';
+import {
+  canonicalWorkspaceId,
+  branchForWorkspaceId,
+  workspaceIdForBranch,
+} from '../../shared/workspace-id.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -47,6 +51,7 @@ import type { ISignal } from '../../contracts/state/index.js';
 import {
   AccessConfigError,
   AccessUnreadableError,
+  BranchNotKnowledgeBaseError,
   synthesizePluginPrincipals,
   GROUPS_YAML,
   SYNCED_GROUPS_YAML,
@@ -1775,7 +1780,9 @@ export class AccessControlService implements IAccessControl {
      * `deploymentOwners`: the fixtures that construct this service directly
      * run on the default layout.
      */
-    private readonly kb: Pick<KbContext, 'layout'> = { layout: DEFAULT_KB_LAYOUT },
+    private readonly kb: Pick<KbContext, 'layout'> & Partial<Pick<KbContext, 'defaultBranch'>> = {
+      layout: DEFAULT_KB_LAYOUT,
+    },
     /**
      * How much of the commits' trees the at-ref models may hold (see
      * `TREE_INDEX_MAX_PATHS`, `TREE_INDEX_BUDGET`). The defaults are the
@@ -1962,7 +1969,7 @@ export class AccessControlService implements IAccessControl {
       this.branches.delete(workspaceId);
       this.branches.set(workspaceId, holder);
     } else {
-      holder = { state: this.buildRules(place), pending: [], snapshot: place.snapshot, accessSaved: place.fromFiles };
+      holder = { state: this.buildRules(workspaceId, place), pending: [], snapshot: place.snapshot, accessSaved: place.fromFiles };
       this.branches.set(workspaceId, holder);
       while (this.branches.size > AccessControlService.MAX_BRANCHES) {
         const oldest = this.branches.keys().next().value;
@@ -2024,13 +2031,13 @@ export class AccessControlService implements IAccessControl {
   ): Promise<BranchRules> {
     const paths = new Set<string>();
     for (const change of changes) {
-      if (change.kind === 'unknown') return this.buildRules(place);
+      if (change.kind === 'unknown') return this.buildRules(workspaceId, place);
       if (change.kind === 'paths') {
         for (const p of change.paths) paths.add(p);
         continue;
       }
       const moved = await this.pathsBetween(place.gitDir, change.from, change.to);
-      if (moved === null) return this.buildRules(place);
+      if (moved === null) return this.buildRules(workspaceId, place);
       this.ownEntriesMemo.forget(workspaceId, moved);
       for (const p of moved) paths.add(p);
     }
@@ -3117,13 +3124,21 @@ export class AccessControlService implements IAccessControl {
    * Throws as the model has always thrown: `AccessConfigError` for a missing
    * or malformed `roles.yaml`, and whatever a failed read throws.
    */
-  private async buildRules(place: AccessPlace): Promise<BranchRules> {
+  private async buildRules(workspaceId: string, place: AccessPlace): Promise<BranchRules> {
     const { repoDir, files } = place;
     const pluginsDir = this.kb.layout.pluginsDir;
     const texts = new Map<string, RuleText>();
     try {
       texts.set('roles.yaml', await files.readText(path.join(repoDir, 'roles.yaml')));
     } catch {
+      // Every tool and route reads its access model here, so a branch that is
+      // not a knowledge base at all gets its clear 409 here. On the default
+      // branch a missing roles.yaml stays a config bug (500).
+      const branch = branchForWorkspaceId(workspaceId);
+      const { defaultBranch } = this.kb;
+      if (defaultBranch !== undefined && branch !== defaultBranch) {
+        throw new BranchNotKnowledgeBaseError(branch, defaultBranch);
+      }
       throw new AccessConfigError([`roles.yaml not found in ${this.kbDirName}/`]);
     }
     // Groups are read forgivingly (`deriveModel`): a groups source that is

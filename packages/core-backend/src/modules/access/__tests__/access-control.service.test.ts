@@ -6,7 +6,11 @@ import os from 'node:os';
 
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
 import { AccessControlService } from '../access-control.service.js';
-import { AccessConfigError } from '../../access-model/access-errors.js';
+import {
+  AccessConfigError,
+  BranchNotKnowledgeBaseError,
+} from '../../access-model/access-errors.js';
+import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 
 const PROCESS_MAP_DIR = 'knowledge-base';
 
@@ -320,6 +324,55 @@ describe('AccessControlService', () => {
     await expect(
       svc.canWrite(workspaceId, 'razvan@bevel.software', 'Knowledge/Foo.md'),
     ).rejects.toBeInstanceOf(AccessConfigError);
+  });
+
+  it('a branch other than the default one without roles.yaml is a 409 that names the default branch', async () => {
+    // A repository's own `main` beside the knowledge-base branch: a tool call
+    // there named the wrong branch, so the answer is a 4xx, not a 500.
+    const { workspaceDir } = await seedWorkspace(root, workspaceId);
+    const svc = new AccessControlService(
+      stubWorkspaceService(workspaceId, workspaceDir),
+      PROCESS_MAP_DIR,
+      new NodeFs(),
+      [],
+      undefined,
+      { layout: DEFAULT_KB_LAYOUT, defaultBranch: 'feat/hexis' },
+    );
+    const err = await svc
+      .canRead(workspaceId, 'razvan@bevel.software', 'Knowledge/Foo.md')
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BranchNotKnowledgeBaseError);
+    // Still an AccessConfigError: every "no rules on this tree" check holds.
+    expect(err).toBeInstanceOf(AccessConfigError);
+    const e = err as BranchNotKnowledgeBaseError;
+    expect(e.status).toBe(409);
+    expect(e.message).toBe(
+      `Branch "${workspaceId}" is not a Hexis knowledge base: it has no roles.yaml. ` +
+        'Use the default branch "feat/hexis", or a branch made from it.',
+    );
+    expect(e.payload).toMatchObject({
+      kind: 'branch-not-knowledge-base',
+      branch: workspaceId,
+      defaultBranch: 'feat/hexis',
+    });
+  });
+
+  it('the default branch without roles.yaml stays a config error (500)', async () => {
+    const { workspaceDir } = await seedWorkspace(root, workspaceId);
+    const svc = new AccessControlService(
+      stubWorkspaceService(workspaceId, workspaceDir),
+      PROCESS_MAP_DIR,
+      new NodeFs(),
+      [],
+      undefined,
+      { layout: DEFAULT_KB_LAYOUT, defaultBranch: workspaceId },
+    );
+    const err = await svc
+      .canRead(workspaceId, 'razvan@bevel.software', 'Knowledge/Foo.md')
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AccessConfigError);
+    expect(err).not.toBeInstanceOf(BranchNotKnowledgeBaseError);
+    expect((err as AccessConfigError).status).toBe(500);
   });
 
   it('drops unknown-role entries from access.md instead of throwing', async () => {

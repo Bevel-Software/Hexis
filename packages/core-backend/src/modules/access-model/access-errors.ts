@@ -235,13 +235,37 @@ export class AccessUnreadableError extends VersionControlDomainError {
 export class AccessConfigError extends VersionControlDomainError {
   readonly errors: string[];
 
-  constructor(errors: string[]) {
-    super(
-      `Access-control config is invalid: ${errors.join('; ')}`,
-      500,
-      { accessConfigErrors: errors },
-    );
+  constructor(
+    errors: string[],
+    message = `Access-control config is invalid: ${errors.join('; ')}`,
+    status = 500,
+    payload: Record<string, unknown> = {},
+  ) {
+    super(message, status, { ...payload, accessConfigErrors: errors });
     this.name = 'AccessConfigError';
     this.errors = errors;
+  }
+}
+
+/**
+ * Thrown when a branch other than the default one has no `roles.yaml`: the
+ * branch is not a Hexis knowledge base (a repository's own `main` beside the
+ * knowledge-base branch, say). The caller named the wrong branch, so this is
+ * a 409 that names the default branch, not a 500. Still an
+ * `AccessConfigError`, so every check for "no rules on this tree" holds.
+ */
+export class BranchNotKnowledgeBaseError extends AccessConfigError {
+  constructor(
+    readonly branch: string,
+    readonly defaultBranch: string,
+  ) {
+    super(
+      ['roles.yaml not found'],
+      `Branch "${branch}" is not a Hexis knowledge base: it has no roles.yaml. ` +
+        `Use the default branch "${defaultBranch}", or a branch made from it.`,
+      409,
+      { kind: 'branch-not-knowledge-base', branch, defaultBranch },
+    );
+    this.name = 'BranchNotKnowledgeBaseError';
   }
 }
