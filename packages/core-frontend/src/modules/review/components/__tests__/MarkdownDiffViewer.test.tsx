@@ -397,3 +397,25 @@ describe('MarkdownDiffViewer', () => {
     });
   });
 });
+
+describe('MarkdownDiffViewer: a file that did not change', () => {
+  const skill = '---\nname: "my-skill"\ndescription: Checks the gate\n---\n\n';
+
+  it('hides the unchanged header by default', () => {
+    render(<MarkdownDiffViewer payload={payload(skill, skill)} />);
+    expect(screen.queryByText('my-skill')).not.toBeInTheDocument();
+  });
+
+  it('shows the header and says there is no body when asked to show the whole file', () => {
+    render(<MarkdownDiffViewer payload={payload(skill, skill)} alwaysShowFrontmatter />);
+    expect(screen.getByText('my-skill')).toBeInTheDocument();
+    expect(screen.getByText('Checks the gate')).toBeInTheDocument();
+    expect(screen.getByText('This file has no text below its header.')).toBeInTheDocument();
+  });
+
+  it('does not say the body is empty when it has text', () => {
+    const doc = `${skill}# Steps\n`;
+    render(<MarkdownDiffViewer payload={payload(doc, doc)} alwaysShowFrontmatter />);
+    expect(screen.queryByText('This file has no text below its header.')).not.toBeInTheDocument();
+  });
+});
