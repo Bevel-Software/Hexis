@@ -1932,12 +1932,14 @@ async function buildCoreServices(
     },
     write: async (spaceId, path, text) => {
       const at = await inRepository(spaceId, path);
+      if (at) await workspaceService.writeFile(at.wsId, at.wsPath, text, { author: { name: BOT_NAME, email: BOT_EMAIL } });
+    },
+    // As the platform, one change to the space's nodes; git follows.
+    together: async (spaceId, paths, make) => {
+      const at = await inRepository(spaceId, paths[0]!);
       if (!at) return;
-      // As the platform, one change to the file's node; git follows.
-      const platform = { name: BOT_NAME, email: BOT_EMAIL };
-      await workspaceService.changeTogether(at.wsId, at.wsPath, platform, `Give ${path} an id of its own`, () =>
-        workspaceService.writeFile(at.wsId, at.wsPath, text, { author: platform }),
-      );
+      const message = paths.length === 1 ? `Give ${paths[0]} an id of its own` : `Give ${paths.length} pages an id of their own`;
+      await workspaceService.changeTogether(at.wsId, at.wsPath, { name: BOT_NAME, email: BOT_EMAIL }, message, make);
     },
   });
   const afterProjection =
