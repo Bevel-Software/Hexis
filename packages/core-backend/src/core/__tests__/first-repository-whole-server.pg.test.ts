@@ -152,9 +152,11 @@ async function existingDeployment() {
   const repository = join(hosted, 'kb.git');
   await run('git', ['clone', '-q', '--bare', seed, repository]);
   const host = await gitHost(hosted, USERNAME, TOKEN);
-  const { db, url: databaseUrl, close } = await openMigratedScratchDb('hexis_first_repo');
+  // One key for the server and for this suite's own handle: the row's username is encrypted.
+  const secretsEncKey = randomBytes(32).toString('base64');
+  const { db, url: databaseUrl, close } = await openMigratedScratchDb('hexis_first_repo', { piiKey: secretsEncKey });
   stops.push(close);
-  return { root, repository, repositoryUrl: `${host.url}/kb.git`, host, db, databaseUrl, secretsEncKey: randomBytes(32).toString('base64') };
+  return { root, repository, repositoryUrl: `${host.url}/kb.git`, host, db, databaseUrl, secretsEncKey };
 }
 type Deployment = Awaited<ReturnType<typeof existingDeployment>>;
 

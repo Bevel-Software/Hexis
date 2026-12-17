@@ -25,7 +25,7 @@ import {
   parseYamlSubset,
   roleNameProblem,
 } from '../access-model/index.js';
-import type { DraftGroup, DraftRole, RolesGroupsDraft } from './roles-groups.contract.js';
+import type { DraftGroup, DraftRole, PrincipalKind, RolesGroupsDraft } from './roles-groups.contract.js';
 
 export interface RoleContent {
   name: string;
@@ -122,6 +122,24 @@ export function parseGroupContent(text: string): Parsed<GroupContent> {
   }
   if (errors.length > 0) return { ok: false, errors };
   return { ok: true, value: { name: shape.value.name, members } };
+}
+
+/** The content without the person, or the same text when it does not list them. Null for a text that names them and cannot be read. */
+export function withoutMember(kind: PrincipalKind, text: string | null, email: string): string | null {
+  const person = canonicalEmail(email);
+  if (text === null || !text.toLowerCase().includes(person)) return text;
+  if (kind === 'role') {
+    const role = parseRoleContent(text);
+    if (!role.ok) return null;
+    return role.value.members.includes(person)
+      ? emitRoleContent({ ...role.value, members: role.value.members.filter((member) => member !== person) })
+      : text;
+  }
+  const group = parseGroupContent(text);
+  if (!group.ok) return null;
+  return group.value.members.includes(person)
+    ? emitGroupContent({ ...group.value, members: group.value.members.filter((member) => member !== person) })
+    : text;
 }
 
 function sameList(a: readonly string[], b: readonly string[]): boolean {

@@ -22,6 +22,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The deployment setting that records where groups come from. */
 export const GROUPS_SOURCE_SETTING = 'groupsSource';
 
+/** One writer of roles and groups at a time, on every server-worker, until the transaction ends. */
+export async function lockRolesGroups(tx: DbExecutor): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext('roles-groups'))`);
+}
+
 /**
  * Roles and groups in the database: each is a node of kind `role` or `group`
  * with no space, its content the text of `principal-content.ts`, and a group
@@ -72,7 +77,7 @@ export class DbRolesGroupsStore implements IRolesGroupsStore {
     const actor: RolesGroupsActor = { id: by.id !== null && UUID.test(by.id) ? by.id : null };
     return this.db.transaction(async (tx) => {
       // One change at a time across every server-worker: each reads the set it then writes over.
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('roles-groups'))`);
+      await lockRolesGroups(tx);
       const before = await this.read(tx);
       const { change, value } = await decide(before);
       const nodeWas = new Map(before.principals.map((node) => [node.nodeId, node]));
@@ -117,7 +122,7 @@ export class DbRolesGroupsStore implements IRolesGroupsStore {
    */
   async rebuildIndex(): Promise<void> {
     await this.db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('roles-groups'))`);
+      await lockRolesGroups(tx);
       await this.index.rebuild(await this.read(tx), null, tx);
     });
   }

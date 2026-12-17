@@ -4953,6 +4953,12 @@ export class VersionControlService implements IVersionControlService {
     // committed first, OUTSIDE the lifecycle locks, which guard creating,
     // deleting and opening requests on these branches.
     await this.settleWrites(sourceBranch);
+    // The target's too: one committed and not pushed yet has the merge refused
+    // (`requireCleanTarget`). One that cannot be committed does not stop the
+    // merge, which does not need it.
+    if (this.kb.isDefaultBranch(targetBranch)) {
+      await this.settleWrites(targetBranch).catch((err: unknown) => log.warn(`merging into ${targetBranch} with a change of it still waiting:`, { err }));
+    }
 
     // Under the lifecycle lock of BOTH branches, the same protocol
     // `openChangeRequest` follows — and for the same window. That method holds
