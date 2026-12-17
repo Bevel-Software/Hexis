@@ -913,6 +913,24 @@ export function accessMdSelfEntries(text: string): Record<Verb, ParsedEntry[]> |
 }
 
 /**
+ * A hand-edited entry such as `- "Team A"`. The subset parser keeps the
+ * quotes, so the entry would name a principal that does not exist and grant
+ * nobody. Full YAML (the node-frontmatter fallback) removes them, so every
+ * entry loop does too. Only a pair of matching outer quotes with no quote of
+ * the same kind inside is removed; anything else is left for the entry
+ * parser, so the two parse paths stay in agreement.
+ */
+function unquoteEntry(raw: YamlValue): YamlValue {
+  if (typeof raw !== 'string') return raw;
+  const t = raw.trim();
+  const q = t[0];
+  if (t.length >= 2 && (q === '"' || q === "'") && t.endsWith(q) && !t.slice(1, -1).includes(q)) {
+    return t.slice(1, -1);
+  }
+  return raw;
+}
+
+/**
  * Parse one `access.md`'s FOLDER rules into its per-verb entry lists.
  *
  * Two formats (see {@link accessMdDeclaresBodyRules}): when the body declares
@@ -972,7 +990,7 @@ export function parseAccessFile(
     }
     const list: ParsedEntry[] = [];
     for (const raw of value) {
-      const result = parseAccessEntry(raw);
+      const result = parseAccessEntry(unquoteEntry(raw));
       if (!result.ok) {
         errors.push(`${relativePath}: ${result.error}`);
         continue;
@@ -1157,7 +1175,7 @@ export function parseOwnAccessEntries(text: string): OwnEntries | null {
     const verb = key as Verb;
     const list: ParsedEntry[] = [];
     for (const raw of raws) {
-      const result = parseAccessEntry(raw);
+      const result = parseAccessEntry(unquoteEntry(raw));
       if (result.ok) list.push(result.entry);
     }
     entries[verb] = list;
