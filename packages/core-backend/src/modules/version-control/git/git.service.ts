@@ -1334,11 +1334,14 @@ export class GitService implements IGitService {
    * Reset the file's working-tree state to HEAD — used when a write
    * partially completed but the surrounding flow can't commit it
    * (validator was advisory so this is rare, but op-throws + push-
-   * blocked-by-access-control still hit this path). Tracked files
-   * `git checkout HEAD --` reverts to the committed content; untracked
-   * files (a half-written new file) are deleted outright. Either way
-   * the working tree returns to a clean state so the next acquirer
-   * doesn't inherit half-finished bytes.
+   * blocked-by-access-control still hit this path). The comparison is
+   * against HEAD, not the index: a failed commit can leave the path
+   * staged. A path in HEAD: `git checkout HEAD --` resets index and
+   * working tree to the committed content. A path that is staged but not
+   * in HEAD: only its index entry is removed (`git rm --cached`); the
+   * bytes on disk stay, because they can be a never-committed file that
+   * existed before the write. An untracked path (a half-written new
+   * file) is deleted outright.
    *
    * Idempotent: a path that's already clean stays clean. Missing paths
    * are silently ignored.
@@ -1348,17 +1351,26 @@ export class GitService implements IGitService {
     const repoRelativePath = this.stripRepoPrefix(relativePath);
     return this.mutex.run(workspaceId, async () => {
       const cwd = await this.repoDir(workspaceId);
-      // Tracked-at-HEAD? `ls-files --error-unmatch` returns 0 if so.
-      let trackedAtHead = false;
-      try {
-        await this.git(cwd, ['ls-files', '--error-unmatch', '--', repoRelativePath]);
-        trackedAtHead = true;
-      } catch {
-        trackedAtHead = false;
-      }
-      if (trackedAtHead) {
+      // In HEAD? `ls-tree` prints the entry if so (empty output otherwise).
+      // In the index? `ls-files --error-unmatch` returns 0 if so.
+      const inHead = await this.git(cwd, ['ls-tree', '--name-only', 'HEAD', '--', repoRelativePath]).then(
+        (out) => out.stdout.trim() !== '',
+        () => false,
+      );
+      const inIndex = inHead
+        ? true
+        : await this.git(cwd, ['ls-files', '--error-unmatch', '--', repoRelativePath]).then(
+            () => true,
+            () => false,
+          );
+      if (inHead) {
         await this.git(cwd, ['checkout', 'HEAD', '--', repoRelativePath]).catch((err) => {
           log.warn(`discardPath checkout failed for "${repoRelativePath}":`, { err });
+        });
+      } else if (inIndex) {
+        // Staged but never committed: drop the index entry, keep the bytes.
+        await this.git(cwd, ['rm', '--cached', '--force', '--quiet', '--', repoRelativePath]).catch((err) => {
+          log.warn(`discardPath unstage failed for "${repoRelativePath}":`, { err });
         });
       } else {
         // Untracked new file — remove from working tree.

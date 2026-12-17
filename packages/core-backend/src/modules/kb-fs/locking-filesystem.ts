@@ -1038,6 +1038,11 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     // pre-image (not to HEAD — the pre-image may be a prior save's queued
     // bytes) so an uncommitted grant can't sit on disk as if it were real.
     const landedSeeds = new Map<string, { current: string; existedBefore: boolean }>();
+    // Caller writes that did not exist on disk before this batch, with their
+    // absolute paths. A failed commit leaves them staged; the discard only
+    // unstages a path that is not in HEAD (it keeps the bytes), so the failure
+    // path removes them itself.
+    const created: { path: string; absolute: string }[] = [];
     let change: Change | null;
     try {
       // Write/delete every file to disk inside the locks (workspace-relative;
@@ -1045,6 +1050,8 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       // set as ONE change. `commitChanges` only stages + commits what's on disk.
       for (const w of writes) {
         dirtied.add(w.path);
+        const absolute = this.resolveAbsolutePath(w.path);
+        if (absolute && !(await fs.stat(absolute).then(() => true, () => false))) created.push({ path: w.path, absolute });
         await this.rawWrite(w.path, w.content);
       }
       for (const p of deletes) {
@@ -1158,6 +1165,14 @@ export class LockingFilesystem extends GitGuardedFilesystem {
           failedSeedDiscards.add(p);
           log.warn(`could not roll back seed bytes for "${p}" after a failed batch — releasing with discard`);
         }
+      }
+      for (const { path: p, absolute } of created) {
+        // A path whose lock was lost is its new holder's now: what is on
+        // disk there may be theirs, so it stays (the rule of the seeds above).
+        if (leases.lost(p)) continue;
+        await fs.rm(absolute, { force: true }).catch((rmErr: unknown) => {
+          log.warn(`could not remove new file "${absolute}" after a failed batch:`, { err: rmErr });
+        });
       }
       // The batch's own dirtied paths (and any failed-restore seed) release
       // no-commit (the discard reverts them). Merely-locked paths — rolled-
