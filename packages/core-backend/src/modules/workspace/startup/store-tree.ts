@@ -703,12 +703,14 @@ export class StoreTree implements IFsProbe, ITreeWalker {
 
   /**
    * Have the folders a walk from `root` lists read together, when they are
-   * still the commit's. Only ahead of time: what cannot be read here is asked
-   * for again by the walk, which says which folder it was.
+   * still the commit's: every walk over this tree starts with it. A walk that
+   * may stop early (`until`) reads each folder as it comes to it instead.
+   * Only ahead of time: what cannot be read here is asked for again by the
+   * walk, which says which folder it was.
    */
-  private async readFoldersOfWalk(root: string): Promise<void> {
+  async readAhead(root: string, options: Pick<TreeWalkOptions, 'until'>): Promise<void> {
     const rel = this.rel(root);
-    if (rel === null || this.own || this.rootTree === null || !this.objects.readTreesBelow) return;
+    if (options.until || rel === null || this.own || this.rootTree === null || !this.objects.readTreesBelow) return;
     try {
       const entry = await this.baseEntry(rel);
       const tree = entry === 'root' ? this.rootTree : entry?.type === 'tree' ? entry.id : null;
@@ -719,7 +721,7 @@ export class StoreTree implements IFsProbe, ITreeWalker {
   }
 
   async walk(root: string, options: TreeWalkOptions, listeners: readonly WalkListener[]): Promise<WalkResult> {
-    await this.readFoldersOfWalk(root);
+    await this.readAhead(root, options);
     // A `.bevelignore` is read from this tree, as the disk's walk reads it from the checkout.
     return walkTree(this, BevelIgnoreStack.empty((file) => this.readTextFile(file)), root, options, listeners);
   }

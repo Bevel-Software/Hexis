@@ -32,9 +32,9 @@ const folderEntry = (name: string): WalkedEntry => ({ name, ...folderStat });
 const fileEntry = (name: string): WalkedEntry => ({ name, ...fileStat });
 const absent = (abs: string): Error => Object.assign(new Error(`ENOENT: no such file or directory, open '${abs}'`), { code: 'ENOENT' });
 
-/** The folders `nodes` make, each with what is directly in it, in walk order. A folder with nothing in it is there, empty. */
+/** The folders `nodes` make, each with what is directly in it, in walk order. A folder with nothing in it is there, empty, as is the top of an empty space. */
 function byFolder(nodes: ReadonlyArray<{ path: string; folder: boolean }>): Map<string, WalkedEntry[]> {
-  const folders = new Map<string, WalkedEntry[]>();
+  const folders = new Map<string, WalkedEntry[]>([['', []]]);
   const inFolder = (folder: string): WalkedEntry[] => {
     let entries = folders.get(folder);
     if (!entries) folders.set(folder, (entries = []));

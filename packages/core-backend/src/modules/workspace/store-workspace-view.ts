@@ -178,7 +178,8 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
     return this.disk.freeBytes(this.tree.holds(p) ? this.workspaceDir : p);
   }
 
-  walk(root: string, options: TreeWalkOptions, listeners: readonly WalkListener[]): Promise<WalkResult> {
+  async walk(root: string, options: TreeWalkOptions, listeners: readonly WalkListener[]): Promise<WalkResult> {
+    await this.tree.readAhead(this.isWorkspaceDir(root) ? this.tree.root : root, options);
     // Folder by folder through this view, so a walk from the workspace folder
     // goes down into the repository's folders and the disk's alike.
     const rules = BevelIgnoreStack.empty((file) => {

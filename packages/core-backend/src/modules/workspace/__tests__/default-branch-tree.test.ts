@@ -71,9 +71,12 @@ describe('DefaultBranchTree walks', () => {
   it.each([3, 200])('ask each space once for what is in it, with %i folders as with any', async (folders) => {
     const notes = space('Notes', { ...wide(folders), '.bevelignore': 'secret/\n', 'secret/x.md': 'x', 'top.md': 't' });
     const plans = space('Teams/Plans', { 'a.md': 'a' });
-    const tree = new DefaultBranchTree(realDisk(), REPO, [notes.space, plans.space]);
+    const empty = space('Empty', {});
+    const tree = new DefaultBranchTree(realDisk(), REPO, [notes.space, plans.space, empty.space]);
     const seen = await walked(tree, REPO, { ignore: true });
-    expect(seen).toContain('/ Notes/,Teams/');
+    expect(seen).toContain('Empty/ ');
+    expect(empty.asked).toEqual({ below: 1, list: 0, text: [] });
+    expect(seen).toContain('/ Empty/,Notes/,Teams/');
     expect(seen).toContain('Teams/ Plans/');
     expect(seen).toContain('Teams/Plans/a.md');
     expect(seen.filter((line) => line.endsWith('/page.md'))).toHaveLength(folders);
@@ -103,7 +106,7 @@ describe('DefaultBranchTree walks', () => {
       return out;
     };
     const all = await walked(tree, path.join(REPO, 'Notes'));
-    expect([...all].sort()).toEqual((await byHand('')).sort());
+    expect(all).toEqual(await byHand(''));
     expect(all).toContain('a/empty/ ');
     expect(await walked(tree, path.join(REPO, 'Notes', 'a'))).toEqual(expect.arrayContaining(['/ b/,empty/', 'b/c/d.md']));
     expect(await walked(tree, path.join(REPO, 'Notes', 'nowhere'))).toEqual([]);

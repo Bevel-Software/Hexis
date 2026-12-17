@@ -11,6 +11,7 @@ import type { WalkedEntry } from '../../../../shared/fs.contract.js';
 import { GitStoreObjects, StoreTree } from '../store-tree.js';
 import { StartupFs } from '../startup-fs.js';
 import { GitDraftStore } from '../../draft-store.js';
+import { StoreWorkspaceView } from '../../store-workspace-view.js';
 
 /**
  * A branch read from the repository answers as the disk answers for a
@@ -176,14 +177,31 @@ describe('StoreTree reads as the disk reads a checkout of the same commit', () =
     await git(wide, ['add', '-A']);
     await git(wide, ['commit', '-qm', 'wide']);
     const at = (rev: string) => git(wide, ['rev-parse', rev]).then((out) => out.trim());
-    const objects = new GitStoreObjects(counting, path.join(wide, '.git'));
-    const open = async () => new StoreTree(storeRoot(), await at('main^{commit}'), await at('main^{tree}'), objects);
+    const store = () => new GitStoreObjects(counting, path.join(wide, '.git'));
+    const openFrom = async (objects: GitStoreObjects) => new StoreTree(storeRoot(), await at('main^{commit}'), await at('main^{tree}'), objects);
+    const objects = store();
+    const open = () => openFrom(objects);
 
     const walked = await walkOf(await open(), storeRoot(), false);
     expect(walked).toEqual(await walkOf(disk, wide, false));
     expect(walked).toHaveLength(1 + 1 + 60 * 3);
     // The root, `Spaces`, its folders, and theirs.
     expect(processes).toBe(4);
+
+    // As the app opens a draft: through the workspace's view of it, from the repository or the workspace folder.
+    for (const from of [storeRoot(), path.dirname(storeRoot())]) {
+      const view = new StoreWorkspaceView(await openFrom(store()), disk);
+      processes = 0;
+      expect((await walkOf(view, from, false)).filter((line) => line.endsWith('/page.md'))).toHaveLength(60);
+      expect(processes, from).toBe(4);
+    }
+
+    // A walk that stops early reads only what it came to.
+    const stopping = await openFrom(store());
+    processes = 0;
+    let listed = 0;
+    await stopping.walk(storeRoot(), { until: () => listed >= 2 }, [{ onDir: () => void listed++ }]);
+    expect(processes).toBe(2);
 
     // A later commit: only the folders it changed, one for each level.
     await fs.writeFile(path.join(wide, 'Spaces', 'café 7', 'below', 'page.md'), 'changed');
@@ -200,9 +218,14 @@ describe('StoreTree reads as the disk reads a checkout of the same commit', () =
 
   it('walks folder by folder when the folders cannot be read together', async () => {
     const objects = new GitStoreObjects(runner, repo);
-    objects.readTreesBelow = () => Promise.reject(new Error('git gave up'));
+    let asked = 0;
+    objects.readTreesBelow = () => {
+      asked++;
+      return Promise.reject(new Error('git gave up'));
+    };
     const tree = new StoreTree(storeRoot(), commit, rootTree, objects);
     expect(await walkOf(tree, storeRoot(), false)).toEqual(await walkOf(disk, checkout, false));
+    expect(asked).toBe(1);
   });
 
   it('answers nothing outside its root, and a branch with no commit is an empty folder', async () => {
