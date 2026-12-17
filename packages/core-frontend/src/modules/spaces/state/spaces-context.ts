@@ -18,7 +18,7 @@ export interface SpacesState {
   known: boolean;
   /** Read the list again. Call it after anything that changes a space. */
   refresh(): Promise<void>;
-  /** Put a space the server just answered into the list, without another request. */
+  /** Put a space the server just answered into the list at once. The list is read again only when a read was already under way. */
   put(space: SpaceSummary): void;
 }
 

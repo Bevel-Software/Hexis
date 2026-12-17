@@ -296,7 +296,7 @@ function SettingsForm({
 
       <h2 className="border-t border-line pt-6 text-title font-semibold text-ink">About</h2>
       <p className={HINT}>
-        A space is a record in the platform&apos;s database. Its name and app can change without touching any file.
+        A space is a record in the platform&apos;s database. Its {inDatabase ? 'name' : 'name and app'} can change without touching any file.
       </p>
       <SpaceFieldRow label="Name" htmlFor={nameId}>
         <TextField

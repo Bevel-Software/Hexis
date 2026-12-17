@@ -110,6 +110,7 @@ describe.skipIf(!PG_ADMIN_URL)('a new deployment, two spaces of their own reposi
     ok(await p.admin.tool('write_file', { branch: 'main', path: `${KB}/${space}/mine.md`, content: 'my own page\n' }), 'write personal');
     const personal = await p.admin.tool('open_page', { path: `${KB}/${space}/mine.md` });
     expect(personal.status, JSON.stringify(personal.body)).toBe(200);
+    expect(JSON.stringify(personal.body)).toContain('mine.md');
   }, PG_TEST_TIMEOUT);
 
   // bef2c7c9a: a folder of a space's default branch is walked through its nodes, as the tree is.

@@ -610,7 +610,7 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
   /**
    * `copy_file`: the text of a file, or of every file of a folder, written
    * at a place where nothing is. Whatever a node does not keep the text of,
-   * and a dry run in a space that has git, is the tool's own handler's.
+   * and every dry run, is the tool's own handler's.
    */
   const copy = async (args: Record<string, unknown>, from: Placed, to: Placed, ctx: ToolContext): Promise<unknown> => {
     if (args.dryRun === true) return IN_GIT;

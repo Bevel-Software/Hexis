@@ -835,7 +835,11 @@ export async function createCoreServer(
     // By name, over the nodes of every space's default branch. A file is
     // answered only when the rules of its space let the person read it.
     findFiles: async ({ email }, text, app) => {
-      const searched = core.spaces.directory.spaces(app).map((space) => space.id);
+      // Every person has spaces of their own: those this one may read nothing in are left out before the pages are counted.
+      const searched: string[] = [];
+      for (const space of core.spaces.directory.spaces(app)) {
+        if (space.repositoryKey !== null || (await core.accessControl.readsWithin(email, space.id))) searched.push(space.id);
+      }
       // Read on, a page at a time, past the files this person may not read:
       // those must not take the places of ones they may, or what is missing
       // from an answer would tell how many there are. Twenty-five pages is the

@@ -120,7 +120,21 @@ describe('DeletedFiles', () => {
     });
     render(<DeletedFiles spaceId={MINE.id} />);
     expect(await screen.findByText('notes/a.md')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Restore notes/a.md' }));
     expect(await screen.findByText('Nothing deleted here can be brought back.')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('notes/a.md is back where it was.');
+  });
+
+  it('drops a file somebody else brought back, and says why it could not', async () => {
+    let removed = [{ id: 'n1', path: 'notes/a.md', name: 'a.md', removedAt: '2026-12-01T10:00:00.000Z' }];
+    mockAuthFetch.mockReset().mockImplementation((_url: string, init?: RequestInit) => {
+      if (init?.method !== 'POST') return Promise.resolve(answer({ removed }));
+      removed = [];
+      return Promise.resolve(answer({ error: 'There is no such removed file.' }, 404));
+    });
+    render(<DeletedFiles spaceId={MINE.id} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore notes/a.md' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('There is no such removed file.');
+    expect(screen.queryByText('notes/a.md')).toBeNull();
   });
 });

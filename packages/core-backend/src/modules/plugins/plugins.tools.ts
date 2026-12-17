@@ -53,11 +53,9 @@ const PROVISIONED_OUTPUT = {
  * What an agent reads about the personal plugin, for the layout in effect.
  *
  * THE RULE COMES FIRST, and the order is the substance of it rather than a
- * matter of style. A personal plugin holds its owner's skills and tools;
- * nothing under the plugins root is part of the knowledge graph, and a
- * personal plugin is readable only by its owner — so a note filed there is
- * never found as knowledge again, by anyone, including its author's next
- * agent. Agents asked to "save this for me" were reading the old opening,
+ * matter of style. The personal space for skills and tools is in the Skills &
+ * Tools app: a note filed there is not where anyone looks for knowledge, its
+ * author's next agent included. Agents asked to "save this for me" were reading the old opening,
  * "their personal space in the knowledge base", as an invitation to do
  * precisely that.
  *

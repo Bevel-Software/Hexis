@@ -14,7 +14,7 @@ import {
 import type { IRoutineWritePolicy } from './routine-write-policy.js';
 import type { ToolHandlerFactory } from '../tool-helpers/index.js';
 import { requireInternalSource, requireExternalSource } from '../tool-auth/index.js';
-import { databaseSpaceRef, homeKeyOf, workspaceIdForBranch } from '../../shared/workspace-id.js';
+import { databaseSpaceIdOf, databaseSpaceRef, homeKeyOf, workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { ANSWERED_PATH_KEYS, SENTENCE_KEYS, toWorkspaceArgs, withOutwardPaths, type ISpaceDirectory } from '../spaces/index.js';
 import { parseNodeAddress, type AddressableKinds } from '../nodes/index.js';
 import { createNodeAddressTools } from './node-address-tools.js';
@@ -97,11 +97,13 @@ import {
 /**
  * Where the moves and deletes look at a branch: its workspace folder, and,
  * for a draft with no checkout, its files (its commit with its saves), read
- * in place of the disk.
+ * in place of the disk. `nodes` is the same for a space kept in the database,
+ * which has nothing on disk.
  */
 interface ToolPlace {
   readonly root: string;
   readonly files: StoreReadFiles | null;
+  readonly nodes: Pick<StoreReadFiles, 'lstatOrNull'> | null;
 }
 import { planZipEntries, type ZipPlanSkip } from './zip-entry-rules.js';
 
@@ -1905,18 +1907,22 @@ export function registerWorkspaceTools(
   /**
    * Where `branch`'s workspace is looked at by the moves and deletes: its
    * folder (`root`), and, for a draft with no checkout, its files (its commit
-   * with its saves), read in place of the disk, with no checkout made. A
-   * branch with a checkout is looked at on disk, the checkout made if it is
-   * missing, as before.
+   * with its saves), read in place of the disk, with no checkout made. So is
+   * a space kept in the database, whose files are its nodes. A branch with a
+   * checkout is looked at on disk, the checkout made if it is missing, as
+   * before.
    */
   const workspaceRoot = async (branch: string, ctx: ToolContext): Promise<ToolPlace> => {
-    const place = await ctx.workspaceService.readPlaceOf(workspaceIdForBranch(branch));
-    return { root: pathDirname(place.repoDir), files: place.store?.files ?? null };
+    const workspaceId = workspaceIdForBranch(branch);
+    const place = await ctx.workspaceService.readPlaceOf(workspaceId);
+    const nodes = databaseSpaceIdOf(branch) === null ? null : ctx.workspaceService.defaultBranchFiles(workspaceId, place.repoDir);
+    return { root: pathDirname(place.repoDir), files: place.store?.files ?? null, nodes };
   };
 
   /** What is at `rel` (workspace-relative) of `place`, links not followed; null when nothing is. */
   const lstatAt = async (place: ToolPlace, rel: string): Promise<EntryStat | null> => {
-    if (place.files) return place.files.lstatOrNull(join(place.root, rel));
+    const files = place.files ?? place.nodes;
+    if (files) return files.lstatOrNull(join(place.root, rel));
     try {
       return await nodeFs.lstat(join(place.root, rel));
     } catch (err) {

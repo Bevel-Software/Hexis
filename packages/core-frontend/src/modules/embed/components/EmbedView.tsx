@@ -45,6 +45,10 @@ const REACQUIRING = 'Taking the edit lock again after the tab was hidden — try
 const WRITE_WITHDRAWN =
   'You can no longer edit this page directly. Your changes are still here — send them as a proposal instead.';
 
+/** The same, where nothing can be proposed (`hasDrafts`). */
+const WRITE_WITHDRAWN_NO_DRAFTS =
+  "You can no longer edit this page, so these changes can't be saved. Copy anything you want to keep before you discard them.";
+
 /** Said when a heartbeat finds the viewer's READ access withdrawn too. */
 const READ_WITHDRAWN =
   "You no longer have access to this page, so these changes can't be saved or proposed. " +
@@ -284,7 +288,7 @@ export function EmbedView() {
               setNotice(READ_WITHDRAWN);
               return;
             }
-            setNotice(WRITE_WITHDRAWN);
+            setNotice(hasDrafts(next.branch) ? WRITE_WITHDRAWN : WRITE_WITHDRAWN_NO_DRAFTS);
             setView(next);
           })
           .catch((loadErr: unknown) => {
@@ -642,9 +646,9 @@ export function EmbedView() {
                 variant="primary"
                 size="tiny"
                 onClick={() => void onSave(draft).catch(() => undefined)}
-                disabled={busy || accessLost || (view.canWrite && lockLost !== null)}
+                disabled={busy || accessLost || (view.canWrite ? lockLost !== null : !hasDrafts(view.branch))}
               >
-                {busy ? 'Sending…' : view.canWrite ? 'Save' : 'Send proposal'}
+                {busy ? 'Sending…' : view.canWrite || !hasDrafts(view.branch) ? 'Save' : 'Send proposal'}
               </Button>
             </>
           ) : view.canWrite ? (

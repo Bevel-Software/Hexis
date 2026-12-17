@@ -2184,19 +2184,18 @@ async function buildCoreServices(
       nodes: nodeStore,
       versions: nodeVersions,
       transact: (fn) => db.transaction((tx) => fn(tx)),
-      // The tool catalogue keeps what it read of the personal spaces' `.tool`
-      // files: a change to one, or to a folder that may hold one, drops it.
-      onChanged: (spaceId, paths) => {
-        if (paths.some((path) => /\.tool$/i.test(path) || !/\.[^/.]+$/.test(path))) toolManualService.invalidate();
-        // A Skills & Tools space in a repository: its catalogues read the
-        // nodes, so what they kept of it is dropped with the change, not
-        // with the commit that follows.
+      onChanged: (spaceId) => {
+        // A Skills & Tools space: its catalogues read the nodes, so what they
+        // kept of it is dropped with the change, not with the commit that
+        // follows. A personal one has no plugins, and its skills are kept by nobody.
         const space = spaceDirectory.byId(spaceId);
-        if (space?.app === 'skills' && space.repositoryKey !== null) {
-          skillService.invalidate();
+        if (space?.app === 'skills') {
           toolManualService.invalidate();
-          pluginIndexService.invalidate();
-          pluginLinkIndex.invalidate();
+          if (space.repositoryKey !== null) {
+            skillService.invalidate();
+            pluginIndexService.invalidate();
+            pluginLinkIndex.invalidate();
+          }
         }
         // Every open file tree of the space's default branch, or of its one
         // branch when it is kept in the database: what it lists is the nodes,

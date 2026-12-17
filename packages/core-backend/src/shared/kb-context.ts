@@ -100,8 +100,10 @@ export class KbContext {
   }
 
   /**
-   * Whether writes to this branch go through a change request: a repository
-   * has exactly one such branch, its default (D43, D124).
+   * Whether the access rules decide who writes to this branch: a repository
+   * has exactly one such branch, its default (D43, D124), and whoever may not
+   * write proposes a change request. The one branch of a space kept in the
+   * database is such a branch too, with no change requests beside it.
    */
   isProtectedBranch(name: string | null | undefined): boolean {
     return this.isDefaultBranch(name);

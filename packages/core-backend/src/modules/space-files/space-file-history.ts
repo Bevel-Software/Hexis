@@ -23,10 +23,8 @@ export interface SpaceFileHistoryDeps {
   git: Pick<IGitRunner, 'run'>;
 }
 
-/** Digits of a version in the id of its save. The rest is zeros: the id has the form of a commit's. */
-const VERSION_DIGITS = 7;
-const saveIdOf = (version: number): string => String(version).padStart(VERSION_DIGITS, '0').padEnd(40, '0');
-const versionOf = (saveId: string): number => Number.parseInt(saveId.slice(0, VERSION_DIGITS), 10);
+/** The id of a save: its version in seven digits, then zeros, so that it has the form of a commit's. */
+const saveIdOf = (version: number): string => String(version).padStart(7, '0').padEnd(40, '0');
 
 /**
  * The history of a file of a space kept in the database, as the history of a
@@ -62,13 +60,14 @@ export class SpaceFileHistory {
     const all = await this.states(await this.deps.files.at(spaceId, inside));
     const shown = all.slice(0, limit);
     const people = await this.deps.people([...new Set(shown.flatMap((state) => (state.by === null ? [] : [state.by])))]);
-    return shown.map((state, n) => {
+    return shown.map((state) => {
       const who = state.by === null ? undefined : people.get(state.by);
       return {
         sha: saveIdOf(state.version),
         authorName: who?.name ?? 'Unknown',
         authorEmail: who?.email ?? '',
-        subject: `${n === all.length - 1 ? 'Add' : 'Update'} ${inside}`,
+        // Not "the oldest one kept": earlier versions may be past the retention.
+        subject: `${state.version === 1 ? 'Add' : 'Update'} ${inside}`,
         committedAt: state.at.toISOString(),
       };
     });
@@ -78,7 +77,7 @@ export class SpaceFileHistory {
   async sides(spaceId: string, inside: string, saveId: string): Promise<{ baseline: string | null; current: string | null } | null> {
     const node = await this.deps.files.at(spaceId, inside);
     const states = await this.states(node);
-    const n = states.findIndex((state) => state.version === versionOf(saveId));
+    const n = states.findIndex((state) => saveIdOf(state.version) === saveId);
     if (n < 0) return null;
     const textOf = async (state: State | undefined): Promise<string | null> => {
       if (!state) return null;
@@ -91,14 +90,14 @@ export class SpaceFileHistory {
   async patch(spaceId: string, inside: string, saveId: string): Promise<string | null> {
     const sides = await this.sides(spaceId, inside, saveId);
     if (!sides) return null;
-    const name = path.posix.basename(inside);
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'hexis-diff-'));
     try {
       for (const [side, text] of [['a', sides.baseline], ['b', sides.current]] as const) {
-        await fs.mkdir(path.join(dir, side));
-        await fs.writeFile(path.join(dir, side, name), text ?? '', 'utf-8');
+        const file = path.join(dir, side, inside);
+        await fs.mkdir(path.dirname(file), { recursive: true });
+        await fs.writeFile(file, text ?? '', 'utf-8');
       }
-      const { stdout } = await this.deps.git.run(dir, ['diff', '--no-index', '--no-color', '--no-prefix', '--', `a/${name}`, `b/${name}`]);
+      const { stdout } = await this.deps.git.run(dir, ['diff', '--no-index', '--no-color', '--no-prefix', '--', `a/${inside}`, `b/${inside}`]);
       return stdout;
     } catch (err) {
       // 1 is "they differ", with the patch; anything else is a failure to run it.

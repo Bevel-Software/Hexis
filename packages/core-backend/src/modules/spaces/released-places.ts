@@ -17,9 +17,9 @@ import { spacePathOf, type SpaceView } from './space-paths.js';
 
 /** Where one released catalogue path is kept and judged. */
 export interface ReleasedPlace {
-  /** The default-branch workspace of the repository that holds it; for a space kept in the database, that space's own (`databaseSpaceRef`). */
+  /** The default-branch workspace of the repository that holds it; for a space kept in the database, the space's own workspace (`databaseSpaceRef`). */
   readonly wsId: string;
-  /** That default branch, as a branch reference; for a space kept in the database, the same id, which names no branch. */
+  /** That default branch, as a branch reference; for a space kept in the database, its one branch, spelled as `wsId`. */
   readonly branch: string;
   /** The path from that repository's root. */
   readonly path: string;

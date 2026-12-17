@@ -6,7 +6,7 @@ import {
   type FileTreeEntry,
 } from '@bevel-software/platform-shared';
 import { useEventBus, canonicalizeWorkspaceId } from '../../version-control';
-import { anyDefaultBranch, defaultBranchNear } from '../../spaces';
+import { anyDefaultBranch, defaultBranchNear, hasDrafts } from '../../spaces';
 import { AuthContext } from '../../auth';
 import { fetchFileAccess } from '../../access';
 import {
@@ -893,7 +893,8 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       if (access.canRead === false && repoRelative.includes('/')) {
         throw new UnreadableUploadTargetError(repoRelative);
       }
-      if (access.canWrite) return null;
+      // With no drafts to propose on, the server's refusal of the upload is the answer.
+      if (access.canWrite || !hasDrafts(decodeURIComponent(workspaceId))) return null;
       // Proposed into the default branch of the repository this workspace is a branch of.
       return ensureKnowledgeSuggestionWorkspace(authUser, defaultBranchNear(decodeURIComponent(workspaceId)));
     },

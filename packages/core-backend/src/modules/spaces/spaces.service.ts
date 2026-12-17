@@ -424,7 +424,7 @@ export class SpacesService {
       refuse(`A space named "${request.name}" already exists.`, 'space-name-taken', 409);
     }
     const record = request.mirror ? await this.createMirror(request, request.mirror) : await this.createKeptByHexis(request);
-    if (request.creatorEmail) this.deps.ownerGranted?.(record.id);
+    if (request.creatorEmail?.trim()) this.deps.ownerGranted?.(record.id);
     await this.deps.registry.changed();
     await this.deps.directory.changed();
     // Before the answer: a write that follows it at once must find the

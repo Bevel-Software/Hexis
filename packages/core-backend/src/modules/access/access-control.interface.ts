@@ -200,7 +200,8 @@ export interface IAccessControl {
   /**
    * Whether the rules of a space let `userEmail` read anything in it: its
    * top, or a folder or file that has rules of its own. Asked before the
-   * files of many spaces are looked at.
+   * files of many spaces are looked at. An Admin's own access counts in any
+   * space but a personal one, as for every other read.
    */
   readsWithin(userEmail: string, spaceId: string): Promise<boolean>;
 

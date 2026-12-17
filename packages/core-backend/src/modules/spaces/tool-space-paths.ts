@@ -1,4 +1,4 @@
-import { partsOfBranchRef } from '../../shared/workspace-id.js';
+import { homeKeyOf, partsOfBranchRef } from '../../shared/workspace-id.js';
 import type { ISpaceDirectory } from './space-directory.js';
 import { SpaceRefusedError } from './space-names.js';
 
@@ -231,7 +231,7 @@ export function toWorkspaceArgs(
     if (!spacePath) return path;
     try {
       const address = directory.resolve(ran, spacePath);
-      return address.space !== null && address.repositoryKey === repositoryKey ? withPrefix(address.path, kbDirName) : path;
+      return address.space !== null && homeKeyOf(address.space) === repositoryKey ?withPrefix(address.path, kbDirName) : path;
     } catch {
       return path;
     }

@@ -15,7 +15,7 @@ import { inSpace, topFolderOf } from './creator-access.js';
 
 export class ChangeReadGate implements IChangeReadGate {
   constructor(
-    private readonly workspaceService: Pick<WorkspaceService, 'getWorkspacePath'> & Partial<Pick<WorkspaceService, 'readPlaceOf'>>,
+    private readonly workspaceService: Pick<WorkspaceService, 'getWorkspacePath'> & Partial<Pick<WorkspaceService, 'readPlaceOf' | 'defaultBranchFiles'>>,
     private readonly accessControl: Pick<IAccessControl, 'canRead'>,
     private readonly kbDirName: string,
     private readonly disk: IFsProbe,
@@ -58,14 +58,15 @@ export class ChangeReadGate implements IChangeReadGate {
   }
 
   /**
-   * Whether something is at a path of this workspace's repository: on its
-   * checkout's disk, or, for a draft with no checkout, in its files. Links
-   * are not followed: a link, dangling or not, is something there.
+   * Whether something is at a path of this workspace: for a draft, in its
+   * files; for a default branch, in the nodes of its spaces, over its
+   * checkout's disk. Links are not followed: a link, dangling or not, is
+   * something there.
    */
   private async exists(workspaceId: string, rel: string): Promise<boolean> {
     if (this.workspaceService.readPlaceOf) {
       const place = await this.workspaceService.readPlaceOf(workspaceId);
-      const files = place.store?.files ?? this.disk;
+      const files = place.store?.files ?? this.workspaceService.defaultBranchFiles?.(workspaceId, place.repoDir) ?? this.disk;
       return (await files.lstatOrNull(path.join(place.repoDir, rel))) !== null;
     }
     const wsDir = await this.workspaceService.getWorkspacePath(workspaceId);

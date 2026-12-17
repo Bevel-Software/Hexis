@@ -356,7 +356,7 @@ export function BranchSwitcher() {
       return a.name.localeCompare(b.name);
     });
 
-  if (!hasDrafts(urlBranch)) return null;
+  if (!hasDrafts(urlBranch ?? git.status?.branch)) return null;
 
   return (
     <div ref={ref} className="relative min-w-0">

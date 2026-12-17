@@ -306,7 +306,7 @@ export type CreateSkillInput = {
 );
 
 export interface CreatedSkill {
-  /** Repo-root-relative path of the new `SKILL.md`. */
+  /** Repo-root-relative path of the new `SKILL.md`; for a personal skill, its path inside the personal space. */
   repoRelativePath: string;
   /** Workspace-relative path — what the file route wants. */
   workspacePath: string;

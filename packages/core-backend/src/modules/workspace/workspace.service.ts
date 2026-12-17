@@ -1559,11 +1559,6 @@ export class WorkspaceService implements IWorkspaceService {
     return cloned;
   }
 
-  /**
-   * Get-or-create the per-branch workspace. Idempotent — repeat calls for
-   * the same branch reuse the existing clone. Concurrent first-callers
-   * share one bootstrap via `inFlightBootstraps`.
-   */
   /** Whether `branch` is that of a space kept in the database which the deployment has; null for any other branch. */
   private databaseSpaceThere(branch: string): boolean | null {
     if (databaseSpaceIdOf(branch) === null) return null;
@@ -1582,6 +1577,11 @@ export class WorkspaceService implements IWorkspaceService {
     return this.buildWorkspaceInfo(branch, workspaceDir);
   }
 
+  /**
+   * Get-or-create the per-branch workspace. Idempotent — repeat calls for
+   * the same branch reuse the existing clone. Concurrent first-callers
+   * share one bootstrap via `inFlightBootstraps`.
+   */
   async getOrCreateForBranch(branch: string): Promise<WorkspaceInfo> {
     assertValidBranchName(branch);
     if (databaseSpaceIdOf(branch) !== null) return this.openDatabaseSpace(branch);

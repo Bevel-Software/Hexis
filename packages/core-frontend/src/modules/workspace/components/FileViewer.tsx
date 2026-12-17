@@ -1409,7 +1409,8 @@ export function FileViewer() {
 
   // The pane bar's write action — the labelled button at the frame's top
   // left, same slot the skill page uses. What it says is the access answer:
-  // `Edit` when you may write the file, `Propose changes` when you may not
+  // `Edit` when you may write the file, `Propose changes` when you may not,
+  // and nothing when you may not in a space with no drafts (`hasDrafts`)
   // (null = lookup in flight = optimistic Edit, exactly the header's old
   // rule). While a mode is OPEN it shows the way out instead. The header's
   // own cluster is suppressed for prose files (`writeActionInPane`).
