@@ -255,6 +255,9 @@ function ViewerHarness({
   /** Filenames of dirty tabs behind the one on screen: the workspace-wide
    *  unsaved state the guard must also cover. */
   backgroundDirtyFilenames,
+  /** Adds a button that unmounts the viewer while the providers stay: the
+   *  shell replacing the Knowledge surface around live workspace state. */
+  surfaceSwap,
 }: {
   initialContent?: string;
   /** What git reports about itself; the history views need `'ready'`. */
@@ -300,12 +303,15 @@ function ViewerHarness({
   /** Renderers a deployment registers, as the enterprise overlay's `.html` one. */
   renderers?: FileRendererDef[];
   backgroundDirtyFilenames?: string[];
+  /** See `surfaceSwap` above. */
+  surfaceSwap?: boolean;
   /** See `unsavedGuardNav` above. */
   unsavedGuardNav?: string;
 }) {
   const [openFileContent, setOpenFileContent] = useState(initialContent);
   const [savedContent, setSavedContent] = useState(initialContent);
   const [pendingFileContent, setPendingFileContent] = useState<string | null>(null);
+  const [viewerMounted, setViewerMounted] = useState(true);
 
   useEffect(() => {
     injectPendingFromTest = (value?: string) => {
@@ -448,7 +454,12 @@ function ViewerHarness({
                     Inject pending
                   </button>
                   {unsavedGuardNav && <GuardNavButton to={unsavedGuardNav} />}
-                  <FileViewer />
+                  {surfaceSwap && (
+                    <button type="button" onClick={() => setViewerMounted(false)}>
+                      leave-surface
+                    </button>
+                  )}
+                  {viewerMounted && <FileViewer />}
                   <LocationEcho />
                 </OpenChangeRequestsContext.Provider>
             </ReviewContext.Provider>
@@ -943,6 +954,33 @@ describe('FileViewer', () => {
     render(<ViewerHarness initialContent="Base content" />);
     await screen.findByRole('button', { name: 'Edit' });
     expect(tryToClose()).toBe(false);
+  });
+
+  // The workspace state outlives the viewer pane: the shell replaces the
+  // Knowledge surface (an app switch, an app's own page) while dirty tabs
+  // stay in the strip. The browser's unload warning is those drafts' last
+  // protection, so it must survive the viewer's unmount.
+  it('keeps the unload warning while the surface is replaced around dirty tabs', async () => {
+    const user = userEvent.setup();
+    const tryToClose = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    render(
+      <ViewerHarness
+        initialContent="Base content"
+        backgroundDirtyFilenames={['Bar.md']}
+        surfaceSwap
+      />,
+    );
+    await screen.findByRole('button', { name: 'Edit' });
+    expect(tryToClose()).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: 'leave-surface' }));
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    // The viewer is gone; the draft in Bar.md is not. The warning stays.
+    expect(tryToClose()).toBe(true);
   });
 
   // The unsaved-changes guard (core/unsaved-navigation) hooks the same dirty
