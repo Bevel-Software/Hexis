@@ -340,6 +340,8 @@ function redactError(err: unknown, tokens: ReadonlyArray<string | null>): string
 }
 
 const FETCH_CACHE_TTL_MS = 30_000;
+/** How long a file tree is built before the worker's other requests get a turn. */
+const TREE_TURN_MS = 20;
 
 /**
  * The bytes a conditional write compares against. An absent file reads as the
@@ -4490,10 +4492,17 @@ export class WorkspaceService implements IWorkspaceService {
     const top: DirNode = { name: path.basename(root), relativePath: relOf(root) || '.', readable: true, children: [], withheld: 0 };
     const nodes = new Map<string, DirNode>([['', top]]);
     const walk: TreeWalkOptions = { ...explorerWalk(), ...(ignore ? { ignore } : {}) };
+    let workingSince = performance.now();
 
     await disk.walk(root, walk, [
       {
         async onDir(rel, entries) {
+          // A tree read in one go is walked with nothing to wait for: let the
+          // worker's other requests in every so often, or a large tree holds them all up.
+          if (performance.now() - workingSince > TREE_TURN_MS) {
+            await new Promise((next) => setImmediate(next));
+            workingSince = performance.now();
+          }
           const node = nodes.get(rel)!;
           const abs = path.join(root, rel);
           const rels = entries.map((e) => relOf(path.join(abs, e.name)));

@@ -51,6 +51,12 @@ export interface TreeEntry {
 export interface StoreObjects {
   /** One folder, by its tree's object id: its entries by name. */
   tree(id: string): Promise<ReadonlyMap<string, TreeEntry>>;
+  /**
+   * Read and remember the folder `id` and every folder below it, together:
+   * what a walk asks for before it lists them one by one. Optional: without
+   * it each folder is read when it is listed.
+   */
+  readTreesBelow?(id: string): Promise<void>;
   /** Every file of a commit (blobs and submodules), by repo-relative path. */
   files(commit: string): Promise<Map<string, TreeEntry>>;
   /** A blob's bytes. */
@@ -103,12 +109,55 @@ export class GitStoreObjects implements StoreObjects {
         for (const [name, entry] of parseLsTree(out)) entries.set(name, entry);
         return entries;
       });
-      // A read that failed is not remembered: the next asks git again.
-      found.catch(() => this.trees.delete(id));
-      this.trees.set(id, found);
-      while (this.trees.size > this.limits.trees) this.trees.delete(this.trees.keys().next().value!);
+      this.rememberTree(id, found);
     }
     return found;
+  }
+
+  private rememberTree(id: string, pending: Promise<ReadonlyMap<string, TreeEntry>>): void {
+    // A read that failed is not remembered: the next asks git again.
+    pending.catch(() => {
+      if (this.trees.get(id) === pending) this.trees.delete(id);
+    });
+    this.trees.set(id, pending);
+    while (this.trees.size > this.limits.trees) this.trees.delete(this.trees.keys().next().value!);
+  }
+
+  /**
+   * Level by level: the folders of one depth that are not remembered are read
+   * in ONE `cat-file --batch` per {@link BATCH_IDS}. So the first walk of a
+   * draft costs about as many git processes as the tree is deep, not one per
+   * folder, and a later draft only those for the folders it changed.
+   */
+  async readTreesBelow(id: string): Promise<void> {
+    const seen = new Set([id]);
+    for (let level = [id]; level.length > 0; ) {
+      const missing = level.filter((tree) => !this.trees.has(tree));
+      // Held here as well: what is remembered may be forgotten again before the level is read.
+      const read = new Map(level.flatMap((tree) => (this.trees.has(tree) ? [[tree, this.trees.get(tree)!] as const] : [])));
+      for (let start = 0; start < missing.length; start += BATCH_IDS) {
+        const chunk = missing.slice(start, start + BATCH_IDS);
+        const batch = catFileBatchBytes(this.runner, this.repoDir, chunk);
+        chunk.forEach((tree, i) => {
+          const pending = batch.then((objects) => {
+            const object = objects[i];
+            if (object?.kind !== 'non-blob' || object.type !== 'tree') throw new Error(`object ${tree} is not a folder in the repository`);
+            return parseTreeObject(object.bytes, tree.length / 2);
+          });
+          this.rememberTree(tree, pending);
+          read.set(tree, pending);
+        });
+      }
+      const next: string[] = [];
+      for (const entries of await Promise.all(read.values())) {
+        for (const entry of entries.values()) {
+          if (entry.type !== 'tree' || seen.has(entry.id)) continue;
+          seen.add(entry.id);
+          next.push(entry.id);
+        }
+      }
+      level = next;
+    }
   }
 
   // eslint-disable-next-line bevel/no-worker-local-state -- a cache of git objects by their id, as `trees`
@@ -237,6 +286,29 @@ export class GitStoreObjects implements StoreObjects {
   }
 }
 
+/**
+ * A tree object as git stores it: for each entry `<mode> <name>`, a NUL and
+ * the `idBytes` bytes of its object id. Answers what `ls-tree` answers for it.
+ */
+function parseTreeObject(bytes: Buffer, idBytes: number): Map<string, TreeEntry> {
+  const entries = new Map<string, TreeEntry>();
+  for (let at = 0; at < bytes.length; ) {
+    const space = bytes.indexOf(0x20, at);
+    const nul = space < 0 ? -1 : bytes.indexOf(0, space);
+    const end = nul + 1 + idBytes;
+    if (nul < 0 || end > bytes.length) throw new Error('unexpected git tree object: an entry is incomplete');
+    // Git stores a folder's mode without its leading zero.
+    const mode = bytes.toString('latin1', at, space).padStart(6, '0');
+    entries.set(bytes.toString('utf-8', space + 1, nul), {
+      mode,
+      type: mode === FOLDER_MODE ? 'tree' : mode === SUBMODULE_MODE ? 'commit' : 'blob',
+      id: bytes.toString('hex', nul + 1, end),
+    });
+    at = end;
+  }
+  return entries;
+}
+
 /** `ls-tree -z` output: `<mode> <type> <id>\t<path>`, each record ended by a NUL. */
 function parseLsTree(out: string): Array<[string, TreeEntry]> {
   // Every record ends with a NUL: a listing that does not was cut short, and
@@ -270,6 +342,7 @@ export type TreeChange =
   | { path: string; deleted: true; before: TreeEntry | null };
 
 const LINK_MODE = '120000';
+const FOLDER_MODE = '040000';
 const SUBMODULE_MODE = '160000';
 const EXECUTABLE_MODE = '100755';
 const FILE_MODE = '100644';
@@ -608,8 +681,7 @@ export class StoreTree implements IFsProbe, ITreeWalker {
   async listDir(p: string): Promise<WalkedEntry[] | null> {
     const rel = this.rel(p);
     if (rel === null || (await this.kind(rel)) !== 'dir') return null;
-    const children = await this.children(rel);
-    return [...children]
+    return [...(await this.children(rel))]
       .sort(([a], [b]) => comparePathComponents(a, b))
       .map(([name, kind]) => ({ name, ...stat(kind) }));
   }
@@ -629,7 +701,25 @@ export class StoreTree implements IFsProbe, ITreeWalker {
 
   // ── ITreeWalker ───────────────────────────────────────────────────────────
 
-  walk(root: string, options: TreeWalkOptions, listeners: readonly WalkListener[]): Promise<WalkResult> {
+  /**
+   * Have the folders a walk from `root` lists read together, when they are
+   * still the commit's. Only ahead of time: what cannot be read here is asked
+   * for again by the walk, which says which folder it was.
+   */
+  private async readFoldersOfWalk(root: string): Promise<void> {
+    const rel = this.rel(root);
+    if (rel === null || this.own || this.rootTree === null || !this.objects.readTreesBelow) return;
+    try {
+      const entry = await this.baseEntry(rel);
+      const tree = entry === 'root' ? this.rootTree : entry?.type === 'tree' ? entry.id : null;
+      if (tree !== null) await this.objects.readTreesBelow(tree);
+    } catch {
+      // The walk meets the same failure at the folder it belongs to.
+    }
+  }
+
+  async walk(root: string, options: TreeWalkOptions, listeners: readonly WalkListener[]): Promise<WalkResult> {
+    await this.readFoldersOfWalk(root);
     // A `.bevelignore` is read from this tree, as the disk's walk reads it from the checkout.
     return walkTree(this, BevelIgnoreStack.empty((file) => this.readTextFile(file)), root, options, listeners);
   }

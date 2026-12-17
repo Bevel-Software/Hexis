@@ -7,6 +7,7 @@ import type {
   CreateNodeInput,
   INodeStore,
   ListUnderOptions,
+  NodeOutline,
   NodePage,
   NodePatch,
   NodeRecord,
@@ -57,20 +58,13 @@ export class DbNodeStore implements INodeStore {
   }
 
   async listUnder(spaceId: string, prefix: string, options: ListUnderOptions = {}, tx?: DbExecutor): Promise<NodePage> {
-    const folder = folderPrefix(prefix);
     const limit = Math.max(1, options.limit ?? DEFAULT_PAGE);
-    const below = folder === '' ? '' : `${likeLiteral(folder)}/`;
     const rows = await (tx ?? this.db)
       .select()
       .from(nodes)
       .where(
         and(
-          eq(nodes.spaceId, spaceId),
-          isNull(nodes.deletedAt),
-          isNotNull(nodes.path),
-          folder === '' ? undefined : like(nodes.path, `${below}%`),
-          // Directly in the folder: nothing below it has another slash.
-          options.recursive ? undefined : notLike(nodes.path, `${below}%/%`),
+          liveUnder(spaceId, prefix, options.recursive),
           // Byte order, the order of the path index, so a page starts where the last one ended.
           options.after === undefined ? undefined : sql`${nodes.path} ~>~ ${options.after}`,
         ),
@@ -79,6 +73,14 @@ export class DbNodeStore implements INodeStore {
       .limit(limit + 1);
     const page = rows.slice(0, limit).map(toRecord);
     return { nodes: page, next: rows.length > limit ? page[page.length - 1].path : null };
+  }
+
+  async outlineUnder(spaceId: string, prefix: string, options: Pick<ListUnderOptions, 'recursive'> = {}, tx?: DbExecutor): Promise<NodeOutline[]> {
+    const rows = await (tx ?? this.db)
+      .select({ path: nodes.path, name: nodes.name, kind: nodes.kind })
+      .from(nodes)
+      .where(liveUnder(spaceId, prefix, options.recursive));
+    return rows.flatMap((row) => (row.path === null ? [] : [{ path: row.path, name: row.name, kind: row.kind }]));
   }
 
   async listOutsideSpaces(kind: string, tx?: DbExecutor): Promise<NodeRecord[]> {
@@ -314,6 +316,20 @@ export class DbNodeStore implements INodeStore {
 /** The live node at a path of a space. */
 function liveAt(spaceId: string, path: string): SQL | undefined {
   return and(eq(nodes.spaceId, spaceId), eq(nodes.path, path), isNull(nodes.deletedAt));
+}
+
+/** The live nodes below the folder `prefix` of a space (`''`: the space itself): all of them, or only those directly in it. */
+function liveUnder(spaceId: string, prefix: string, recursive = false): SQL | undefined {
+  const folder = folderPrefix(prefix);
+  const below = folder === '' ? '' : `${likeLiteral(folder)}/`;
+  return and(
+    eq(nodes.spaceId, spaceId),
+    isNull(nodes.deletedAt),
+    isNotNull(nodes.path),
+    folder === '' ? undefined : like(nodes.path, `${below}%`),
+    // Directly in the folder: nothing below it has another slash.
+    recursive ? undefined : notLike(nodes.path, `${below}%/%`),
+  );
 }
 
 /** The node at `path`, and every node below it as a folder. */

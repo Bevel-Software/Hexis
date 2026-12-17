@@ -40,9 +40,9 @@ const FORK = 'c'.repeat(40);
  * A detail read is the hot path behind every change-request poll, every
  * approval click, and every merge. It resolves the SHAs first (that fetches
  * both refs), so the file list must be pinned to those same commits rather
- * than fetch and resolve again. The SHAs and the file list are read on every
- * call (a new head must show); what the detail cache saves is the DB
- * enrichment (approvals), so that is where "cached" is observed.
+ * than fetch and resolve again. The SHAs are read on every call (a new head
+ * must show); while they stay the same, a recent detail is answered again
+ * without reading the files or the approvals.
  */
 describe('PullRequestService.getPrDetail — git work per read', () => {
   function harness(row: Record<string, unknown> = ROW) {
@@ -56,9 +56,10 @@ describe('PullRequestService.getPrDetail — git work per read', () => {
       forkPointForPr,
       pathsChangedBetween,
     } as unknown as GitService;
+    const ensureRemotesFetched = vi.fn(async () => undefined);
     const workspace = {
       findAnyWorkspaceId: async () => 'ws-main',
-      ensureRemotesFetched: async () => undefined,
+      ensureRemotesFetched,
     } as unknown as WorkspaceService;
     const access = { canWriteAtRef: async () => false } as unknown as IAccessControl;
     const svc = new PullRequestService(makeDb(row), workspace, access, git);
@@ -74,6 +75,7 @@ describe('PullRequestService.getPrDetail — git work per read', () => {
       forkPointForPr,
       pathsChangedBetween,
       getApprovalStates,
+      ensureRemotesFetched,
     };
   }
 
@@ -108,11 +110,27 @@ describe('PullRequestService.getPrDetail — git work per read', () => {
     );
   });
 
-  it('a client read is cached: the next plain read skips the enrichment', async () => {
-    const { svc, getApprovalStates } = harness();
-    await svc.getPrDetail(7, { fresh: true });
-    await svc.getPrDetail(7);
+  it('a client read is cached: the next plain read skips the diffs and the enrichment', async () => {
+    const { svc, getApprovalStates, changedFilesForPr, forkPointForPr } = harness();
+    const first = await svc.getPrDetail(7, { fresh: true });
+    expect(await svc.getPrDetail(7)).toBe(first);
     expect(getApprovalStates).toHaveBeenCalledTimes(1);
+    expect(changedFilesForPr).toHaveBeenCalledTimes(1);
+    expect(forkPointForPr).toHaveBeenCalledTimes(1);
+    // A fresh read (an approval, a merge) is never answered from it.
+    await svc.getPrDetail(7, { fresh: true });
+    expect(changedFilesForPr).toHaveBeenCalledTimes(2);
+  });
+
+  it('looking at a request shares the recent fetch of the clone; a fresh read fetches its branches', async () => {
+    const { svc, resolvePrShas, ensureRemotesFetched } = harness();
+    await svc.getPrDetail(7);
+    expect(ensureRemotesFetched).toHaveBeenCalledTimes(1);
+    expect(ensureRemotesFetched).toHaveBeenCalledWith('ws-main');
+    expect(resolvePrShas).toHaveBeenLastCalledWith('ws-main', 'current-company-state', 'alice/feature', { fetch: false });
+    await svc.getPrDetail(7, { fresh: true });
+    expect(ensureRemotesFetched).toHaveBeenCalledTimes(1);
+    expect(resolvePrShas).toHaveBeenLastCalledWith('ws-main', 'current-company-state', 'alice/feature', { fetch: true });
   });
 
   it('an internal read (patches: false) skips patches and is not cached', async () => {

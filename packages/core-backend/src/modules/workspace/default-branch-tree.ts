@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { EntryStat, IFsProbe, ITreeWalker, TreeWalkOptions, WalkListener, WalkResult, WalkedEntry } from '../../shared/fs.contract.js';
-import { isSkippedEntry } from '../../shared/fs.contract.js';
+import type { EntryStat, IFsProbe, ITreeWalker, IgnoreRules, TreeWalkOptions, WalkListener, WalkResult, WalkedEntry } from '../../shared/fs.contract.js';
+import { IGNORE_FILENAME, isSkippedEntry } from '../../shared/fs.contract.js';
 import { comparePathComponents } from '../../shared/path-order.js';
 import { BevelIgnoreStack, readJsonObjectWith, walkFiles, walkTree } from '../kb-fs/index.js';
 
@@ -13,6 +13,8 @@ export interface WalkedSpace {
   kind(inside: string): Promise<'file' | 'dir' | null>;
   /** What is directly in the folder at `inside`; null when no folder is there. */
   list(inside: string): Promise<Array<{ name: string; folder: boolean }> | null>;
+  /** Everything below the folder at `inside`, at any depth, by its path in the space, in any order: what a walk reads, once. */
+  below(inside: string): Promise<Array<{ path: string; folder: boolean }>>;
   /** The text of the file at `inside`; null when there is none, or its node keeps no text. */
   text(inside: string): Promise<string | null>;
   /**
@@ -29,6 +31,24 @@ const fileStat: EntryStat = { isFile: () => true, isDirectory: () => false, isSy
 const folderEntry = (name: string): WalkedEntry => ({ name, ...folderStat });
 const fileEntry = (name: string): WalkedEntry => ({ name, ...fileStat });
 const absent = (abs: string): Error => Object.assign(new Error(`ENOENT: no such file or directory, open '${abs}'`), { code: 'ENOENT' });
+
+/** The folders `nodes` make, each with what is directly in it, in walk order. A folder with nothing in it is there, empty. */
+function byFolder(nodes: ReadonlyArray<{ path: string; folder: boolean }>): Map<string, WalkedEntry[]> {
+  const folders = new Map<string, WalkedEntry[]>();
+  const inFolder = (folder: string): WalkedEntry[] => {
+    let entries = folders.get(folder);
+    if (!entries) folders.set(folder, (entries = []));
+    return entries;
+  };
+  for (const node of nodes) {
+    const cut = node.path.lastIndexOf('/');
+    const name = node.path.slice(cut + 1);
+    inFolder(cut < 0 ? '' : node.path.slice(0, cut)).push(node.folder ? folderEntry(name) : fileEntry(name));
+    if (node.folder) inFolder(node.path);
+  }
+  for (const entries of folders.values()) entries.sort((a, b) => comparePathComponents(a.name, b.name));
+  return folders;
+}
 
 /**
  * A default branch as it is read (plan stage 3: "reading, listing and the
@@ -177,10 +197,41 @@ export class DefaultBranchTree implements ITreeWalker, IFsProbe {
     return false;
   }
 
+  /**
+   * A walk names what is in a space once, when it first enters it
+   * (`WalkedSpace.below`), and lists every folder from that: it asks the
+   * database once per space, not for each folder, and sees the space as it
+   * stood at one moment.
+   */
   walk(root: string, options: TreeWalkOptions, listeners: readonly WalkListener[]): Promise<WalkResult> {
-    // Ignore rules start at a space's root: a `.bevelignore` above the spaces is in no space, and is not read.
-    const rules = BevelIgnoreStack.empty((file) => (this.spaceAt(file) ? this.readTextFile(file) : Promise.reject(absent(file))));
-    return walkTree(this, rules, root, options, listeners);
+    /** Each space entered: its folders below where the walk entered it, with what is directly in each. */
+    const entered = new Map<WalkedSpace, Promise<Map<string, WalkedEntry[]>>>();
+    const foldersOf = (space: WalkedSpace, inside: string): Promise<Map<string, WalkedEntry[]>> => {
+      let folders = entered.get(space);
+      // A walk only goes down, so the first folder it lists of a space holds every later one.
+      if (!folders) entered.set(space, (folders = space.below(inside).then(byFolder)));
+      return folders;
+    };
+    const listDir = async (abs: string): Promise<WalkedEntry[] | null> => {
+      const at = this.spaceAt(abs);
+      if (!at) return this.listDir(abs);
+      // Nothing known of it: a folder with nothing in it, a file, or nothing at all.
+      return (await foldersOf(at.space, at.inside)).get(at.inside) ?? this.listDir(abs);
+    };
+    /** `rules`, asked to read only the `.bevelignore` files that are there. Those above the spaces are in no space, and are not read. */
+    const whereOneIs = (rules: IgnoreRules): IgnoreRules => {
+      const held: IgnoreRules = {
+        isIgnored: (abs, isDirectory) => rules.isIgnored(abs, isDirectory),
+        extendedWith: async (dir) => {
+          const there = this.spaceAt(dir) !== null && (await listDir(dir))?.some((entry) => entry.name === IGNORE_FILENAME && entry.isFile());
+          return there ? whereOneIs(await rules.extendedWith(dir)) : held;
+        },
+      };
+      return held;
+    };
+    const { ignore } = options;
+    const given = typeof ignore === 'object' ? { ...options, ignore: whereOneIs(ignore) } : options;
+    return walkTree({ listDir }, whereOneIs(BevelIgnoreStack.empty((file) => this.readTextFile(file))), root, given, listeners);
   }
 
   walkKb(root: string, listeners: readonly WalkListener[], options: Omit<TreeWalkOptions, 'skip'> = {}): Promise<WalkResult> {
