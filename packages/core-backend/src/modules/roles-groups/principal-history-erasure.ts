@@ -1,5 +1,6 @@
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { nodeVersions, nodes, type DbExecutor } from '../database/index.js';
+import { lockRolesGroups } from './db-roles-groups.store.js';
 import { withoutMember } from './principal-content.js';
 import { GROUP_KIND, ROLE_KIND, type PrincipalKind } from './roles-groups.contract.js';
 
@@ -17,6 +18,8 @@ import { GROUP_KIND, ROLE_KIND, type PrincipalKind } from './roles-groups.contra
 export function principalHistoryErasure(): { inTransaction(tx: DbExecutor, target: { email: string }): Promise<void> } {
   return {
     async inTransaction(tx, target) {
+      // After a save under way, so the version it keeps is seen here too.
+      await lockRolesGroups(tx);
       const kinds = inArray(nodes.kind, [ROLE_KIND, GROUP_KIND]);
       for (const { id, kind } of await tx.select({ id: nodes.id, kind: nodes.kind }).from(nodes).where(kinds)) {
         const kept = await tx

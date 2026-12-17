@@ -34,6 +34,13 @@ describe.skipIf(!PG_ADMIN_URL)('personal data in the database', () => {
     const principals = new DbPrincipalStore(db);
     rolesGroups = new RolesGroups(new DbRolesGroupsStore(db, nodes, versions, principals));
     annId = (await db.insert(users).values({ email: ANN, emailBidx: ANN, name: 'Ann Example' }).returning({ id: users.id }))[0]!.id;
+    const actor = { id: annId };
+    await rolesGroups.edit(actor, (draft) => {
+      draft.roles.push({ name: 'Admin', members: [ANN, BOB], groups: [] });
+      draft.groups.push({ name: 'Sales', members: [ANN, BOB], synced: false });
+      draft.groups.push({ name: 'Old', members: [ANN], synced: false });
+    });
+    await rolesGroups.edit(actor, (draft) => void (draft.groups = draft.groups.filter((group) => group.name !== 'Old')));
   }, PG_TEST_TIMEOUT);
   afterAll(async () => {
     await close?.();
@@ -58,14 +65,6 @@ describe.skipIf(!PG_ADMIN_URL)('personal data in the database', () => {
   };
 
   it('shows no address and no page text, in any table', async () => {
-    const actor = { id: annId };
-    await rolesGroups.edit(actor, (draft) => {
-      draft.roles.push({ name: 'Admin', members: [ANN, BOB], groups: [] });
-      draft.groups.push({ name: 'Sales', members: [ANN, BOB], synced: false });
-      draft.groups.push({ name: 'Old', members: [ANN], synced: false });
-    });
-    await rolesGroups.edit(actor, (draft) => void (draft.groups = draft.groups.filter((group) => group.name !== 'Old')));
-
     const space = await new DbSpaceStore(db, nodes).create({ app: 'knowledge', name: 'Team', createdBy: annId });
     const { node } = await nodes.upsertFile({ ...fileNodeInput(space.id, 'salaries.md', TEXT), extractedText: TEXT, updatedBy: annId });
     await versions.record(node.id, { version: node.version, name: node.name, content: TEXT, savedBy: annId });

@@ -81,7 +81,9 @@ describe.skipIf(!PG_ADMIN_URL)('folders and grouped changes through the app, on 
     });
   /** The entries of the queue that are not the access mirror's, which come when the mirror gets to them. */
   const entries = async (): Promise<number> =>
-    ((await p.core.db.execute(sql`select count(*)::int as n from change_queue where message is distinct from 'Update access.md from the access settings'`)).rows[0] as { n: number }).n;
+    // Told apart here and not in SQL: a message is encrypted.
+    ((await p.core.db.execute(sql`select message from change_queue`)).rows as Array<{ message: string | null }>)
+      .filter(({ message }) => message !== 'Update access.md from the access settings').length;
   const listed = async (): Promise<string[]> => pathsIn(ok(await admin.call('GET', `/workspace/${WS}/files`)));
   /** The working copy of the default branch: nothing the routes did is left uncommitted in it. */
   const workingCopyStatus = async (): Promise<string> => {

@@ -51,14 +51,17 @@ steps, but the first start after an upgrade can take a little longer.
 
 Content moves into the database with this release, and it is encrypted there
 with the key derived from `SECRETS_ENC_KEY`, as names and addresses already
-are: the text of every page and file, its earlier versions, changes waiting
-to be committed, the members of roles and groups, and the people named in
-access rules and access requests.
+are: the text it holds of pages and files, its earlier versions, changes
+waiting to be committed, the members of roles and groups, and the people
+named in access rules and access requests. The git repositories on the
+backups volume are not encrypted by this.
 
-- **Keep a copy of `SECRETS_ENC_KEY`, and not beside the backups.** Without
-  it a database backup gives back no page text; whoever has both can read
-  everything. Content in a space with a repository is in git
-  too; a personal space is in the database only.
+- **Keep a copy of `SECRETS_ENC_KEY`, and not beside the backups.** (For a
+  tenant of a multi-tenant deployment: `TENANT_MASTER_KEY` and the tenant's
+  slug, which its key is derived from.) Without it a database backup gives
+  back no page text; whoever has both can read everything. Content in a
+  space with a repository is in git too; a personal space is in the database
+  only.
 - **The database takes more room**, about a third more than the text itself,
   and encrypted text does not compress.
 - **Names of places are not encrypted**, as before: file paths, branch names,

@@ -38,6 +38,9 @@ const run = promisify(execFile);
 const KB = 'knowledge-base';
 /** The message of the access mirror's changes: each space's root access.md, written once when its job gets to it. */
 const MIRRORED = 'Update access.md from the access settings';
+/** How many of the changes read are not the mirror's. Counted here and not in SQL: a message is encrypted. */
+const notMirrored = (read: { rows: unknown[] }): number =>
+  (read.rows as Array<{ message: string | null }>).filter(({ message }) => message !== null && message !== MIRRORED).length;
 
 /** `check` until it answers something, for up to `ms`. */
 async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 60_000): Promise<T> {
@@ -187,8 +190,7 @@ describe.skipIf(!PG_ADMIN_URL)('the write path through the whole server', () => 
         ((await p.core.db.execute(sql`select count(*)::int as n from change_queue where status <> 'applied'`)).rows[0] as { n: number }).n;
       await eventually('every queued change applied', async () => (await unsettled()) === 0);
       // The access mirror writes each space's root access.md once, as a change of its own, whenever its job gets to it: not one of these.
-      const [{ n: applied }] = (await p.core.db.execute(sql`select count(*)::int as n from change_queue where status = 'applied' and commit_sha is not null and message <> ${MIRRORED}`)).rows as Array<{ n: number }>;
-      expect(applied).toBe(15);
+      expect(notMirrored(await p.core.db.execute(sql`select message from change_queue where status = 'applied' and commit_sha is not null`))).toBe(15);
 
       const git = async (...args: string[]): Promise<string> => (await run('git', args, { cwd: p.repository })).stdout.trim();
       const log = (await git('log', '--reverse', '--format=%s%x09%an <%ae>', 'main', '--', 'KnowledgeBase/WP')).split('\n');
@@ -250,7 +252,7 @@ describe.skipIf(!PG_ADMIN_URL)('the write path through the whole server', () => 
         }
       }
       // One commit per change that changed something, nothing lost or doubled.
-      const [{ n }] = (await p.core.db.execute(sql`select count(*)::int as n from change_queue where message <> ${MIRRORED}`)).rows as Array<{ n: number }>;
+      const n = notMirrored(await p.core.db.execute(sql`select message from change_queue`));
       expect((await git('rev-list', '--count', 'main', '--', 'KnowledgeBase/Race', 'Skills/Race')).trim()).toBe(String(n));
     },
     PG_TEST_TIMEOUT,
