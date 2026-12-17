@@ -57,6 +57,8 @@ describe('a change request is diffed once per pair of commits', () => {
   let repo: string;
   let other: string;
   let svc: GitService;
+  let fresh: () => GitService;
+  let mutex: WorkspaceMutex;
   const workspaceId = 'ws-main';
   const secondWorkspaceId = 'ws-two';
 
@@ -93,12 +95,15 @@ describe('a change request is diffed once per pair of commits', () => {
         throw new Error(`unexpected workspace ${id}`);
       },
     } as unknown as WorkspaceService;
-    svc = new GitService(
-      workspace,
-      new VersionControlHooks(),
-      testKbContext({ branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } }),
-      new WorkspaceMutex(),
-    );
+    mutex = new WorkspaceMutex();
+    fresh = () =>
+      new GitService(
+        workspace,
+        new VersionControlHooks(),
+        testKbContext({ branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } }),
+        mutex,
+      );
+    svc = fresh();
     spawnLog.length = 0;
   });
 
@@ -156,6 +161,77 @@ describe('a change request is diffed once per pair of commits', () => {
     expect(a).toEqual(b);
     expect(a.paths).toEqual(['one.md']);
     expect(spawnsOf('diff')).toBe(1);
+  });
+
+  it('reads many requests with two processes after the target moves, each as it would be read on its own', async () => {
+    const branch = async (name: string, change: () => Promise<void>) => {
+      await runGit(other, ['checkout', '-B', name, 'origin/main']);
+      await change();
+      await runGit(other, ['add', '-A']);
+      await runGit(other, ['commit', '--allow-empty', '-m', name]);
+      await runGit(other, ['push', 'origin', name]);
+    };
+    await branch('renames', async () => fs.rename(path.join(other, 'base.md'), path.join(other, 'moved.md')));
+    await branch('empty', async () => {});
+    await branch('odd-names', async () => {
+      await fs.writeFile(path.join(other, 'two words ü.md'), 'x\n');
+      // Named like a commit, where a commit's id could stand.
+      await fs.writeFile(path.join(other, 'a'.repeat(40)), 'y\n');
+    });
+    await runGit(other, ['checkout', '--orphan', 'unrelated']);
+    await runGit(other, ['commit', '-m', 'unrelated']);
+    await runGit(other, ['push', 'origin', 'unrelated']);
+    await runGit(other, ['checkout', '-f', 'main']);
+    await fs.writeFile(path.join(other, 'landed.md'), 'landed\n');
+    await runGit(other, ['add', '-A']);
+    await runGit(other, ['commit', '-m', 'main moves']);
+    await runGit(other, ['push', 'origin', 'main']);
+    await runGit(repo, ['fetch', 'origin']);
+
+    const heads = ['feature', 'renames', 'empty', 'odd-names'];
+    const request = (headBranch: string) => ({ baseBranch: 'main', headBranch });
+    spawnLog.length = 0;
+    // One with no shared history and one this clone does not hold are left out, not in the way.
+    await svc.readChangedPathsTogether(workspaceId, [...heads.slice(0, 2), 'unrelated', 'nowhere', ...heads.slice(2)].map(request));
+    expect(spawnsOf('diff')).toBe(0);
+    // The fork points of all of them in one call; the branch not held here is looked up by name besides.
+    expect(spawnLog.filter((argv) => argv.includes('rev-parse') && argv.some((arg) => arg.includes('...'))).length).toBe(1);
+    expect(spawnsOf('merge-base')).toBe(0);
+    expect(spawnsOf('diff-tree')).toBe(1);
+
+    spawnLog.length = 0;
+    const together = await Promise.all(heads.map((h) => svc.changedPathsAndPairsForPr(workspaceId, 'main', h, { fetch: false })));
+    expect(spawnLog).toEqual([]);
+    expect(together.map((t) => [...t.paths].sort())).toEqual([
+      ['one.md'],
+      ['moved.md'],
+      [],
+      ['a'.repeat(40), 'two words ü.md'],
+    ]);
+    expect(together[1]!.pairs).toEqual([{ path: 'moved.md', previousPath: 'base.md' }]);
+
+    // A service that has read nothing yet reads each on its own: the same answers.
+    const alone = await Promise.all(heads.map((h) => fresh().changedPathsAndPairsForPr(workspaceId, 'main', h, { fetch: false })));
+    expect(alone).toEqual(together);
+
+    // Read again with nothing moved, git is not asked.
+    spawnLog.length = 0;
+    await svc.readChangedPathsTogether(workspaceId, heads.map(request));
+    expect(spawnLog).toEqual([]);
+  });
+
+  it('answers what it has read while a merge holds the workspace', async () => {
+    await svc.readChangedPathsTogether(workspaceId, [{ baseBranch: 'main', headBranch: 'feature' }]);
+    let release!: () => void;
+    const held = mutex.run(workspaceId, () => new Promise<void>((resolve) => (release = resolve)));
+    try {
+      const got = await svc.changedPathsAndPairsForPr(workspaceId, 'main', 'feature', { fetch: false });
+      expect(got.paths).toEqual(['one.md']);
+      expect(await svc.changedPathsForPr(workspaceId, 'main', 'feature', { fetch: false })).toEqual(['one.md']);
+    } finally {
+      release();
+      await held;
+    }
   });
 
   it('still asks git about a branch the ref files do not hold, and answers as before', async () => {

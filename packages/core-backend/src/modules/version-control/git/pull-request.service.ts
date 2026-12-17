@@ -306,19 +306,34 @@ export class PullRequestService implements IPullRequestService {
     };
   }
 
-  /** {@link workspacesFor}, and every workspace it answers for `rows` fetched once. */
+  /**
+   * {@link workspacesFor}, with every workspace it answers for `rows` fetched
+   * once, and the changes of its open requests read together: the summaries
+   * that follow then ask git for none of them one by one.
+   */
   private async fetchedWorkspacesFor(
     first: string | null,
-    rows: ReadonlyArray<{ targetBranch: string }>,
+    rows: ReadonlyArray<Pick<ChangeRequestRow, 'state' | 'sourceBranch' | 'targetBranch'>>,
     force: boolean,
   ): Promise<(branch: string) => Promise<string | null>> {
     const workspaceOf = this.workspacesFor(first);
-    const used = new Set<string>();
+    const openIn = new Map<string, Array<{ baseBranch: string; headBranch: string }>>();
     for (const row of rows) {
       const workspaceId = await workspaceOf(row.targetBranch);
-      if (workspaceId) used.add(workspaceId);
+      if (!workspaceId) continue;
+      const open = openIn.get(workspaceId) ?? [];
+      openIn.set(workspaceId, open);
+      if (row.state === 'open') open.push({ baseBranch: row.targetBranch, headBranch: row.sourceBranch });
     }
-    await Promise.all([...used].map((id) => this.workspaceService.ensureRemotesFetched(id, { force }).catch(() => undefined)));
+    await Promise.all(
+      [...openIn].map(async ([id, open]) => {
+        await this.workspaceService.ensureRemotesFetched(id, { force }).catch(() => undefined);
+        if (open.length === 0) return;
+        await this.gitService
+          .readChangedPathsTogether(id, open)
+          .catch((err: unknown) => log.warn(`the changes of ${open.length} open requests could not be read together in ${id}; each is read on its own:`, { err }));
+      }),
+    );
     return workspaceOf;
   }
 

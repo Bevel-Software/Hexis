@@ -54,7 +54,8 @@ function harness(rows = [row(1, 'suggestions/a/knowledge'), row(2, 'suggestions/
     paths: ['Shared/one.pdf'],
     pairs: [{ path: 'Shared/one.pdf' }],
   }));
-  const git = { changedPathsAndPairsForPr: changedPathsForPr } as unknown as GitService;
+  const readTogether = vi.fn(async () => undefined);
+  const git = { changedPathsAndPairsForPr: changedPathsForPr, readChangedPathsTogether: readTogether } as unknown as GitService;
   const ensureRemotesFetched = vi.fn(async () => undefined);
   const workspace = {
     findAnyWorkspaceId: async () => 'ws-main',
@@ -68,8 +69,30 @@ function harness(rows = [row(1, 'suggestions/a/knowledge'), row(2, 'suggestions/
     svc: new PullRequestService(db, workspace, access, git),
     changedPathsForPr,
     ensureRemotesFetched,
+    readTogether,
   };
 }
+
+describe('the changes of the listed requests are read together, after the one fetch', () => {
+  it('asks once for every open request, before any is read on its own', async () => {
+    const h = harness();
+    await h.svc.listOpenPrs({ fresh: true });
+    expect(h.readTogether).toHaveBeenCalledTimes(1);
+    expect(h.readTogether).toHaveBeenCalledWith('ws-main', [
+      expect.objectContaining({ headBranch: 'suggestions/a/knowledge' }),
+      expect.objectContaining({ headBranch: 'suggestions/b/knowledge' }),
+    ]);
+    expect(h.ensureRemotesFetched.mock.invocationCallOrder[0]!).toBeLessThan(h.readTogether.mock.invocationCallOrder[0]!);
+    expect(h.readTogether.mock.invocationCallOrder[0]!).toBeLessThan(h.changedPathsForPr.mock.invocationCallOrder[0]!);
+  });
+
+  it('lists every request all the same when they cannot be read together', async () => {
+    const h = harness();
+    h.readTogether.mockRejectedValue(new Error('git rev-parse failed'));
+    const listed = await h.svc.listOpenPrs({ fresh: true });
+    expect(listed.map((pr) => pr.touchedNodePaths)).toEqual([['Shared/one.pdf'], ['Shared/one.pdf']]);
+  });
+});
 
 describe('the change-request list refreshes the clone once, not once per request', () => {
   it('fetches the clone once and asks for no per-request fetch', async () => {

@@ -22,6 +22,7 @@ import { VersionControlService } from '../version-control.service.js';
 import type { ChangeRequestOpenedEvent, IChangeRequestHooks } from '../change-request-hooks.js';
 import {
   ChangeRequestConflictsError,
+  DuplicateChangeRequestError,
   OpenChangeRequestBlocksMergeError,
   PullRebaseConflictError,
   PushNeedsAgentResolutionError,
@@ -1684,10 +1685,9 @@ describe('VersionControlService.openChangeRequest — when the repository host r
       pull: vi.fn().mockResolvedValue({ treeChanged: false }),
     }) as unknown as GitService;
     const prs = makePrs();
-    (prs.listOpenPrs as ReturnType<typeof vi.fn>).mockResolvedValue([]);
     (prs.getPrDetail as ReturnType<typeof vi.fn>).mockResolvedValue({ number: 12, branch: primaryBranch('ali/x'), base: primaryBranch('main') });
     const values = vi.fn(() => ({ returning: vi.fn(async () => [{ number: 12 }]) }));
-    const db = { insert: vi.fn(() => ({ values })) } as unknown as Database;
+    const db = Object.assign(makeDb(), { insert: vi.fn(() => ({ values })) }) as unknown as Database;
     const svc = new VersionControlService(
       db, git, prs, makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(),
       makeFileLockService(), testKbContext(), openChangeGate(),
@@ -1806,7 +1806,7 @@ describe('VersionControlService.openChangeRequest — when the repository host r
  */
 describe('VersionControlService.openChangeRequest — refused while the reverse request is open', () => {
   const INPUT = { sourceBranch: primaryBranch('ali/y'), targetBranch: primaryBranch('bob/x'), title: 'Bring y into x' };
-  type OpenRow = { number: number; branch: string; base: string };
+  type OpenRow = { number: number; sourceBranch: string; targetBranch: string; state: 'open' };
   const MODES = [
     { mode: 'a draft with a checkout', inStore: false },
     { mode: 'a draft with no checkout', inStore: true },
@@ -1823,17 +1823,16 @@ describe('VersionControlService.openChangeRequest — refused while the reverse 
       push,
     }) as unknown as GitService;
     const prs = makePrs();
-    (prs.listOpenPrs as ReturnType<typeof vi.fn>).mockImplementation(async () => [...open]);
     (prs.getPrDetail as ReturnType<typeof vi.fn>).mockImplementation(async (number: number) => ({ number }));
-    // The row lands in the open list, as it does in the table the list reads.
+    // The row lands in the table the next open asks.
     const values = vi.fn((row: { sourceBranch: string; targetBranch: string }) => ({
       returning: vi.fn(async () => {
         const number = 12 + open.length;
-        open.push({ number, branch: row.sourceBranch, base: row.targetBranch });
+        open.push({ number, sourceBranch: row.sourceBranch, targetBranch: row.targetBranch, state: 'open' });
         return [{ number }];
       }),
     }));
-    const db = { insert: vi.fn(() => ({ values })) } as unknown as Database;
+    const db = Object.assign(makeDb(open), { insert: vi.fn(() => ({ values })) }) as unknown as Database;
     const svc = new VersionControlService(
       db, git, prs, makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(),
       makeFileLockService(), testKbContext(), openChangeGate(),
@@ -1844,7 +1843,7 @@ describe('VersionControlService.openChangeRequest — refused while the reverse 
   }
 
   it.each(MODES)('$mode: y → x is refused while x → y is open, naming it; nothing is merged into y and no request is stored', async ({ inStore }) => {
-    const h = makeReverseHarness([{ number: 5, branch: primaryBranch('bob/x'), base: primaryBranch('ali/y') }], inStore);
+    const h = makeReverseHarness([{ number: 5, sourceBranch: primaryBranch('bob/x'), targetBranch: primaryBranch('ali/y'), state: 'open' }], inStore);
     const err = await h.svc.openChangeRequest(primaryWorkspaceId('ali/y'), makeUser(), INPUT).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(OpenChangeRequestBlocksMergeError);
     expect(err).toMatchObject({
@@ -1865,8 +1864,8 @@ describe('VersionControlService.openChangeRequest — refused while the reverse 
   it.each(MODES)('$mode: open requests that share only one of the two branches do not refuse it', async ({ inStore }) => {
     const h = makeReverseHarness(
       [
-        { number: 5, branch: primaryBranch('bob/x'), base: primaryBranch('main') },
-        { number: 6, branch: 'cy/z', base: primaryBranch('ali/y') },
+        { number: 5, sourceBranch: primaryBranch('bob/x'), targetBranch: primaryBranch('main'), state: 'open' },
+        { number: 6, sourceBranch: 'cy/z', targetBranch: primaryBranch('ali/y'), state: 'open' },
       ],
       inStore,
     );
@@ -1976,6 +1975,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
     accounts?: { findActiveAccountsByEmail: ReturnType<typeof vi.fn> } | undefined;
     link?: { url: string; urlNote?: string };
     workspace?: string;
+    openRequests?: Record<string, unknown>[];
   } = {}) {
     const git = Object.assign(makeGit(), {
       mergeFromOrigin: opts.merge ?? vi.fn().mockResolvedValue({ kind: 'clean', alreadyUpToDate: false }),
@@ -1983,7 +1983,6 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
       pull: vi.fn().mockResolvedValue({ treeChanged: false }),
     }) as unknown as GitService;
     const prs = makePrs();
-    (prs.listOpenPrs as ReturnType<typeof vi.fn>).mockResolvedValue([]);
     if (opts.detail) prs.getPrDetail = opts.detail as unknown as PullRequestService['getPrDetail'];
     else (prs.getPrDetail as ReturnType<typeof vi.fn>).mockResolvedValue({ number: 12, branch: primaryBranch('ali/x'), base: primaryBranch('main') });
     if (opts.link) (prs.linkFor as ReturnType<typeof vi.fn>).mockReturnValue(opts.link);
@@ -1993,7 +1992,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
     (access.eligibleWritersForPaths as ReturnType<typeof vi.fn>).mockResolvedValue(opts.eligible ?? new Map());
     (access.eligibleOwnersForPaths as ReturnType<typeof vi.fn>).mockResolvedValue(opts.owners ?? new Map());
     const values = vi.fn(() => ({ returning: vi.fn(async () => [{ number: 12 }]) }));
-    const db = { insert: vi.fn(() => ({ values })) } as unknown as Database;
+    const db = Object.assign(makeDb(opts.openRequests), { insert: vi.fn(() => ({ values })) }) as unknown as Database;
     const run = vi.fn<(event: ChangeRequestOpenedEvent) => Promise<string[]>>(async () => ['email']);
     const hooks: IChangeRequestHooks = { onChangeRequestOpened: vi.fn(), runChangeRequestOpened: run };
     const accounts =
@@ -2340,9 +2339,10 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
   });
 
   it('a refused open (a duplicate, say) tells nobody', async () => {
-    const h = makeNotifyHarness();
-    (h.prs.listOpenPrs as ReturnType<typeof vi.fn>).mockResolvedValue([{ number: 3, branch: primaryBranch('ali/x'), base: primaryBranch('main') }]);
-    await expect(h.svc.openChangeRequest(primaryWorkspaceId('ali/x'), makeUser(), INPUT)).rejects.toThrow();
+    const h = makeNotifyHarness({
+      openRequests: [{ number: 3, sourceBranch: primaryBranch('ali/x'), targetBranch: primaryBranch('main'), state: 'open' }],
+    });
+    await expect(h.svc.openChangeRequest(primaryWorkspaceId('ali/x'), makeUser(), INPUT)).rejects.toBeInstanceOf(DuplicateChangeRequestError);
     expect(h.run).not.toHaveBeenCalled();
   });
 });

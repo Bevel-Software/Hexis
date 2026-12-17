@@ -104,6 +104,12 @@ const BOT_EMAIL = 'bevel-workflow@bevel.software';
 /** How many files' patches one `git diff` of a change request answers. */
 const PATCH_BATCH_FILES = 50;
 
+/** How many change requests one git process is asked about: their commits are arguments, and Windows takes 32,767 characters of them. */
+const PAIRS_PER_READ = 200;
+
+/** What `GitService.changedEntriesByCommits` remembers the diff of two commits under. */
+const commitPairKey = (baseSha: string, headSha: string): string => `${baseSha}\0${headSha}`;
+
 /**
  * Git parses `--author="Name <email>"` by scanning for the last `<` and `>` and
  * taking everything before the `<` as the name. Stray angle brackets, newlines, or
@@ -4551,6 +4557,10 @@ export class GitService implements IGitService {
     // against. The commits stay readable whatever happens to the ref names.
     const pinned =
       opts.fetch === false ? await this.publishedPrCommits(cwd, baseBranch, headBranch) : null;
+    // What is remembered needs no turn at the workspace: a merge holds it
+    // through its push, and a list would wait behind every merge for nothing.
+    const known = pinned && this.changedEntriesByCommits.get(commitPairKey(pinned.base, pinned.head));
+    if (known) return flattenChangedPaths(known, opts);
     if (!pinned) {
       await this.fetchPrRefs(cwd, baseBranch, headBranch);
     }
@@ -4652,39 +4662,94 @@ export class GitService implements IGitService {
     // same reasons spelled out there.
     const pinned =
       opts.fetch === false ? await this.publishedPrCommits(cwd, baseBranch, headBranch) : null;
+    const answer = (entries: NameStatusEntry[]) => ({ paths: flattenChangedPaths(entries, {}), pairs: changedPathPairs(entries) });
+    // Answered without a turn at the workspace, as `changedPathsForPr` does.
+    const known = pinned && this.changedEntriesByCommits.get(commitPairKey(pinned.base, pinned.head));
+    if (known) return answer(known);
     if (!pinned) {
       await this.fetchPrRefs(cwd, baseBranch, headBranch);
     }
     return this.mutex.run(workspaceId, async () => {
       const at = pinned ?? (await this.publishedPrEnds(cwd, baseBranch, headBranch));
-      const entries = await this.prChangedEntriesBetweenCommits(cwd, at.base, at.head);
-      return { paths: flattenChangedPaths(entries, {}), pairs: changedPathPairs(entries) };
+      return answer(await this.prChangedEntriesBetweenCommits(cwd, at.base, at.head));
     });
+  }
+
+  /**
+   * See {@link IGitService.readChangedPathsTogether}. When the target moves,
+   * every open request is a new pair of commits: one `git diff` each, one
+   * after another under the workspace's reservation, kept merges waiting for
+   * seconds. Here one process finds the fork points and one reads the diffs.
+   * Commits alone are read, so no reservation is taken.
+   */
+  async readChangedPathsTogether(
+    workspaceId: string,
+    requests: ReadonlyArray<{ baseBranch: string; headBranch: string }>,
+  ): Promise<void> {
+    const cwd = await this.refsCwd(workspaceId);
+    const unread = new Map<string, { base: string; head: string }>();
+    for (const { baseBranch, headBranch } of requests) {
+      assertValidBranchName(baseBranch);
+      assertValidBranchName(headBranch);
+      const at = await this.publishedPrCommits(cwd, baseBranch, headBranch);
+      if (!at) continue;
+      const key = commitPairKey(at.base, at.head);
+      if (!this.changedEntriesByCommits.has(key)) unread.set(key, at);
+    }
+    const pairs = [...unread.values()];
+    for (let i = 0; i < pairs.length; i += PAIRS_PER_READ) {
+      const group = pairs.slice(i, i + PAIRS_PER_READ);
+      // For each `base...head`: the head, the base, and a `^` line per fork point.
+      const { stdout: forks } = await this.git(cwd, ['rev-parse', ...group.map(({ base, head }) => `${base}...${head}`)]);
+      const lines = forks.split('\n').filter(Boolean);
+      const forked: Array<{ base: string; head: string; fork: string }> = [];
+      let at = 0;
+      for (const { base, head } of group) {
+        if (lines[at] !== head || lines[at + 1] !== base) throw new Error('git rev-parse did not answer the pairs it was asked');
+        at += 2;
+        // The first is the one `git diff base...head` reads from. None: no shared history, and no diff.
+        if (lines[at]?.startsWith('^')) forked.push({ base, head, fork: lines[at]!.slice(1) });
+        while (lines[at]?.startsWith('^')) at += 1;
+      }
+      if (forked.length === 0) continue;
+      // `<head> <fork>` is the head compared with the fork as if that were its parent; `--always` names a head with no change too.
+      const { stdout } = await this.git(cwd, ['diff-tree', '--stdin', '--always', '-r', '-M', '-z', '--name-status'], {
+        input: forked.map(({ head, fork }) => `${head} ${fork}\n`).join(''),
+      });
+      const read = parseDiffTreesZ(stdout);
+      if (read.length !== forked.length || read.some(({ commit }, n) => commit !== forked[n]!.head)) {
+        throw new Error('git diff-tree did not answer the commits it was asked');
+      }
+      read.forEach(({ entries }, n) => this.rememberChangedEntries(commitPairKey(forked[n]!.base, forked[n]!.head), entries));
+    }
+  }
+
+  private rememberChangedEntries(key: string, entries: NameStatusEntry[]): void {
+    if (this.changedEntriesByCommits.size >= GitService.CHANGED_ENTRIES_MAX) {
+      const oldest = this.changedEntriesByCommits.keys().next().value;
+      if (oldest !== undefined) this.changedEntriesByCommits.delete(oldest);
+    }
+    this.changedEntriesByCommits.set(key, entries);
   }
 
   /**
    * {@link prChangedEntriesAt} for a pair of COMMITS, read once per pair
    * (see `changedEntriesByCommits`). The caller holds the reservation, as for
-   * `prChangedEntriesAt`; a memo hit holds it for nothing, which is cheaper
-   * than a second code path around the lock.
+   * `prChangedEntriesAt`.
    */
   private async prChangedEntriesBetweenCommits(
     cwd: string,
     baseSha: string,
     headSha: string,
   ): Promise<NameStatusEntry[]> {
-    const key = `${baseSha}\0${headSha}`;
+    const key = commitPairKey(baseSha, headSha);
     const known = this.changedEntriesByCommits.get(key);
     if (known) return known;
     let pending = this.changedEntriesInFlight.get(key);
     if (!pending) {
       pending = this.prChangedEntriesAt(cwd, baseSha, headSha)
         .then((entries) => {
-          if (this.changedEntriesByCommits.size >= GitService.CHANGED_ENTRIES_MAX) {
-            const oldest = this.changedEntriesByCommits.keys().next().value;
-            if (oldest !== undefined) this.changedEntriesByCommits.delete(oldest);
-          }
-          this.changedEntriesByCommits.set(key, entries);
+          this.rememberChangedEntries(key, entries);
           return entries;
         })
         .finally(() => {
@@ -6028,6 +6093,29 @@ export function parseNameStatusZ(out: string): NameStatusEntry[] {
     }
   }
   return entries;
+}
+
+/**
+ * Parse `git diff-tree --stdin --always -z --name-status`: for each commit
+ * asked, in order, its id and then its entries as {@link parseNameStatusZ}
+ * reads them. A commit id stands where an entry's status would, and no
+ * status looks like one, so a path never is taken for it.
+ */
+function parseDiffTreesZ(out: string): Array<{ commit: string; entries: NameStatusEntry[] }> {
+  const tokens = out.split('\0');
+  const read: Array<{ commit: string; entries: NameStatusEntry[] }> = [];
+  for (let i = 0; i < tokens.length && tokens[i] !== ''; ) {
+    const token = tokens[i]!;
+    if (/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(token)) {
+      read.push({ commit: token, entries: [] });
+      i += 1;
+      continue;
+    }
+    const length = /^[RC]/.test(token) ? 3 : 2;
+    read.at(-1)?.entries.push(...parseNameStatusZ(tokens.slice(i, i + length).join('\0')));
+    i += length;
+  }
+  return read;
 }
 
 /**
