@@ -83,10 +83,14 @@ async function harness(opts: HarnessOpts = {}) {
   const accessControl = {
     kbPrincipals: vi.fn(async () => ({ roles: [], groups: opts.groups ?? ['Sales Team'], plugins: [], people: [] })),
     canReadBatch: vi.fn(async (_w: string, _email: string, paths: string[]) => tableVerdict(opts.caller, paths)),
-    canReadAsGroupBatch: vi.fn(async (_w: string, group: string, paths: string[]) =>
-      opts.team && group in opts.team ? tableVerdict(opts.team[group], paths) : null,
-    ),
-    canReadAsEveryoneBatch: vi.fn(async (_w: string, paths: string[]) => tableVerdict(opts.everyone, paths)),
+    readersByGroup: vi.fn(async (_w: string, groups: readonly string[], paths: string[]) => ({
+      everyone: tableVerdict(opts.everyone, paths),
+      byGroup: new Map(
+        groups
+          .filter((group) => opts.team && group in opts.team)
+          .map((group) => [group, tableVerdict(opts.team![group], paths)]),
+      ),
+    })),
     holdsAdminRootWrite: vi.fn(async () => opts.admin ?? true),
     groupsOfUser: vi.fn(async () => opts.memberOf ?? []),
     // The real policy over the two stubs above: who sees which group is the
@@ -228,14 +232,15 @@ describe('GET /api/teams', () => {
     });
   });
 
-  it('asks the resolver once for the caller, once for everyone and once per group, over one probe set', async () => {
+  it('asks the resolver once for the caller and once for everyone and every group, over one probe set', async () => {
     const h = await harness({ groups: ['A', 'B'], caller: EVERYTHING, team: { A: [], B: [] } });
     await h.get();
     expect(h.accessControl.canReadBatch).toHaveBeenCalledTimes(1);
-    expect(h.accessControl.canReadAsEveryoneBatch).toHaveBeenCalledTimes(1);
-    expect(h.accessControl.canReadAsGroupBatch).toHaveBeenCalledTimes(2);
+    expect(h.accessControl.readersByGroup).toHaveBeenCalledTimes(1);
     const [, , probes] = vi.mocked(h.accessControl.canReadBatch).mock.calls[0]!;
-    expect(vi.mocked(h.accessControl.canReadAsEveryoneBatch).mock.calls[0]![1]).toBe(probes);
+    const [, groups, teamProbes] = vi.mocked(h.accessControl.readersByGroup).mock.calls[0]!;
+    expect(groups).toEqual(['A', 'B']);
+    expect(teamProbes).toBe(probes);
     // Personal folders are not probed at all — not as plugins, not for what
     // they hold; everything else is, once: every plugin folder and its
     // access.md, every skill's SKILL.md, every tool's file.
@@ -273,11 +278,8 @@ describe('GET /api/teams', () => {
       ],
     });
     // A group that is not listed is not asked about either.
-    expect(h.accessControl.canReadAsGroupBatch).not.toHaveBeenCalledWith(
-      expect.anything(),
-      'Finance Team',
-      expect.anything(),
-    );
+    const [, listed] = vi.mocked(h.accessControl.readersByGroup).mock.calls[0]!;
+    expect(listed).not.toContain('Finance Team');
   });
 
   it('shows someone in no group, who is not an admin, Everyone alone', async () => {

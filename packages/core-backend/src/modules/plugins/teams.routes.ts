@@ -21,7 +21,7 @@ import type { IPluginIndexService, PluginCatalogEntry } from './plugins.contract
  * read: the plugins whose rules admit the group, the skills those plugins
  * link or hold, a shared skill whose own folder names the group, the tools
  * declared in an admitted plugin. The verdict is the resolver's own
- * (`canReadAsGroupBatch`), so a grant reached through a role that lists the
+ * (`readersByGroup`), so a grant reached through a role that lists the
  * group, or through `plugin/<name>/read` on a skill the group's plugin links,
  * counts exactly as it does for a member.
  *
@@ -34,7 +34,7 @@ import type { IPluginIndexService, PluginCatalogEntry } from './plugins.contract
  * The list opens with `Everyone`: not a group, the built-in org-wide
  * principal — what a signed-in person in no group at all can use, which is
  * what `read: everyone` (or a public plugin) reaches. Same slice, same
- * caller gate, asked of the resolver as `canReadAsEveryoneBatch`. The name
+ * caller gate, asked of the resolver in the same one pass (`readersByGroup`). The name
  * cannot collide with a group's: `everyone` is reserved by the grammar.
  *
  * The groups listed after it are every group for an admin, and only the
@@ -122,12 +122,14 @@ export function createTeamsRoutes(
       // back empty.
       const listed = await accessControl.visibleGroups(wsId, email, groups);
 
-      const teams: TeamAccess[] = [
-        slice(EVERYONE_TEAM, await accessControl.canReadAsEveryoneBatch(wsId, probes)),
-      ];
+      // Every listed group in one resolver pass, which yields between
+      // chunks: a knowledge base with many groups no longer holds the event
+      // loop for the whole answer.
+      const readers = await accessControl.readersByGroup(wsId, listed, probes);
+      const teams: TeamAccess[] = [slice(EVERYONE_TEAM, readers.everyone)];
       for (const name of listed) {
-        const team = await accessControl.canReadAsGroupBatch(wsId, name, probes);
-        if (team === null) continue; // gone between the two reads — nothing to say
+        const team = readers.byGroup.get(name);
+        if (!team) continue; // gone between the listing and the pass: nothing to say
         teams.push(slice(name, team));
       }
       res.json({ teams });

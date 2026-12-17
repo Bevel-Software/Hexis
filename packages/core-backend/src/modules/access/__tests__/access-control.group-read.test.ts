@@ -160,6 +160,46 @@ describe('canReadAsGroupBatch', () => {
     expect(verdict?.get('Plugins/Studio')).toBe(false);
     expect(verdict?.get('Plugins/GTM')).toBe(false);
   });
+
+  /**
+   * `readersByGroup` is the teams page's one pass over every group: it must
+   * answer exactly what the per-group calls it replaces answered.
+   */
+  describe('readersByGroup', () => {
+    // More probes than one chunk, so the pass yields between chunks.
+    const MANY = [...PATHS, ...Array.from({ length: 100 }, (_, i) => `Skills/Open/extra-${i}/SKILL.md`)];
+    const GROUPS = ['Sales Team', 'Design', 'Empty', 'Gone'];
+
+    it('equals the per-group calls: nested grants, a denial, an empty group, and a missing one', async () => {
+      const svc = await makeService({
+        ...TREE,
+        'groups.yaml': `${GROUPS_YAML}  Empty: []\n`,
+      });
+      const { everyone, byGroup } = await svc.readersByGroup(workspaceId, GROUPS, MANY);
+      expect(everyone).toEqual(await svc.canReadAsEveryoneBatch(workspaceId, MANY));
+      for (const group of GROUPS) {
+        const single = await svc.canReadAsGroupBatch(workspaceId, group, MANY);
+        expect(byGroup.get(group) ?? null).toEqual(single);
+      }
+      expect([...byGroup.keys()]).toEqual(['Sales Team', 'Design', 'Empty']);
+      // The fixture's interesting verdicts survive the one pass.
+      expect(byGroup.get('Sales Team')?.get('Plugins/Ops')).toBe(true);
+      expect(byGroup.get('Sales Team')?.get('Skills/Direct/secret/SKILL.md')).toBe(false);
+      expect(byGroup.get('Empty')?.get('Skills/Open/hello/SKILL.md')).toBe(true);
+    });
+
+    it('gives the event loop back between chunks', async () => {
+      const svc = await makeService(TREE);
+      await svc.readersByGroup(workspaceId, GROUPS, MANY); // warm the rules and own-entries
+      // Warm, the pass needs no I/O: without a yield it would finish on
+      // microtasks alone, before any queued callback. 4 principals x 108
+      // probes is more than one chunk, so the callback runs first.
+      const order: string[] = [];
+      setImmediate(() => order.push('other request'));
+      await svc.readersByGroup(workspaceId, GROUPS, MANY).then(() => order.push('teams'));
+      expect(order).toEqual(['other request', 'teams']);
+    });
+  });
 });
 
 describe('groupsOfUser', () => {

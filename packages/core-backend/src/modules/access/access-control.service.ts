@@ -598,6 +598,8 @@ function principalKeysOfGroup(model: AccessModel, group: string): Set<string> | 
 
 /** The key set of a caller who holds nothing: `hasPermissionForKeys` then answers as `everyone`. */
 const NO_KEYS: ReadonlySet<string> = new Set();
+/** Probes `readersByGroup` resolves before it gives the event loop back. */
+const READERS_CHUNK = 200;
 
 /**
  * The tier-2 half of `hasPermissionResolved` on its own: a verdict for a set
@@ -2289,6 +2291,46 @@ export class AccessControlService implements IAccessControl {
       result.set(p, hasPermissionForKeys(model, 'read', NO_KEYS, p, owns[i]));
     });
     return result;
+  }
+
+  async readersByGroup(
+    workspaceId: string,
+    groups: readonly string[],
+    relativePaths: string[],
+  ): Promise<{ everyone: Map<string, boolean>; byGroup: Map<string, Map<string, boolean>> }> {
+    // The same walks `canReadAsEveryoneBatch` and `canReadAsGroupBatch` run,
+    // over one rules read: everyone first (no keys), then each group that
+    // exists. A group the model does not know is left out, as the single
+    // call answers `null` for it.
+    const { model, owns } = await this.batchRules(workspaceId, relativePaths);
+    const principals: { group: string | null; keys: ReadonlySet<string> }[] = [{ group: null, keys: NO_KEYS }];
+    for (const group of groups) {
+      const keys = principalKeysOfGroup(model, group);
+      if (keys !== null) principals.push({ group, keys });
+    }
+    const everyone = new Map<string, boolean>();
+    const byGroup = new Map<string, Map<string, boolean>>();
+    const results = principals.map(({ group }) => {
+      if (group === null) return everyone;
+      const result = new Map<string, boolean>();
+      byGroup.set(group, result);
+      return result;
+    });
+    // Probe k is principal ⌊k / paths⌋ on path k mod paths. Each chunk is
+    // synchronous; between chunks the event loop serves other requests.
+    const total = principals.length * relativePaths.length;
+    for (let start = 0; start < total; start += READERS_CHUNK) {
+      if (start > 0) await new Promise<void>((resolve) => setImmediate(resolve));
+      for (let k = start; k < Math.min(start + READERS_CHUNK, total); k++) {
+        const who = Math.floor(k / relativePaths.length);
+        const i = k % relativePaths.length;
+        results[who].set(
+          relativePaths[i],
+          hasPermissionForKeys(model, 'read', principals[who].keys, relativePaths[i], owns[i]),
+        );
+      }
+    }
+    return { everyone, byGroup };
   }
 
   async groupsOfUser(workspaceId: string, userEmail: string): Promise<string[]> {

@@ -275,6 +275,20 @@ export interface IAccessControl {
   canReadAsEveryoneBatch(workspaceId: string, relativePaths: string[]): Promise<Map<string, boolean>>;
 
   /**
+   * {@link canReadAsEveryoneBatch} and {@link canReadAsGroupBatch} for every
+   * group in `groups`, in ONE pass: one rules read and one own-entries read
+   * per path for the lot, with the event loop given back between chunks of
+   * probes so a large answer does not stall every other request. Each verdict
+   * equals the single-group call's. A group that does not exist is absent
+   * from `byGroup`, as the single call answers `null` for it.
+   */
+  readersByGroup(
+    workspaceId: string,
+    groups: readonly string[],
+    relativePaths: string[],
+  ): Promise<{ everyone: Map<string, boolean>; byGroup: Map<string, Map<string, boolean>> }>;
+
+  /**
    * The display names of the groups `userEmail` is a member of, in the
    * active group source (`groups.yaml`, or the IdP-synced file), spelled as
    * `kbPrincipals` spells them. Direct membership only: a role that lists a
