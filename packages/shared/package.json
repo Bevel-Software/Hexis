@@ -25,7 +25,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "ai": "^6.0.161"
+    "ai": "^6.0.161",
+    "yaml": "^2.9.0"
   },
   "devDependencies": {
     "typescript": "^5.8.0"

@@ -7,6 +7,9 @@ import {
   PLUGIN_MANIFEST_SCHEMA,
   PLUGIN_MCP_SCHEMA,
   pluginManifestName,
+  decodeSkillText,
+  validateSkillMarkdown,
+  type SkillValidationDiagnostic,
 } from '@bevel-software/platform-shared';
 import { BUNDLE_FILE as BUNDLE_MANIFEST_FILE } from '../discovery/bundle-dialect/bundle.source.js';
 import type { ITreeWalker } from '../../../shared/fs.contract.js';
@@ -60,6 +63,9 @@ import type { DiscoveredPlugin } from '../discovery/plugin-source.js';
  * named and described by, the `mcp.json` its servers come from, every other
  * file of its folder. So the compiled tree for a caller holds exactly what
  * that caller may read, and nothing about a skill or a plugin they may not.
+ * A skill whose stored SKILL.md fails the Agent Skills validation enters no
+ * bundle: its failed rules, then one `export.withheld` entry, travel on the
+ * tree's `skillValidation` channel, never in `warnings`.
  * A plugin whose manifest the caller may not read is left out entirely (its
  * name, description and servers are that manifest's and its folder's
  * content), and so is one left with no readable skill and no readable server. `access.md` and `.bevelignore` never ship; neither do
@@ -116,6 +122,13 @@ export interface VirtualTree {
   files: Map<string, Buffer>;
   /** What was left out and why — name clashes, unparsable manifests. */
   warnings: string[];
+  /**
+   * The blocking errors of the skills withheld from the tree: never part of
+   * `warnings`. Every failed Agent Skills rule of the stored bytes, then one
+   * `export.withheld` entry per skill stating the outcome: no bundle
+   * contains this skill, and the stored files remain unchanged.
+   */
+  skillValidation: SkillValidationDiagnostic[];
   /** The plugin slugs the tree carries, in marketplace order. */
   plugins: string[];
 }
@@ -125,11 +138,14 @@ const SKILLS_PLUGIN_NAME = 'skills-and-knowledge';
 /** Slugs the compiler emits itself; a real plugin may not take them. */
 const RESERVED_SLUGS = new Set([BUNDLE_NAME, SKILLS_PLUGIN_NAME]);
 const NEVER_SHIPPED = new Set(['access.md', '.bevelignore']);
+/** The code of the compiler diagnostic that states a withheld skill's delivery outcome. */
+const EXPORT_WITHHELD = 'export.withheld';
 
 export async function compileMarketplace(input: CompileInput): Promise<VirtualTree> {
   const { disk, kbRoot, skills, plugins, membership, readable, options } = input;
   const files = new Map<string, Buffer>();
   const warnings: string[] = [];
+  const skillValidation: SkillValidationDiagnostic[] = [];
   const put = (rel: string, content: string | Buffer) =>
     files.set(rel, typeof content === 'string' ? Buffer.from(content, 'utf-8') : content);
   // The ONE way a knowledge-base file is copied into the tree: each file
@@ -140,15 +156,66 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
     const abs = path.join(kbRoot, folder);
     for (const rel of await disk.walkFiles(abs, (name) => !NEVER_SHIPPED.has(name))) {
       if (!ships(rel) || !(await readable(`${folder}/${rel}`))) continue;
-      put(`${dest}/${rel}`, await fs.readFile(path.join(abs, rel)));
+      // A SKILL.md the verdict loop judged is shipped from the judged bytes,
+      // never reread: the folder copy, the flat copy and the bundle copies
+      // must all materialize exactly what was validated.
+      const pinned = judged.get(`${folder}/${rel}`);
+      put(`${dest}/${rel}`, pinned ?? (await fs.readFile(path.join(abs, rel))));
     }
   };
 
-  // One verdict per skill, resolved once: every plugin below reads from it.
-  // Readability is the only gate — every skill the caller may read ships.
-  const readableSkills = new Map<string, SkillSummary>();
+  // One verdict per skill, resolved once, on the BYTES on disk: access (the
+  // caller's verdict) and the Agent Skills standard. A skill that cannot be
+  // read, or that fails THE shared validation of its actual stored bytes, is
+  // omitted from the tree with its blocking diagnostics in `skillValidation`,
+  // from EVERY bundle, and never blocks an unrelated valid plugin. The
+  // catalog's scan-time verdict is deliberately not consulted here: a catalog
+  // is a cache, and an external push can invalidate it under the TTL, so only
+  // the bytes being shipped are the bytes judged.
+  const portable = new Map<string, SkillSummary>();
+  // The SKILL.md bytes each verdict judged, by skill path. The copies below
+  // reread the folder, so a source changed between verdict and copy would
+  // otherwise ship bytes nobody judged; every copy materializes the judged
+  // bytes instead.
+  const judged = new Map<string, Buffer>();
+  // The skill folders the standard refused (a read error, non-UTF-8 bytes, a
+  // failed rule). Their files must reach no bundle through ANY path: the
+  // plugin folder copy below is the one that could still carry them.
+  const withheld = new Set<string>();
+  const withhold = (name: string, skillPath: string, why: string, ...diags: SkillValidationDiagnostic[]) => {
+    withheld.add(skillPath);
+    skillValidation.push(...diags, withheldDiagnostic({ name, path: skillPath }, why));
+  };
+  /** Read, decode and validate one stored SKILL.md; a refusal lands in `withheld`. The judged bytes otherwise. */
+  const judgeSkillMd = async (name: string, skillPath: string): Promise<Buffer | null> => {
+    const storedPath = `${skillPath}/SKILL.md`;
+    let stored: Buffer;
+    try {
+      stored = await fs.readFile(path.join(kbRoot, skillPath, 'SKILL.md'));
+    } catch (err) {
+      withhold(name, skillPath, `its SKILL.md could not be read: ${detailOf(err)}`);
+      return null;
+    }
+    const decoded = decodeSkillText(stored, storedPath);
+    if (!decoded.ok) {
+      withhold(name, skillPath, 'its SKILL.md is not valid UTF-8 text', decoded.error);
+      return null;
+    }
+    const checked = validateSkillMarkdown({
+      text: decoded.text,
+      expectedDirectoryName: path.basename(skillPath),
+      path: storedPath,
+    });
+    if (!checked.valid) {
+      withhold(name, skillPath, 'its stored SKILL.md fails the Agent Skills validation', ...checked.errors);
+      return null;
+    }
+    judged.set(storedPath, stored);
+    return stored;
+  };
   for (const s of skills) {
-    if (await readable(`${s.path}/SKILL.md`)) readableSkills.set(s.path, s);
+    if (!(await readable(`${s.path}/SKILL.md`))) continue;
+    if ((await judgeSkillMd(s.name, s.path)) !== null) portable.set(s.path, s);
   }
 
   interface PluginOut {
@@ -182,9 +249,9 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
     // with it: each is judged like any other readable skill.
     if (!(await readable(plugin.manifestPath))) continue;
     const manifest = plugin.manifest;
-    const inline = [...readableSkills.values()].filter((s) => s.path.startsWith(`${plugin.folder}/`));
+    const inline = [...portable.values()].filter((s) => s.path.startsWith(`${plugin.folder}/`));
     const linked = links.linkedSkills
-      .map((p) => readableSkills.get(p))
+      .map((p) => portable.get(p))
       .filter((s): s is SkillSummary => s !== undefined);
     const dedup = dedupeByName([...inline, ...linked], (s, other) =>
       warnings.push(
@@ -244,7 +311,7 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
   //    endpoint configured the plugin exists even for a caller with no
   //    leftover skill: the knowledge is the point.
   const covered = new Set(out.flatMap((p) => p.skills.map((s) => s.path)));
-  const leftovers = [...readableSkills.values()].filter((s) => !covered.has(s.path));
+  const leftovers = [...portable.values()].filter((s) => !covered.has(s.path));
   const kbMcp = options.knowledgeBaseMcp
     ? { [options.knowledgeBaseMcp.name]: { type: 'streamable-http', url: options.knowledgeBaseMcp.url } }
     : undefined;
@@ -278,7 +345,38 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
     // the platform's own files (rules, the source manifests, `mcp.json`, all
     // rewritten below), the inline skills (copied by name below), and the
     // hexis-only `.tool` manuals under their extension folder.
-    if (p.folder) await copyReadable(p.folder, base, isPluginOwnFile);
+    if (p.folder) {
+      // The catalog dedupes same-named skills, so a plugin folder can hold a
+      // SKILL.md no catalog entry names, and outside `skills/` the folder
+      // copy below would ship its files whatever the validation said. Judge
+      // every SKILL.md folder this copy could carry (a skill folder is a
+      // leaf, as the catalog scans them) before the copy: the same verdict,
+      // a refusal into `withheld`, and valid bytes pinned for the copy.
+      const uncatalogued = (await disk.walkFiles(path.join(kbRoot, p.folder), (name) => name === 'SKILL.md')).sort(
+        (a, b) => a.split('/').length - b.split('/').length,
+      );
+      const judgedFolders: string[] = [];
+      for (const rel of uncatalogued) {
+        const skillPath = rel === 'SKILL.md' ? p.folder : `${p.folder}/${rel.slice(0, -'/SKILL.md'.length)}`;
+        // A skill folder is a leaf, as the catalog scans them: a SKILL.md
+        // inside one is a bundled asset, not a skill of its own.
+        if (judgedFolders.some((f) => skillPath === f || skillPath.startsWith(`${f}/`))) continue;
+        judgedFolders.push(skillPath);
+        if (judged.has(`${skillPath}/SKILL.md`) || withheld.has(skillPath)) continue;
+        if (!(await readable(`${skillPath}/SKILL.md`))) continue;
+        await judgeSkillMd(path.basename(skillPath), skillPath);
+      }
+      // The catalog scans the whole plugins root, so an inline skill need not
+      // sit in `skills/`, and the folder copy below would ship its files
+      // whatever the validation said. A folder the standard refused is
+      // excluded here, so a withheld skill reaches no bundle by any path.
+      const refused = [...withheld].filter((w) => w.startsWith(`${p.folder}/`));
+      await copyReadable(p.folder, base, (rel) => {
+        if (!isPluginOwnFile(rel)) return false;
+        const inner = `${p.folder}/${rel}`;
+        return !refused.some((w) => inner === w || inner.startsWith(`${w}/`));
+      });
+    }
     for (const s of p.skills) {
       await copyReadable(s.path, `${base}/skills/${s.name}`);
     }
@@ -311,7 +409,7 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
   // 4. Every readable skill once, by name — ONE set, carried twice: the flat
   //    root skills/ folder, and the one-install bundle below.
   const flat = dedupeByName(
-    [...readableSkills.values()].sort((a, b) => a.path.localeCompare(b.path)),
+    [...portable.values()].sort((a, b) => a.path.localeCompare(b.path)),
     (s, other) =>
       warnings.push(`"${s.name}" at ${s.path} shares its name with ${other.path} — left out of skills/ and the bundle`),
   );
@@ -399,10 +497,34 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
     ].join('\n'),
   );
 
-  return { files, warnings, plugins: claudeEntries.map((e) => e.slug) };
+  return { files, warnings, skillValidation, plugins: claudeEntries.map((e) => e.slug) };
 }
 
 // --- helpers ------------------------------------------------------------------
+
+/** An error's message, for a diagnostic that names what went wrong. */
+function detailOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * The diagnostic that states a withheld skill's delivery outcome: no bundle
+ * contains it, and the stored files remain unchanged. It travels AFTER the
+ * failed rules that caused the withholding, so one read of the channel gives
+ * both the cause and the effect.
+ */
+function withheldDiagnostic(skill: Pick<SkillSummary, 'name' | 'path'>, why: string): SkillValidationDiagnostic {
+  const storedPath = `${skill.path}/SKILL.md`;
+  return {
+    path: storedPath,
+    field: 'frontmatter',
+    code: EXPORT_WITHHELD,
+    message:
+      `Skill "${skill.name}" (${skill.path}) is withheld: its portable export is blocked because ${why}. ` +
+      'No bundle contains this skill, and the stored files remain unchanged.',
+    correction: `Repair the skill in the workspace at ${storedPath}, then export it again.`,
+  };
+}
 
 /** The files of a plugin's own folder that are the platform's or another step's to write, never copied as they are. */
 const REWRITTEN_AT_ROOT = new Set([PLUGIN_MANIFEST_FILE, BUNDLE_MANIFEST_FILE, PLUGIN_MCP_FILE]);

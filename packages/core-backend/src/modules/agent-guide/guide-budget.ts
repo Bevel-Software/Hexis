@@ -90,7 +90,12 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
 });
 
 /**
- * Every core section at once: what `section: "all"` returns. 24,400 since
+ * Every core section at once: what `section: "all"` returns. 24,550 since
+ * `skills` says the write check also decides what agents are served: an
+ * invalid skill is withheld from the prompts and `get_skill`, and left out of
+ * an exported marketplace (about 135: agents would otherwise load a skill the
+ * platform refuses to serve, or miss why one vanished from the menu); 24,450
+ * before. 24,400 since
  * `access-control` says that approving a change takes `write`, not `owner`,
  * with the one more approval a moved file takes, and that rules which already
  * do what was asked get no change offered (about 65: agents asked who may
@@ -134,7 +139,7 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
  * README); 23,000 since the `onboarding` section (about 1,200) was added;
  * 21,500 before.
  */
-export const WHOLE_GUIDE_TOKEN_BUDGET = 24_400;
+export const WHOLE_GUIDE_TOKEN_BUDGET = 24_550;
 
 /** One task: the start section plus the sections it routes the task to. */
 export const TASK_TOKEN_BUDGET = 6_000;

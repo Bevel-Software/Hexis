@@ -1068,35 +1068,60 @@ export class McpService {
     });
 
     server.setRequestHandler(GetPromptRequestSchema, async (request): Promise<GetPromptResult> => {
-      // The platform's own prompt is served exactly when `prompts/list`
-      // offered it: the connection is not narrowed and no released skill
-      // takes the name — judged on the skill LIST, the same answer the
-      // listing used, never on a read that failed. A workspace's own
-      // `onboard` skill is then read like any other prompt, and a read that
-      // fails is a failed read, not a reason to serve the platform's text.
+      // The platform's own prompt is served when no workspace skill holds
+      // the name. The deliverable list answers for a valid skill; an
+      // invalid one holds the name too but is invisible to that list, so
+      // the read settles it: `skill_invalid` keeps the name for the
+      // workspace's skill, and the refusal below (the failed rules,
+      // recorded as a read) is the answer. Anything else the probe says,
+      // not-found or a read that fails, leaves the platform's text standing.
+      // A workspace skill the listing DOES show is read like any other
+      // prompt, and a read that fails there is a failed read, never a
+      // reason to serve the platform's text.
+      // One read settles an `onboard`-named prompt, whatever it answers: the
+      // probe's verdict rides below, so a hidden invalid skill costs one read
+      // and its refusal stands even where a reissued read would no longer
+      // find the skill and would downgrade it to "Unknown skill".
+      let probed: { skill: LoadedSkill } | { invalid: { field: string; message: string }[] } | null | undefined;
       if (offerOnboard && request.params.name === ONBOARD_PROMPT.name) {
         const released = await this.skillListOf(loopbackBearer);
         if (!released.some((s) => s.name === ONBOARD_PROMPT.name)) {
-          return {
-            description: ONBOARD_PROMPT.description,
-            messages: [{ role: 'user', content: { type: 'text', text: ONBOARD_PROMPT.text } }],
-          };
+          const held = await this.skillOf(loopbackBearer, request.params.name);
+          if (held === null || !('invalid' in held)) {
+            return {
+              description: ONBOARD_PROMPT.description,
+              messages: [{ role: 'user', content: { type: 'text', text: ONBOARD_PROMPT.text } }],
+            };
+          }
+          probed = held;
         }
       }
+      // The recorded duration covers the read that answers the prompt, not the
+      // onboard probe that may run before it.
       const started = performance.now();
-      const skill = await this.skillOf(loopbackBearer, request.params.name);
-      // A prompt IS a skill read — the same event `get_skill` produces.
+      const read = probed ?? (await this.skillOf(loopbackBearer, request.params.name));
+      const served = read !== null && 'skill' in read ? read.skill : null;
+      // A prompt IS a skill read, the same event `get_skill` produces. A
+      // refusal (an invalid skill) is recorded here too, before the MCP
+      // error leaves: a failed read is still a read.
       audit?.emit(
-        { kind: 'skill', manual: skill?.path ?? null, name: request.params.name },
-        skill ? 'ok' : 'error',
+        { kind: 'skill', manual: served?.path ?? null, name: request.params.name },
+        served ? 'ok' : 'error',
         Math.round(performance.now() - started),
       );
-      if (!skill) {
+      if (read === null) {
         throw new McpError(ErrorCode.InvalidParams, `Unknown skill "${request.params.name}".`);
       }
+      if ('invalid' in read) {
+        const rules = read.invalid.map((d) => `${d.field}: ${d.message}`).join('; ');
+        throw new McpError(
+          ErrorCode.InvalidParams,
+          `Skill "${request.params.name}" fails the Agent Skills validation: ${rules}`,
+        );
+      }
       return {
-        description: skill.description,
-        messages: [{ role: 'user', content: { type: 'text', text: skillPromptText(skill) } }],
+        description: read.skill.description,
+        messages: [{ role: 'user', content: { type: 'text', text: skillPromptText(read.skill) } }],
       };
     });
 
@@ -1344,12 +1369,20 @@ export class McpService {
     return Array.isArray(skills) ? skills : [];
   }
 
-  /** One skill's body (the `get_skill` tool's answer); null if unavailable. */
-  private async skillOf(bearer: string, name: string): Promise<LoadedSkill | null> {
+  /** One skill's body (the `get_skill` tool's answer): served, refused as invalid, or unavailable. */
+  private async skillOf(
+    bearer: string,
+    name: string,
+  ): Promise<{ skill: LoadedSkill } | { invalid: { field: string; message: string }[] } | null> {
     const res = (await this.skillRead(bearer, 'get_skill', { name }, (reads) => reads.get(bearer, name))) as
-      | { ok?: boolean; kind?: string; skill?: LoadedSkill }
+      | { ok?: boolean; kind?: string; skill?: LoadedSkill; error?: string; skillValidation?: { field: string; message: string }[] }
       | null;
-    if (res?.ok && res.kind === 'skill' && res.skill) return res.skill;
+    if (res?.ok && res.kind === 'skill' && res.skill) return { skill: res.skill };
+    // An invalid skill is NOT an unknown one: the prompt surface says what is
+    // wrong, the failed rules, instead of denying the skill exists. The
+    // refusal is returned, not thrown, so the caller records its audit event
+    // before the MCP error leaves.
+    if (res?.error === 'skill_invalid' && Array.isArray(res.skillValidation)) return { invalid: res.skillValidation };
     return null;
   }
 

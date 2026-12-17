@@ -74,10 +74,10 @@ describe('bundle dialect, end to end', () => {
     );
     // Skills at their four depths; a build output that must be ignored.
     await write('skills/functional/cluster-a/one-skill/SKILL.md', '---\nname: one-skill\ndescription: One.\nmetadata:\n  version: "1.4.0"\n  author: "acme"\n---\n');
-    await write('skills/departments/business/finance/close-books/SKILL.md', '---\ndescription: Close.\n---\n');
-    await write('skills/departments/engineering/shared/cluster-a/deploy/SKILL.md', '---\ndescription: Deploy.\n---\n');
-    await write('skills/departments/engineering/shared/cluster-a/rollback/SKILL.md', '---\ndescription: Undo.\n---\n');
-    await write('skills/departments/engineering/team-x/team-only/SKILL.md', '---\ndescription: Ours.\n---\n');
+    await write('skills/departments/business/finance/close-books/SKILL.md', '---\nname: close-books\ndescription: Close.\n---\n');
+    await write('skills/departments/engineering/shared/cluster-a/deploy/SKILL.md', '---\nname: deploy\ndescription: Deploy.\n---\n');
+    await write('skills/departments/engineering/shared/cluster-a/rollback/SKILL.md', '---\nname: rollback\ndescription: Undo.\n---\n');
+    await write('skills/departments/engineering/team-x/team-only/SKILL.md', '---\nname: team-only\ndescription: Ours.\n---\n');
     await write('dist/docs/plugins/functional/example/skills/deploy/SKILL.md', '---\ndescription: compiled copy\n---\n');
     // Plugins: one links a cluster + a single skill; one links a department.
     await write(

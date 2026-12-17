@@ -29,6 +29,7 @@ import type { AuthService } from '../auth/index.js';
 import { frontmatterHead, frontmatterHeadOfBytes, frontmatterHeadOfStart, type IAccessControl } from '../access/index.js';
 import { canReadWorkspacePath, resolveReadableMap, toKbRelative, isRolesYamlPath, assertRolesYamlParsable, decidesListing, fencedHead } from '../access-model/index.js';
 import type { ICreatorAccess, IChangeReadGate } from '../access-model/index.js';
+import type { SkillReadScope, SkillWriteGate } from '../skills/index.js';
 import type { VersionControlEventBus } from '../version-control/index.js';
 import { PathTraversalError, PushNeedsAgentResolutionError, VersionControlDomainError } from '../../shared/domain-errors.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
@@ -111,6 +112,12 @@ export function createWorkspaceRoutes(
    * route answers 501 and extracts nothing.
    */
   archiveLandingFor?: ArchiveLandingFor,
+  /**
+   * The Agent Skills write gate, shared with every other write boundary.
+   * Optional so route harnesses that exercise other behaviour need not wire
+   * it; without it the routes never refuse a skill write.
+   */
+  skillGate?: SkillWriteGate,
 ): express.Router {
   const router = express.Router();
   const { kbDirName } = kb;
@@ -503,6 +510,51 @@ export function createWorkspaceRoutes(
    *   - Anything else with a `.status` → that status
    *   - Default → 500
    */
+  /**
+   * The caller's read verdict on one KB-relative path, as the skill gate's
+   * `SkillReadScope`. Failures PROPAGATE: the gate turns them into a generic
+   * service refusal (an access outage never authorizes inspecting hidden
+   * content).
+   */
+  function skillReadScope(id: string, userEmail: string): SkillReadScope {
+    return (kbRelPath) => accessControl.canRead(id, userEmail, kbRelPath);
+  }
+
+  /**
+   * The skill gate's preflight for a single save or upload, run BEFORE any
+   * creator grant or lock: a save that would leave an invalid skill is
+   * refused with nothing planned and nothing locked. The service asks the
+   * gate again inside the locked write: the decision that counts. Nothing
+   * runs when no gate is wired (tests without one).
+   */
+  async function skillPreflight(
+    id: string,
+    user: { email: string },
+    filePath: string,
+    content: string | Uint8Array,
+    operation: string,
+  ): Promise<void> {
+    if (!skillGate) return;
+    const kbRel = toKbRelative(filePath, kbDirName);
+    if (kbRel === null) return;
+    const underSkills = kbRel.split('/')[0] === kb.layout.skillsDir;
+    const direct = kbRel === 'SKILL.md' || kbRel.endsWith('/SKILL.md');
+    if (!underSkills) return;
+    if (!direct && kbRel.split('/').length < 3) return; // no skill folder above a root-level resource
+    // A draft with no checkout is skipped: its saves go to the store, not
+    // this checkout, and `checkoutDirToGuard` answers null there instead of
+    // making one (which `getWorkspacePath` would).
+    const workspaceDir = await workspaceService.checkoutDirToGuard(id);
+    if (workspaceDir === null) return;
+    await skillGate.assertWritable(
+      filePath,
+      content,
+      workspaceDir,
+      operation,
+      skillReadScope(id, user.email),
+    );
+  }
+
   function sendError(res: express.Response, err: unknown): void {
     if (err instanceof VersionControlDomainError) {
       res.status(err.status).json(domainErrorBody(err));
@@ -1342,6 +1394,16 @@ export function createWorkspaceRoutes(
         res.status(409).json({ error: platformFileCreationRefusal(newRel) });
         return;
       }
+      // The move gate's preflight, BEFORE any lock: a move that would carry a
+      // SKILL.md under a folder name its `name` does not match, or one the
+      // caller cannot read, is refused with nothing locked and nothing
+      // moved. The gate asks again inside the locked move (see `moveEntry`).
+      if (skillGate && oldRel !== null && newRel !== null) {
+        const moveDir = await workspaceService.checkoutDirToGuard(id);
+        if (moveDir !== null) {
+          await skillGate.assertMoveAllowed(moveDir, oldPath, newPath, skillReadScope(id, user.email));
+        }
+      }
       // Move = rename on disk + commit on both sides. We lock-and-release
       // the destination first (commits the new file's appearance), then
       // lock-and-release the source path (commits its deletion). Two
@@ -1392,7 +1454,7 @@ export function createWorkspaceRoutes(
             throw err;
           }
         }
-        return workspaceService.moveEntry(id, oldPath, newPath, user);
+        return workspaceService.moveEntry(id, oldPath, newPath, user, skillReadScope(id, user.email));
       };
       await withLock(
         id,
@@ -1454,6 +1516,10 @@ export function createWorkspaceRoutes(
       // (loadModel hard-throws). The dedicated App roles surface has its
       // own validate gate; this covers the raw-text editor path.
       if (isRolesYamlPath(filePath, kbDirName)) assertRolesYamlParsable(content);
+      // The skill gate's preflight: before any creator grant, turn or lock,
+      // so a refused save plans nothing and seeds nothing. The service asks
+      // the gate again inside the locked write: the decision that counts.
+      await skillPreflight(id, user, filePath, content, 'The save');
       // One turn for the whole sequence, because the DECISION spans three
       // steps that must agree about the same file: check the precondition,
       // plan a creator-access grant that COMMITS, then write. A save landing
@@ -1507,6 +1573,7 @@ export function createWorkspaceRoutes(
             failIfExists: ifAbsent === true,
             expectedContent: ifMatch,
             author: user,
+            readScope: skillReadScope(id, user.email),
           }),
         );
       });
@@ -1622,6 +1689,7 @@ export function createWorkspaceRoutes(
           destination,
           archiveEntryJudge({ accessControl, kb, changeGate }, branch, user.email),
           landing,
+          skillReadScope(id, user.email),
         );
         eventBus.emit({ kind: 'fs-tree-changed', workspaceId: id, branch });
         res.json(result);
@@ -1675,6 +1743,9 @@ export function createWorkspaceRoutes(
         chunks.push(buf);
       }
       const data = Buffer.concat(chunks);
+      // The skill gate's preflight: before any creator grant or lock, so a
+      // refused upload plans nothing and seeds nothing.
+      await skillPreflight(id, user, filePath, data, 'The upload');
       // Creator read grant, mirroring PUT /file: an upload that starts a new
       // folder at a root seeds that folder's access.md first. An upload into
       // a folder the caller cannot read never gets this far — the lock's read
@@ -1685,7 +1756,7 @@ export function createWorkspaceRoutes(
         id,
         user,
         filePath,
-        () => workspaceService.writeFileBinary(id, filePath, data, user),
+        () => workspaceService.writeFileBinary(id, filePath, data, user, skillReadScope(id, user.email)),
         defer ? { skipFsTreeEvent: true } : undefined,
       );
       res.json({ status: 'uploaded' });

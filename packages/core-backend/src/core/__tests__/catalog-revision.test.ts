@@ -180,11 +180,32 @@ describe('GET /agent/catalog-revision', () => {
     // Asked as that caller, by their email: the access filtering is the services' own.
     expect(resolveUserEmail).toHaveBeenCalledWith('u1');
     expect(catalogFingerprints).toHaveBeenCalledWith('someone@example.com');
-    expect(listSkills).toHaveBeenCalledWith('someone@example.com');
+    expect(listSkills).toHaveBeenCalledWith('someone@example.com', { agentDelivery: true });
     // A caller nobody can resolve is an empty catalog, never a failure, and the lists are not asked.
     catalogFingerprints.mockClear();
     expect(await read({})).toEqual({ revision: catalogRevision([], [], [view]), tools: 0, skills: 0 });
     expect(catalogFingerprints).not.toHaveBeenCalled();
+  });
+
+  it('moves when a skill stops being deliverable, though its line is unchanged', async () => {
+    // The tool descriptions a cached client holds name deliverable skills
+    // only, so the revision digests the deliverable listing: a skill that
+    // turns invalid in place (same name, folder, version, description) must
+    // still move it, or the client keeps a description naming a skill the
+    // platform refuses to serve.
+    let delivered: SkillSummary[] = [skill()];
+    const catalogFingerprints = vi.fn(async () => [] as string[]);
+    const listSkills = vi.fn(async (_email: string, options?: { agentDelivery?: true }) =>
+      options?.agentDelivery === true ? delivered : [skill()],
+    );
+    const read = createCatalogRevisionReader({
+      toolManuals: { catalogFingerprints } as never,
+      skills: { listSkills } as never,
+      resolveUserEmail: async () => 'someone@example.com',
+    });
+    const before = (await read({ userId: 'u1' })).revision;
+    delivered = []; // the skill turned invalid in place: still listed, never delivered
+    expect((await read({ userId: 'u1' })).revision).not.toBe(before);
   });
 
   it('serves the reader it is handed, asked for the caller its auth resolved', async () => {
@@ -228,7 +249,7 @@ describe('GET /agent/catalog-revision', () => {
     // Per-caller and ACL-filtered by the services themselves: the route adds
     // no second read model that could show a tool the listing hides.
     expect(catalogFingerprints).toHaveBeenCalledWith('someone@example.com');
-    expect(listSkills).toHaveBeenCalledWith('someone@example.com');
+    expect(listSkills).toHaveBeenCalledWith('someone@example.com', { agentDelivery: true });
   });
 
   it('answers an unresolvable caller the empty catalog, as both listings do', async () => {
@@ -337,7 +358,7 @@ describe('GET /agent/catalog-revision, for a connection made as an .agent file',
     const { read, catalogFingerprints, listSkills } = await mount(undefined);
     expect(await read()).toEqual({ revision: catalogRevision(lines, skills), tools: 2, skills: 2 });
     expect(catalogFingerprints).toHaveBeenCalledWith('ada@example.com');
-    expect(listSkills).toHaveBeenCalledWith('ada@example.com');
+    expect(listSkills).toHaveBeenCalledWith('ada@example.com', { agentDelivery: true });
   });
 
   it('a bot is fingerprinted over what it may read (the caller is the bot), names the bot, and moves with whom it acts as', async () => {

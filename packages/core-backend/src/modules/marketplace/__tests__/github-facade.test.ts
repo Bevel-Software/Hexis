@@ -48,6 +48,7 @@ function tree(files: Record<string, string>, sourceCommit: string): VirtualTree 
   return {
     files: new Map(Object.entries(files).map(([k, v]) => [k, Buffer.from(v)])),
     warnings: [],
+    skillValidation: [],
     plugins: [],
     sourceCommit,
   };

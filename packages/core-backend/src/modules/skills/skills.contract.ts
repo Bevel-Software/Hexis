@@ -10,6 +10,8 @@
  * bundled file's content (level 3).
  */
 
+import type { SkillValidationDiagnostic } from '@bevel-software/platform-shared';
+
 /**
  * One plugin a skill belongs to — by sitting INSIDE the plugin folder
  * (`linked: false`) or by being LINKED from the plugin's manifest
@@ -56,6 +58,13 @@ export interface SkillSummary {
   // directly is a per-caller verdict the agent tools add onto a COPY of each
   // summary (`skills.tools.ts`). The catalog is cached across users, so a
   // verdict stored on it would be served to the next caller.
+  /**
+   * The Agent Skills errors the shared validator reports for this SKILL.md,
+   * read at catalog scan time. Set when the skill is invalid; absent when it
+   * is valid. Every agent delivery surface withholds a skill that has any
+   * (with `agentDelivery`); the skills page reads them for the repair view.
+   */
+  skillValidation?: readonly SkillValidationDiagnostic[];
 }
 
 export interface Skill extends SkillSummary {
@@ -91,6 +100,15 @@ export type GetSkillResult =
   | { ok: true; kind: 'file'; file: SkillFileContent }
   | { ok: false; error: 'not_found' | 'forbidden' | 'invalid_file' }
   /**
+   * The skill exists and the caller may read it, but it fails the Agent
+   * Skills validation, so nothing is served. With `agentDelivery` the skill
+   * is withheld from delivery; the diagnostics name every failed rule and
+   * its correction. Workspace inspection (no `agentDelivery`) answers the
+   * skill itself instead, so it can be repaired: the same read is both the
+   * refusal an agent sees and the repair view an author works from.
+   */
+  | { ok: false; error: 'skill_invalid'; skillValidation: readonly SkillValidationDiagnostic[] }
+  /**
    * A `version` was asked for that no commit of the skill's `SKILL.md`
    * declared in the history searched — the default branch's, or `branch`'s own
    * when a branch was named. `versions` is every version that history did
@@ -119,6 +137,13 @@ export interface ListSkillsOptions {
    * carries `unmerged: true` and this branch name: nobody approved it.
    */
   branch?: string;
+  /**
+   * Deliver the catalog to an agent: a skill that fails the Agent Skills
+   * validation is omitted, instead of listed. Omitted (the skills page, the
+   * browser routes), every readable skill is listed, an invalid one carrying
+   * its `skillValidation` diagnostics: that is the repair path.
+   */
+  agentDelivery?: true;
   /** Narrow the listing to a connection's skills — see {@link SkillScope}. */
   within?: SkillScope;
 }
@@ -169,6 +194,13 @@ export interface GetSkillOptions {
    * is not there.
    */
   within?: SkillScope;
+  /**
+   * Load the skill for an agent: one that fails the Agent Skills validation
+   * is refused with `skill_invalid` and its diagnostics, never served.
+   * Omitted (the skills page, the browser routes), the skill is answered
+   * itself, diagnostics on the summary: the repair path.
+   */
+  agentDelivery?: true;
 }
 
 /**

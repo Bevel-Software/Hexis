@@ -32,6 +32,8 @@ const cleanups: Array<() => Promise<void>> = [];
 let skillRequests: { tool: string; body: Record<string, unknown> }[] = [];
 /** How each call of the `slow` route this test ended: answered, or cut off by its caller first. */
 let slowCalls: Promise<'answered' | 'cut off'>[] = [];
+/** How often the harness read the workspace's own `onboard` skill this test. */
+let onboardReads = 0;
 
 // Module-hosted tool endpoints + their registered defs: a stand-in echo `ask`
 // (mirrors the real `{text, sessionId}` contract) and an erroring `boom`.
@@ -60,11 +62,16 @@ async function setup(deps?: {
   botUserId?: string | null;
   /** Released skills listed beside `rfi` — listed only: `get_skill` answers not-found for them. */
   listedOnly?: { name: string; description: string; path: string }[];
+  /** The workspace's `onboard` skill exists but fails the Agent Skills validation: `get_skill` answers `skill_invalid` for it. `'once'` answers so for the FIRST read of it only, `not_found` after. */
+  invalidOnboard?: boolean | 'once';
   /** `list_skills` accepts the request and never answers: a hung loopback. */
   skillsHang?: boolean;
+  /** `list_skills` waits this many milliseconds before answering. */
+  listDelayMs?: number;
 }) {
   skillRequests = [];
   slowCalls = [];
+  onboardReads = 0;
   const registry = new ToolRegistry();
   registry.registerExternalTool(
     toolDef({
@@ -135,9 +142,10 @@ async function setup(deps?: {
   // catalog. Every call is recorded, so a test can assert which of the two the
   // prompt surface asked for.
   const RFI_BODY = '# RFI\n\nAnswer the RFI.';
-  app.post('/api/agent/tools/list_skills', (req, res) => {
+  app.post('/api/agent/tools/list_skills', async (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     skillRequests.push({ tool: 'list_skills', body: b });
+    if (deps?.listDelayMs) await new Promise((r) => setTimeout(r, deps.listDelayMs));
     if (deps?.skillsHang) {
       // Never answered; the socket is let go after the test, whatever the caller did.
       cleanups.push(async () => void req.socket.destroy());
@@ -157,6 +165,28 @@ async function setup(deps?: {
   app.post('/api/agent/tools/get_skill', (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     skillRequests.push({ tool: 'get_skill', body: b });
+    // What the real route answers for a skill that fails the Agent Skills
+    // standard: the skill exists and is readable, but nothing is served.
+    if (
+      b.name === 'broken' ||
+      (b.name === 'onboard' && (deps?.invalidOnboard === true || (deps?.invalidOnboard === 'once' && onboardReads++ === 0)))
+    ) {
+      res.json({
+        ok: false,
+        error: 'skill_invalid',
+        skillValidation: [
+          {
+            field: 'description',
+            code: 'description.length',
+            message: 'The description must be at most 1,024 characters. It has 1,087.',
+            correction: 'Remove at least 63 characters, or move detailed instructions into the body.',
+            actual: '1087',
+            maximum: 1024,
+          },
+        ],
+      });
+      return;
+    }
     if (b.name !== 'rfi' && typeof b.branch !== 'string') {
       res.json({ ok: false, error: 'not_found' });
       return;
@@ -987,6 +1017,20 @@ describe('McpService — the Audit log records what an agent calls', () => {
     expect(recorder.events[0]).toMatchObject({ kind: 'skill', name: 'nope', outcome: 'error' });
   });
 
+  /** A prompt IS a skill load, so an invalid skill is not silently served and
+   * not silently unknown: the failed rules name what to correct. */
+  it('a prompt for an invalid skill names the failed rules instead of serving it', async () => {
+    const recorder = spyRecorder();
+    const client = await setup({ auditRecorder: recorder });
+    await expect(client.getPrompt({ name: 'broken' })).rejects.toThrow(
+      /fails the Agent Skills validation: description: The description must be at most 1,024 characters/,
+    );
+    await settle();
+    // The refusal is a read all the same: it is recorded as an error, like the
+    // unknown-name case, and not lost to the error the read answers with.
+    expect(recorder.events[0]).toMatchObject({ kind: 'skill', name: 'broken', outcome: 'error' });
+  });
+
   /**
    * Prompts ARE skills, and a skill offered as a prompt is one the
    * organisation released: the two prompt handlers name no branch, so a draft's
@@ -1050,6 +1094,44 @@ describe('McpService — the Audit log records what an agent calls', () => {
     const client = await setup();
     const got = await client.getPrompt({ name: 'onboard' });
     expect(got.messages[0].content.text).toContain('get_agent_guide({ body: { section: "onboarding" } })');
+  });
+
+  it("an invalid workspace onboard skill keeps the name, and its prompt answers the failed rules, never the platform text", async () => {
+    const recorder = spyRecorder();
+    const client = await setup({ auditRecorder: recorder, invalidOnboard: true });
+    // The deliverable list cannot see the broken skill, and still the name is
+    // the workspace's: the platform's onboarding text must not quietly stand
+    // in for an organisation's own while that one needs repair.
+    await expect(client.getPrompt({ name: 'onboard' })).rejects.toThrow(
+      /fails the Agent Skills validation: description: The description must be at most 1,024 characters/,
+    );
+    await settle();
+    expect(recorder.events[0]).toMatchObject({ kind: 'skill', name: 'onboard', outcome: 'error' });
+  });
+
+  it('reuses the probe read for a hidden invalid onboard skill: one read, its refusal even when a second read would not find it', async () => {
+    const recorder = spyRecorder();
+    const client = await setup({ auditRecorder: recorder, invalidOnboard: 'once' });
+    // The probe that found the invalid skill IS the read that answers it.
+    // Reading the same skill again would double the reads, and could replace
+    // the diagnosed refusal with "Unknown skill" if the skill is gone by then.
+    await expect(client.getPrompt({ name: 'onboard' })).rejects.toThrow(
+      /fails the Agent Skills validation: description: The description must be at most 1,024 characters/,
+    );
+    expect(skillRequests.filter((r) => r.tool === 'get_skill')).toHaveLength(1);
+    await settle();
+    expect(recorder.events[0]).toMatchObject({ kind: 'skill', name: 'onboard', outcome: 'error' });
+  });
+
+  it('records the duration of the read that answers the prompt, without the onboard probe before it', async () => {
+    const recorder = spyRecorder();
+    // The probe's list read is slow; the read that answers is not. The
+    // recorded duration must cover the answer only.
+    const client = await setup({ auditRecorder: recorder, invalidOnboard: true, listDelayMs: 300 });
+    await expect(client.getPrompt({ name: 'onboard' })).rejects.toThrow(/fails the Agent Skills validation/);
+    await settle();
+    expect(recorder.events[0]).toMatchObject({ kind: 'skill', name: 'onboard', outcome: 'error' });
+    expect(recorder.events[0].durationMs).toBeLessThan(200);
   });
 
   it("serves a workspace's own onboard skill in the platform prompt's place, and never the platform text when reading it fails", async () => {

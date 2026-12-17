@@ -17,6 +17,7 @@ import { branchForWorkspaceId, workspaceIdForBranch } from '../../shared/workspa
 import type { VersionControlEventBus } from '../version-control/index.js';
 import type { AuthService } from '../auth/index.js';
 import { ToolError, type ToolContext } from './tool.contract.js';
+import type { SkillWriteGate } from '../skills/index.js';
 import { actingUser, type ToolAuth } from '../tool-auth/index.js';
 import { NOT_AVAILABLE_TO_CONNECTION, connectionOf } from '../agent-scope/index.js';
 
@@ -55,6 +56,15 @@ export interface ToolContextDeps {
      */
     writerFor(workspaceId: string, lock: LockingFilesystemContext): Promise<LocalFilesystem | null>;
   };
+  /** The Agent Skills write gate, shared with every other write boundary. */
+  skillWriteGate?: SkillWriteGate;
+  /**
+   * The caller's read verdict on one KB-relative path (`AccessControl.canRead`).
+   * Bound into the skill write validator so an agent writing a resource into
+   * a skill they may not READ is refused generically, never with that
+   * skill's diagnostics. Absent (tests): no read filtering.
+   */
+  canRead?: (workspaceId: string, userEmail: string, kbRelativePath: string) => Promise<boolean>;
 }
 
 /** A file's text, or null when it does not exist. Any other failure throws. */
@@ -121,6 +131,7 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
       // saves; any other from its checkout, made if it is missing.
       const fromStore = deps.draftWrites ? await deps.workspaceService.storeWritePlaceOf(workspaceIdForBranch(branch)) : null;
       let readAt: (file: string) => Promise<string | null>;
+      let candidateWorkspaceDir: string;
       if (fromStore) {
         readAt = async (file) => {
           try {
@@ -130,10 +141,12 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
             throw err;
           }
         };
+        candidateWorkspaceDir = fromStore.workspaceDir;
       } else {
         const ws = await deps.workspaceService.getOrCreateForUser(user, branch);
         const basePath = await deps.workspaceService.getWorkspacePath(ws.id);
         readAt = (file) => readTextIfExists(path.join(basePath, deps.kbDirName, file));
+        candidateWorkspaceDir = basePath;
       }
       const validator = makeAgentRolesYamlWriteValidator(
         deps.kbDirName,
@@ -146,8 +159,35 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
             return active.health.ok ? active : null;
           }),
       );
-      validatorCache.set(branch, validator);
-      return validator;
+      // The Agent Skills write gate, composed with the roles.yaml gate: an
+      // agent write may not leave a skill folder with a SKILL.md that fails
+      // the Agent Skills standard. Enclosing on-disk skills are authorized
+      // against the agent's user before they are read, so a caller without
+      // read access gets only the generic refusal.
+      const skillValidator = deps.skillWriteGate?.writeValidator(
+        candidateWorkspaceDir,
+        'The agent write',
+        deps.canRead ? (rel) => deps.canRead!(workspaceIdForBranch(branch), user.email, rel) : undefined,
+      );
+      const composed: WriteValidator = skillValidator
+        ? async (p, c) => {
+            await skillValidator(p, c);
+            await validator(p, c);
+          }
+        : validator;
+      if (skillValidator) {
+        composed.appliesTo = (p) => skillValidator.appliesTo?.(p) === true || (validator.appliesTo?.(p) ?? false);
+        composed.beginBatch = async (writes, deletes) => {
+          await skillValidator.beginBatch?.(writes, deletes);
+          await validator.beginBatch?.(writes, deletes);
+        };
+        composed.endBatch = () => {
+          skillValidator.endBatch?.();
+          validator.endBatch?.();
+        };
+      }
+      validatorCache.set(branch, composed);
+      return composed;
     };
     const fsCache = new Map<string, LocalFilesystem>();
     const getFilesystem = async (branch: string): Promise<LocalFilesystem> => {

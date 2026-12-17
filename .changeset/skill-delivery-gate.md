@@ -1,0 +1,5 @@
+---
+"@bevel-software/platform-core-backend": minor
+---
+
+A skill that fails the Agent Skills validation is withheld from agent delivery instead of served, and is refused by the compiled plugin export with blocking diagnostics. The catalog validates every `SKILL.md` at scan time and keeps the failed rules on the listing for the skills page and the library to repair from. The `list_skills` and `get_skill` agent tools deliver only valid skills: `get_skill` answers `skill_invalid` with the diagnostics, and a prompt for such a skill names the failed rules. A versioned load judges the copy the version names, so a newer invalid revision never refuses an older valid one. The marketplace compiler judges the stored bytes it would ship: a skill that fails the validation enters no bundle, and so does an already-cataloged skill whose bytes cannot be read during compilation; the tree's `skillValidation` channel carries every failed rule plus one `export.withheld` entry per withheld skill. Warnings keep their existing contract; skill refusals never degrade into them.

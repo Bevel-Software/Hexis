@@ -19,6 +19,12 @@ export * from './workspace/frontmatter-carriers.js';
 export * from './workspace/platform-files.js';
 export * from './workspace/access-verbs.js';
 
+
+// Skills
+// The one Agent Skills validator (browser-safe), shared by the editor, the
+// write gates, publication, and delivery.
+export * from './skills/skill-validation.js';
+
 // Audit
 export * from './audit/retention-window.js';
 

@@ -143,7 +143,7 @@ describe('the skill tools read a branch when asked', () => {
     const body = (await (await post(`${base}/api/agent/tools/list_skills`, { branch: DRAFT })).json()) as {
       skills: { name: string; unmerged?: boolean; branch?: string }[];
     };
-    expect(listArgs).toEqual([['e@x', { branch: DRAFT }]]);
+    expect(listArgs).toEqual([['e@x', { branch: DRAFT, agentDelivery: true }]]);
     expect(body.skills.map((s) => s.name)).toEqual(['rfi', 'make-deck']);
     expect(body.skills.every((s) => s.unmerged === true && s.branch === DRAFT)).toBe(true);
   });
@@ -153,7 +153,7 @@ describe('the skill tools read a branch when asked', () => {
     const body = (await (await post(`${base}/api/agent/tools/list_skills`, {})).json()) as {
       skills: { name: string; unmerged?: boolean }[];
     };
-    expect(listArgs).toEqual([['e@x', { branch: undefined }]]);
+    expect(listArgs).toEqual([['e@x', { branch: undefined, agentDelivery: true }]]);
     expect(body.skills).toEqual([{ name: 'rfi', description: 'RFI.', path: released.path, canWrite: false }]);
   });
 
@@ -161,8 +161,8 @@ describe('the skill tools read a branch when asked', () => {
     const base = await start();
     await post(`${base}/api/agent/tools/list_skills`, { branch: '   ' });
     await post(`${base}/api/agent/tools/get_skill`, { name: 'rfi', branch: '' });
-    expect(listArgs).toEqual([['e@x', { branch: undefined }]]);
-    expect(getArgs[0][3]).toEqual({ version: undefined, branch: undefined });
+    expect(listArgs).toEqual([['e@x', { branch: undefined, agentDelivery: true }]]);
+    expect(getArgs[0][3]).toEqual({ version: undefined, branch: undefined, agentDelivery: true });
   });
 
   it('get_skill passes the branch on, and the body keeps its unmerged first line', async () => {
@@ -170,7 +170,7 @@ describe('the skill tools read a branch when asked', () => {
     const body = (await (await post(`${base}/api/agent/tools/get_skill`, { name: 'rfi', branch: DRAFT })).json()) as {
       skill: { body: string; unmerged?: boolean; branch?: string };
     };
-    expect(getArgs).toEqual([['e@x', 'rfi', undefined, { version: undefined, branch: DRAFT }]]);
+    expect(getArgs).toEqual([['e@x', 'rfi', undefined, { version: undefined, branch: DRAFT, agentDelivery: true }]]);
     expect(body.skill.body.split('\n')[0]).toBe(unmergedSkillNotice(DRAFT));
     expect(body.skill.unmerged).toBe(true);
     expect(body.skill.branch).toBe(DRAFT);
