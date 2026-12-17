@@ -318,10 +318,11 @@ export function isDefaultBranchOfItsRepository(branch: string | null | undefined
 /**
  * A default branch to ask when nothing says which repository is meant (a
  * question the server answers the same from any of them): the first
- * space's. `''` on a deployment with no space yet.
+ * space's, one in a repository before a person's own. `''` on a deployment
+ * with no space yet.
  */
 export function anyDefaultBranch(known: SpaceAddresses = current): string {
-  return known.spaces[0]?.defaultBranch ?? '';
+  return (known.spaces.find((space) => space.repositoryKey !== null) ?? known.spaces[0])?.defaultBranch ?? '';
 }
 
 /**

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addressInSpace,
   addressOfOldLink,
+  anyDefaultBranch,
   defaultBranchOfEachRepository,
   idOfOldLink,
   isIdSegment,
@@ -168,7 +169,7 @@ describe('an address written out in one piece', () => {
 
 describe('the address that opens a page by its id', () => {
   it('stands on the space the link was written in, when it is in the same repository', () => {
-    const plugins = KNOWN.spaces[2]!;
+    const plugins = KNOWN.spaces.find((s) => s.name === 'Plugins')!;
     expect(nodeAddressOf('main', 'service-terms', plugins, KNOWN)).toBe('/skills-and-tools/Plugins/service-terms');
   });
 
@@ -193,8 +194,13 @@ describe('the address that opens a page by its id', () => {
 });
 
 describe('the default branch of each repository', () => {
-  it('is listed once per repository, the first repository first', () => {
-    expect(defaultBranchOfEachRepository(KNOWN)).toEqual(['main', '~team-handbook~main', '~community~release']);
+  it('is listed once per repository, and once for a space kept in the database, in the order of the spaces', () => {
+    expect(defaultBranchOfEachRepository(KNOWN)).toEqual([OWN_BRANCH, 'main', '~team-handbook~main', '~community~release']);
+  });
+
+  it('is a repository\'s when any will do, and a personal space\'s only when there is no other', () => {
+    expect(anyDefaultBranch(KNOWN)).toBe('main');
+    expect(anyDefaultBranch({ ...KNOWN, spaces: KNOWN.spaces.slice(0, 1) })).toBe(OWN_BRANCH);
   });
 });
 

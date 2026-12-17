@@ -52,6 +52,25 @@ describe.skipIf(!PG_ADMIN_URL)('a personal space through the routes of every spa
     expect((await read(gus, 'archive/a.md')).status).toBe(404);
   }, PG_TEST_TIMEOUT);
 
+  it('answers what the app asks git of any space before it opens a page, and before and after an edit', async () => {
+    const branch = space.defaultBranch;
+    expect(ok(await gus.call('GET', `${ws}/workflow/branch-status`))).toEqual({ branch, hasUpstream: true, unmergedFromUpstream: false });
+    expect(ok(await gus.call('GET', `${ws}/workflow/branches?fresh=1`))).toEqual([{ name: branch, isProtected: true, hasRemote: true }]);
+    ok(await gus.call('POST', `${ws}/workflow/update-from-remote`));
+    expect(ok(await gus.call('GET', `${ws}/workflow/pending-changes`))).toEqual({ paths: [] });
+    expect(ok(await gus.call('GET', `${ws}/workflow/fork-base?branch=${encodeURIComponent(branch)}`))).toEqual({ base: null });
+
+    ok(await put(gus, 'locked.md', 'before'));
+    const lock = { branch, path: `${KB}/locked.md` };
+    ok(await gus.call('POST', `${ws}/workflow/locks`, lock));
+    ok(await put(gus, 'locked.md', 'after'));
+    ok(await gus.call('POST', `${ws}/workflow/locks/checkpoint`, lock));
+    ok(await gus.call('POST', `${ws}/workflow/locks/heartbeat`, lock));
+    const released = await gus.call('DELETE', `${ws}/workflow/locks?${at('locked.md')}&branch=${encodeURIComponent(branch)}`, lock);
+    expect(released.status, JSON.stringify(released.body)).toBeLessThan(300);
+    expect((ok(await read(gus, 'locked.md')).content as string)).toContain('after');
+  }, PG_TEST_TIMEOUT);
+
   it('a file of a space in a repository, saved a moment ago, is renamed by the same route', async () => {
     const main = `/workspace/${encodeURIComponent('~primary~main')}`;
     const file = (path: string) => `${main}/file?${at(path)}`;

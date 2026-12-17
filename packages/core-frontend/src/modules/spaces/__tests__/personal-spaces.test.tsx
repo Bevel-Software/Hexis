@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
@@ -73,11 +73,12 @@ describe('/personal/<app>', () => {
     const names = useSpaces().spaces.map((space) => space.name);
     return <div data-testid="at">{`${useLocation().pathname} ${names.join(',')}`}</div>;
   }
-  const open = (made: () => Response) => {
+  const open = (made: () => Response, list?: () => Promise<Response>) => {
     const server = spacesServer({ list: [FIRST_KNOWLEDGE] });
-    mockAuthFetch.mockImplementation((url: string, init?: RequestInit) =>
-      url === '/api/spaces/personal' ? Promise.resolve(made()) : server.fetch(url, init),
-    );
+    mockAuthFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === '/api/spaces/personal') return Promise.resolve(made());
+      return list && url === '/api/spaces' ? list() : server.fetch(url, init);
+    });
     render(
       <MemoryRouter initialEntries={['/personal/knowledge']}>
         <SpacesProvider>
@@ -90,9 +91,13 @@ describe('/personal/<app>', () => {
     );
   };
 
-  it('makes the space, puts it in the list and goes to its own address', async () => {
-    open(() => answer({ space: MINE }));
+  it('makes the space, puts it in the list and goes to its own address, whatever a list read before it says later', async () => {
+    let answerFirst!: (res: Response) => void;
+    const first = new Promise<Response>((resolve) => (answerFirst = resolve));
+    const reads = [first, Promise.resolve(answer({ spaces: [FIRST_KNOWLEDGE, MINE], mayManage: false }))];
+    open(() => answer({ space: MINE }), () => reads.shift()!);
     await waitFor(() => expect(screen.getByTestId('at').textContent).toContain("/knowledge/Ada's%20Knowledge"));
+    await act(async () => answerFirst(answer({ spaces: [FIRST_KNOWLEDGE], mayManage: false })));
     expect(screen.getByTestId('at').textContent).toContain(MINE.name);
   });
 

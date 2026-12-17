@@ -26,9 +26,11 @@ export function SpacesProvider({ children }: { children: ReactNode }) {
   const [known, setKnown] = useState(false);
   // The newest request wins: an older answer that lands late is dropped.
   const latest = useRef(0);
+  const reading = useRef(0);
 
   const refresh = useCallback((): Promise<void> => {
     const mine = ++latest.current;
+    reading.current += 1;
     return listSpaces()
       .then((list) => {
         if (mine !== latest.current) return;
@@ -39,6 +41,7 @@ export function SpacesProvider({ children }: { children: ReactNode }) {
         // Keep what is on screen. Before the first answer that is nothing.
       })
       .finally(() => {
+        reading.current -= 1;
         if (mine === latest.current) setLoading(false);
       });
   }, []);
@@ -66,7 +69,9 @@ export function SpacesProvider({ children }: { children: ReactNode }) {
         spaces: known ? prev.spaces.map((s) => (s.id === space.id ? space : s)) : [...without, space],
       };
     });
-  }, []);
+    // A list being read now may be from before this change, and would undo it: read again, the newest answer wins.
+    if (reading.current > 0) void refresh();
+  }, [refresh]);
 
   // The default branch of a space's own repository is protected like the
   // deployment's default branch: said to the branch model before the

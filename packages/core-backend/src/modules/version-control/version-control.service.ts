@@ -404,6 +404,7 @@ export class VersionControlService implements IVersionControlService {
     workspaceId: string,
     opts?: { freshFetch?: boolean; strictFetch?: boolean },
   ): Promise<Branch[]> {
+    if (this.hasNoGit(workspaceId)) return [{ name: branchForWorkspaceId(workspaceId), isProtected: true, hasRemote: true }];
     const branches = await this.git.listBranches(workspaceId, opts);
     if (!this.orphanSweepStarted) {
       this.orphanSweepStarted = true;
@@ -1135,7 +1136,13 @@ export class VersionControlService implements IVersionControlService {
   // `forkCurrentToDraft` removed (see IVersionControlService): per-branch workspaces
   // make the dirty-tree-carry-along escape hatch impossible by construction.
 
-  branchStatus(workspaceId: string): Promise<BranchWorkspaceStatus> {
+  /** Whether the space is kept in the database: one branch, always up to date, and no git to ask. */
+  private hasNoGit(workspaceId: string): boolean {
+    return databaseSpaceIdOf(branchForWorkspaceId(workspaceId)) !== null;
+  }
+
+  async branchStatus(workspaceId: string): Promise<BranchWorkspaceStatus> {
+    if (this.hasNoGit(workspaceId)) return { branch: branchForWorkspaceId(workspaceId), hasUpstream: true, unmergedFromUpstream: false };
     return this.git.status(workspaceId);
   }
 
@@ -1147,6 +1154,7 @@ export class VersionControlService implements IVersionControlService {
   // to discard.
 
   async shareCurrentBranch(workspaceId: string, user: AuthUser): Promise<void> {
+    if (this.hasNoGit(workspaceId)) return;
     // A draft: its saves are made its commits now and published, by the bundler.
     if (await this.writesToStore(workspaceId)) {
       await this.bundleDraft(branchForWorkspaceId(workspaceId));
@@ -1155,8 +1163,8 @@ export class VersionControlService implements IVersionControlService {
     await this.pushWithRecovery(workspaceId, branchForWorkspaceId(workspaceId), '(share)', user);
   }
 
-  refreshRemotes(workspaceId: string): Promise<void> {
-    return this.git.fetch(workspaceId);
+  async refreshRemotes(workspaceId: string): Promise<void> {
+    if (!this.hasNoGit(workspaceId)) await this.git.fetch(workspaceId);
   }
 
   /**
@@ -1209,6 +1217,7 @@ export class VersionControlService implements IVersionControlService {
   }
 
   async updateFromRemote(workspaceId: string): Promise<void> {
+    if (this.hasNoGit(workspaceId)) return;
     // A draft is read at its tip on the remote: the fetch is the whole update.
     if (await this.writesToStore(workspaceId)) {
       await this.git.fetch(workspaceId);
@@ -1482,7 +1491,8 @@ export class VersionControlService implements IVersionControlService {
     return outcome;
   }
 
-  resolveForkBase(workspaceId: string, branch: string): Promise<string | null> {
+  async resolveForkBase(workspaceId: string, branch: string): Promise<string | null> {
+    if (this.hasNoGit(workspaceId)) return null;
     return this.git.resolveForkBase(workspaceId, branch);
   }
 
@@ -1496,6 +1506,7 @@ export class VersionControlService implements IVersionControlService {
    * database until their bundle.
    */
   async listPendingChangePaths(workspaceId: string): Promise<string[]> {
+    if (this.hasNoGit(workspaceId)) return [];
     const [waiting, saved] = await Promise.all([
       this.git.pendingChanges(workspaceId),
       this.draftSaves?.savedPaths?.(workspaceId) ?? [],
@@ -1832,8 +1843,9 @@ export class VersionControlService implements IVersionControlService {
     }
     // A draft with no checkout: each save is already held as the holder's, and
     // the bundler makes the commits. A checkpoint has nothing to commit, as
-    // for a file with no edits; committing here would make a checkout.
-    if (await this.writesToStore(workspaceId)) return null;
+    // for a file with no edits; committing here would make a checkout. The same
+    // for a space's default branch, whose saves are nodes the moment they are made.
+    if ((await this.writesToStore(workspaceId)) || this.onTheChangeQueue(workspaceId, targetPath)) return null;
     const change = await this.git.commitFile(workspaceId, user, targetPath, summary);
     // Set when the push below had to pull first: see `pushWithRecovery`.
     let pulled = false;
