@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eventually } from '../../__tests__/eventually.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
 import { DbNodeStore } from '../../modules/nodes/index.js';
 import { branchForWorkspaceId } from '../../shared/workspace-id.js';
@@ -18,21 +19,6 @@ import { KB, startPersonalPlatform, type Answer, type PersonalPlatform, type Per
  */
 const run = promisify(execFile);
 const WS = '~primary~main';
-
-async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 60_000): Promise<T> {
-  const until = Date.now() + ms;
-  let last: unknown;
-  for (;;) {
-    try {
-      const got = await check();
-      if (got) return got;
-    } catch (err) {
-      last = err;
-    }
-    if (Date.now() > until) throw new Error(`${what} did not happen within ${ms} ms${last ? `: ${String(last)}` : ''}`);
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-}
 
 /** Every name in a file tree answer, by its path. */
 function pathsIn(tree: unknown): string[] {

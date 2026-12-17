@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os';
 import AdmZip from 'adm-zip';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eventually } from '../../__tests__/eventually.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
+import { gitBlobIdOf } from '../../shared/git-blob-id.js';
 import { KB, startPersonalPlatform, type Answer, type Person, type PersonalPlatform } from './personal-platform.js';
 
 /**
@@ -27,22 +29,6 @@ import { KB, startPersonalPlatform, type Answer, type Person, type PersonalPlatf
 
 const run = promisify(execFile);
 const git = async (dir: string, ...args: string[]): Promise<string> => (await run('git', args, { cwd: dir, maxBuffer: 16 * 1024 * 1024 })).stdout;
-
-/** `check` until it answers something truthy, for up to `ms`. */
-async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 25_000): Promise<T> {
-  const until = Date.now() + ms;
-  let last: unknown;
-  for (;;) {
-    try {
-      const got = await check();
-      if (got) return got;
-    } catch (err) {
-      last = err;
-    }
-    if (Date.now() > until) throw new Error(`${what} did not happen within ${ms} ms${last ? `: ${String(last)}` : ''}`);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
-}
 
 const ok = (res: Answer): Record<string, unknown> => {
   expect(res.status, JSON.stringify(res.body)).toBe(200);
@@ -164,6 +150,15 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
       )) as unknown as { rows: Array<{ n: number }> };
       return res.rows[0]!.n === 0;
     });
+  /**
+   * The same, for a check that nothing more is committed: what a commit sets
+   * off is queued at once, so a short look after the queue drained sees it.
+   */
+  const quiet = async () => {
+    await settled();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await settled();
+  };
   const failedEntries = async () => {
     const res = (await p.core.db.execute(
       sql`select id, status from change_queue where workspace_id = ${s.workspaceId} and status in ('conflict', 'failed')`,
@@ -183,24 +178,29 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
       await settled();
       differ = await differences();
       if (differ.length === 0) return differ;
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await new Promise((resolve) => setTimeout(resolve, 100));
     } while (Date.now() < until);
     return differ;
   };
   const differences = async (): Promise<string[]> => {
     const differ: string[] = [];
     const nodes = await p.core.spaces.files.filesBelow(s.id, '');
-    const inGit = (await git(s.remote, '-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', 'main'))
-      .split('\n')
-      .filter((path) => path !== '' && path.startsWith(s.prefix))
-      .map((path) => path.slice(s.prefix.length));
+    // Each file by the id git gives its content: one git call, however many files there are.
+    const inGit = new Map(
+      (await git(s.remote, 'ls-tree', '-r', '-z', '--format=%(objectname) %(path)', 'main'))
+        .split('\0')
+        .filter((line) => line !== '')
+        .map((line) => [line.slice(line.indexOf(' ') + 1), line.slice(0, line.indexOf(' '))] as const)
+        .filter(([path]) => path.startsWith(s.prefix))
+        .map(([path, blob]) => [path.slice(s.prefix.length), blob]),
+    );
     const nodePaths = new Set(nodes.map((n) => n.path!));
     // Since 54944219e a folder is a node of its own: the `.gitkeep` git keeps an empty folder by has none.
-    for (const path of inGit) if (!nodePaths.has(path) && !path.endsWith('.gitkeep')) differ.push(`only in git: ${path}`);
+    for (const path of inGit.keys()) if (!nodePaths.has(path) && !path.endsWith('.gitkeep')) differ.push(`only in git: ${path}`);
     for (const node of nodes) {
-      const there = await committed(node.path!);
-      if (there === null) differ.push(`only in the nodes: ${node.path}`);
-      else if (node.content !== null && there !== node.content) differ.push(`differs: ${node.path}`);
+      const there = inGit.get(node.path!);
+      if (there === undefined) differ.push(`only in the nodes: ${node.path}`);
+      else if (node.content !== null && there !== gitBlobIdOf(node.content)) differ.push(`differs: ${node.path}`);
     }
     return differ;
   };
@@ -1007,9 +1007,7 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
       expect((await nodeAt('Copy/one.md'))!.publicId).toBe('one');
       await eventually('the copy in git', async () => (await committed('Copy/copy/one.md')) === copy.content);
       // No later commit repairs it.
-      await settled();
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      await settled();
+      await quiet();
       expect(await committed('Copy/copy/one.md')).toBe('---\nid: one2\n---\n# One\n');
       expect(await nodesAgainstGit()).toEqual([]);
     }, PG_TEST_TIMEOUT);
@@ -1024,9 +1022,7 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
       expect(ok(await p.admin.tool('read_file', { branch: 'main', path: `${top}/Ids/second.md` })).content).toBe(second.content);
       await eventually('the page in git', async () => (await committed('Ids/second.md')) === second.content);
       const commits = (await git(s.remote, 'rev-list', '--count', 'main', '--', `${s.prefix}Ids`)).trim();
-      await settled();
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      await settled();
+      await quiet();
       // No later commit repairs it.
       expect((await git(s.remote, 'rev-list', '--count', 'main', '--', `${s.prefix}Ids`)).trim()).toBe(commits);
       expect((await nodeAt('Ids/first.md'))!.publicId).toBe('shared-id');
@@ -1143,8 +1139,7 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
       const md = await upload('up.md', Buffer.from('# Up\n'), `${top}/Up`);
       expect(md.status, JSON.stringify(md.body)).toBe(200);
       await eventually('the node of the Markdown upload', () => nodeAt('Up/up.md'));
-      await settled();
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await quiet();
       console.log('ITEM6 upload md', JSON.stringify({ node: (await nodeAt('Up/up.md'))?.content, git: await committed('Up/up.md') }));
       const png = await upload('dot.png', PNG, `${top}/Up`);
       expect(png.status, JSON.stringify(png.body)).toBe(200);
@@ -1156,9 +1151,7 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
       ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/Up/race.txt`, content: 'by write_file\n' }));
       const up = await upload('race.txt', Buffer.from('by upload\n'), `${top}/Up`);
       console.log('ITEM6 upload race', up.status, JSON.stringify(up.body).slice(0, 300));
-      await settled();
-      await new Promise((resolve) => setTimeout(resolve, 3000));
-      await settled();
+      await quiet();
       const result = { node: (await nodeAt('Up/race.txt'))?.content, git: await committed('Up/race.txt') };
       console.log('ITEM6 upload race result', JSON.stringify(result));
       expect(result.node).toBe(result.git);
@@ -1198,7 +1191,7 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
       expect(await pathCommits('AppRoutes/app-page.md')).toBe(1);
       expect(await lastCommit('AppRoutes/app-page.md')).toMatchObject({ author: `${WES.name} <${WES.email}>` });
       // The route's lock, released, asks for no commit: the save is the change queue's entry, committed once.
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await quiet();
       expect(await pathCommits('AppRoutes/app-page.md')).toBe(1);
     }, PG_TEST_TIMEOUT);
 
@@ -1284,8 +1277,7 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
       ok(await wes.call('PUT', fileRoute(path), { content: 'second\n' }));
       expect((await wes.call('DELETE', fileRoute(path))).status).toBeLessThan(300);
       await eventually('the delete in git', async () => (await committed(path)) === null);
-      await settled();
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await quiet();
       const entries = (
         (await p.core.db.execute(
           sql`select q.id, q.message, q.commit_sha as sha, q.status from change_queue q join change_queue_items i on i.queue_id = q.id where i.path = ${repoPath} order by q.id`,
@@ -1402,8 +1394,7 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
       for (let round = 0; round < 5; round++) {
         const path = `AppRoutes/ifmatch-${round}.txt`;
         ok(await wes.call('PUT', fileRoute(path), { content: 'one\n' }));
-        await settled();
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        await quiet();
         ok(await wes.tool('edit_file', { branch: 'main', path: `${top}/${path}`, old_string: 'one', new_string: 'two' }));
         const seen = String((await wes.call('GET', fileRoute(path))).body.content);
         expect(seen).toBe('two\n');
@@ -1418,8 +1409,7 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
       /** Each step waits for its commit and for the nodes to have followed it: the race is the pin above. */
       const landed = async (text: string) => {
         await eventually(`"${text.trim()}" in git`, async () => (await committed(path)) === text);
-        await settled();
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        await quiet();
       };
       ok(await wes.call('PUT', fileRoute(path), { content: 'one\n' }));
       await landed('one\n');
@@ -1502,8 +1492,7 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
       }
       const fromNodes = childrenOf(await treeOf(p.admin), 'TreeOrder');
       expect(fromNodes).toHaveLength(9);
-      await settled();
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await quiet();
       const made = ok(await p.admin.tool('create_branch', { branch: 'main', name: `admin/order-${s.prefix ? 'first' : 'kept'}`, ...s.spaceArg }));
       const draft = (made.branch as { name: string }).name;
       const ws = `${s.workspaceId.slice(0, s.workspaceId.lastIndexOf('~') + 1)}${encodeURIComponent(draft)}`;
@@ -1513,8 +1502,7 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
 
     it("a draft's tree is unchanged: it shows the draft, not a later default-branch write", async () => {
       ok(await p.admin.tool('write_file', { branch: 'main', path: `${top}/TreeDraft/base.txt`, content: 'b\n' }));
-      await settled();
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await quiet();
       const made = ok(await p.admin.tool('create_branch', { branch: 'main', name: `admin/tree-${s.prefix ? 'first' : 'kept'}`, ...s.spaceArg }));
       const draft = (made.branch as { name: string }).name;
       const ws = `${s.workspaceId.slice(0, s.workspaceId.lastIndexOf('~') + 1)}${encodeURIComponent(draft)}`;
@@ -1902,8 +1890,7 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
       const paths = Array.from({ length: 10 }, (_, i) => `Reads/subject-${i}.txt`);
       for (const path of paths) ok(await p.admin.call('PUT', fileRoute(path), { content: `${path}\n` }));
       await eventually('every save in git', async () => (await Promise.all(paths.map((path) => committed(path)))).every((c) => c !== null));
-      await settled();
-      await new Promise((resolve) => setTimeout(resolve, 3000));
+      await quiet();
       const differ: string[] = [];
       let commits = 0;
       for (const path of paths) {

@@ -15,6 +15,7 @@ import {
   defaultStarterPacksDir,
   type TenantConfig,
 } from '../../index.js';
+import { eventually } from '../../__tests__/eventually.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../__tests__/pg-scratch.js';
 import { DbNodeStore } from '../../modules/nodes/index.js';
 import { DbChangeQueue } from '../../modules/change-queue/index.js';
@@ -39,22 +40,6 @@ afterAll(dropScratchDatabases, PG_TEST_TIMEOUT);
 
 const run = promisify(execFile);
 const KB = 'knowledge-base';
-
-/** `check` until it answers something, for up to `ms`. */
-async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 60_000): Promise<T> {
-  const until = Date.now() + ms;
-  let last: unknown;
-  for (;;) {
-    try {
-      const got = await check();
-      if (got) return got;
-    } catch (err) {
-      last = err;
-    }
-    if (Date.now() > until) throw new Error(`${what} did not happen within ${ms} ms${last ? `: ${String(last)}` : ''}`);
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-}
 
 /**
  * A scratch database where the one-time copy of the agent description from

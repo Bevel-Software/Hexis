@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eventually } from '../../__tests__/eventually.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
 import { DbNodeStore } from '../../modules/nodes/index.js';
 import { KB, startPersonalPlatform, type Answer, type Person, type PersonalPlatform } from './personal-platform.js';
@@ -11,16 +12,6 @@ type Found = { spaceId: string; space: string; app: string; path: string; name: 
 type SpaceRow = { id: string; name: string; app: string; repositoryKey: string | null };
 
 const page = (id: string) => `---\nid: ${id}\n---\n# ${id}\n`;
-
-async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 60_000): Promise<T> {
-  const until = Date.now() + ms;
-  for (;;) {
-    const got = await check().catch(() => null);
-    if (got) return got;
-    if (Date.now() > until) throw new Error(`${what} did not happen within ${ms} ms`);
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-}
 
 describe.skipIf(!PG_ADMIN_URL)('search every space: GET /api/spaces/files', () => {
   let p: PersonalPlatform;

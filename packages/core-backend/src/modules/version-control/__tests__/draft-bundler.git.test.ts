@@ -322,6 +322,24 @@ describe('the bundling window and its worker', () => {
       vi.useRealTimers();
     }
   });
+
+  it('looks every thirty seconds, and every window when the window is shorter', async () => {
+    vi.useFakeTimers();
+    try {
+      for (const [windowMs, everyMs] of [[180_000, 30_000], [5_000, 5_000], [10, 1_000]] as const) {
+        let passes = 0;
+        const worker = new DraftBundleWorker({ bundleDue: async () => void (passes += 1) }, windowMs);
+        worker.start();
+        await vi.advanceTimersByTimeAsync(everyMs - 1);
+        expect(passes, `a window of ${windowMs} ms`).toBe(0);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(passes, `a window of ${windowMs} ms`).toBe(1);
+        await worker.stop();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('DraftBundler, for a draft read over the default branch as it stands now', () => {

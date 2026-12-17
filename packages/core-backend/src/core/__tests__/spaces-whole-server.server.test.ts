@@ -17,7 +17,9 @@ import {
   type CorePorts,
   type TenantConfig,
 } from '../../index.js';
+import { eventually } from '../../__tests__/eventually.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
+import { ACCESS_MIRROR_EVERY_MS } from '../../modules/access-mirror/index.js';
 import { DbNodeStore } from '../../modules/nodes/index.js';
 import { DbSpaceStore } from '../../modules/spaces/index.js';
 import { DbPrincipalStore } from '../../modules/access-index/index.js';
@@ -48,22 +50,6 @@ const KB = 'knowledge-base';
  */
 const WELCOME = '---\nid: welcome\n---\n# Welcome\n';
 const WELCOME_BACK = '---\nid: welcome-back\n---\n# Welcome back\n';
-
-/** `check` until it answers something, for up to `ms`. */
-async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 60_000): Promise<T> {
-  const until = Date.now() + ms;
-  let last: unknown;
-  for (;;) {
-    try {
-      const got = await check();
-      if (got) return got;
-    } catch (err) {
-      last = err;
-    }
-    if (Date.now() > until) throw new Error(`${what} did not happen within ${ms} ms${last ? `: ${String(last)}` : ''}`);
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-}
 
 /**
  * `keptByHexis`: the first repository is one Hexis keeps (no address in the
@@ -803,9 +789,10 @@ describe.skipIf(!PG_ADMIN_URL)('access.md written from the rules through the who
       // Its own commit is read into the nodes, which asks for another write: that one commits nothing.
       const after = await commitCount(p.repository);
       await p.call('POST', `/spaces/${knowledge.id}/sync`);
-      await new Promise((resolve) => setTimeout(resolve, 8_000));
+      // Each time long enough for the job that writes these files to have had its turn.
+      await new Promise((resolve) => setTimeout(resolve, ACCESS_MIRROR_EVERY_MS + 1_000));
       await p.call('POST', `/spaces/${knowledge.id}/sync`);
-      await new Promise((resolve) => setTimeout(resolve, 5_000));
+      await new Promise((resolve) => setTimeout(resolve, ACCESS_MIRROR_EVERY_MS + 1_000));
       expect(await commitCount(p.repository)).toBe(after);
       expect(await p.committed(p.repository, 'KnowledgeBase/Team/access.md')).toBe(file);
 

@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eventually } from '../../__tests__/eventually.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
 import { KB, startPersonalPlatform, type Answer, type Person, type PersonalPlatform } from './personal-platform.js';
 
@@ -19,23 +20,14 @@ const ok = (res: Answer): Record<string, unknown> => {
   return res.body;
 };
 
-async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 60_000): Promise<T> {
-  const until = Date.now() + ms;
-  for (;;) {
-    const got = await check();
-    if (got) return got;
-    if (Date.now() > until) throw new Error(`never happened: ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-}
-
 describe.skipIf(!PG_ADMIN_URL)("a draft's saves through the tools, in the one queue", () => {
   let p: PersonalPlatform;
   let bob: Person;
   const before = process.env.KB_SAVE_BUNDLE_WINDOW_MS;
 
   beforeAll(async () => {
-    process.env.KB_SAVE_BUNDLE_WINDOW_MS = '1000';
+    // Longer than the saves below take, so that all of them are seen waiting.
+    process.env.KB_SAVE_BUNDLE_WINDOW_MS = '5000';
     // Bob may read and write the knowledge folder as the admin does (seeded files are written after the harness's roles file).
     p = await startPersonalPlatform({ seeded: { 'roles.yaml': 'roles:\n  Admin:\n    - admin@example.com\n    - bob@example.com\n' } });
     bob = await p.person('bob@example.com', 'Bob Builder');

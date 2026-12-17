@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eventually } from '../../__tests__/eventually.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
 import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { KB, startPersonalPlatform, type Answer, type PersonalPlatform } from './personal-platform.js';
@@ -17,16 +18,6 @@ import { KB, startPersonalPlatform, type Answer, type PersonalPlatform } from '.
  */
 
 const run = promisify(execFile);
-
-async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 60_000): Promise<T> {
-  const until = Date.now() + ms;
-  for (;;) {
-    const got = await check();
-    if (got) return got;
-    if (Date.now() > until) throw new Error(`never happened: ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-}
 
 const ok = (res: Answer, what: string): Record<string, unknown> => {
   expect(res.status, `${what}: ${JSON.stringify(res.body).slice(0, 600)}`).toBe(200);

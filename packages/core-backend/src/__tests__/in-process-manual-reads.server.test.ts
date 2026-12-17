@@ -130,23 +130,6 @@ async function refusalOf(read: Promise<unknown>): Promise<{ status: number; text
   return { status: err.status as number, text: JSON.stringify({ error: err.message }) };
 }
 
-/** Hold the event loop for `ms`, once, the next time the registry lists `which` tools. */
-function holdLoopOnce(core: CoreServices, which: 'listInternal' | 'listExternal', ms: number): () => void {
-  const registry = core.toolRegistry;
-  const original = registry[which];
-  registry[which] = (ctx) => {
-    registry[which] = original;
-    const until = performance.now() + ms;
-    while (performance.now() < until) {
-      /* busy */
-    }
-    return original.call(registry, ctx);
-  };
-  return () => {
-    registry[which] = original;
-  };
-}
-
 /** A key the admin mints as the reader bot. */
 async function botKeyOf({ core, adminId }: Platform): Promise<string> {
   const bot = await core.botService.actAs('admin@example.com', READER_BOT);
@@ -335,19 +318,8 @@ describe.skipIf(!PG_ADMIN_URL)('in-process manual reads core services offer a de
     expect((await core.readExternalManualForBearer(key)).tools.length).toBeGreaterThan(0);
   });
 
-  it('answers both reads once the thread is free, when it is held busy for 20 seconds while the lists are built', async () => {
-    const { core } = platform;
-    const key = (await core.externalApiKeyService.mint(platform.adminId, 'busy')).plaintext;
-    const expected = [JSON.stringify(await core.readInternalManualForBearer(person)), JSON.stringify(await core.readExternalManualForBearer(key))];
-    const releases = [holdLoopOnce(core, 'listInternal', 20_000), holdLoopOnce(core, 'listExternal', 20_000)];
-    try {
-      const answers = await Promise.all([core.readInternalManualForBearer(person), core.readExternalManualForBearer(key)]);
-      expect(answers.map((a) => JSON.stringify(a))).toEqual(expected);
-    } finally {
-      for (const release of releases) release();
-    }
-  }, 120_000);
-
+  // Both reads are held to the limit of `shared/loop-time-limit.ts`, whose own
+  // tests hold it to what it does when the event loop is held busy.
   it('gives up on a read that never settles once the 15 second limit is spent, by throwing', async () => {
     const { core } = platform;
     const key = (await core.externalApiKeyService.mint(platform.adminId, 'never')).plaintext;

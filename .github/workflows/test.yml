@@ -27,7 +27,8 @@ jobs:
       matrix:
         include:
           - { name: unit tests, project: unit, shard: 1/1 }
-          - { name: integration tests, project: integration, shard: 1/1 }
+          - { name: integration tests (1/2), project: integration, shard: 1/2 }
+          - { name: integration tests (2/2), project: integration, shard: 2/2, app: true }
           - { name: full server tests (1/3), project: server, shard: 1/3 }
           - { name: full server tests (2/3), project: server, shard: 2/3 }
           - { name: full server tests (3/3), project: server, shard: 3/3 }
@@ -74,8 +75,8 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
 
-      # The server application's own suites need the database too. They are few, and go with the integration tests.
-      - if: matrix.project == 'integration'
+      # The server application's own suites need the database too. They are few, and go with the second half of the integration tests.
+      - if: matrix.app
         run: pnpm --filter @bevel-software/server --reporter-hide-prefix run test
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
