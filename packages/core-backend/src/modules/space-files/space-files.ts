@@ -142,13 +142,9 @@ const refuse = (message: string, kind: string, status = 400): never => {
   throw new NodeRefusedError(message, status, kind);
 };
 
-/** Refuse a file that is not text in a space kept in the database (D52): said the same for an upload and for a copy. */
-export function refuseWithoutFileStorage(path: string): never {
-  return refuse(
-    `"${path}" cannot be saved in this space: it is not text, and this space has no git repository. An S3 bucket must be configured for this deployment to keep such files here.`,
-    'space-needs-file-storage',
-  );
-}
+/** Why a space kept in the database takes no file that is not text (D52): said the same for an upload and for a copy. */
+export const needsFileStorage = (path: string): string =>
+  `"${path}" cannot be saved in this space: it is not text, and this space has no git repository. An S3 bucket must be configured for this deployment to keep such files here.`;
 
 /** The folders a path lies in, nearest last: `a/b/c.md` is in `a` and `a/b`. */
 function foldersOf(path: string): string[] {
@@ -311,7 +307,7 @@ export class SpaceFiles {
     if (text !== null) return this.write(spaceId, path, text, by, as);
     assertNodePath(path);
     const kept = this.keptIn(spaceId, as);
-    if (kept === null) refuseWithoutFileStorage(path);
+    if (kept === null) refuse(needsFileStorage(path), 'space-needs-file-storage');
     if (bytes.byteLength > SPACE_BINARY_MAX_BYTES) {
       refuse(
         `"${path}" is larger than ${SPACE_BINARY_MAX_BYTES / (1024 * 1024)} MB. An S3 bucket must be configured for this deployment to keep a file that large.`,

@@ -134,23 +134,37 @@ describe.skipIf(!PG_ADMIN_URL)('the file tools over a personal space', () => {
   }, PG_TEST_TIMEOUT);
 
   it('file_stat of the space counts its files and says it is the owner\'s', async () => {
+    const stat = async () => ok(await fay.tool('file_stat', { branch: 'main', path: top }));
+    const before = (await stat()).descendants as number;
     ok(await write('s/one.md', 'one\n'));
-    const stat = ok(await fay.tool('file_stat', { branch: 'main', path: top }));
-    expect(stat).toMatchObject({ name: spaceName, type: 'directory', access: { read: true, write: true, download: true, owner: true } });
-    expect(stat.descendants).toBeGreaterThan(0);
+    expect(await stat()).toMatchObject({
+      name: spaceName,
+      type: 'directory',
+      access: { read: true, write: true, download: true, owner: true },
+      descendants: before + 1,
+    });
   }, PG_TEST_TIMEOUT);
 
   it('a move is no save: the history keeps its ids and its authors', async () => {
-    ok(await write('v/a.md', 'one\n'));
-    ok(await write('v/a.md', 'two\n'));
+    type Change = { sha: string; subject: string; authorEmail: string };
     const history = async (path: string) =>
-      (ok(await fay.tool('list_file_changes', { branch: 'main', path: `${top}/${path}` })).changes as Array<{ sha: string; subject: string }>).map((c) => [c.sha, c.subject.split(' ')[0]]);
-    const before = await history('v/a.md');
-    expect(before.map(([, word]) => word)).toEqual(['Update', 'Add']);
-    ok(await fay.tool('move_file', { branch: 'main', src: `${top}/v/a.md`, dest: `${top}/v/b.md` }));
-    expect(await history('v/b.md')).toEqual(before);
-    ok(await write('v/b.md', 'three\n'));
-    expect((await history('v/b.md')).slice(1)).toEqual(before);
+      (ok(await fay.tool('list_file_changes', { branch: 'main', path: `${top}/${path}` })).changes as Change[]).map((c) => [c.sha, c.subject.split(' ')[0], c.authorEmail]);
+    ok(await write('v/a.md', 'one\n'));
+    ok(await fay.tool('set_access', { path: `${top}/v`, action: 'grant', verb: 'write', principal: `Bob Other <${bob.email}>` }));
+    const move = async (from: string, to: string) => ok(await bob.tool('move_file', { branch: 'main', src: `${top}/v/${from}`, dest: `${top}/v/${to}`, confirm: true }));
+
+    // Moved by somebody else before its first edit, and again after it.
+    const made = await history('v/a.md');
+    expect(made).toEqual([[expect.any(String), 'Add', fay.email]]);
+    await move('a.md', 'b.md');
+    expect(await history('v/b.md')).toEqual(made);
+    ok(await write('v/b.md', 'two\n'));
+    const edited = await history('v/b.md');
+    expect(edited).toEqual([[expect.any(String), 'Update', fay.email], ...made]);
+    await move('b.md', 'c.md');
+    expect(await history('v/c.md')).toEqual(edited);
+    // The cases after this one start from a space Bob knows nothing of.
+    ok(await fay.tool('set_access', { path: `${top}/v`, action: 'revoke', verb: 'write', principal: `Bob Other <${bob.email}>` }));
   }, PG_TEST_TIMEOUT);
 
   it('copy_file between spaces: text goes, with a preview first; what is not text says what is needed', async () => {
@@ -158,7 +172,7 @@ describe.skipIf(!PG_ADMIN_URL)('the file tools over a personal space', () => {
     const shared = `${KB}/KnowledgeBase`;
     ok(await p.admin.tool('write_file', { branch: 'main', path: `${shared}/for-all.md`, content: 'shared text\n' }));
     const copy = (name: string, dryRun: boolean) => p.admin.tool('copy_file', { branch: 'main', src: `${shared}/${name}`, dest: `${own}/${name}`, dryRun });
-    expect(ok(await copy('for-all.md', true))).toMatchObject({ dryRun: true, allowed: true, copied: false, descendants: 1 });
+    expect(ok(await copy('for-all.md', true))).toMatchObject({ dryRun: true, allowed: true, copied: false, kind: 'file', descendants: 1, access: { after: { write: true, owner: true } } });
     expect((await p.admin.tool('read_file', { branch: 'main', path: `${own}/for-all.md` })).status).toBe(404);
     ok(await copy('for-all.md', false));
     expect(String(ok(await p.admin.tool('read_file', { branch: 'main', path: `${own}/for-all.md` })).content)).toContain('shared text');
@@ -169,11 +183,19 @@ describe.skipIf(!PG_ADMIN_URL)('the file tools over a personal space', () => {
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]),
     );
     expect(uploaded.status, uploaded.bytes.toString('utf-8')).toBeLessThan(300);
-    for (const dryRun of [true, false]) {
-      const refused = await copy('logo.png', dryRun);
-      expect(refused.status).toBe(400);
-      expect(JSON.stringify(refused.body)).toContain('S3 bucket must be configured');
-    }
+    expect(ok(await copy('logo.png', true))).toMatchObject({ dryRun: true, allowed: false, reason: expect.stringContaining('S3 bucket must be configured') });
+    const refused = await copy('logo.png', false);
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain('S3 bucket must be configured');
+
+    // Into a place that is not the caller's: the same answer whether the source is there or not.
+    const share = (action: string) => fay.tool('set_access', { path: `${top}/v`, action, verb: 'read', principal: `Bob Other <${bob.email}>` });
+    ok(await share('grant'));
+    const answers = await Promise.all(
+      ['for-all.md', 'no-such-page.md'].map((name) => bob.tool('copy_file', { branch: 'main', src: `${shared}/${name}`, dest: `${top}/v/taken-over.md`, dryRun: true })),
+    );
+    ok(await share('revoke'));
+    for (const answer of answers) expect(ok(answer)).toMatchObject({ allowed: false, copied: false, access: { after: { write: false } } });
   }, PG_TEST_TIMEOUT);
 
   it('move_file keeps the links of the pages that lead to the file', async () => {

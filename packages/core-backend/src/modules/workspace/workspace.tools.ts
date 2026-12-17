@@ -2827,10 +2827,10 @@ export function registerWorkspaceTools(
       everyBranch: true,
       write: true,
       description:
-        'Grant, revoke or deny one verb for one principal on a file, a folder, every node of a kind (`Nodes/<Kind>`), or one node of a kind that allows it. ' +
-        'It applies at once on every branch, is not part of a draft or a change request, and is recorded. ' +
+        'Grant, revoke or deny one verb for one principal, on anything `get_access` reads. ' +
+        'Applies at once on every branch, outside any draft; recorded. ' +
         'You may change it when you may write the item, or are an Admin who may read it. ' +
-        'A change that would take away your own right to change it is refused (`own-access`) unless you pass `confirm: true`: ask the person first. ' +
+        'Giving up your own right to change it needs `confirm: true`: ask the person first. ' +
         'Answers as `get_access` does, with `changed`.',
       inputs: {
         type: 'object',
@@ -2840,7 +2840,7 @@ export function registerWorkspaceTools(
             type: 'string',
             enum: ['grant', 'revoke', 'deny'],
             description:
-              '`grant` adds the verb (on a folder, for everything in it); `revoke` takes a rule here away (a grant from a folder above is refused with that folder\'s path); `deny` refuses the verb here even when a folder above grants it.',
+              '`grant` adds the verb (on a folder, for everything in it); `revoke` takes a rule here away (one from a folder above is refused, naming the folder); `deny` refuses the verb here whatever a folder above grants.',
           },
           verb: {
             type: 'string',
@@ -2851,7 +2851,7 @@ export function registerWorkspaceTools(
             'Who, as `role/<Name>`, `group/<Name>`, `Name <email>`, `plugin/<id>/<read|write|owner>`, `everyone` or `Agents`. ' +
               'A bare name is the role. A person may be named before they have signed in.',
           ),
-          confirm: { type: 'boolean', description: 'Go through with a change after which you can no longer change this access.' },
+          confirm: { type: 'boolean', description: 'Give up your own right too.' },
           sessionId: SESSION_ID_INPUT,
         },
         required: ['path', 'action', 'verb', 'principal'],

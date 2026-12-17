@@ -397,7 +397,11 @@ describe('get_access and set_access', () => {
     expect((await get(BOB_EMAIL, secret)).body).toMatchObject({ mayChange: true, owner: [{ principal: BOB, from: 'this item' }] });
 
     expect((await set(BOB_EMAIL, secret, 'grant', 'write', 'Engineer')).status).toBe(200);
-    expect((await set(BOB_EMAIL, secret, 'revoke', 'owner', BOB)).body).toMatchObject({ changed: true });
+    // Somebody else may now: theirs to give up, once they say so.
+    expect((await set(BOB_EMAIL, secret, 'revoke', 'owner', BOB)).body.kind).toBe('own-access');
+    expect((await get(BOB_EMAIL, secret)).body.mayChange).toBe(true);
+    const gaveUp = await t.call(BOB_EMAIL, 'set_access', { path: secret, action: 'revoke', verb: 'owner', principal: BOB, confirm: true });
+    expect(gaveUp.body).toMatchObject({ changed: true, mayChange: false, write: [] });
     expect((await get(BOB_EMAIL, secret)).body.kind).toBe('not-readable');
     expect((await get(ENG, secret)).body).toMatchObject({ mayChange: true });
   });

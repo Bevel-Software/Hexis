@@ -161,9 +161,11 @@ export class DbNodeStore implements INodeStore {
     const contentChanged = next.content !== live.content || next.blobId !== live.blobId;
     const same = (Object.keys(next) as Array<keyof typeof next>).every((k) => isDeepStrictEqual(next[k], live[k]));
     if (same) return { node: toRecord(live), created: false, changed: false, contentChanged: false };
+    // A file that only got another name holds what it held: no new version of it.
+    const renamed = (Object.keys(next) as Array<keyof typeof next>).every((k) => k === 'name' || k === 'kind' || isDeepStrictEqual(next[k], live[k]));
     const [row] = await t
       .update(nodes)
-      .set({ ...next, updatedBy: input.updatedBy ?? null, ...touched() })
+      .set({ ...next, updatedBy: input.updatedBy ?? null, ...(renamed ? { updatedAt: sql`now()` } : touched()) })
       .where(eq(nodes.id, live.id))
       .returning();
     return { node: toRecord(row), created: false, changed: true, contentChanged };
@@ -220,7 +222,7 @@ export class DbNodeStore implements INodeStore {
         .update(nodes)
         .set({
           path: sql`case when ${nodes.path} = ${fromPath} then ${toPath}::text else ${toPath}::text || substr(${nodes.path}, char_length(${fromPath}::text) + 1) end`,
-          ...touched(),
+          updatedAt: sql`now()`,
         })
         .where(and(eq(nodes.spaceId, spaceId), isNull(nodes.deletedAt), atOrBelow(fromPath)))
         .returning({ id: nodes.id });
@@ -321,7 +323,7 @@ function atOrBelow(path: string): SQL | undefined {
   return or(eq(nodes.path, path), like(nodes.path, `${likeLiteral(path)}/%`));
 }
 
-/** What every change of a row sets: the next version, and when, by the database's clock. */
+/** What every change of a row but a move sets: the next version, and when, by the database's clock. */
 function touched(): { version: SQL; updatedAt: SQL } {
   return { version: sql`${nodes.version} + 1`, updatedAt: sql`now()` };
 }

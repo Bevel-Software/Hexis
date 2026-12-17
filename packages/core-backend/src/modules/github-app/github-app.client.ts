@@ -196,7 +196,7 @@ export class GitHubAppClient {
    */
   async repositories(installationToken: string): Promise<{ repositories: InstallationRepository[]; more: boolean }> {
     const { repositories, more } = await this.listRepositories(`${API}/installation/repositories`, installationToken);
-    return { repositories: repositories.map(({ writable: _persons, ...repository }) => repository), more };
+    return { repositories: repositories.map(({ fullName, private: hidden, defaultBranch }) => ({ fullName, private: hidden, defaultBranch })), more };
   }
 
   /**

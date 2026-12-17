@@ -217,6 +217,9 @@ export function createAccessTools(deps: AccessToolsDeps) {
     };
   }
 
+  /** The answer to a confirmed change that took the caller's own read away: it is made, and who holds what is no longer theirs to see. */
+  const outOfSight = (path: string, target: AccessAnswer['target']): AccessAnswer => ({ path, target, ...verbLists(), denied: [], mayChange: false });
+
   /** `set_access`: one verb for one principal, as the Share dialog changes it. Answers the access afterwards. */
   async function setAccess(
     args: { path: string; branch: string; action: AccessAction; verb: Verb; principal: string; confirm?: boolean },
@@ -233,16 +236,18 @@ export function createAccessTools(deps: AccessToolsDeps) {
       }
       if (action === 'grant') await assertGrantable(accessControl, workspaceIdForBranch(args.branch), user.email, named, verb);
       const before = await nodeAnswer(args.path, chain, user.email);
-      const { changed } = await mutation.changeOnNode(chain, action, verb, storedPrincipal(named), by);
-      const answer = await nodeAnswer(args.path, chain, user.email);
-      // A private node (everyone is denied on it) with no writer left is out of reach for good, for an Admin too.
-      if (changed && before.write.length > 0 && answer.write.length === 0 && answer.denied.includes('deny everyone')) {
-        // Taken back: a grant this change removed is given again, a denial it added goes.
-        const removedGrant = action === 'revoke' || before[verb].some((holder) => holder.from === 'this item' && !answer[verb].some((left) => left.principal === holder.principal));
-        await mutation.changeOnNode(chain, removedGrant ? 'grant' : 'revoke', verb, storedPrincipal(named), by);
-        throw new AccessMutationError('Nobody else may change this item. Give somebody else write access first.', 409, { kind: 'last-writer', path: args.path });
-      }
-      return { ...answer, changed };
+      // Asked after the change, which is taken back when this refuses or answers false.
+      const keeps = async (): Promise<boolean> => {
+        const after = await nodeAnswer(args.path, chain, user.email);
+        // A private node (everyone is denied on it) with no writer left is out of reach for good, for an Admin too.
+        if (before.write.length > 0 && after.write.length === 0 && after.denied.includes('deny everyone')) {
+          throw new AccessMutationError('Nobody else may change this item. Give somebody else write access first.', 409, { kind: 'last-writer', path: args.path });
+        }
+        return args.confirm === true || (await mayChangeNode(user.email, chain));
+      };
+      const { changed } = await mutation.changeOnNode(chain, action, verb, storedPrincipal(named), by, keeps);
+      if (!(await accessControl.canOnNodes(user.email, 'read', [chain]))[0]) return { ...outOfSight(args.path, 'node'), changed };
+      return { ...(await nodeAnswer(args.path, chain, user.email)), changed };
     }
     if (outside) {
       const { kind } = outside;
@@ -251,7 +256,8 @@ export function createAccessTools(deps: AccessToolsDeps) {
         throw new AccessMutationError(`Only an Admin, or whoever may write ${args.path}, changes its access.`, 403, { kind: 'access-denied', path: args.path });
       }
       if (action === 'grant') await assertGrantable(accessControl, workspaceIdForBranch(args.branch), user.email, named, verb);
-      const { changed } = await mutation.changeOnKind(kind, action, verb, storedPrincipal(named), by);
+      const { changed } = await mutation.changeOnKind(kind, action, verb, storedPrincipal(named), by, args.confirm ? undefined : () => mayChangeKind(user.email, kind));
+      if (!(await mayReadKind(user.email, kind))) return { ...outOfSight(args.path, 'kind'), changed };
       return { ...(await kindAnswer(args.path, kind, user.email)), changed };
     }
     const rel = repoPath(args.path);
@@ -281,8 +287,7 @@ export function createAccessTools(deps: AccessToolsDeps) {
         }
       }
     }
-    // Confirmed, and they may not read it any more: the change is made, and who holds what is no longer theirs to see.
-    if (!(await accessControl.canRead(workspaceId, user.email, rel))) return { path: args.path, target, ...verbLists(), denied: [], mayChange: false, changed };
+    if (!(await accessControl.canRead(workspaceId, user.email, rel))) return { ...outOfSight(args.path, target), changed };
     return { ...(await getAccess(args, user)), changed };
   }
 

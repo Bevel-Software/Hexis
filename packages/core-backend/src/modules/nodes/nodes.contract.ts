@@ -19,7 +19,7 @@ export interface NodeRecord {
   readonly extractedText: string | null;
   readonly meta: Record<string, unknown>;
   readonly sizeBytes: number | null;
-  /** Goes up with every change of the node. */
+  /** Goes up with every change of the node but a move: its earlier versions are numbered by it, and a move makes none. */
   readonly version: number;
   readonly createdAt: Date;
   readonly updatedAt: Date;
