@@ -156,6 +156,7 @@ describe('IdRepair', () => {
     expect(w.store.get('s1:x/note.md')).toContain('id: note\n');
     expect(w.store.get('s1:y/note.md')).toContain('id: note2\n');
     expect(w.store.get('s1:z/bad.md')).toBe('# Bad\n');
+    expect(w.changes).toEqual(['s1: x/note.md', 's1: y/note.md']);
     expect(warned.some((line) => line.includes('z/bad.md'))).toBe(true);
   });
 
