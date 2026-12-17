@@ -66,6 +66,8 @@ async function setup(deps?: {
   invalidOnboard?: boolean | 'once';
   /** `list_skills` accepts the request and never answers: a hung loopback. */
   skillsHang?: boolean;
+  /** `list_skills` waits this many milliseconds before answering. */
+  listDelayMs?: number;
 }) {
   skillRequests = [];
   slowCalls = [];
@@ -140,9 +142,10 @@ async function setup(deps?: {
   // catalog. Every call is recorded, so a test can assert which of the two the
   // prompt surface asked for.
   const RFI_BODY = '# RFI\n\nAnswer the RFI.';
-  app.post('/api/agent/tools/list_skills', (req, res) => {
+  app.post('/api/agent/tools/list_skills', async (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     skillRequests.push({ tool: 'list_skills', body: b });
+    if (deps?.listDelayMs) await new Promise((r) => setTimeout(r, deps.listDelayMs));
     if (deps?.skillsHang) {
       // Never answered; the socket is let go after the test, whatever the caller did.
       cleanups.push(async () => void req.socket.destroy());
@@ -1118,6 +1121,17 @@ describe('McpService — the Audit log records what an agent calls', () => {
     expect(skillRequests.filter((r) => r.tool === 'get_skill')).toHaveLength(1);
     await settle();
     expect(recorder.events[0]).toMatchObject({ kind: 'skill', name: 'onboard', outcome: 'error' });
+  });
+
+  it('records the duration of the read that answers the prompt, without the onboard probe before it', async () => {
+    const recorder = spyRecorder();
+    // The probe's list read is slow; the read that answers is not. The
+    // recorded duration must cover the answer only.
+    const client = await setup({ auditRecorder: recorder, invalidOnboard: true, listDelayMs: 300 });
+    await expect(client.getPrompt({ name: 'onboard' })).rejects.toThrow(/fails the Agent Skills validation/);
+    await settle();
+    expect(recorder.events[0]).toMatchObject({ kind: 'skill', name: 'onboard', outcome: 'error' });
+    expect(recorder.events[0].durationMs).toBeLessThan(200);
   });
 
   it("serves a workspace's own onboard skill in the platform prompt's place, and never the platform text when reading it fails", async () => {
