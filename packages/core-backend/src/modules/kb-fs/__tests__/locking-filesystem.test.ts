@@ -110,6 +110,72 @@ describe('LockingFilesystem — every mutating op runs acquire → super → rel
     await expect(fs.access(filePath)).rejects.toBeDefined();
   });
 
+  it('moveFile lands as one change "Move <from> to <to>", not a delete and an update', async () => {
+    await fs.mkdir(path.join(root, 'knowledge-base/docs'), { recursive: true });
+    await fs.writeFile(path.join(root, 'knowledge-base/a.md'), 'x', 'utf-8');
+    const versionControl = makeVersionControl();
+    const fsLayer = new LockingFilesystem(
+      { basePath: root, contained: true },
+      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB },
+    );
+    await fsLayer.moveFile('knowledge-base/a.md', 'knowledge-base/docs/a.md');
+
+    expect(versionControl.commitChanges).toHaveBeenCalledTimes(1);
+    expect(versionControl.commitChanges).toHaveBeenCalledWith('ws-feat', USER, 'Move knowledge-base/a.md to knowledge-base/docs/a.md', [
+      'knowledge-base/a.md',
+      'knowledge-base/docs/a.md',
+    ]);
+    // Both locks release after the commit. Their queued commits no-op on the clean tree.
+    const commitOrder = (versionControl.commitChanges as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0];
+    for (const order of (versionControl.releaseLock as ReturnType<typeof vi.fn>).mock.invocationCallOrder) {
+      expect(commitOrder).toBeLessThan(order);
+    }
+    expect(await fs.readFile(path.join(root, 'knowledge-base/docs/a.md'), 'utf-8')).toBe('x');
+  });
+
+  it('moveFile of a folder commits every file under it at both ends in the one change', async () => {
+    await fs.mkdir(path.join(root, 'knowledge-base/old/sub'), { recursive: true });
+    await fs.writeFile(path.join(root, 'knowledge-base/old/a.md'), 'a', 'utf-8');
+    await fs.writeFile(path.join(root, 'knowledge-base/old/sub/b.md'), 'b', 'utf-8');
+    const versionControl = makeVersionControl();
+    const fsLayer = new LockingFilesystem(
+      { basePath: root, contained: true },
+      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB },
+    );
+    await fsLayer.moveFile('knowledge-base/old', 'knowledge-base/new');
+
+    expect(versionControl.commitChanges).toHaveBeenCalledTimes(1);
+    const [, , summary, paths] = (versionControl.commitChanges as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(summary).toBe('Move knowledge-base/old to knowledge-base/new');
+    expect([...(paths as string[])].sort()).toEqual([
+      'knowledge-base/new/a.md',
+      'knowledge-base/new/sub/b.md',
+      'knowledge-base/old/a.md',
+      'knowledge-base/old/sub/b.md',
+    ]);
+  });
+
+  it('a moveFile whose commit pushed and then failed releases WITH commit-on-release (arms the worker retry), never the discard path', async () => {
+    await fs.mkdir(path.join(root, 'knowledge-base'), { recursive: true });
+    await fs.writeFile(path.join(root, 'knowledge-base/a.md'), 'x', 'utf-8');
+    const versionControl = makeVersionControl();
+    (versionControl.commitChanges as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new PushNeedsAgentResolutionError('feat', 'knowledge-base/docs/a.md', 'non-fast-forward', 'rebase failed'),
+    );
+    const fsLayer = new LockingFilesystem(
+      { basePath: root, contained: true },
+      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB },
+    );
+
+    await expect(fsLayer.moveFile('knowledge-base/a.md', 'knowledge-base/docs/a.md')).rejects.toBeInstanceOf(
+      PushNeedsAgentResolutionError,
+    );
+
+    expect(versionControl.releaseLock).toHaveBeenCalledWith('ws-feat', 'feat', 'knowledge-base/a.md', USER);
+    expect(versionControl.releaseLock).toHaveBeenCalledWith('ws-feat', 'feat', 'knowledge-base/docs/a.md', USER);
+    expect(versionControl.releaseLockNoCommit).not.toHaveBeenCalled();
+  });
+
   it('mkdir drops a .gitkeep through the lock-aware writeFile so the empty folder is committed', async () => {
     const versionControl = makeVersionControl();
     const fsLayer = new LockingFilesystem(

@@ -423,11 +423,11 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     // only the path the lock release names, not "everything dirty").
     //
     // Lock both, in deterministic string order so two concurrent moves
-    // can't deadlock by acquiring locks in opposite orders. The releases
-    // unwind in reverse: the outer lock's release commits its path, then
-    // the inner lock's release commits its path — each move lands as two
-    // single-file changes (one delete, one create). Git's rename
-    // detection on log/blame still groups them visually after the fact.
+    // can't deadlock by acquiring locks in opposite orders. The move commits
+    // both paths as ONE change, "Move <from> to <to>", while both locks are
+    // held, like `writeFiles` does for its batch. A folder move names every
+    // file under it at both ends. The enqueued release commits then no-op on
+    // the clean tree.
     //
     // The destination is judged again once BOTH locks are held (the inner
     // lock's check): the source cannot change under its lock, so the bytes
@@ -435,14 +435,34 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     const check = async () => {
       await this.validateResultingWrite(dest, () => this.readFile(src));
     };
-    const move = () => this.rawMove(src, dest, options);
+    const summary = `Move ${src} to ${dest}`.slice(0, 200);
+    // The commit landed and only its push needs help. The releases still
+    // enqueue, so the pending-commits worker retries the push (see `writeFiles`).
+    let pushError: PushNeedsAgentResolutionError | null = null;
+    const move = async () => {
+      // Listed under the source with both locks held, before the rename: the
+      // commit carries every file the move moves, at its old and its new path
+      // (the same scope `moveWithEdits` commits). For a single file that is
+      // its own two ends; an empty folder moves nothing git can see.
+      const movedNow = src === dest ? [] : await this.filesBelow(src);
+      await this.rawMove(src, dest, options);
+      const scope = [...new Set(movedNow.flatMap((f) => [f, dest + f.slice(src.length)]))].sort();
+      try {
+        if (scope.length > 0) await this.commitBatch(summary, scope);
+      } catch (err) {
+        if (!(err instanceof PushNeedsAgentResolutionError)) throw err;
+        pushError = err;
+      }
+    };
     if (src === dest) {
-      return this.withLock(dest, move, check);
+      await this.withLock(dest, move, check);
+    } else {
+      const [first, second] = src < dest ? [src, dest] : [dest, src];
+      // The inner cycle is the raw one, so its refusal reaches the outer lock
+      // still marked as a refusal and both release untouched.
+      await this.withLock(first, () => this.lockedCycle(second, move, check));
     }
-    const [first, second] = src < dest ? [src, dest] : [dest, src];
-    // The inner cycle is the raw one, so its refusal reaches the outer lock
-    // still marked as a refusal and both release untouched.
-    return this.withLock(first, () => this.lockedCycle(second, move, check));
+    if (pushError) throw pushError;
   }
 
   /**
