@@ -391,6 +391,7 @@ export class KbStartupRunner {
         const branch = defaultBranchOfRepository(repository.key);
         if (!branch) throw new Error('its default branch is not known');
         await repository.ensure();
+        await this.startIfEmpty(repository, branch);
         await this.ensureClone(branch);
         // Its collection, once per start as the first repository's (never throws). Not for one added to a server that is serving.
         if (!onlyNew) await repository.maintain();
@@ -403,6 +404,30 @@ export class KbStartupRunner {
         });
       }
     }
+  }
+
+  /**
+   * A repository on a host that has no branch at all, as one just made there,
+   * gets its default branch with one empty commit, as an empty first
+   * repository does ({@link ensureRemote}). One that has other branches and
+   * not this one is left as it is: opening it says so.
+   */
+  private async startIfEmpty(repository: IKbRepository, branch: string): Promise<void> {
+    const run = async (args: string[], opts: { input?: string; env?: NodeJS.ProcessEnv } = {}) =>
+      (await this.opts.gitRunner.run(repository.dir, args, opts)).stdout.trim();
+    const name = gitBranchOf(branch);
+    const known = await run(['for-each-ref', '--count=1', '--format=%(refname)', 'refs/remotes/origin', 'refs/heads']);
+    const isEmpty = async () => (await run(['ls-remote', '--heads', 'origin'])) === '';
+    if (known !== '' || !(await isEmpty())) return;
+    const commit = await run(['commit-tree', await run(['mktree'], { input: '' }), '-m', 'Start the repository'], {
+      env: { GIT_AUTHOR_NAME: BOT_NAME, GIT_AUTHOR_EMAIL: BOT_EMAIL, GIT_COMMITTER_NAME: BOT_NAME, GIT_COMMITTER_EMAIL: BOT_EMAIL },
+    });
+    await run(['push', '--quiet', 'origin', `${commit}:refs/heads/${name}`]).catch(async (err: unknown) => {
+      // Somebody else started it in the same moment: theirs is the first commit.
+      if (await isEmpty()) throw err;
+    });
+    await repository.fetch({ maxAgeMs: 0 });
+    startupLog.info(`repository "${repository.key}" was empty: started its default branch "${branch}".`);
   }
 
   /** The run in progress on THIS worker, so two invokers share one rather than racing clones. */

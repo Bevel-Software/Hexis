@@ -2,6 +2,7 @@ import express from 'express';
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
 import { sendError } from '../access/index.js';
 import type { RepositoryCrMirror, RepositorySyncDirection } from '../repositories/index.js';
+import { assertMayManageSpaces } from './space-role.js';
 import type { SpaceApp } from './spaces.contract.js';
 import type { CreateSpaceRequest, SpaceSummary, SpacesService, UpdateSpaceRequest } from './spaces.service.js';
 import '../auth/index.js'; // Express Request augmentation
@@ -164,17 +165,11 @@ export function createSpacesRoutes(deps: SpacesRoutesDeps): express.Router {
     return req.userEmail;
   }
 
-  /** As `userOf`, and a 403 for a person who may not manage spaces. */
+  /** As `userOf`, and refused (thrown) for a person who may not manage spaces. */
   async function managerOf(req: express.Request, res: express.Response): Promise<string | null> {
     const email = userOf(req, res);
     if (!email) return null;
-    if (!(await deps.mayManage(email))) {
-      res.status(403).json({
-        error: 'Making and changing spaces needs the "Create Spaces" role. An admin can give it to you under App roles.',
-        kind: 'space-role-missing',
-      });
-      return null;
-    }
+    await assertMayManageSpaces(deps.mayManage, email);
     return email;
   }
 

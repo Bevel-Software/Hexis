@@ -172,14 +172,20 @@ describe.skipIf(!PG_ADMIN_URL)('DbNodeStore', () => {
 
     expect(await store.move(space, 'top.md', 'moved/top.md')).toBe(1);
     expect(await store.byPath(space, 'top.md')).toBeNull();
-    expect(await store.byPath(space, 'moved/top.md')).toMatchObject({ name: 'top.md', version: 2 });
+    expect(await store.byPath(space, 'moved/top.md')).toMatchObject({ name: 'top.md', version: 1 });
 
     // The folder: its three files, and nothing whose path only starts the same.
     expect(await store.move(space, 'docs', 'archive/2026')).toBe(3);
     const all = (await store.listUnder(space, '', { recursive: true })).nodes.map((n) => n.path);
     expect(all).toEqual(['archive/2026/a.md', 'archive/2026/sub/b.md', 'archive/2026/sub/deep/c.md', 'docs-old/d.md', 'docsx.md', 'moved/top.md']);
-    // The same node, one version on.
-    expect(await store.byPath(space, 'archive/2026/sub/b.md')).toMatchObject({ id: before.id, version: before.version + 1, content: before.content });
+    // The same node, at the same version: a move makes none.
+    expect(await store.byPath(space, 'archive/2026/sub/b.md')).toMatchObject({ id: before.id, version: before.version, content: before.content });
+
+    // Another name and the kind it says make none either; another kind alone does.
+    const top = file(space, 'moved/top.md', (await store.byPath(space, 'moved/top.md'))!.content!);
+    const renamed = (await store.upsertFile({ ...top, name: 'top.txt', kind: 'renamed-kind' })).node;
+    expect(renamed).toMatchObject({ name: 'top.txt', kind: 'renamed-kind', version: 1 });
+    expect((await store.upsertFile({ ...top, name: 'top.txt', kind: 'other-kind' })).node).toMatchObject({ kind: 'other-kind', version: 2 });
 
     expect(await store.move(space, 'nothing/here', 'somewhere')).toBe(0);
     expect(await store.move(space, 'docsx.md', 'docsx.md')).toBe(0);

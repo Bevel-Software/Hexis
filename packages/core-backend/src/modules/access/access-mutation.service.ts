@@ -87,6 +87,14 @@ function adminRootWriteRefusal(): AccessMutationError {
   return new AccessMutationError(ADMIN_ROOT_WRITE_MESSAGE, 403, { kind: 'admin-root-write' });
 }
 
+function ownAccessRefusal(): AccessMutationError {
+  return new AccessMutationError(
+    'Nothing was changed: this would take away your own right to change this access, so you could not undo it. Ask the person, and pass `confirm: true` if they want it.',
+    409,
+    { kind: 'own-access' },
+  );
+}
+
 /**
  * Who may change the rules of a path, answer a request for access to it, or
  * be told who holds what on it: whoever may write it, and an Admin who may
@@ -117,6 +125,9 @@ export interface AccessMutationResult {
   nodeId: string;
 }
 
+/** One change of a principal's rules on a target, made. */
+type RuleEdit = Extract<RuleEditOutcome, { ok: true }> & { changed: boolean; takeBack(): Promise<void> };
+
 export class AccessMutationService {
   constructor(private readonly deps: AccessMutationDeps) {}
 
@@ -138,17 +149,17 @@ export class AccessMutationService {
    * Grant, revoke or deny one verb for one principal on the node of a kind
    * (`Nodes/<Kind>`). Its rules apply to every node of the kind, and nothing
    * is inherited into it, so a denial takes effect unless the principal is
-   * an Admin, who keeps it through the floor.
+   * an Admin, who keeps it through the floor. `keeps` as for {@link revoke}.
    */
-  async changeOnKind(kind: string, action: 'grant' | 'revoke' | 'deny', verb: Verb, principal: Principal, by: RuleChangeBy): Promise<AccessMutationResult> {
-    return this.changeOutside({ kind }, (email) => this.deps.accessControl.canOnKind(email, kind, verb), action, verb, principal, by);
+  async changeOnKind(kind: string, action: 'grant' | 'revoke' | 'deny', verb: Verb, principal: Principal, by: RuleChangeBy, keeps?: () => Promise<boolean>): Promise<AccessMutationResult> {
+    return this.changeOutside({ kind }, (email) => this.deps.accessControl.canOnKind(email, kind, verb), action, verb, principal, by, keeps);
   }
 
   /** The same on one node outside any space (`Nodes/<Kind>/<id>`): the last of `chain`, whose rules come before those of what it follows. */
-  async changeOnNode(chain: NodeChain, action: 'grant' | 'revoke' | 'deny', verb: Verb, principal: Principal, by: RuleChangeBy): Promise<AccessMutationResult> {
+  async changeOnNode(chain: NodeChain, action: 'grant' | 'revoke' | 'deny', verb: Verb, principal: Principal, by: RuleChangeBy, keeps?: () => Promise<boolean>): Promise<AccessMutationResult> {
     const nodeId = chain.nodeIds[chain.nodeIds.length - 1]!;
     const holds = async (email: string): Promise<boolean> => (await this.deps.accessControl.canOnNodes(email, verb, [chain]))[0] === true;
-    return this.changeOutside({ nodeId }, holds, action, verb, principal, by);
+    return this.changeOutside({ nodeId }, holds, action, verb, principal, by, keeps);
   }
 
   private async changeOutside(
@@ -158,6 +169,7 @@ export class AccessMutationService {
     verb: Verb,
     principal: Principal,
     by: RuleChangeBy,
+    keeps?: () => Promise<boolean>,
   ): Promise<AccessMutationResult> {
     const who = await this.principalOf(principal);
     const done = await this.edit(by, target, who, action, verb, (now) => {
@@ -165,10 +177,10 @@ export class AccessMutationService {
       return action === 'revoke' ? others : [...others, { verb, deny: action === 'deny' }];
     });
     if (action === 'deny' && done.changed && principal.kind === 'user' && (await holds(principal.email))) {
-      const before = done.before;
-      await this.edit(by, target, who, 'revoke', verb, () => before);
+      await done.takeBack();
       throw new AccessMutationError('The restriction had no effect: this person still has access here.', 409, { kind: 'deny-ineffective' });
     }
+    await this.refuseUnlessKept(done, keeps);
     return { changed: done.changed, nodeId: done.nodeId };
   }
 
@@ -204,11 +216,45 @@ export class AccessMutationService {
     action: string,
     verb: Verb | undefined,
     next: (now: readonly RuleWord[]) => readonly RuleWord[],
-  ): Promise<Extract<RuleEditOutcome, { ok: true }> & { changed: boolean }> {
-    const { value, nodeIds } = await this.deps.rules.write(by, (writer) => writer.edit({ target, principal, next, action, verb }));
+  ): Promise<RuleEdit> {
+    let after: readonly RuleWord[] = [];
+    const { value, nodeIds } = await this.deps.rules.write(by, (writer) =>
+      writer.edit({ target, principal, next: (now) => (after = next(now)), action, verb }),
+    );
     const done = this.settled(value);
     if (nodeIds.length > 0) this.deps.accessControl.rulesChanged(nodeIds);
-    return { ...done, changed: nodeIds.length > 0 };
+    return { ...done, changed: nodeIds.length > 0, takeBack: () => this.takeBack(by, target, principal, verb, { before: done.before, after }) };
+  }
+
+  /**
+   * Put the principal's rules on the target back as they were before a
+   * change, unless somebody changed them again since: theirs stays.
+   */
+  private async takeBack(
+    by: RuleChangeBy,
+    target: RuleTarget,
+    principal: RulePrincipal,
+    verb: Verb | undefined,
+    { before, after }: { before: readonly RuleWord[]; after: readonly RuleWord[] },
+  ): Promise<void> {
+    await this.edit(by, target, principal, 'revoke', verb, (now) =>
+      now.length === after.length && now.every((word) => after.some((held) => sameWord(held, word))) ? before : now,
+    );
+  }
+
+  /** Take `done` back and refuse it when `keeps` answers false after it; also when that cannot be told. */
+  private async refuseUnlessKept(done: RuleEdit, keeps: (() => Promise<boolean>) | undefined): Promise<void> {
+    if (!done.changed || !keeps) return;
+    let kept: boolean;
+    try {
+      kept = await keeps();
+    } catch (err) {
+      await done.takeBack();
+      throw err;
+    }
+    if (kept) return;
+    await done.takeBack();
+    throw ownAccessRefusal();
   }
 
   /**
@@ -233,7 +279,8 @@ export class AccessMutationService {
 
   /**
    * Revoke `principal` from the target: every rule that names them there, or
-   * only those of `verb` when given. Grants and restrictions both go.
+   * only those of `verb` when given. Grants and restrictions both go. With
+   * `keeps`, a change after which it answers false is put back and refused.
    */
   async revoke(
     workspaceId: string,
@@ -242,6 +289,7 @@ export class AccessMutationService {
     principal: Principal,
     by: RuleChangeBy,
     verb?: Verb,
+    keeps?: () => Promise<boolean>,
   ): Promise<AccessMutationResult> {
     const { target, pathInSpace } = this.targetOf(workspaceId, repoRelTarget);
     const who = await this.principalOf(principal);
@@ -252,6 +300,7 @@ export class AccessMutationService {
       if (writeGoes && removesAdminRootWrite(kind, pathInSpace, principal, verb)) throw adminRootWriteRefusal();
       return now.filter((word) => !goes(word));
     });
+    await this.refuseUnlessKept(done, keeps);
     return { changed: done.changed, nodeId: done.nodeId };
   }
 
@@ -265,7 +314,7 @@ export class AccessMutationService {
    * verdict is asked again: when the principal still holds the access (an
    * `owner` grant beats a `deny write`), the rules are put back and the
    * change is refused, so a restriction never reports a success it did not
-   * have.
+   * have. `keeps` as for {@link revoke}.
    */
   async denyHere(
     workspaceId: string,
@@ -274,6 +323,7 @@ export class AccessMutationService {
     principal: Principal,
     by: RuleChangeBy,
     verb?: Verb,
+    keeps?: () => Promise<boolean>,
   ): Promise<AccessMutationResult> {
     const { target, pathInSpace } = this.targetOf(workspaceId, repoRelTarget);
     const who = await this.principalOf(principal);
@@ -290,14 +340,14 @@ export class AccessMutationService {
     if (!done.changed) return { changed: false, nodeId: done.nodeId };
 
     if (await this.stillHasAccess(workspaceId, kind, repoRelTarget, principal, verb)) {
-      const before = done.before;
-      await this.edit(by, target, who, 'revoke', verb, () => before);
+      await done.takeBack();
       throw new AccessMutationError(
         'The restriction had no effect: this person still has access here. Remove the grant at its source instead.',
         409,
         { kind: 'deny-ineffective' },
       );
     }
+    await this.refuseUnlessKept(done, keeps);
     return { changed: true, nodeId: done.nodeId };
   }
 

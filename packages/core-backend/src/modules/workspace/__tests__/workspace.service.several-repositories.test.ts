@@ -125,6 +125,21 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
+/** A server's start, as the composition root wires it. */
+const newStartup = () =>
+  newKbStartupRunner({
+    gitRunner: runner,
+    kbRepoUrl: () => firstRemote,
+    workspacesRoot,
+    kbDirName: KB,
+    defaultBranch: () => kb.defaultBranchOfRepository(first.key),
+    protectedBranches: () => [kb.defaultBranchOfRepository(first.key)].filter(Boolean),
+    steps: [],
+    repository: first,
+    repositories,
+    defaultBranchOfRepository: (key) => kb.defaultBranchOfRepository(key),
+  });
+
 describe('WorkspaceService over several repositories', () => {
   it('opens a branch of another repository as a worktree of THAT repository', async () => {
     const info = await svc.getOrCreateForBranch(DOCS_TRUNK);
@@ -231,18 +246,7 @@ describe('WorkspaceService over several repositories', () => {
     // `wiki` is at an address nothing answers at.
     otherKeys = ['docs', 'wiki'];
     kb.applyRepositories(new Map([['docs', 'trunk'], ['wiki', primaryBranch('main')]]));
-    const startup = newKbStartupRunner({
-      gitRunner: runner,
-      kbRepoUrl: () => firstRemote,
-      workspacesRoot,
-      kbDirName: KB,
-      defaultBranch: () => kb.defaultBranchOfRepository(first.key),
-      protectedBranches: () => [kb.defaultBranchOfRepository(first.key)].filter(Boolean),
-      steps: [],
-      repository: first,
-      repositories,
-      defaultBranchOfRepository: (key) => kb.defaultBranchOfRepository(key),
-    });
+    const startup = newStartup();
 
     await startup.runAll();
 
@@ -267,6 +271,28 @@ describe('WorkspaceService over several repositories', () => {
     expect(asGit(await repositoryBehind(checkout))).toBe(asGit(docsRepository));
     expect((await git(checkout, ['rev-parse', 'HEAD'])).trim()).toBe(trunkBefore);
     expect(await svc.readFile(workspaceIdForBranch(DOCS_TRUNK), `${KB}/docs.md`)).toBe('of the docs repository');
+  });
+
+  it('a repository with nothing in it is started on its host, and can be opened and written to', async () => {
+    await fs.rm(docsRemote, { recursive: true, force: true });
+    await git(root, ['init', '--bare', '-b', 'trunk', docsRemote]);
+
+    await newStartup().prepareOtherRepositories({ onlyNew: true });
+
+    expect((await git(docsRemote, ['log', '--format=%s', 'trunk'])).trim()).toBe('Start the repository');
+    const { id } = await svc.getOrCreateForBranch(DOCS_TRUNK);
+    await svc.writeFile(id, `${KB}/snt/Skills/page.md`, 'first');
+    expect(await svc.readFile(id, `${KB}/snt/Skills/page.md`)).toBe('first');
+    // Asked again, also by another server: it is left as it is.
+    const tip = await tipOf(docsRemote, 'trunk');
+    await newStartup().prepareOtherRepositories();
+    expect(await tipOf(docsRemote, 'trunk')).toBe(tip);
+  });
+
+  it('a repository that has branches, and not the one asked for, is not given it', async () => {
+    kb.applyRepositories(new Map([['docs', 'elsewhere']]));
+    await newStartup().prepareOtherRepositories({ onlyNew: true });
+    expect((await git(docsRemote, ['for-each-ref', '--format=%(refname:short)', 'refs/heads'])).split('\n')).not.toContain('elsewhere');
   });
 
   it('a branch of a repository the deployment does not have does not exist', async () => {

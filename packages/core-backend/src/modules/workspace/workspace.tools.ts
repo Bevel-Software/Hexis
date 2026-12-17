@@ -1615,7 +1615,9 @@ export function registerWorkspaceTools(
 
   /** The caller's verdicts on a KB path. A path outside the repository carries no rules. */
   const accessAt = async (branch: string, ctx: ToolContext, path: string): Promise<AccessVerbs> => {
-    const rel = toKbRelative(path, kbDirName);
+    // The repository folder itself has rules when it is the top of a space: a whole repository, or a personal space.
+    const topOfSpace = path === kbDirName && (ctx.spacePaths?.outward(path) ?? path) !== path;
+    const rel = topOfSpace ? '' : toKbRelative(path, kbDirName);
     if (rel === null) return { read: true, write: true, download: true, owner: false };
     const wid = workspaceIdForBranch(branch);
     const email = ctx.user.email;
@@ -2825,9 +2827,10 @@ export function registerWorkspaceTools(
       everyBranch: true,
       write: true,
       description:
-        'Grant, revoke or deny one verb for one principal on a file, a folder, every node of a kind (`Nodes/<Kind>`), or one node of a kind that allows it. ' +
-        'It applies at once on every branch, is not part of a draft or a change request, and is recorded. ' +
+        'Grant, revoke or deny one verb for one principal, on anything `get_access` reads. ' +
+        'Applies at once on every branch, outside any draft; recorded. ' +
         'You may change it when you may write the item, or are an Admin who may read it. ' +
+        'Giving up your own right to change it needs `confirm: true`: ask the person first. ' +
         'Answers as `get_access` does, with `changed`.',
       inputs: {
         type: 'object',
@@ -2837,7 +2840,7 @@ export function registerWorkspaceTools(
             type: 'string',
             enum: ['grant', 'revoke', 'deny'],
             description:
-              '`grant` adds the verb (on a folder, for everything in it); `revoke` takes a rule here away (a grant from a folder above is refused with that folder\'s path); `deny` refuses the verb here even when a folder above grants it.',
+              '`grant` adds the verb (on a folder, for everything in it); `revoke` takes a rule here away (one from a folder above is refused, naming the folder); `deny` refuses the verb here whatever a folder above grants.',
           },
           verb: {
             type: 'string',
@@ -2848,6 +2851,7 @@ export function registerWorkspaceTools(
             'Who, as `role/<Name>`, `group/<Name>`, `Name <email>`, `plugin/<id>/<read|write|owner>`, `everyone` or `Agents`. ' +
               'A bare name is the role. A person may be named before they have signed in.',
           ),
+          confirm: { type: 'boolean', description: 'Give up your own right too.' },
           sessionId: SESSION_ID_INPUT,
         },
         required: ['path', 'action', 'verb', 'principal'],
@@ -2856,7 +2860,7 @@ export function registerWorkspaceTools(
       outputs: accessOutputs,
       handler: (a, ctx: ToolContext) =>
         accessTools.setAccess(
-          { path: a.path as string, branch: a.branch as string, action: a.action as AccessAction, verb: a.verb as 'read' | 'write' | 'download' | 'owner', principal: a.principal as string },
+          { path: a.path as string, branch: a.branch as string, action: a.action as AccessAction, verb: a.verb as 'read' | 'write' | 'download' | 'owner', principal: a.principal as string, confirm: a.confirm === true },
           ctx.user,
         ),
     });

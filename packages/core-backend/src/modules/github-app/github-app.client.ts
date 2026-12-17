@@ -36,7 +36,11 @@ export interface InstallationRepository {
   fullName: string;
   private: boolean;
   defaultBranch: string;
-  /** Whether the installation may push to it. */
+}
+
+/** A repository as one person reaches it. */
+export interface PersonsRepository extends InstallationRepository {
+  /** Whether that person may push to it. */
   writable: boolean;
 }
 
@@ -185,9 +189,14 @@ export class GitHubAppClient {
     return { token: body.token, expiresAt };
   }
 
-  /** The repositories the installation reaches, and whether the list was cut short. */
-  repositories(installationToken: string): Promise<{ repositories: InstallationRepository[]; more: boolean }> {
-    return this.listRepositories(`${API}/installation/repositories`, installationToken);
+  /**
+   * The repositories the installation reaches, and whether the list was cut
+   * short. Not whether it may push to one: the permissions GitHub lists with
+   * a repository are a person's, and say nothing reliable about an app.
+   */
+  async repositories(installationToken: string): Promise<{ repositories: InstallationRepository[]; more: boolean }> {
+    const { repositories, more } = await this.listRepositories(`${API}/installation/repositories`, installationToken);
+    return { repositories: repositories.map(({ fullName, private: hidden, defaultBranch }) => ({ fullName, private: hidden, defaultBranch })), more };
   }
 
   /**
@@ -197,7 +206,7 @@ export class GitHubAppClient {
    * installation may. An installation the person does not reach at all is
    * GitHub's to refuse.
    */
-  repositoriesOf(userToken: string, installationId: string): Promise<{ repositories: InstallationRepository[]; more: boolean }> {
+  repositoriesOf(userToken: string, installationId: string): Promise<{ repositories: PersonsRepository[]; more: boolean }> {
     return this.listRepositories(`${API}/user/installations/${encodeURIComponent(installationId)}/repositories`, userToken);
   }
 
@@ -233,8 +242,8 @@ export class GitHubAppClient {
       .sort((a, b) => a.localeCompare(b));
   }
 
-  private async listRepositories(url: string, token: string): Promise<{ repositories: InstallationRepository[]; more: boolean }> {
-    const repositories: InstallationRepository[] = [];
+  private async listRepositories(url: string, token: string): Promise<{ repositories: PersonsRepository[]; more: boolean }> {
+    const repositories: PersonsRepository[] = [];
     let total = 0;
     for (let page = 1; repositories.length < MAX_REPOSITORIES; page += 1) {
       const body = await this.call<{ total_count?: unknown; repositories?: unknown[] }>(

@@ -50,9 +50,12 @@ export class SpaceFileHistory {
       const oldest = kept[kept.length - 1];
       return !oldest || oldest.version === 1 ? node.createdAt : oldest.savedAt;
     };
+    // A save is numbered after the version it replaced: a file that was deleted
+    // and came back has a higher version of its own, and that is no save.
+    const number = (n: number, own: number): number => (kept[n] ? kept[n].version + 1 : own);
     return [
-      { version: node.version, by: node.updatedBy, at: savedAfter(0), kept: null },
-      ...kept.map((version, n) => ({ version: version.version, by: version.savedBy, at: savedAfter(n + 1), kept: version.version })),
+      { version: number(0, node.version), by: node.updatedBy, at: savedAfter(0), kept: null },
+      ...kept.map((version, n) => ({ version: number(n + 1, version.version), by: version.savedBy, at: savedAfter(n + 1), kept: version.version })),
     ];
   }
 

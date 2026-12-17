@@ -18,11 +18,11 @@
  * image, anything not text, a text above 4 MiB) is read by the tool's own
  * handler from git: {@link IN_GIT}.
  */
-import { branchForWorkspaceId, databaseSpaceRef } from '../../shared/workspace-id.js';
+import { branchForWorkspaceId, databaseSpaceRef, homeKeyOf } from '../../shared/workspace-id.js';
 import { ACCESS_FILE_REFUSAL, PathHeldError, isAccessFile } from '../kb-fs/index.js';
 import { FOLDER_NODE_KIND } from '../node-projection/index.js';
 import { NODE_ADDRESS_ROOT, type NodeRecord } from '../nodes/index.js';
-import type { SpaceFiles } from '../space-files/index.js';
+import { needsFileStorage, type SpaceFiles } from '../space-files/index.js';
 import type { ISpaceDirectory, SpaceView } from '../spaces/index.js';
 import { ToolError, type ToolContext } from '../tool-helpers/index.js';
 import { sliceContent } from './content-slice.js';
@@ -63,6 +63,8 @@ export interface DatabaseSpaceToolsDeps {
   access: {
     canRead(workspaceId: string, userEmail: string, repoPath: string): Promise<boolean>;
     canWrite(workspaceId: string, userEmail: string, repoPath: string): Promise<boolean>;
+    canDownload(workspaceId: string, userEmail: string, repoPath: string): Promise<boolean>;
+    canOwner(workspaceId: string, userEmail: string, repoPath: string): Promise<boolean>;
   };
   /** Refuses text written at `path` when its kind is not text (a document, an image), as `write_file` refuses it. */
   assertTextWritable?(path: string): void;
@@ -158,6 +160,12 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     deps.access.canRead(at.home.workspaceId, ctx.user.email, repoPath);
   const mayWrite = (at: Placed, ctx: ToolContext, repoPath = at.home.path): Promise<boolean> =>
     deps.access.canWrite(at.home.workspaceId, ctx.user.email, repoPath);
+  /** The caller's four verdicts at a place, as a preview answers them. */
+  const verdictsAt = async (at: Placed, ctx: ToolContext) => {
+    const ask = (can: 'canRead' | 'canWrite' | 'canDownload' | 'canOwner') => deps.access[can](at.home.workspaceId, ctx.user.email, at.home.path);
+    const [read, write, download, owner] = await Promise.all([ask('canRead'), ask('canWrite'), ask('canDownload'), ask('canOwner')]);
+    return { read, write, download, owner };
+  };
   const assertMayRead = async (at: Placed, ctx: ToolContext): Promise<void> => {
     if (!(await mayRead(at, ctx))) throw new ToolError(`You don't have permission to read "${at.value}".`, 403);
   };
@@ -610,10 +618,26 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
   /**
    * `copy_file`: the text of a file, or of every file of a folder, written
    * at a place where nothing is. Whatever a node does not keep the text of,
-   * and every dry run, is the tool's own handler's.
+   * and a dry run inside one repository or one personal space, is the tool's
+   * own handler's.
    */
   const copy = async (args: Record<string, unknown>, from: Placed, to: Placed, ctx: ToolContext): Promise<unknown> => {
-    if (args.dryRun === true) return IN_GIT;
+    // The handler works in one workspace: a preview of a copy between two is answered here, in the shape of its own.
+    const dryRun = args.dryRun === true;
+    if (dryRun && homeKeyOf(from.space) === homeKeyOf(to.space)) return IN_GIT;
+    /** A refusal of the destination: the answer of a preview, the error of a copy. */
+    const refused = async (message: string, status: number, details?: Record<string, unknown>, found?: Record<string, unknown>) => {
+      if (!dryRun) throw new ToolError(message, status, details);
+      return { ...(await preview()), ...found, allowed: false, reason: message };
+    };
+    const preview = async () => {
+      const [before, after] = await Promise.all([verdictsAt(from, ctx), verdictsAt(to, ctx)]);
+      const accessChanges = (Object.keys(before) as Array<keyof typeof before>).some((verb) => before[verb] !== after[verb]);
+      return { src: from.value, dest: to.value, access: { before, after }, accessChanges, dryRun: true, copied: false };
+    };
+    if (to.path === '') throw new ToolError(`"${to.value}" is a space: name the place inside it.`, 400, { code: 'is_directory', path: to.value });
+    // The destination first: who may not write there is not told whether the source is there.
+    if (!(await mayWrite(to, ctx))) return refused(`You don't have permission to write "${to.value}".`, 403);
     await assertMayRead(from, ctx);
     const folder = await isFolderAt(from, 'Nothing to copy');
     const sources = folder ? await files.filesBelow(from.space.id, from.path) : [await fileAt(from)];
@@ -622,13 +646,15 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
         throw new ToolError(`You don't have permission to read "${pathOf(from.space, node.path!)}".`, 403);
       }
     }
-    if (sources.some((node) => node.content === null)) return IN_GIT;
-    if (to.path === '') throw new ToolError(`"${to.value}" is a space: name the place inside it.`, 400, { code: 'is_directory', path: to.value });
+    const notText = sources.find((node) => node.content === null);
+    if (notText && !inDatabase(to)) return IN_GIT;
     if (!folder) assertNotAccessFile(to);
-    await assertMayWrite(to, ctx);
+    const found = { kind: folder ? 'folder' : 'file', descendants: sources.length };
+    if (notText) return refused(needsFileStorage(to.value), 400, { kind: 'space-needs-file-storage' }, found);
     if ((await files.at(to.space.id, to.path)) !== null) {
-      throw new ToolError(`"${to.value}" already exists. A copy never overwrites: choose another destination.`, 409, { code: 'exists', path: to.value });
+      return refused(`"${to.value}" already exists. A copy never overwrites: choose another destination.`, 409, { code: 'exists', path: to.value }, found);
     }
+    if (dryRun) return { ...(await preview()), ...found, allowed: true };
     await deps.beforeRead(ctx, args.branch as string, from.value);
     await guardWrite(ctx, args.branch as string, to);
     const writes = sources

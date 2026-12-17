@@ -23,7 +23,7 @@ import {
   EventDelivery,
 } from '../modules/version-control/index.js';
 import { createAccessRoutes } from '../modules/access/access.routes.js';
-import { createNodeIdRoutes, createSpacesRoutes } from '../modules/spaces/index.js';
+import { createNodeIdRoutes, createSpacesRoutes, registerSpacesTools } from '../modules/spaces/index.js';
 import { createSpaceFilesRoutes } from '../modules/space-files/index.js';
 import { createAccessTools, type AppRole } from '../modules/access/index.js';
 import { createAccessRequestRoutes } from '../modules/access/access-requests.routes.js';
@@ -600,6 +600,12 @@ export async function createCoreServer(
   // Definitions only: the endpoints they describe are the app's own plugin
   // creation routes, mounted below behind the key-or-session gate.
   registerPluginsTools(core.toolRegistry);
+  registerSpacesTools(core.toolRegistry, toolsRouter, ta, th, {
+    spaces: core.spaces.service,
+    mayManage: core.spaces.mayManage,
+    kbDirName: core.kb.kbDirName,
+    publicFrontendUrl: core.config.publicFrontendUrl,
+  });
   registerToolManualsTools(core.toolRegistry, toolsRouter, ta, th, core.toolManualService, {
     accessControl: core.accessControl,
     // The vault satisfies the module's local VariableStatusPort — `list_tool_setup`

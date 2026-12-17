@@ -19,7 +19,11 @@ export interface NodeRecord {
   readonly extractedText: string | null;
   readonly meta: Record<string, unknown>;
   readonly sizeBytes: number | null;
-  /** Goes up with every change of the node. */
+  /**
+   * Goes up with every change of the node, with two exceptions: a move, and a
+   * file saved with nothing but another name (`upsertFile`). Its earlier
+   * versions are numbered by it, and neither makes one.
+   */
   readonly version: number;
   readonly createdAt: Date;
   readonly updatedAt: Date;

@@ -37,9 +37,10 @@ export const INSTRUCTIONS_TOKEN_BUDGET = 2_000;
  * left those five out). 18,000 since `merge_change_request` came back
  * (about 430: 47 tools). 19,000 since `get_access` and `set_access`: access
  * rules left the files, so agents read and change them through these two
- * (about 800: 49 tools).
+ * (about 800: 49 tools). 19,500 since `create_space`: what the app can do, an
+ * agent can do for its person (about 400: 51 tools).
  */
-export const TOOL_LIST_TOKEN_BUDGET = 19_000;
+export const TOOL_LIST_TOKEN_BUDGET = 19_500;
 
 /** The ceiling for a section a distribution adds, which core's checks cannot see: the same as core's own. */
 export const SECTION_TOKEN_BUDGET = 2_500;

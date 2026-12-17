@@ -130,10 +130,14 @@ const SEEDED = {
   'Archive/old.md': '# Old\n',
 };
 
-describe.skipIf(!PG_ADMIN_URL).each([
-  ['kept by Hexis', keptByHexis],
-  ['a folder of the first repository', folderOfFirst],
-] as Array<[string, Setup]>)('the file tools over nodes, in a space %s', (_label, setup) => {
+/** The two kinds of space the cases run on, each in a test file of its own: a file runs on one worker, and this is the longest suite there is. */
+const SPACES = {
+  'kept by Hexis': { files: keptByHexis, skills: () => keptSkills },
+  'a folder of the first repository': { files: folderOfFirst, skills: () => firstSkills },
+} as const;
+export type SpaceUnderTest = keyof typeof SPACES;
+
+export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[kind].files) => describe.skipIf(!PG_ADMIN_URL)(`the file tools over nodes, in a space ${kind}`, () => {
   let p: PersonalPlatform;
   let s: RepoSpace;
   let wes: Person;
@@ -887,10 +891,8 @@ describe.skipIf(!PG_ADMIN_URL).each([
 
   describe('write_files over nodes (d9817426e)', () => {
     it('answers count and files with no note, the nodes take it at once, and one commit by the caller follows', async () => {
-      await grant('Batch', 'write', WES).catch(async () => {
-        ok(await p.admin.tool('mkdir', { branch: 'main', path: `${top}/Batch` }));
-        await grant('Batch', 'write', WES);
-      });
+      ok(await p.admin.tool('mkdir', { branch: 'main', path: `${top}/Batch` }));
+      await grant('Batch', 'write', WES);
       const entries = await queueEntries();
       const res = ok(
         await wes.tool('write_files', {
@@ -1375,9 +1377,9 @@ describe.skipIf(!PG_ADMIN_URL).each([
     }, PG_TEST_TIMEOUT);
 
     // Was pinned: the node went "two" -> "one" -> "two" when the projection wrote an older commit over it (fixed in 326581e44).
-    it('after a write and an edit_file, the node never goes back to the older text (10 rounds)', async () => {
+    it('after a write and an edit_file, the node never goes back to the older text (10 files at once)', async () => {
       const regressed: string[][] = [];
-      for (let round = 0; round < 10; round++) {
+      const follow = async (round: number) => {
         const path = `AppRoutes/follow-${round}.txt`;
         ok(await wes.call('PUT', fileRoute(path), { content: 'one\n' }));
         ok(await wes.tool('edit_file', { branch: 'main', path: `${top}/${path}`, old_string: 'one', new_string: 'two' }));
@@ -1389,7 +1391,8 @@ describe.skipIf(!PG_ADMIN_URL).each([
           await new Promise((r) => setTimeout(r, 20));
         }
         if (seen.length > 1) regressed.push(seen);
-      }
+      };
+      await Promise.all(Array.from({ length: 10 }, (_, round) => follow(round)));
       await settled();
       expect(regressed).toEqual([]);
     }, PG_TEST_TIMEOUT);
@@ -1936,10 +1939,7 @@ const keptSkills: SkillsSetup = async (p) => {
 const SKILL_MD = (name: string, text: string) => `---\nname: ${name}\ndescription: ${text}\n---\n\n${text} body.\n`;
 const TOOL_FILE = (id: string) => `---\nid: ${id}\ntype: http\nurl: https://${id}.example/utcp\n---\n`;
 
-describe.skipIf(!PG_ADMIN_URL).each([
-  ['the first repository', firstSkills],
-  ['kept by Hexis', keptSkills],
-] as Array<[string, SkillsSetup]>)('the catalogues over nodes, in a skills space of %s', (_label, setup) => {
+export const cataloguesOverNodes = (kind: SpaceUnderTest, setup: SkillsSetup = SPACES[kind].skills()) => describe.skipIf(!PG_ADMIN_URL)(`the catalogues over nodes, in a skills space: ${kind}`, () => {
   let p: PersonalPlatform;
   let sp: Awaited<ReturnType<SkillsSetup>>;
   let nora: Person;
@@ -2038,7 +2038,7 @@ describe.skipIf(!PG_ADMIN_URL).each([
   }, PG_TEST_TIMEOUT);
 });
 
-describe.skipIf(!PG_ADMIN_URL)('the file tools over nodes, in a personal space', () => {
+export const fileToolsInAPersonalSpace = () => describe.skipIf(!PG_ADMIN_URL)('the file tools over nodes, in a personal space', () => {
   let p: PersonalPlatform;
   let fay: Person;
   let top: string;

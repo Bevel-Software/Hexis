@@ -1,5 +1,7 @@
-import { useEffect, useId, useState, type KeyboardEvent } from 'react';
+import { useContext, useEffect, useId, useState, type KeyboardEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { Box, Check, ChevronRight, Folder, GitBranch } from 'lucide-react';
+import { AdminContext } from '../../admin';
 import { Badge, Banner, Button, Dialog, TextField } from '../../../shared/components';
 import { cn } from '../../../lib/utils';
 import {
@@ -50,6 +52,7 @@ export interface NewSpaceDialogProps {
  */
 export function NewSpaceDialog({ app, onClose, onCreated }: NewSpaceDialogProps) {
   const { refresh, put } = useSpaces();
+  const admin = useContext(AdminContext);
   const [step, setStep] = useState<Step>('kind');
   const [mirror, setMirror] = useState(false);
   // Null until the server has said which repositories the connected organisation has.
@@ -236,7 +239,7 @@ export function NewSpaceDialog({ app, onClose, onCreated }: NewSpaceDialogProps)
           className="mb-3 flex max-h-[230px] flex-col gap-px overflow-auto rounded-md border border-line p-1"
         >
           {connected?.repositories.length === 0 && (
-            <p className="px-2.5 py-1.5 text-ui text-ink-faint">The organisation has no repositories this connection can see.</p>
+            <p className="px-2.5 py-1.5 text-ui text-ink-faint">The GitHub connection reaches no repository yet.</p>
           )}
           {connected?.repositories.map((repository) => (
             <button
@@ -264,6 +267,19 @@ export function NewSpaceDialog({ app, onClose, onCreated }: NewSpaceDialogProps)
             </button>
           ))}
         </div>
+        {/* To the Deployment page, not to GitHub: what is changed there is listed here only once that page has read it again. */}
+        {!admin?.isAdminLoading && (
+          <p className="mb-2 text-detail text-ink-muted">
+            Is one missing?{' '}
+            {admin?.isAdmin ? (
+              <Link to="/deployment#github" className="text-accent hover:underline" onClick={onClose}>
+                Change which repositories are connected
+              </Link>
+            ) : (
+              'An admin can connect more repositories on the Deployment page.'
+            )}
+          </p>
+        )}
         <button type="button" className={LINK} onClick={() => setPasting(true)}>
           The repository is somewhere else: paste its URL and a token
         </button>

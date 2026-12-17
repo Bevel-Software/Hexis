@@ -6,6 +6,7 @@ import { ToolRegistry, guideFirstDescription, type UtcpTool } from '../modules/t
 import { RipgrepPatternMatcher, ToolDescriptionNotes } from '../modules/workspace/index.js';
 import { registerPluginsTools } from '../modules/plugins/index.js';
 import { registerSkillsTools } from '../modules/skills/index.js';
+import { registerSpacesTools } from '../modules/spaces/index.js';
 import { agentGuideSections, registerAgentGuideTool } from '../modules/agent-guide/index.js';
 import {
   RoutineWritePolicyService,
@@ -110,6 +111,7 @@ export async function hexisCatalog(
   );
   registerVersionControlTools(registry, router, toolAuth, toolHandler, kb, async () => true, { canRead: async () => true, canReadAtRef: async () => true, canReadBatch: async () => new Map(), canReadBatchAtRef: async () => new Map(), canWrite: async () => true } as never, { recoveryBotEmail: 'recovery@x', hooks: { runAgentRead: async () => undefined }, notes: { onChange: () => undefined } } as never);
   registerPluginsTools(registry, kb);
+  registerSpacesTools(registry, router, toolAuth, toolHandler, { spaces: unused(), mayManage: async () => true, kbDirName: kb.kbDirName, publicFrontendUrl: 'https://kb.example' });
   registerSkillsTools(registry, router, toolAuth, toolHandler, skills);
   registerToolManualsTools(registry, router, toolAuth, toolHandler, emptyManuals, {
     publicFrontendUrl: 'https://kb.example',
