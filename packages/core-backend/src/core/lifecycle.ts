@@ -1,9 +1,12 @@
 import type { Server } from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { closeDb, type Database } from '../modules/database/connection.js';
 import type { AdvisoryLease } from '../modules/database/advisory-lock.js';
 import { bootMaySurvive, type KbStartupRunner } from '../modules/workspace/startup/kb-startup-runner.js';
 import { noteBesideCheckout } from '../modules/workspace/startup/beside-checkout.js';
 import { unregisterBevelSecretsVariableLoader } from '../modules/secrets-vault/secrets-variable-loader.js';
+import type { GitService } from '../modules/version-control/git/git.service.js';
 import type { PluginJoinRequestJobs } from '../modules/plugins/join-request-jobs.service.js';
 import type { ILease, ISignal, SignalTopic } from '../contracts/state/index.js';
 import { printable } from '../shared/printable.js';
@@ -484,6 +487,12 @@ export interface BootableCore {
   };
   kbDirName: string;
   kbStartupRunner: Pick<KbStartupRunner, 'runAll' | 'retryUntilMaintained'>;
+  /**
+   * The version-control service, for the boot-time clearing of a rebase a
+   * restart cut off (see `GitService.clearStaleRebase`). Optional: a host that
+   * builds its own core object without one skips the clearing.
+   */
+  gitService?: Pick<GitService, 'clearStaleRebase'>;
   pluginJoinRequestJobs: Pick<PluginJoinRequestJobs, 'startSweeping'>;
   /**
    * The startup phase's retry, when the boot survived an unreachable remote
@@ -552,6 +561,19 @@ export async function startCore<C extends BootableCore>(
     startupLog.warn('could not look for content beside the checkouts:', {
       detail: printable(err instanceof Error ? err.message : String(err)),
     });
+  }
+
+  // A rebase a restart cut off blocks every later sync of its clone, so it is
+  // cleared once per boot, before the startup phase pulls. Each clone on its
+  // own: one that cannot be cleared is logged, and the boot carries on.
+  if (core.gitService) {
+    for (const cwd of await clonesUnder(core.config.workspacesRoot, core.kbDirName)) {
+      await core.gitService.clearStaleRebase(cwd).catch((err: unknown) => {
+        startupLog.warn('could not check the clone for a stale rebase:', {
+          detail: printable(err instanceof Error ? err.message : String(err)),
+        });
+      });
+    }
   }
 
   // The KB startup phase — AFTER the distribution's onBoot, because a FATAL
@@ -883,4 +905,12 @@ export function createShutdown(
     })();
     return inFlight;
   };
+}
+
+/** Every `<workspace>/<kbDirName>` clone already on disk; none on a cold start. */
+async function clonesUnder(workspacesRoot: string, kbDirName: string): Promise<string[]> {
+  const workspaces = await fs.readdir(workspacesRoot, { withFileTypes: true }).catch(() => []);
+  const clones = workspaces.filter((w) => w.isDirectory()).map((w) => path.join(workspacesRoot, w.name, kbDirName));
+  const isClone = await Promise.all(clones.map((c) => fs.stat(path.join(c, '.git')).then(() => true, () => false)));
+  return clones.filter((_, i) => isClone[i]);
 }

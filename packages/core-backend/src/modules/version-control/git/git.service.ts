@@ -71,6 +71,9 @@ import { sanitizeError } from '../sanitize-error.js';
 const log = logger('git');
 const crLog = logger('cr');
 
+/** Slack past the git deadline before a rebase folder counts as abandoned. */
+const STALE_REBASE_MARGIN_MS = 60_000;
+
 
 /**
  * Fallback committer identity. Every version-control commit overrides the author via
@@ -3281,6 +3284,9 @@ export class GitService implements IGitService {
       await this.git(cwd, ['reset', '--hard', remoteRef]);
       return;
     }
+    // A rebase a restart cut off blocks every later rebase of this clone, so
+    // it is cleared here, before the rebase below would refuse on it.
+    await this.clearStaleRebase(cwd);
     try {
       // `--autostash` is load-bearing for the cooperative push recovery.
       // Under save=share the working tree is *supposed* to stay clean, but
@@ -3365,6 +3371,58 @@ export class GitService implements IGitService {
         branch,
         unmerged,
         'Reapplying the autostashed working-tree edits conflicted; the edits are kept in git stash.',
+      );
+    }
+  }
+
+  /**
+   * Clear a rebase that no git process runs any more, so the next rebase can
+   * start. A rebase cut off mid-way (a container restart) leaves
+   * `rebase-merge/` or `rebase-apply/` behind, and from then on every rebase
+   * fails with "already a rebase-merge directory" and the clone stops syncing
+   * for good.
+   *
+   * A folder that changed within one git deadline is left alone: during a
+   * redeploy the outgoing container may still run that rebase on the same
+   * volume. Git kills a rebase at the deadline, so an older folder has no
+   * process behind it.
+   *
+   * The autostash commit is kept as a named stash, never applied. If HEAD is
+   * detached (the rebase stopped between picks), `rebase --abort` returns the
+   * branch to where it was. The folder is then removed.
+   *
+   * Runs before each rebase (the caller holds the workspace's reservation)
+   * and once per boot (see `startCore`).
+   */
+  async clearStaleRebase(cwd: string): Promise<void> {
+    for (const name of ['rebase-merge', 'rebase-apply']) {
+      const { stdout } = await this.git(cwd, ['rev-parse', '--git-path', name]);
+      const dir = path.resolve(cwd, stdout.trim());
+      let newest: number;
+      try {
+        const files = await fs.readdir(dir);
+        const stats = await Promise.all([dir, ...files.map((f) => path.join(dir, f))].map((p) => fs.stat(p)));
+        newest = Math.max(...stats.map((s) => s.mtimeMs));
+      } catch (err) {
+        if (isAbsence(err)) continue;
+        throw err;
+      }
+      if (Date.now() - newest < this.gitRunner.defaultTimeoutMs + STALE_REBASE_MARGIN_MS) {
+        log.warn(`${name} in ${cwd} changed recently; left alone in case a git process still runs it`);
+        continue;
+      }
+      const autostash = (await fs.readFile(path.join(dir, 'autostash'), 'utf8').catch(() => '')).trim();
+      if (autostash) {
+        await this.git(cwd, ['stash', 'store', '-m', `hexis: autostash of an interrupted rebase (${name})`, autostash]);
+        await fs.rm(path.join(dir, 'autostash'));
+      }
+      const detached = await this.git(cwd, ['symbolic-ref', '-q', 'HEAD']).then(() => false, () => true);
+      if (detached) await this.git(cwd, ['rebase', '--abort']).catch(() => undefined);
+      await fs.rm(dir, { recursive: true, force: true });
+      log.warn(
+        `removed a stale ${name} in ${cwd}` +
+          (autostash ? `; its autostash ${autostash} is kept in git stash` : '') +
+          (detached ? '; HEAD was detached, so the rebase was aborted' : ''),
       );
     }
   }
