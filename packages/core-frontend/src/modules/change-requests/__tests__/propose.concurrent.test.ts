@@ -28,7 +28,7 @@ vi.mock('../../git/services/git.api', async (importOriginal) => ({
 }));
 
 const wsApi = vi.hoisted(() => ({
-  getOrCreateWorkspace: vi.fn(async () => ({
+  openBranch: vi.fn(async () => ({
     workspace: { id: 'sugg-ws', kbDirName: 'knowledge-base' },
   })),
   writeFile: vi.fn(async () => {}),
@@ -83,7 +83,7 @@ beforeEach(() => {
   gitApi.deleteBranch.mockReset().mockResolvedValue(undefined);
   openApi.openChangeRequest.mockReset();
   wsApi.writeFile.mockClear();
-  wsApi.getOrCreateWorkspace.mockClear();
+  wsApi.openBranch.mockClear();
   detailApi.fetchPrDetail.mockReset();
   listMine.mockReset().mockResolvedValue([]);
 });

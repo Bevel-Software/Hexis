@@ -22,7 +22,7 @@ const apiMock = vi.hoisted(() => ({
   cancelPullRequest: vi.fn(),
   fetchPrDetail: vi.fn(),
   approvePrFile: vi.fn(),
-  getOrCreateWorkspace: vi.fn(),
+  openBranch: vi.fn(),
   writeFile: vi.fn(),
   listSkillAccessRequests: vi.fn(async (): Promise<unknown[]> => []),
 }));
@@ -69,7 +69,7 @@ vi.mock('../services/library.api', () => ({
  */
 vi.mock('../../workspace', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../workspace')>()),
-  getOrCreateWorkspace: apiMock.getOrCreateWorkspace,
+  openBranch: apiMock.openBranch,
   writeFile: apiMock.writeFile,
 }));
 /**
@@ -572,7 +572,7 @@ beforeEach(() => {
     .mockImplementation((branch: string) =>
       Promise.resolve(branch.replace(/^~primary~/, '').startsWith('suggestions/') ? RAW_BRANCH : RAW_MAIN),
     );
-  apiMock.getOrCreateWorkspace.mockReset().mockImplementation(async (branch: string) => ({
+  apiMock.openBranch.mockReset().mockImplementation(async (branch: string) => ({
     workspace: { id: workspaceIdOf(branch), kbDirName: 'knowledge-base' },
   }));
   apiMock.proposeChange.mockReset().mockResolvedValue({ branch: 'b' });
@@ -891,7 +891,7 @@ describe('SkillPage', () => {
       eligible: { roles: [], users: [] },
       owners: { roles: [], users: [] },
     };
-    apiMock.getOrCreateWorkspace.mockResolvedValue({
+    apiMock.openBranch.mockResolvedValue({
       workspace: { id: encodeURIComponent(primaryBranch('target-company-state')), kbDirName: 'knowledge-base' },
     });
     apiMock.writeFile.mockResolvedValue(undefined);
@@ -905,7 +905,7 @@ describe('SkillPage', () => {
     // The write targets the DEFAULT branch's workspace by name — the branch
     // is the contract, the workspace id merely derives from it.
     await waitFor(() =>
-      expect(apiMock.getOrCreateWorkspace).toHaveBeenCalledWith(DEFAULT_BRANCH),
+      expect(apiMock.openBranch).toHaveBeenCalledWith(DEFAULT_BRANCH),
     );
     await waitFor(() =>
       expect(apiMock.writeFile).toHaveBeenCalledWith(
@@ -925,7 +925,7 @@ describe('SkillPage', () => {
       eligible: { roles: [], users: [] },
       owners: { roles: [], users: [] },
     };
-    apiMock.getOrCreateWorkspace.mockResolvedValue({
+    apiMock.openBranch.mockResolvedValue({
       workspace: { id: encodeURIComponent(primaryBranch('target-company-state')), kbDirName: 'knowledge-base' },
     });
     apiMock.writeFile.mockResolvedValue({
@@ -975,7 +975,7 @@ describe('SkillPage', () => {
       eligible: { roles: [], users: [] },
       owners: { roles: [], users: [] },
     };
-    apiMock.getOrCreateWorkspace.mockResolvedValue({
+    apiMock.openBranch.mockResolvedValue({
       workspace: { id: encodeURIComponent(primaryBranch('target-company-state')), kbDirName: 'knowledge-base' },
     });
     apiMock.writeFile.mockResolvedValue({});

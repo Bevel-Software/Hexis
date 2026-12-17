@@ -3,7 +3,7 @@ import { ExternalLink } from 'lucide-react';
 import { Banner } from '../../../shared/components';
 import { fetchFileAccess } from '../../access';
 import { FilePaneCard } from '../../workspace/components/FilePaneCard';
-import { CanDownloadContext, RendererWorkspaceContext, kbFileUrl, getOrCreateWorkspace } from '../../workspace';
+import { CanDownloadContext, RendererWorkspaceContext, kbFileUrl, openBranch } from '../../workspace';
 import { DownloadFileButton } from '../../workspace/components/renderers/DownloadFileButton';
 import { READ_PANE } from '../../workspace/components/renderers/readPane';
 import { getFileRenderer, getRendererLayout } from '../../workspace/components/renderers';
@@ -55,7 +55,7 @@ function useBranchWorkspace(branch: string): { workspace: BranchWorkspace | null
 
   useEffect(() => {
     let cancelled = false;
-    getOrCreateWorkspace(branch)
+    openBranch(branch)
       .then(({ workspace }) => {
         if (cancelled) return;
         setState({

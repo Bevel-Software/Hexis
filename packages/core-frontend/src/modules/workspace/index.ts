@@ -99,7 +99,7 @@ export {
   useNodeIdNav,
   type OpenLinkOptions,
 } from './routing/kb-routes';
-export { WorkspaceApiError, deleteFile, getOrCreateWorkspace, listFiles, readFile, writeFile } from './services/workspace.api';
+export { WorkspaceApiError, deleteFile, getOrCreateWorkspace, listFiles, openBranch, readFile, writeFile } from './services/workspace.api';
 export type { SkillToolWarning } from './services/workspace.api';
 export { useEditablePage } from './state/editable-page';
 export { WorkspaceContext, libraryUploadTarget, useWorkspace } from './state/workspace.context';

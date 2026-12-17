@@ -14,7 +14,7 @@ vi.mock('../../git/services/git.api', async (importOriginal) => ({
   deleteBranch: gitApi.deleteBranch,
 }));
 const wsApi = vi.hoisted(() => ({
-  getOrCreateWorkspace: vi.fn(async (branch: string) => ({ workspace: { id: encodeURIComponent(branch), kbDirName: 'knowledge-base' } })),
+  openBranch: vi.fn(async (branch: string) => ({ workspace: { id: encodeURIComponent(branch), kbDirName: 'knowledge-base' } })),
   writeFile: vi.fn(async () => {}),
 }));
 vi.mock('../../workspace/services/workspace.api', () => wsApi);
@@ -38,7 +38,7 @@ beforeEach(() => {
   ]);
   gitApi.createBranch.mockReset().mockResolvedValue(undefined);
   gitApi.deleteBranch.mockReset().mockResolvedValue(undefined);
-  wsApi.getOrCreateWorkspace.mockClear();
+  wsApi.openBranch.mockClear();
   wsApi.writeFile.mockClear();
   openApi.openChangeRequest.mockReset().mockResolvedValue({ number: 8, branch: B_SUGGESTIONS, state: 'open', touchedNodePaths: [] });
   listMine.mockReset().mockResolvedValue([]);
@@ -60,10 +60,10 @@ describe("proposing on a file of repository B, with A's space first", () => {
     expect(result.branch).toBe(B_SUGGESTIONS);
     expect(gitApi.createBranch).toHaveBeenCalledTimes(1);
     expect(gitApi.createBranch).toHaveBeenCalledWith(encodeURIComponent(B_MAIN), B_SUGGESTIONS, B_MAIN);
-    expect(wsApi.getOrCreateWorkspace).toHaveBeenCalledWith(B_SUGGESTIONS);
+    expect(wsApi.openBranch).toHaveBeenCalledWith(B_SUGGESTIONS);
     expect(wsApi.writeFile).toHaveBeenCalledWith(encodeURIComponent(B_SUGGESTIONS), 'knowledge-base/Handbook/onboarding.md', '# hi');
     expect(openApi.openChangeRequest).toHaveBeenCalledWith(expect.objectContaining({ sourceBranch: B_SUGGESTIONS, targetBranch: B_MAIN }));
-    const everything = JSON.stringify([gitApi.createBranch.mock.calls, wsApi.getOrCreateWorkspace.mock.calls, openApi.openChangeRequest.mock.calls]);
+    const everything = JSON.stringify([gitApi.createBranch.mock.calls, wsApi.openBranch.mock.calls, openApi.openChangeRequest.mock.calls]);
     expect(everything).not.toContain('alpha');
   });
 
