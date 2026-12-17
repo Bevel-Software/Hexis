@@ -5,6 +5,8 @@ import type {
   WorkingTreeStatus,
 } from '@bevel-software/platform-shared';
 import type { GitContextValue } from '../state/git.context';
+import { canonicalizeWorkspaceId, useEventBus } from '../../version-control';
+import { useVisibleRefetch } from '../../../lib/useVisibleRefetch';
 import {
   createBranch as apiCreateBranch,
   deleteBranch as apiDeleteBranch,
@@ -18,7 +20,20 @@ import {
   pull as apiPull,
 } from '../services/git.api';
 
-const STATUS_POLL_MS = 30_000;
+/**
+ * A tab that becomes visible, or a window that gets focus, refreshes the remote
+ * state when the last refresh is this old or older. There is no timer: after
+ * the initial load, a tab that nobody touches sends nothing.
+ */
+const REMOTE_STALE_MS = 30_000;
+
+/**
+ * Two refreshes that an EVENT asks for start at least this far apart. It is the
+ * server's own fetch TTL: a refresh any closer would not reach origin again, so
+ * it would only repeat the status and the listing. It keeps a burst of commits
+ * (every save makes one) from becoming one refresh per commit in every open tab.
+ */
+const EVENT_REFRESH_FLOOR_MS = 5_000;
 
 export function useGitState(workspaceId: string | null): GitContextValue {
   const [status, setStatus] = useState<WorkingTreeStatus | null>(null);
@@ -44,7 +59,7 @@ export function useGitState(workspaceId: string | null): GitContextValue {
   }, [workspaceId]);
 
   // Per-refresh sequence counters: two in-flight requests for the *same* workspace can
-  // still resolve out of order (e.g. after a polling tick overlaps a manual refresh), so
+  // still resolve out of order (e.g. after a focus refresh overlaps a manual refresh), so
   // workspaceId alone isn't sufficient — we also need to drop any response whose token
   // is no longer the latest.
   const statusSeqRef = useRef(0);
@@ -52,9 +67,17 @@ export function useGitState(workspaceId: string | null): GitContextValue {
   const remoteRefreshInFlightRef = useRef(false);
   // Set when a refresh is requested while one is already in flight. After the
   // current refresh finishes we run exactly one more, so a workspace switch
-  // (or any other caller) that lands during an in-flight poll still gets
-  // immediate fresh data instead of waiting for the next 30s tick.
+  // (or any other caller) that lands during an in-flight refresh still gets
+  // fresh data right after it, instead of waiting for the next trigger.
   const pendingRefreshRef = useRef(false);
+  // The follow-up of a coalesced call forces the fetch when any caller did.
+  const pendingFreshRef = useRef(false);
+  // The promise of the refresh cycle that is running. A coalesced call awaits
+  // it, so its own promise resolves only once the cycle, follow-up included,
+  // has landed.
+  const inFlightRunRef = useRef<Promise<void> | null>(null);
+  /** When the last remote refresh started: the floor of the focus and event triggers. */
+  const lastRemoteRefreshAtRef = useRef(0);
 
   const refreshStatus = useCallback(async (): Promise<WorkingTreeStatus | null> => {
     const wid = workspaceIdRef.current;
@@ -76,20 +99,29 @@ export function useGitState(workspaceId: string | null): GitContextValue {
     }
   }, []);
 
-  const refreshBranches = useCallback(async (opts: { fresh?: boolean } = {}) => {
+  /** Loads the listing and answers it. Null when it failed or was overtaken. */
+  const loadBranches = useCallback(async (opts: { fresh?: boolean } = {}): Promise<BranchInfo[] | null> => {
     const wid = workspaceIdRef.current;
-    if (!wid) return;
+    if (!wid) return null;
     const token = ++branchesSeqRef.current;
     const isLatest = () => workspaceIdRef.current === wid && branchesSeqRef.current === token;
     try {
       const bs = await fetchBranches(wid, opts);
-      if (!isLatest()) return;
+      if (!isLatest()) return null;
       setRawBranches(bs);
+      return bs;
     } catch (err) {
-      if (!isLatest()) return;
+      if (!isLatest()) return null;
       setLastError(err instanceof Error ? err.message : 'Unknown error');
+      return null;
     }
   }, []);
+  const refreshBranches = useCallback(
+    async (opts: { fresh?: boolean } = {}) => {
+      await loadBranches(opts);
+    },
+    [loadBranches],
+  );
 
   /**
    * User-invoked `git pull --rebase` against origin. Surfaces errors to the
@@ -116,49 +148,67 @@ export function useGitState(workspaceId: string | null): GitContextValue {
    * Refresh remote-tracking refs before checking status so the app can notice
    * teammate commits that landed after the workspace was opened. `listBranches`
    * performs the fetch server-side and swallows network/auth failures, so the
-   * status poll keeps serving local state when origin is temporarily unavailable.
+   * refresh keeps serving local state when origin is temporarily unavailable.
    */
-  const refreshRemoteState = useCallback(async () => {
+  const refreshRemoteState = useCallback(async (opts: { fresh?: boolean } = {}) => {
     if (!workspaceIdRef.current) return;
     if (remoteRefreshInFlightRef.current) {
       // Coalesce concurrent calls into a single follow-up. Without this, a
       // workspace switch during an in-flight refresh would silently drop the
-      // new workspace's initial fetch.
+      // new workspace's initial fetch. The caller awaits the running cycle,
+      // whose queued follow-up covers this call, so its promise resolves
+      // only once fresh data is in.
       pendingRefreshRef.current = true;
+      if (opts.fresh) pendingFreshRef.current = true;
+      await inFlightRunRef.current;
       return;
     }
     remoteRefreshInFlightRef.current = true;
-    // Loop instead of recursing so the trailing follow-up always reads the
-    // latest workspaceIdRef, without needing the callback to depend on itself.
-    do {
-      pendingRefreshRef.current = false;
-      const wid = workspaceIdRef.current;
-      if (!wid) break;
-      try {
-        // Status is a cheap local call and is the ONLY thing the branch
-        // switcher's mid-switch label waits on — fire it up front so it
-        // resolves in a single round-trip instead of queuing behind the
-        // branch-list fetch (which carries a slow server-side `git fetch`).
-        const initialStatus = refreshStatus();
-        // `refreshBranches` performs that server-side fetch, refreshing
-        // origin's remote-tracking refs. Run it concurrently; once it lands,
-        // refresh status again so `unmergedFromUpstream` reflects the
-        // freshly-fetched refs (the reason the two were ordered
-        // branches-then-status before).
-        const branchesThenStatus = refreshBranches().then(() => {
-          if (workspaceIdRef.current === wid) return refreshStatus();
-        });
-        await Promise.all([initialStatus, branchesThenStatus]);
-      } catch {
-        // refreshBranches/refreshStatus already record their own errors;
-        // swallow here so a transient failure doesn't strand the in-flight
-        // flag and block the queued follow-up.
-      }
-    } while (pendingRefreshRef.current);
-    remoteRefreshInFlightRef.current = false;
-  }, [refreshBranches, refreshStatus]);
+    const run = (async () => {
+      let fresh = opts.fresh === true;
+      // Loop instead of recursing so the trailing follow-up always reads the
+      // latest workspaceIdRef, without needing the callback to depend on itself.
+      do {
+        pendingRefreshRef.current = false;
+        const forceFetch = fresh || pendingFreshRef.current;
+        fresh = false;
+        pendingFreshRef.current = false;
+        lastRemoteRefreshAtRef.current = Date.now();
+        const wid: string | null = workspaceIdRef.current;
+        if (!wid) break;
+        try {
+          // Status is a cheap local call and is the ONLY thing the branch
+          // switcher's mid-switch label waits on, so fire it up front so it
+          // resolves in a single round-trip instead of queuing behind the
+          // branch-list fetch (which carries a slow server-side `git fetch`).
+          const initialStatus = refreshStatus();
+          // `loadBranches` performs that server-side fetch, refreshing origin's
+          // remote-tracking refs. Run it concurrently; once it lands, refresh
+          // status again so `unmergedFromUpstream` reflects the freshly-fetched
+          // refs (the reason the two were ordered branches-then-status before).
+          // (Upstream's listing carries no per-branch counts, so it cannot say
+          // whether the fetch moved the current branch, so the status is
+          // always read again.)
+          const branchesThenStatus = loadBranches(forceFetch ? { fresh: true } : {}).then(() => {
+            if (workspaceIdRef.current === wid) return refreshStatus();
+          });
+          await Promise.all([initialStatus, branchesThenStatus]);
+        } catch {
+          // loadBranches/refreshStatus already record their own errors;
+          // swallow here so a transient failure doesn't strand the in-flight
+          // flag and block the queued follow-up.
+        }
+      } while (pendingRefreshRef.current);
+      inFlightRunRef.current = null;
+      remoteRefreshInFlightRef.current = false;
+    })();
+    inFlightRunRef.current = run;
+    await run;
+  }, [loadBranches, refreshStatus]);
 
-  // Initial load + polling.
+  // Initial load. There is no interval: nothing here asks on a timer. The
+  // remote state is read again on the triggers of the effect below, on the
+  // picker opening (`refreshRemote`), and on the user's own branch actions.
   useEffect(() => {
     if (!workspaceId) {
       setStatus(null);
@@ -169,20 +219,104 @@ export function useGitState(workspaceId: string | null): GitContextValue {
     }
     setAvailability('loading');
     refreshRemoteState();
-
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        refreshRemoteState();
-      }
-    }, STATUS_POLL_MS);
-    return () => window.clearInterval(interval);
   }, [workspaceId, refreshRemoteState]);
+
+  // One entry for everything the pushed events ask for: the hook debounces
+  // event refreshes while the tab is visible (the floor above), and a hidden
+  // tab sends nothing: the hook holds one stale mark and answers it the
+  // moment the tab shows. Its listener is registered before the show/focus
+  // one below, which is what keeps a show that was already owed an event
+  // refresh from also reading the 30 s staleness as due.
+  const bus = useEventBus();
+  const onEventRefresh = useCallback(() => {
+    void refreshRemoteState();
+  }, [refreshRemoteState]);
+  const scheduleEventRefresh = useVisibleRefetch(onEventRefresh, EVENT_REFRESH_FLOOR_MS);
+
+  // Triggers that replace the poll. Every one goes through `refreshRemoteState`
+  // or its hook, so the in-flight flag and single follow-up merge triggers
+  // that arrive together.
+  useEffect(() => {
+    if (!workspaceId) return;
+    const visible = () => document.visibilityState === 'visible';
+
+    // The tab shows again, or the window gets focus: refresh when the last
+    // refresh is old. (An event that arrived while nobody looked is the
+    // hook's own stale mark; its listener answers it.)
+    const onShown = () => {
+      if (!visible()) return;
+      if (Date.now() - lastRemoteRefreshAtRef.current >= REMOTE_STALE_MS) scheduleEventRefresh(0);
+    };
+    document.addEventListener('visibilitychange', onShown);
+    window.addEventListener('focus', onShown);
+
+    // An event says the remote state moved. A visible tab refreshes now if
+    // the floor since its last refresh has passed, else once the floor does.
+    const onRemoteMoved = () => {
+      const wait = lastRemoteRefreshAtRef.current + EVENT_REFRESH_FLOOR_MS - Date.now();
+      scheduleEventRefresh(wait > 0 ? wait : 0);
+    };
+    const isCurrentWorkspace = (id: string) =>
+      canonicalizeWorkspaceId(id) === canonicalizeWorkspaceId(workspaceIdRef.current ?? '');
+    const offs = [
+      // The server could not replay what this tab missed: any push among it.
+      bus?.subscribe('resync', onRemoteMoved),
+      // A merge landed on some branch; it may be this one or its base.
+      bus?.subscribe('change-request-merged', onRemoteMoved),
+      // A commit landed on THIS workspace (own or a teammate's write to the
+      // same branch). A disk-only write moves nothing in the list.
+      bus?.subscribe('file-changed', (event) => {
+        if (event.newSha === null) return;
+        if (!isCurrentWorkspace(event.workspaceId)) return;
+        onRemoteMoved();
+      }),
+      // The backend's own sync healed: the refs it just fetched may move the
+      // branch's ahead/behind.
+      bus?.subscribe('git-sync-recovered', (event) => {
+        if (!isCurrentWorkspace(event.workspaceId)) return;
+        onRemoteMoved();
+      }),
+    ];
+    return () => {
+      document.removeEventListener('visibilitychange', onShown);
+      window.removeEventListener('focus', onShown);
+      for (const off of offs) off?.();
+    };
+  }, [workspaceId, bus, scheduleEventRefresh]);
+
+  // A failed refresh used to heal itself on the next tick of the poll, and the
+  // page that waits on it (`git-status-failed` in `FileRoute`) relied on that.
+  // Without the poll it would wait for a trigger. So while the state is in
+  // error, and only then, one retry runs every 30 s while the tab is visible.
+  // A hidden tab retries when it shows (the hook holds the mark). A healthy
+  // tab runs no timer.
+  useEffect(() => {
+    if (availability !== 'error' || !workspaceId) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    const arm = () => {
+      timer = setTimeout(async () => {
+        if (document.visibilityState !== 'visible') {
+          scheduleEventRefresh(0);
+          arm();
+          return;
+        }
+        await refreshRemoteState();
+        if (!stopped) arm();
+      }, REMOTE_STALE_MS);
+    };
+    arm();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [availability, workspaceId, refreshRemoteState, scheduleEventRefresh]);
 
   // No `switchBranch` here on purpose. Under the per-branch workspace model
   // (`workspaces/<encodeURIComponent(branch)>/`), switching branches is a
   // pure UI navigation: the URL changes, FileRoute calls setPersistenceBranch,
   // useWorkspaceState bootstraps the destination workspace (cloning at the
-  // requested branch if needed), workspaceId here updates, and the polling
+  // requested branch if needed), workspaceId here updates, and the initial-load
   // effect above re-fetches status against the new workspace. No git op runs
   // on the source workspace's clone, so there is no dirty-tree gate to trip
   // and no race between "switch the agent's branch" and "switch the UI's
@@ -307,6 +441,7 @@ export function useGitState(workspaceId: string | null): GitContextValue {
       lastError,
       refreshStatus,
       refreshBranches,
+      refreshRemote: refreshRemoteState,
       createBranch,
       deleteBranch: deleteBranchCb,
       pull,
@@ -323,6 +458,7 @@ export function useGitState(workspaceId: string | null): GitContextValue {
       lastError,
       refreshStatus,
       refreshBranches,
+      refreshRemoteState,
       createBranch,
       deleteBranchCb,
       pull,

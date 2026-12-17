@@ -37,6 +37,7 @@ function makeGit(overrides: Partial<GitContextValue> = {}): GitContextValue {
     lastError: null,
     refreshStatus: async () => null,
     refreshBranches: async () => {},
+    refreshRemote: async () => {},
     createBranch: async () => {},
     deleteBranch: async () => {},
     pull: async () => {},
@@ -119,6 +120,21 @@ describe('BranchSwitcher dropdown', () => {
     const wrapper = trigger.closest('div.relative');
     expect(wrapper).not.toBeNull();
     expect(wrapper).not.toContainElement(anchor);
+  });
+
+  it('asks for one refresh of the remote state when it opens, and none when it closes', () => {
+    const refreshRemote = vi.fn(async () => {});
+    const refreshBranches = vi.fn(async () => {});
+    renderSwitcher(makeGit({ refreshRemote, refreshBranches }));
+    const trigger = screen.getByTitle('Your active shared draft');
+
+    fireEvent.click(trigger);
+    expect(refreshRemote).toHaveBeenCalledTimes(1);
+    expect(refreshRemote).toHaveBeenCalledWith({ fresh: true });
+
+    fireEvent.click(trigger);
+    expect(refreshRemote).toHaveBeenCalledTimes(1);
+    expect(refreshBranches).not.toHaveBeenCalled();
   });
 
   it('keeps the menu open when a click lands inside the portaled panel', () => {

@@ -40,6 +40,7 @@ function makeGit(availability: GitContextValue['availability'] = 'ready'): GitCo
     lastError: null,
     refreshStatus: async () => null,
     refreshBranches: async () => {},
+    refreshRemote: async () => {},
     createBranch: async () => {},
     deleteBranch: async () => {},
     pull: async () => {},
