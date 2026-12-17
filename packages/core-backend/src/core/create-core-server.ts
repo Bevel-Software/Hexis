@@ -46,6 +46,7 @@ import { createOnboardingRoutes } from '../modules/onboarding/onboarding.routes.
 import { registerWorkspaceTools } from '../modules/workspace/workspace.tools.js';
 import { registerAgentGuideTool } from '../modules/agent-guide/index.js';
 import { RECOVERY_BOT_EMAIL } from '../modules/version-control/recovery-bot.js';
+import { apiNoStore } from './api-no-store.js';
 import {
   registerSkillsTools,
   createSkillsRoutes,
@@ -236,6 +237,8 @@ export async function createCoreServer(
       exposedHeaders: ['Mcp-Protocol-Version', 'WWW-Authenticate', SYNC_RESPONSE_HEADER],
     }),
   );
+  // No API answer is cached unless its route says so (see `apiNoStore`).
+  app.use('/api', apiNoStore);
   // Global JSON body parser. Some overlay routes carry a whole document dump
   // (e.g. the onboarding import), so their routers install their own larger
   // parser — skip the global one for those paths (body-parser ignores a second
