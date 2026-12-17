@@ -28,6 +28,11 @@ export interface IdRepairDeps {
   read(spaceId: string, path: string): Promise<string | null>;
   /** Write the file on its space's default branch, as the platform. Git follows. */
   write(spaceId: string, path: string, text: string): Promise<void>;
+  /**
+   * Make what `make` reads and writes one change to the space, and one commit:
+   * all of it or, when `make` throws, none. `paths` are the files it is about.
+   */
+  together(spaceId: string, paths: readonly string[], make: () => Promise<void>): Promise<void>;
 }
 
 /**
@@ -48,6 +53,9 @@ function readableId(id: string): string {
 /** Past this many numbers a clash is left as it is and said in the log. */
 const MAX_SUFFIX = 1000;
 
+/** How many files get their id in one change: other changes to the repository wait while it is made. */
+const FILES_PER_CHANGE = 200;
+
 /**
  * Writes the ids Markdown files carry (D78, D79, D81, D87). An id is unique
  * in the whole deployment.
@@ -58,8 +66,13 @@ const MAX_SUFFIX = 1000;
  * with no id gets one formed from its name, with a number when that is taken.
  *
  * The projection finds both (a later file cannot take an id a node already
- * has; a file without one is kept without one); this writes them, a commit
- * each, and the next projection reads them like any other.
+ * has; a file without one is kept without one); this writes them, and the
+ * next projection reads them like any other.
+ *
+ * The files of one space are written as one change, so one commit and one
+ * push: a first start can find hundreds, and whoever makes a draft waits for
+ * every commit that is due. When that change fails, each of its files is
+ * tried on its own, so one that cannot be written keeps no other waiting.
  */
 export class IdRepair {
   constructor(private readonly deps: IdRepairDeps) {}
@@ -67,13 +80,40 @@ export class IdRepair {
   async repair(files: readonly TakenId[]): Promise<void> {
     // Ids handed out in this pass: the projection has not read them yet.
     const given = new Set<string>();
+    const bySpace = new Map<string, TakenId[]>();
     for (const file of files) {
-      try {
-        await this.repairOne(file, given);
-      } catch (err) {
-        log.warn(`the id of ${file.path} could not be written; it is tried again at the next read:`, { err });
+      const ofSpace = bySpace.get(file.spaceId);
+      if (ofSpace) ofSpace.push(file);
+      else bySpace.set(file.spaceId, [file]);
+    }
+    for (const ofSpace of bySpace.values()) {
+      for (let at = 0; at < ofSpace.length; at += FILES_PER_CHANGE) {
+        const group = ofSpace.slice(at, at + FILES_PER_CHANGE);
+        try {
+          await this.repairTogether(group, given);
+        } catch (err) {
+          if (group.length === 1) {
+            this.notWritten(group[0]!, err);
+            continue;
+          }
+          log.warn(`the ids of ${group.length} files could not be written as one change; each is tried on its own:`, { err });
+          for (const file of group) await this.repairTogether([file], given).catch((alone: unknown) => this.notWritten(file, alone));
+        }
       }
     }
+  }
+
+  private notWritten(file: TakenId, err: unknown): void {
+    log.warn(`the id of ${file.path} could not be written; it is tried again at the next read:`, { err });
+  }
+
+  /** The files of one space, as one change. The ids count as given only once it is made. */
+  private async repairTogether(files: readonly TakenId[], given: Set<string>): Promise<void> {
+    const now = new Set(given);
+    await this.deps.together(files[0]!.spaceId, files.map((file) => file.path), async () => {
+      for (const file of files) await this.repairOne(file, now);
+    });
+    for (const id of now) given.add(id);
   }
 
   private async repairOne(file: TakenId, given: Set<string>): Promise<void> {

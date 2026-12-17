@@ -1394,4 +1394,18 @@ describe.skipIf(!PG_ADMIN_URL)('the start writes nothing into a repository, thro
     },
     PG_TEST_TIMEOUT,
   );
+
+  it(
+    'gives all Markdown files of a space that have no id one in a single commit',
+    async () => {
+      const p = await startPlatform({ 'KnowledgeBase/One.md': '# One\n', 'KnowledgeBase/Sub/Two.md': '# Two\n', 'KnowledgeBase/Three.md': '# Three\n' });
+      const subjects = async () => (await run('git', ['log', '--format=%s', 'main'], { cwd: p.repository })).stdout.split('\n');
+      await eventually('the id commit', async () => (await subjects()).includes('Give 3 pages an id of their own'));
+      expect((await subjects()).filter((subject) => subject.startsWith('Give '))).toEqual(['Give 3 pages an id of their own']);
+      expect(await p.committed(p.repository, 'KnowledgeBase/One.md')).toMatch(/^---\nid: one\n---\n/);
+      expect(await p.committed(p.repository, 'KnowledgeBase/Sub/Two.md')).toMatch(/^---\nid: two\n---\n/);
+      expect(await p.committed(p.repository, 'KnowledgeBase/Three.md')).toMatch(/^---\nid: three\n---\n/);
+    },
+    PG_TEST_TIMEOUT,
+  );
 });

@@ -262,7 +262,10 @@ describe.skipIf(!PG_ADMIN_URL)('NodeProjection', () => {
       read: async (spaceId, file) => fs.readFile(path.join(repo, folderOf.get(spaceId)!, file), 'utf-8').catch(() => null),
       write: async (spaceId, file, text) => {
         await write(`${folderOf.get(spaceId)}/${file}`, text);
-        await commit(`Give ${file} an id of its own`);
+      },
+      together: async (_spaceId, paths, make) => {
+        await make();
+        await commit(`Give ${paths.join(', ')} an id of its own`);
       },
     }).repair(taken);
 
@@ -317,8 +320,11 @@ describe.skipIf(!PG_ADMIN_URL)('NodeProjection', () => {
       read: async (spaceId, file) => fs.readFile(path.join(repo, folderOf.get(spaceId)!, file), 'utf-8').catch(() => null),
       write: async (spaceId, file, text) => {
         await write(`${folderOf.get(spaceId)}/${file}`, text);
-        await commit(`Give ${file} an id`);
         written.push(`${folderOf.get(spaceId)}/${file}`);
+      },
+      together: async (_spaceId, paths, make) => {
+        await make();
+        await commit(`Give ${paths.join(', ')} an id`);
       },
     }).repair(noted);
     // Each written once.

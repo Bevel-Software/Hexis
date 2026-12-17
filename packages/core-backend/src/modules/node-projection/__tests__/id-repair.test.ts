@@ -21,6 +21,8 @@ function world(files: Record<string, string>, takenIds: string[], heldBy: Record
   /** Every ask, as `<id> for <space>:<path>`. */
   const asked: string[] = [];
   const writes: Array<{ at: string; text: string }> = [];
+  /** The changes that were made, each one commit: `<space>: <paths>`. */
+  const changes: string[] = [];
   let failWritesOf: string | null = null;
   const deps: IdRepairDeps = {
     taken: async (id, file) => {
@@ -35,11 +37,25 @@ function world(files: Record<string, string>, takenIds: string[], heldBy: Record
       writes.push({ at, text });
       store.set(at, text);
     },
+    together: async (spaceId, paths, make) => {
+      const [before, written] = [new Map(store), writes.length];
+      try {
+        await make();
+      } catch (err) {
+        // All of it or nothing, as the space's change is.
+        store.clear();
+        for (const [at, text] of before) store.set(at, text);
+        writes.length = written;
+        throw err;
+      }
+      changes.push(`${spaceId}: ${paths.join(', ')}`);
+    },
   };
   return {
     repair: new IdRepair(deps),
     asked,
     writes,
+    changes,
     store,
     failWrites: (at: string) => {
       failWritesOf = at;
@@ -118,6 +134,32 @@ describe('IdRepair', () => {
     expect(warned.some((line) => line.includes('a.md'))).toBe(true);
   });
 
+  it('writes the files of a space as one change, and those of another space as another', async () => {
+    const w = world({ 's1:a.md': '# A\n', 's2:b.md': '# B\n', 's1:c.md': '# C\n' }, []);
+    await w.repair.repair([
+      { spaceId: 's1', path: 'a.md', id: 'a', missing: true },
+      { spaceId: 's2', path: 'b.md', id: 'b', missing: true },
+      { spaceId: 's1', path: 'c.md', id: 'c', missing: true },
+    ]);
+    expect(w.changes).toEqual(['s1: a.md, c.md', 's2: b.md']);
+    expect(w.writes.map((x) => x.at)).toEqual(['s1:a.md', 's1:c.md', 's2:b.md']);
+  });
+
+  it('tries each file on its own when one of a change cannot be written, with the ids of the undone change free again', async () => {
+    const w = world({ 's1:x/note.md': '# One\n', 's1:y/note.md': '# Two\n', 's1:z/bad.md': '# Bad\n' }, []);
+    w.failWrites('s1:z/bad.md');
+    await w.repair.repair([
+      { spaceId: 's1', path: 'x/note.md', id: 'note', missing: true },
+      { spaceId: 's1', path: 'y/note.md', id: 'note', missing: true },
+      { spaceId: 's1', path: 'z/bad.md', id: 'bad', missing: true },
+    ]);
+    expect(w.store.get('s1:x/note.md')).toContain('id: note\n');
+    expect(w.store.get('s1:y/note.md')).toContain('id: note2\n');
+    expect(w.store.get('s1:z/bad.md')).toBe('# Bad\n');
+    expect(w.changes).toEqual(['s1: x/note.md', 's1: y/note.md']);
+    expect(warned.some((line) => line.includes('z/bad.md'))).toBe(true);
+  });
+
   it('gives two clashes of one id two different numbers when the first write makes its number taken', async () => {
     const files = { 's1:a.md': md('dup'), 's2:b.md': md('dup') };
     const taken = new Set(['dup']);
@@ -130,6 +172,7 @@ describe('IdRepair', () => {
         store.set(`${spaceId}:${path}`, text);
         taken.add(/id: (\S+)/.exec(text)![1]!);
       },
+      together: (_spaceId, _paths, make) => make(),
     });
     await repair.repair([
       { spaceId: 's1', path: 'a.md', id: 'dup' },
