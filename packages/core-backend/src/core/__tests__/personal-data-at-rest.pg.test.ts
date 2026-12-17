@@ -107,6 +107,7 @@ describe.skipIf(!PG_ADMIN_URL)('personal data in the database', () => {
     expect(JSON.stringify(rows)).not.toContain(ANN);
     expect(JSON.stringify(rows)).toContain(BOB);
     // The roles and groups as they stand are the admin's to change, with the option beside the erasure.
-    expect((await rolesGroups.current()).groups[0]!.members).toEqual([ANN, BOB]);
+    const readAnew = new RolesGroups(new DbRolesGroupsStore(db, nodes, versions, new DbPrincipalStore(db)));
+    expect((await readAnew.current()).groups[0]!.members).toEqual([ANN, BOB]);
   }, PG_TEST_TIMEOUT);
 });

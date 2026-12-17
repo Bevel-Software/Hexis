@@ -517,9 +517,10 @@ describe.skipIf(!PG_ADMIN_URL)('a merge into a default branch answers once the n
       await eventually('the push held', async () => pushing);
       const merging = p.tool('merge_branch', { source: plain(draft), target: 'main' });
       // Long enough for a merge that does not wait to come to its refusal.
-      await Promise.race([merging, new Promise((r) => setTimeout(r, 8_000))]);
+      const first = await Promise.race([merging.then(() => 'answered'), new Promise((r) => setTimeout(() => r('still waiting'), 8_000))]);
       go();
       merged(await merging);
+      expect(first).toBe('still waiting');
       expect(await p.committed(p.repository, 'KnowledgeBase/F/Pushing.md')).toBe(page('Pushing'));
       expect(await p.committed(p.repository, 'KnowledgeBase/F/Merged.md')).toBe(page('Merged'));
     },
