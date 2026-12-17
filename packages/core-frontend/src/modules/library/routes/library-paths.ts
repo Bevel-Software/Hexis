@@ -6,8 +6,6 @@ import {
   cataloguePlaceOf,
   isIdSegment,
   parseSpaceHref,
-  personalCataloguePlaceOf,
-  personalSpaceAddress,
   withAddressParam,
   type ReachableSpace,
 } from '../../spaces';
@@ -131,9 +129,6 @@ export function decodePluginSegment(raw: string): string {
  * no address, and so no page: its card leads to the Library's home.
  */
 export function urlForItemFile(kbDirName: string, cataloguePath: string): string {
-  // An item of the person's own space is on no branch: it has the personal space's address.
-  const own = personalCataloguePlaceOf(cataloguePath);
-  if (own) return personalSpaceAddress('skills', own.inside);
   const place = cataloguePlaceOf(cataloguePath);
   return (place && kbFileUrl(place.branch, `${kbDirName}/${place.path}`)) ?? LIBRARY_ROOT;
 }
@@ -179,8 +174,6 @@ export function urlForLibraryItem(
   if (item.kind === 'integration' && item.path.endsWith('/mcp.json')) {
     return urlForMcpServer(kbDirName, item.path, item.id);
   }
-  // A skill of the person's own space opens on its SKILL.md: that page shows a file, and a folder as a list.
-  if (item.kind === 'skill' && personalCataloguePlaceOf(item.path)) return urlForSkillFile(kbDirName, item.path);
   const address = urlForItemFile(kbDirName, item.path);
   // A skill's folder directly in its space is one segment after the space,
   // which is where an id goes and is asked as one first. Its SKILL.md says

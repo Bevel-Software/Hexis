@@ -142,11 +142,9 @@ describe.skipIf(!PG_ADMIN_URL)('the file tools over a personal space', () => {
     expect((await nodeAt('many.md'))!.content).toBe('---\nid: many\n---\nm');
   }, PG_TEST_TIMEOUT);
 
-  it('refuses any other file tool with code database_space', async () => {
-    ok(await write('z.md', 'z'));
+  it('any other file tool answers as in every space: unzip of an archive that is not there is a 404', async () => {
     const unzip = await fay.tool('unzip', { branch: 'main', path: `${top}/z.zip`, destination: `${top}/out` });
-    expect(unzip.status).toBe(400);
-    expect(unzip.body).toMatchObject({ code: 'database_space', path: `${top}/z.zip` });
+    expect(unzip.status, JSON.stringify(unzip.body)).toBe(404);
     expect(await nodeAt('out')).toBeNull();
   }, PG_TEST_TIMEOUT);
 

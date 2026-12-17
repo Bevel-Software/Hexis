@@ -39,7 +39,7 @@ const PACKS: StarterPackSummary[] = [
 
 function mount(refreshFileTree = vi.fn(async () => null), refreshSpaces = vi.fn(async () => {})) {
   const onDone = vi.fn();
-  const spaces: SpacesState = { spaces: [], personal: [], mayManage: true, loading: false, known: true, refresh: refreshSpaces, put: () => {} };
+  const spaces: SpacesState = { spaces: [], mayManage: true, loading: false, known: true, refresh: refreshSpaces, put: () => {} };
   render(
     <AuthContext.Provider value={authValue()}>
       <SpacesContext.Provider value={spaces}>

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { Button, Surface, TextField } from '../../../shared/components';
 import { useAuth } from '../../auth';
@@ -64,7 +65,7 @@ export function NewSkillPanel({
 }: NewSkillPanelProps) {
   const { user } = useAuth();
   const reloadLibrary = useLibraryReload();
-  const { refresh: refreshSpaces } = useSpaces();
+  const { put: putSpace } = useSpaces();
   const navigate = useNavigate();
   const toast = useLibraryToast();
   const [name, setName] = useState('');
@@ -116,15 +117,13 @@ export function NewSkillPanel({
       onCreated();
       if (created.direct) {
         toast(`Created ${trimmed}: opening it.`, 'ok');
-        if (created.address) {
-          // A personal skill has the personal space's address; the space may have been made just now, so the list is read again.
-          void refreshSpaces();
-          navigate(created.address);
-        } else {
-          // Straight into the new skill's page, editor open: an empty SKILL.md
-          // is an invitation to write, not a page to admire.
-          navigate(urlForWorkspaceFile(created.workspacePath, created.branch), { state: { startEditing: true } });
-        }
+        // The personal space may have been made just now: the list has to hold
+        // it before the skill has an address, so the address is asked after
+        // the next draw.
+        if (created.space) flushSync(() => putSpace(created.space!));
+        // Straight into the new skill's page, editor open: an empty SKILL.md
+        // is an invitation to write, not a page to admire.
+        navigate(urlForWorkspaceFile(created.workspacePath, created.branch), { state: { startEditing: true } });
       } else {
         // A proposal has no page yet — the skill exists only on the author's
         // branch. It appears right here as an "In review" card (the pending

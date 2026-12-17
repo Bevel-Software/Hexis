@@ -100,8 +100,7 @@ describe.skipIf(!PG_ADMIN_URL)('a new deployment, two spaces of their own reposi
     }
   }, PG_TEST_TIMEOUT);
 
-  // becfa1dfb: open_page refuses what no chat may be shown, in its own words.
-  it('open_page of a path in no space is 404 space-not-found, and of a personal page 400', async () => {
+  it('open_page of a path in no space is 404 space-not-found, and of a personal page opens it', async () => {
     const nowhere = await p.admin.tool('open_page', { path: `${KB}/Nowhere/x.md` });
     expect(nowhere.status, JSON.stringify(nowhere.body)).toBe(404);
     expect(nowhere.body.kind).toBe('space-not-found');
@@ -109,11 +108,8 @@ describe.skipIf(!PG_ADMIN_URL)('a new deployment, two spaces of their own reposi
     const own = ok(await p.admin.call('POST', '/spaces/personal', { app: 'knowledge' }), 'personal space');
     const space = (own.space as { name: string }).name;
     ok(await p.admin.tool('write_file', { branch: 'main', path: `${KB}/${space}/mine.md`, content: 'my own page\n' }), 'write personal');
-    // read_file reads it, as the refusal says.
-    expect(String(ok(await p.admin.tool('read_file', { branch: 'main', path: `${KB}/${space}/mine.md` })).content)).toContain('my own page');
     const personal = await p.admin.tool('open_page', { path: `${KB}/${space}/mine.md` });
-    expect(personal.status, JSON.stringify(personal.body)).toBe(400);
-    expect(personal.body.error).toBe('A page of a personal space is not shown in a chat. Read it with read_file.');
+    expect(personal.status, JSON.stringify(personal.body)).toBe(200);
   }, PG_TEST_TIMEOUT);
 
   // bef2c7c9a: a folder of a space's default branch is walked through its nodes, as the tree is.

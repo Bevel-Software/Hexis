@@ -1,10 +1,7 @@
 import { branchLabel, inSameRepository, siblingBranch } from './branch-label';
 import { pathBelowKbDir, spaceHolding, type ReachableSpace } from './space-location';
-import type { SpaceApp, SpaceSummary } from '../services/spaces.api';
+import type { SpaceApp } from '../services/spaces.api';
 import { SPACE_APP_ROOT as APP_ROOTS } from '../../../shared/space-app-roots';
-
-/** A personal space, as far as an address needs it. */
-export type PersonalSpace = Pick<SpaceSummary, 'id' | 'app' | 'name'>;
 
 /**
  * The address of a file in the browser. It names the file's space:
@@ -64,8 +61,6 @@ const SKILLS_OWN_SEGMENTS = new Set(['teams', 'welcome', 'owned', 'yours', 'plug
 export interface SpaceAddresses {
   /** The spaces a person may open. */
   spaces: readonly ReachableSpace[];
-  /** The person's own personal spaces. They are on no branch and have an address of their own (`personal-space-address.ts`). */
-  personal: readonly PersonalSpace[];
   /** The folder of a workspace that holds the repository: the first segment of a workspace path. */
   kbDirName: string;
   /** The page of a node in no space, from how a file writes it (`Nodes/ticket/login-slow`). Only a distribution has such pages. */
@@ -77,16 +72,15 @@ export interface SpaceAddresses {
  * configuration before anything draws. The spaces arrive once a person is
  * signed in, and the shell draws no route before their first answer.
  */
-let current: SpaceAddresses = { spaces: [], personal: [], kbDirName: 'knowledge-base' };
+let current: SpaceAddresses = { spaces: [], kbDirName: 'knowledge-base' };
 
 /** Say what is known now. Builders are called while drawing, so they read this and take no list. */
 export function configureSpaceAddresses(next: Partial<SpaceAddresses>): void {
   const kbDirName = next.kbDirName || current.kbDirName;
   const spaces = next.spaces ?? current.spaces;
-  const personal = next.personal ?? current.personal;
   const outside = 'outside' in next ? next.outside : current.outside;
-  if (kbDirName === current.kbDirName && spaces === current.spaces && personal === current.personal && outside === current.outside) return;
-  current = { spaces, personal, kbDirName, ...(outside ? { outside } : {}) };
+  if (kbDirName === current.kbDirName && spaces === current.spaces && outside === current.outside) return;
+  current = { spaces, kbDirName, ...(outside ? { outside } : {}) };
 }
 
 export function currentSpaceAddresses(): SpaceAddresses {

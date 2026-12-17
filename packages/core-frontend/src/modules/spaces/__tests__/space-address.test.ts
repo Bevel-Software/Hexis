@@ -28,10 +28,13 @@ const space = (over: Partial<ReachableSpace>): ReachableSpace =>
     ...over,
   }) as ReachableSpace;
 
+/** The one branch of a space kept in the database. */
+const OWN_BRANCH = '~~5f0c1a52-3f0e-4c1b-9b7e-0a1b2c3d4e5f';
+
 const KNOWN: SpaceAddresses = {
   kbDirName: 'knowledge-base',
-  personal: [],
   spaces: [
+    space({ id: 'p1', name: "Ada's Knowledge", kind: 'personal', source: 'database', repositoryKey: null, defaultBranch: OWN_BRANCH, folder: '' }),
     space({ id: 'k1', name: 'KnowledgeBase', folder: 'KnowledgeBase' }),
     space({ id: 's1', app: 'skills', name: 'Skills', folder: 'Skills' }),
     space({ id: 's2', app: 'skills', name: 'Plugins', folder: 'Plugins' }),
@@ -64,6 +67,8 @@ const PLACES: Array<[what: string, branch: string, workspacePath: string, addres
   ],
   ['the root of such a space', '~community~release', 'knowledge-base/skills', '/skills-and-tools/Community'],
   ['a skill of the first repository', 'main', 'knowledge-base/Skills/deploy/SKILL.md', '/skills-and-tools/Skills/deploy/SKILL.md'],
+  ['a file of a personal space', OWN_BRANCH, 'knowledge-base/notes/Plan.md', "/knowledge/Ada's%20Knowledge/notes/Plan.md"],
+  ['the root of such a space', OWN_BRANCH, 'knowledge-base', "/knowledge/Ada's%20Knowledge"],
   ['a file in a draft of the first repository', 'ali/fix', 'knowledge-base/KnowledgeBase/Plan.md', '/knowledge/KnowledgeBase/Plan.md?draft=ali%2Ffix'],
   [
     'a file in a draft of another repository, said by the name a person knows',
@@ -102,7 +107,7 @@ describe('the address of a file names its space', () => {
     // A folder of another repository that its space does not cover.
     expect(spaceAddressOf('~community~release', 'knowledge-base/README.md', KNOWN)).toBeNull();
     // With no spaces known, nothing has an address.
-    expect(spaceAddressOf('main', 'knowledge-base/KnowledgeBase/x.md', { kbDirName: 'knowledge-base', spaces: [], personal: [] })).toBeNull();
+    expect(spaceAddressOf('main', 'knowledge-base/KnowledgeBase/x.md', { kbDirName: 'knowledge-base', spaces: [] })).toBeNull();
   });
 
   it('reads a space name without telling case apart, and builds it as the space spells it', () => {
@@ -124,7 +129,7 @@ describe('the address of a file names its space', () => {
     ]) {
       expect(parseSpaceAddress(pathname, '', KNOWN)).toBeNull();
     }
-    expect(parseSpaceAddress('/knowledge/KnowledgeBase/x.md', '', { kbDirName: 'knowledge-base', spaces: [], personal: [] })).toBeNull();
+    expect(parseSpaceAddress('/knowledge/KnowledgeBase/x.md', '', { kbDirName: 'knowledge-base', spaces: [] })).toBeNull();
   });
 
   it('tells the page of a plugin from a file of the space called Plugins by how it is spelled', () => {
@@ -137,7 +142,7 @@ describe('the address of a file names its space', () => {
 
   it("keeps one of the app's own pages when a space has taken its exact name", () => {
     const taken = space({ id: 'x', app: 'skills', name: 'plugins', source: 'hexis', repositoryKey: 'plugins-2', defaultBranch: '~plugins-2~main', folder: '' });
-    const known: SpaceAddresses = { kbDirName: 'knowledge-base', spaces: [taken], personal: [] };
+    const known: SpaceAddresses = { kbDirName: 'knowledge-base', spaces: [taken] };
     // The page wins: the address is not read as the space, and the space's files have no address.
     expect(parseSpaceAddress('/skills-and-tools/plugins/sales', '', known)).toBeNull();
     expect(spaceAddressOf('~plugins-2~main', 'knowledge-base/a.md', known)).toBeNull();

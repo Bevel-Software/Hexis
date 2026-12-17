@@ -82,7 +82,7 @@ beforeEach(() => {
 afterEach(() => configureSpaces(firstSpaces()));
 
 function Harness() {
-  const state: SpacesState = { spaces: SPACES, personal: [], mayManage: false, loading: false, known: true, refresh: async () => {}, put: () => {} };
+  const state: SpacesState = { spaces: SPACES, mayManage: false, loading: false, known: true, refresh: async () => {}, put: () => {} };
   const value = makeWorkspaceFixture({ kbDirName: KB, workspaceBranch: MAIN, workspaceId: encodeURIComponent(MAIN), fileTree: TREE, setPersistenceBranch: vi.fn(), hasUnsavedFileChanges: false });
   return (
     <MemoryRouter initialEntries={['/skills-and-tools/Team%20Tools']}>

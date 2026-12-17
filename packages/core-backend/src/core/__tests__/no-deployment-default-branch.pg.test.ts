@@ -139,16 +139,14 @@ describe.skipIf(!PG_ADMIN_URL)('a deployment from before spaces: a call naming m
     expect(opened.body.error).toBe(read.body.error);
   }, PG_TEST_TIMEOUT);
 
-  // Was pinned as "reads it, and answers branch ''". Decided otherwise in
-  // becfa1dfb: no chat is shown a page of a personal space; read_file reads it.
-  it('open_page of a page of a personal space is refused: read it with read_file', async () => {
+  it('open_page opens a page of a personal space as it opens any page', async () => {
     const own = await p.admin.call('POST', '/spaces/personal', { app: 'knowledge' });
     expect(own.status, JSON.stringify(own.body)).toBeLessThan(300);
     const space = (own.body.space as { name: string }).name;
     ok(await p.admin.tool('write_file', { branch: 'main', path: `${KB}/${space}/mine.md`, content: 'my own page\n' }));
     const opened = await p.admin.tool('open_page', { path: `${KB}/${space}/mine.md` });
-    expect(opened.status, JSON.stringify(opened.body)).toBe(400);
-    expect(opened.body.error).toBe('A page of a personal space is not shown in a chat. Read it with read_file.');
+    expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+    expect(JSON.stringify(opened.body)).toContain('my own page');
     expect(String(ok(await p.admin.tool('read_file', { branch: 'main', path: `${KB}/${space}/mine.md` })).content)).toContain('my own page');
   }, PG_TEST_TIMEOUT);
 

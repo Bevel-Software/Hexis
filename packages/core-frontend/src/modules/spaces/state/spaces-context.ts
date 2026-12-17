@@ -5,8 +5,6 @@ import type { ReachableSpace } from '../utils/space-location';
 export interface SpacesState {
   /** The spaces this person may open, in both apps. Empty while loading, and when the list could not be read. */
   spaces: readonly ReachableSpace[];
-  /** This person's own personal spaces: at most one per app. Kept in the database, and shown to nobody else. */
-  personal: readonly SpaceSummary[];
   /** Whether this person may make, change and remove spaces. */
   mayManage: boolean;
   /** True until the first answer, or the first failure. */
@@ -30,7 +28,6 @@ export interface SpacesState {
  */
 const NO_SPACES: SpacesState = {
   spaces: [],
-  personal: [],
   mayManage: false,
   loading: false,
   known: false,

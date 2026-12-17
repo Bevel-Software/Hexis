@@ -45,7 +45,6 @@ import {
 import { registerVersionControlTools } from '../modules/version-control/agent-tools/version-control.tools.js';
 import { changeRequestScope, registerChangeRequestReadTools } from '../modules/version-control/agent-tools/change-request-read.tools.js';
 import { createOnboardingRoutes } from '../modules/onboarding/onboarding.routes.js';
-import { ToolError } from '../modules/tool-helpers/index.js';
 import { registerWorkspaceTools } from '../modules/workspace/workspace.tools.js';
 import { registerAgentGuideTool } from '../modules/agent-guide/index.js';
 import { RECOVERY_BOT_EMAIL } from '../modules/version-control/recovery-bot.js';
@@ -863,11 +862,11 @@ export async function createCoreServer(
       return answer.slice(0, WANTED);
     },
   }));
-  // The files of a personal space, for its owner: the same storage the file tools reach.
+  // The deleted files of a space kept in the database.
   app.use('/api/spaces', core.authMiddleware, createSpaceFilesRoutes({
     files: core.spaces.files,
-    versions: core.spaces.versions,
     spaces: () => core.spaces.directory.spaces(),
+    access: core.accessControl,
   }));
   // The file an id names and the id a file declares: what makes a link by id, and an address by id, work.
   app.use('/api', core.authMiddleware, createNodeIdRoutes({

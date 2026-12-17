@@ -18,7 +18,7 @@ import {
 const A_MAIN = '~alpha~main';
 const B_MAIN = '~beta~trunk';
 
-const known = (spaces: SpaceAddresses['spaces']): SpaceAddresses => ({ spaces, personal: [], kbDirName: 'knowledge-base' });
+const known = (spaces: SpaceAddresses['spaces']): SpaceAddresses => ({ spaces, kbDirName: 'knowledge-base' });
 
 const twoRepositories = known([
   spaceFixture({ id: 'a1', name: 'Handbook', repositoryKey: 'alpha', defaultBranch: A_MAIN }),

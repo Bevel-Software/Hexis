@@ -263,71 +263,12 @@ export async function createSpace(request: CreateSpaceRequest): Promise<SpaceSum
   return spaceOf((await handleApiResponse<{ space: SpaceSummary }>(res)).space);
 }
 
-/** The person's own space of an app, made when they have none. Kept in the database, and theirs alone. */
+/** The person's own space of an app, made when they have none. Kept in the database, and closed to others until they share it. */
 export async function ensurePersonalSpace(app: SpaceApp): Promise<SpaceSummary> {
   const res = await authFetch('/api/spaces/personal', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ app }) });
   return spaceOf((await handleApiResponse<{ space: SpaceSummary }>(res)).space);
 }
 
-/** One entry of a folder of a personal space. `path` is inside the space. */
-export interface PersonalEntry {
-  name: string;
-  path: string;
-  type: 'file' | 'directory';
-  size: number | null;
-  updatedAt: string;
-}
-
-/** One earlier version of a file of a personal space. */
-export interface PersonalVersion {
-  version: number;
-  deleted: boolean;
-  savedAt: string;
-}
-
-const filesUrl = (spaceId: string, route: string, path?: string): string =>
-  `/api/spaces/${encodeURIComponent(spaceId)}/${route}${path === undefined ? '' : `?path=${encodeURIComponent(path)}`}`;
-
-/** The files and folders directly in a folder of a personal space. `''` is its top. */
-export async function listPersonalFiles(spaceId: string, folder: string): Promise<PersonalEntry[]> {
-  return (await handleApiResponse<{ entries: PersonalEntry[] }>(await authFetch(filesUrl(spaceId, 'files', folder)))).entries;
-}
-
-export async function readPersonalFile(spaceId: string, path: string): Promise<{ content: string; version: number }> {
-  return handleApiResponse(await authFetch(filesUrl(spaceId, 'file', path)));
-}
-
-/** Save a file. The text it held before is kept as a version. */
-export async function savePersonalFile(spaceId: string, path: string, content: string): Promise<void> {
-  const res = await authFetch(filesUrl(spaceId, 'file'), { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify({ path, content }) });
-  if (!res.ok) throw await refusalOf(res);
-}
-
-export async function makePersonalFolder(spaceId: string, path: string): Promise<void> {
-  const res = await authFetch(filesUrl(spaceId, 'folder'), { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ path }) });
-  if (!res.ok) throw await refusalOf(res);
-}
-
-/** Move or rename a file or a folder inside the space. */
-export async function movePersonalEntry(spaceId: string, from: string, to: string): Promise<void> {
-  const res = await authFetch(filesUrl(spaceId, 'move'), { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ from, to }) });
-  if (!res.ok) throw await refusalOf(res);
-}
-
-/** Remove a file, or a folder with everything in it. */
-export async function removePersonalEntry(spaceId: string, path: string): Promise<void> {
-  const res = await authFetch(filesUrl(spaceId, 'file', path), { method: 'DELETE' });
-  if (!res.ok) throw await refusalOf(res);
-}
-
-/** The earlier versions of a file, newest first. */
-export async function listPersonalVersions(spaceId: string, path: string): Promise<PersonalVersion[]> {
-  return (await handleApiResponse<{ versions: PersonalVersion[] }>(await authFetch(filesUrl(spaceId, 'versions', path)))).versions;
-}
-
-export async function readPersonalVersion(spaceId: string, path: string, version: number): Promise<string> {
-  return (await handleApiResponse<{ content: string }>(await authFetch(filesUrl(spaceId, `versions/${version}`, path)))).content;
-}
 
 /** One file found by its name: the space it is in and its path there. */
 export interface FoundFile {
@@ -344,22 +285,23 @@ export async function findFilesInSpaces(text: string, app: SpaceApp): Promise<Fo
   return (await handleApiResponse<{ files: FoundFile[] }>(await authFetch(url))).files;
 }
 
-/** A file removed from a personal space that can still be brought back. */
-export interface PersonalRemoved {
+/** A file deleted from a space kept in the database that can still be brought back. */
+export interface DeletedFile {
   id: string;
   path: string;
   name: string;
   removedAt: string;
 }
 
-/** The removed files of a personal space, last removed first. */
-export async function listPersonalRemoved(spaceId: string): Promise<PersonalRemoved[]> {
-  return (await handleApiResponse<{ removed: PersonalRemoved[] }>(await authFetch(filesUrl(spaceId, 'removed')))).removed;
+/** The deleted files of a space kept in the database, last deleted first. */
+export async function listDeletedFiles(spaceId: string): Promise<DeletedFile[]> {
+  const res = await authFetch(`/api/spaces/${encodeURIComponent(spaceId)}/removed`);
+  return (await handleApiResponse<{ removed: DeletedFile[] }>(res)).removed;
 }
 
-/** Bring a removed file back where it was, with its versions. */
-export async function restorePersonalRemoved(spaceId: string, id: string): Promise<void> {
-  const res = await authFetch(filesUrl(spaceId, `removed/${encodeURIComponent(id)}/restore`), { method: 'POST' });
+/** Bring a deleted file back where it was, with its versions. */
+export async function restoreDeletedFile(spaceId: string, id: string): Promise<void> {
+  const res = await authFetch(`/api/spaces/${encodeURIComponent(spaceId)}/removed/${encodeURIComponent(id)}/restore`, { method: 'POST' });
   if (!res.ok) throw await refusalOf(res);
 }
 

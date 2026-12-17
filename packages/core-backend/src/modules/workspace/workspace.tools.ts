@@ -1,5 +1,5 @@
 import nodeFs from 'node:fs/promises';
-import { dirname as pathDirname, isAbsolute, join, relative, sep } from 'node:path';
+import { dirname as pathDirname, isAbsolute, join, posix, relative, sep } from 'node:path';
 import AdmZip from 'adm-zip';
 import type { Router, RequestHandler } from 'express';
 import type { LocalFilesystem } from '@mastra/core/workspace';
@@ -3021,6 +3021,8 @@ export function registerWorkspaceTools(
       const open = !decided && !truncated && writable && policyAllows;
       const out: Record<string, unknown> = {
         ...stat,
+        // The top of a space is named as the space, not as the folder its repository keeps it in.
+        name: posix.basename(ctx.spacePaths?.outward(p.replace(/\/+$/, '')) ?? p),
         managed,
         movable: open && !managed,
         // delete_folder also refuses a folder holding a link.

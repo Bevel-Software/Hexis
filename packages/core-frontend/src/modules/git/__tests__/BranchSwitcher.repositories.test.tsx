@@ -63,7 +63,6 @@ function makeGit(): GitContextValue {
 
 const spacesState: SpacesState = {
   spaces: SPACES,
-  personal: [],
   mayManage: false,
   loading: false,
   known: true,
@@ -71,10 +70,10 @@ const spacesState: SpacesState = {
   put: () => {},
 } as unknown as SpacesState;
 
-function Providers({ children }: { children: React.ReactNode }) {
+function Providers({ children, at = '/knowledge/Handbook?draft=alice%2Ffix' }: { children: React.ReactNode; at?: string }) {
   const ws = { workspaceId: encodeURIComponent(B_DRAFT), openFilePath: null } as unknown as WorkspaceContextValue;
   return (
-    <MemoryRouter initialEntries={['/knowledge/Handbook?draft=alice%2Ffix']}>
+    <MemoryRouter initialEntries={[at]}>
       <ConfirmProvider>
         <AuthContext.Provider value={auth}>
           <WorkspaceContext.Provider value={ws}>
@@ -118,6 +117,20 @@ describe('BranchSwitcher on a draft of repository B', () => {
     expect(aRow).not.toHaveTextContent(/default/i);
     expect(aRow.className).not.toContain('bg-emerald-50');
   });
+});
+
+it('BranchSwitcher is not there in a space kept in the database, which has no drafts', () => {
+  const own = spaceFixture({
+    id: 'sp-own', name: 'Alice', kind: 'personal', source: 'database',
+    repositoryKey: null, defaultBranch: '~~5f0c1a52-3f0e-4c1b-9b7e-0a1b2c3d4e5f', folder: '',
+  });
+  configureSpaces([...SPACES, own]);
+  render(
+    <Providers at="/knowledge/Alice/notes.md">
+      <BranchSwitcher />
+    </Providers>,
+  );
+  expect(screen.queryByRole('button')).toBeNull();
 });
 
 describe('OpenChangeRequestDialog on a draft of repository B', () => {

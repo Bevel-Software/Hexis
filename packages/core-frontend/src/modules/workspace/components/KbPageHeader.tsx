@@ -60,6 +60,8 @@ export interface KbPageHeaderProps {
    * false flickers the button out on every file open.
    */
   canWrite: boolean | null;
+  /** False in a space with no change requests: a reader is offered no way to write there. */
+  canPropose?: boolean;
   editMode: boolean;
   /** "Loading…" while the lock is acquired. */
   entering: boolean;
@@ -166,6 +168,7 @@ export function KbPageHeader({
   path,
   kbDirName,
   canWrite,
+  canPropose = true,
   editMode,
   entering,
   proposeMode,
@@ -239,7 +242,7 @@ export function KbPageHeader({
   // `canWrite === false`, never the in-flight null), the page offers the
   // review path instead. Same gates otherwise — same tab, no agent review.
   const showPropose =
-    !writeActionInPane && canWrite === false && !isReviewingPending && activeTab === 'content';
+    !writeActionInPane && canPropose && canWrite === false && !isReviewingPending && activeTab === 'content';
 
   return (
     // The shared header band: the same height as the sidebar's header row,

@@ -12,8 +12,8 @@ export interface PersonalSpaceErasureDeps {
 
 /**
  * The slice of account erasure (an `IErasureParticipant`, see the auth
- * module) for a person's personal spaces. Nobody else could ever open them
- * (D118), so nothing in them is kept: the files with their earlier versions,
+ * module) for a person's personal spaces. They are the person's, shared with
+ * others or not, so nothing in them is kept: the files with their earlier versions,
  * the ones in the bin, and the record of their access rules, which names the
  * space after its person. A space made while the erasure runs is not seen
  * here: the deletion of the account then fails on it, nothing is changed, and

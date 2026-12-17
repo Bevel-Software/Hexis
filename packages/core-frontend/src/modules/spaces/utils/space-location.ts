@@ -4,9 +4,14 @@ import { inSameRepository } from './branch-label';
 /** A space whose files can be read: it has a branch to read them on. */
 export type ReachableSpace = SpaceSummary & { defaultBranch: string };
 
-/** Whether the space can be opened. A space with no repository cannot yet, and is not listed. */
+/** Whether the space can be opened. One whose branch is not known yet cannot, and is not listed. */
 export function isReachable(space: SpaceSummary): space is ReachableSpace {
-  return space.source !== 'database' && typeof space.defaultBranch === 'string' && space.defaultBranch !== '';
+  return typeof space.defaultBranch === 'string' && space.defaultBranch !== '';
+}
+
+/** Whether this person may change the space's settings: a personal space its owner, any other whoever manages spaces. */
+export function mayChangeSpace(space: Pick<SpaceSummary, 'kind' | 'owned'>, mayManage: boolean): boolean {
+  return space.kind === 'personal' ? space.owned : mayManage;
 }
 
 /** The spaces of one app, in the order the server gave them. */

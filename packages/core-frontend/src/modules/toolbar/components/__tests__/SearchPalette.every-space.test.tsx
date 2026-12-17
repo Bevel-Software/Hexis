@@ -16,7 +16,6 @@ import { SpacesContext, type SpacesState } from '../../../spaces/state/spaces-co
 import type { FoundFile, SpaceSummary } from '../../../spaces/services/spaces.api';
 import type { ReachableSpace } from '../../../spaces/utils/space-location';
 import { addressInSpace } from '../../../spaces/utils/space-address';
-import { personalSpaceAddress } from '../../../spaces/utils/personal-space-address';
 import { ActiveAppIdContext, AppRegistryContext, makeRegistry, type AppDef } from '../../../../core/registry';
 
 /**
@@ -59,7 +58,7 @@ const summary = (s: Partial<SpaceSummary> & Pick<SpaceSummary, 'id' | 'name'>): 
 });
 const HERE = summary({ id: 'kb', name: 'KnowledgeBase', source: 'mirror', repositoryKey: 'primary', defaultBranch: ON_SCREEN, folder: 'KnowledgeBase' }) as ReachableSpace;
 const SALES = summary({ id: 'sales', name: 'Sales Handbook', repositoryKey: 'sales-handbook', defaultBranch: '~sales-handbook~main' }) as ReachableSpace;
-const MINE = summary({ id: 'mine', name: "Juan's Knowledge", kind: 'personal', source: 'database', owned: true });
+const MINE = summary({ id: 'mine', name: "Juan's Knowledge", kind: 'personal', source: 'database', owned: true, defaultBranch: '~~5f0c1a52-3f0e-4c1b-9b7e-0a1b2c3d4e5f' }) as ReachableSpace;
 
 const found = (spaceId: string, space: string, path: string): FoundFile => ({ spaceId, space, app: 'knowledge', path, name: path.split('/').pop()! });
 const SALES_GUIDE = found('sales', 'Sales Handbook', 'Deals/Pricing guide.md');
@@ -74,7 +73,7 @@ function LocationProbe() {
 function renderPalette() {
   const git = { status: { branch: ON_SCREEN, hasUpstream: true, unmergedFromUpstream: false } } as unknown as GitContextValue;
   const admin: AdminContextValue = { isAdmin: false, isAdminLoading: false, unreadCount: 0, lastSeen: null, markSeen: () => {}, refresh: () => {} };
-  const spaces: SpacesState = { spaces: [HERE, SALES], personal: [MINE], mayManage: false, loading: false, known: true, refresh: async () => {}, put: () => {} };
+  const spaces: SpacesState = { spaces: [HERE, SALES, MINE], mayManage: false, loading: false, known: true, refresh: async () => {}, put: () => {} };
   const apps: AppDef[] = [{ id: 'knowledge', label: 'Knowledge', path: '/knowledge', order: 10, element: <></> }];
   return render(
     <MemoryRouter initialEntries={['/knowledge/KnowledgeBase']}>
@@ -168,14 +167,14 @@ describe('SearchPalette: pages of every space', () => {
     expect(screen.getByTestId('location').textContent).toBe(addressInSpace(SALES, 'Deals/Pricing guide.md'));
   });
 
-  it('opens a hit in the own personal space at its personal address', async () => {
+  it('opens a hit in a personal space at its address, as in any space', async () => {
     api.find.mockResolvedValue([MY_NOTE]);
     const user = await open();
     await user.type(input(), 'pricing mine');
     const row = await screen.findByRole('option', { name: /Pricing mine/ });
     expect(row.textContent).toContain("Juan's Knowledge / notes");
     await user.click(row);
-    expect(screen.getByTestId('location').textContent).toBe(personalSpaceAddress('knowledge', 'notes/Pricing mine.md'));
+    expect(screen.getByTestId('location').textContent).toBe(addressInSpace(MINE, 'notes/Pricing mine.md'));
   });
 
   it('leaves the local rows as they are when the request fails', async () => {

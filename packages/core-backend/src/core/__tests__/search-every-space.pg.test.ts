@@ -61,12 +61,13 @@ describe.skipIf(!PG_ADMIN_URL)('search every space: GET /api/spaces/files', () =
     bob = await p.person('bob@example.com', 'Bob Other');
     gusSpace = ((ok(await gus.call('POST', '/spaces/personal', { app: 'knowledge' })).space) as { id: string }).id;
     bobSpace = ((ok(await bob.call('POST', '/spaces/personal', { app: 'knowledge' })).space) as { id: string }).id;
+    const at = (space: string) => `/workspace/${encodeURIComponent(`~~${space}`)}`;
     const put = async (who: Person, space: string, path: string, content = 'x') =>
-      ok(await who.call('PUT', `/spaces/${space}/file`, { path, content }));
+      ok(await who.call('PUT', `${at(space)}/file?path=${encodeURIComponent(`knowledge-base/${path}`)}`, { content }));
     await put(gus, gusSpace, 'mine/Quokka Mine.md');
     await put(gus, gusSpace, 'Quokka Gone.md');
-    ok(await gus.call('DELETE', `/spaces/${gusSpace}/file?path=${encodeURIComponent('Quokka Gone.md')}`));
-    expect((await gus.call('POST', `/spaces/${gusSpace}/folder`, { path: 'Quokka Dir' })).status).toBe(201);
+    ok(await gus.call('DELETE', `${at(gusSpace)}/file?path=${encodeURIComponent('knowledge-base/Quokka Gone.md')}`));
+    ok(await gus.call('POST', `${at(gusSpace)}/directory`, { path: 'knowledge-base/Quokka Dir' }));
     await put(gus, gusSpace, '100% sure.md');
     await put(gus, gusSpace, '100x sure.md');
     await put(gus, gusSpace, 'a_b note.md');

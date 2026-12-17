@@ -1,4 +1,6 @@
 import { resolveDeclaredId } from '../../shared/frontmatter-id.js';
+import { databaseSpaceRef } from '../../shared/workspace-id.js';
+import type { IAccessControl } from '../access/index.js';
 import type { NodeRecord } from '../nodes/index.js';
 import type { SpaceFiles } from '../space-files/index.js';
 import type { SpaceView } from '../spaces/index.js';
@@ -8,10 +10,11 @@ import { isSafeSkillName, parseSkillFrontmatter } from './skills.service.js';
 /**
  * A person's own skills: those in their personal Skills & Tools space (D121).
  *
- * That space is kept in the database, not in a repository, and is its
- * owner's alone. So its skills are no part of the released catalogue, which
- * is one set for everyone, read from the repositories. They are read here,
- * for one person at a time, and joined to what that person is answered.
+ * That space is kept in the database, not in a repository. So its skills are
+ * no part of the released catalogue, which is one set for everyone, read
+ * from the repositories. They are read here, for one person at a time, and
+ * joined to what that person is answered: the skills of their own space, and
+ * of the personal spaces others share with them.
  *
  * A skill is a folder of the space that holds a `SKILL.md`, at any depth, as
  * in every other space. What lies below it is the skill's own files, never a
@@ -38,6 +41,8 @@ export interface PersonalSkillsDeps {
   files: Pick<SpaceFiles, 'filesBelow'>;
   /** The id of the account with this address; null when there is none. */
   userIdOf(email: string): Promise<string | null>;
+  /** The rules of the spaces: an owner may share theirs, or a folder of it. */
+  access: Pick<IAccessControl, 'readsWithin' | 'canReadBatch'>;
 }
 
 const SKILL_FILE = 'SKILL.md';
@@ -47,15 +52,29 @@ const folderOf = (path: string): string => (path.includes('/') ? path.slice(0, p
 export class PersonalSkills {
   constructor(private readonly deps: PersonalSkillsDeps) {}
 
-  /** The skills of this person's personal Skills & Tools space, by name; none when they have no such space. */
+  /**
+   * The skills this person may read in the personal Skills & Tools spaces,
+   * by name: those of their own, and those others share with them. A name
+   * two of them claim is their own skill's, else the first space's by name.
+   */
   async of(userEmail: string): Promise<PersonalSkill[]> {
-    const candidates = this.deps.spaces().filter((space) => space.app === 'skills' && space.kind === 'personal' && space.repositoryKey === null);
+    const candidates = this.deps.spaces().filter((space) => space.app === 'skills' && space.repositoryKey === null);
     if (candidates.length === 0) return [];
     const userId = await this.deps.userIdOf(userEmail);
-    const space = userId === null ? undefined : candidates.find((candidate) => candidate.ownerUserId === userId);
-    if (!space) return [];
+    const own = (space: SpaceView): number => (userId !== null && space.ownerUserId === userId ? 0 : 1);
+    const out: PersonalSkill[] = [];
+    const taken = new Set<string>();
+    for (const space of [...candidates].sort((a, b) => own(a) - own(b) || a.name.localeCompare(b.name))) {
+      if (!(await this.deps.access.readsWithin(userEmail, space.id))) continue;
+      out.push(...(await this.inSpace(space, userEmail, taken)));
+    }
+    return out.sort((a, b) => a.summary.name.localeCompare(b.summary.name));
+  }
 
-    const nodes = await this.deps.files.filesBelow(space.id, '');
+  private async inSpace(space: SpaceView, userEmail: string, taken: Set<string>): Promise<PersonalSkill[]> {
+    const all = (await this.deps.files.filesBelow(space.id, '')).filter((node) => node.path !== null);
+    const readable = await this.deps.access.canReadBatch(databaseSpaceRef(space.id), userEmail, all.map((node) => node.path!));
+    const nodes = all.filter((node) => readable.get(node.path!) === true);
     // Shortest folder first: a `SKILL.md` below a skill's folder is that skill's file.
     const skillFolders = nodes
       .filter((node) => node.name === SKILL_FILE && node.path !== null)
@@ -67,7 +86,6 @@ export class PersonalSkills {
     }
 
     const out: PersonalSkill[] = [];
-    const taken = new Set<string>();
     for (const root of roots.sort()) {
       const inside = (node: NodeRecord): boolean => root === '' || node.path!.startsWith(`${root}/`);
       const below = (node: NodeRecord): string => (root === '' ? node.path! : node.path!.slice(root.length + 1));
@@ -94,6 +112,6 @@ export class PersonalSkills {
         read: (file) => texts.get(file) ?? null,
       });
     }
-    return out.sort((a, b) => a.summary.name.localeCompare(b.summary.name));
+    return out;
   }
 }

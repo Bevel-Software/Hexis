@@ -843,7 +843,7 @@ describe('LibraryRoutes: spaces', () => {
 
   /** `known`: whether the list was read (D114); an unread list draws the sidebar of before spaces. */
   function renderWithSpaces(path: string, spaces: ReachableSpace[], mayManage = false, fileTree?: FileTreeEntry, known = true) {
-    const state: SpacesState = { spaces, personal: [], mayManage, loading: false, known, refresh: async () => {}, put: () => {} };
+    const state: SpacesState = { spaces, mayManage, loading: false, known, refresh: async () => {}, put: () => {} };
     // As the spaces provider does with each list: these are the spaces an address can name.
     configureSpaces(spaces);
     return render(

@@ -22,6 +22,7 @@ import {
   branchLabel as nameOf,
   currentSpaceAddresses,
   defaultBranchNear,
+  hasDrafts,
   inSameRepository,
   siblingBranch,
   spaceOfRepository,
@@ -354,6 +355,8 @@ export function BranchSwitcher() {
       }
       return a.name.localeCompare(b.name);
     });
+
+  if (!hasDrafts(urlBranch)) return null;
 
   return (
     <div ref={ref} className="relative min-w-0">

@@ -17,7 +17,8 @@ import {
 import { useSpaces } from '../state/spaces-context';
 import { useSpaceLocation } from '../hooks/useSpaceLocation';
 import { addressInSpace } from '../utils/space-address';
-import { isReachable, spaceRootPath, type ReachableSpace } from '../utils/space-location';
+import { isReachable, mayChangeSpace, spaceRootPath, type ReachableSpace } from '../utils/space-location';
+import { DeletedFiles } from './DeletedFiles';
 import { MirrorSyncFields, Optional, SPACE_INPUT, SPACE_SELECT, SpaceFieldRow } from './MirrorSyncFields';
 import { DEFAULT_MIRROR_SYNC, tokenWasRefused, type MirrorSync } from '../utils/mirror-sync';
 import { SpaceMark } from './SpaceList';
@@ -36,15 +37,16 @@ export interface SpaceSettingsPageProps {
  * kept, how a mirror syncs, who may open it (the Share button opens the
  * access dialog on the space's root folder), and removing it.
  *
- * Only for a person who may manage spaces. Anyone else who follows a link
- * here reads why not.
+ * For a person who may manage spaces, and for a personal space its owner.
+ * Anyone else who follows a link here reads why not.
  */
 export function SpaceSettingsPage({ spaceId, onClose, onRemoved }: SpaceSettingsPageProps) {
   const { spaces, mayManage, loading } = useSpaces();
   const space = spaces.find((s) => s.id === spaceId) ?? null;
   if (loading) return <p className="py-16 text-center text-ui text-ink-faint">Loading the space…</p>;
   if (!space) return <Notice onClose={onClose}>There is no such space, or you may not open it.</Notice>;
-  if (!mayManage) {
+  if (!mayChangeSpace(space, mayManage)) {
+    if (space.kind === 'personal') return <Notice onClose={onClose}>Only its owner can change a personal space.</Notice>;
     return (
       <Notice onClose={onClose}>
         Changing a space needs the &quot;Create Spaces&quot; role. An admin can give it to you under App roles.
@@ -96,6 +98,7 @@ function SettingsForm({
   const location = useLocation();
   const navigate = useNavigate();
   const mirror = space.mirror;
+  const inDatabase = space.source === 'database';
   const [name, setName] = useState(space.name);
   const [description, setDescription] = useState(space.description);
   const [app, setApp] = useState<SpaceApp>(space.app);
@@ -319,6 +322,8 @@ function SettingsForm({
           }}
         />
       </SpaceFieldRow>
+      {/* A person has one personal space per app, so it stays in its own; and it has no repository to choose. */}
+      {!inDatabase && (
       <SpaceFieldRow label="App" htmlFor={appId}>
         <select
           id={appId}
@@ -337,7 +342,19 @@ function SettingsForm({
           ))}
         </select>
       </SpaceFieldRow>
+      )}
 
+      {inDatabase ? (
+        <>
+          <h2 className={SECTION}>Deleted files</h2>
+          <p className={HINT}>
+            This space is kept in the platform&apos;s database. It has no drafts and no change requests: a change applies at once,
+            and the earlier version is kept.
+          </p>
+          <DeletedFiles spaceId={space.id} />
+        </>
+      ) : (
+        <>
       <h2 className={SECTION}>Where the content is kept</h2>
       <p className={HINT}>Readers and agents see no difference between the two. You can change this later.</p>
       <div role="radiogroup" aria-label="Where the content is kept" className="mb-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -364,6 +381,8 @@ function SettingsForm({
           }}
         />
       </div>
+        </>
+      )}
 
       {staysMirror && mirror && (
         <>

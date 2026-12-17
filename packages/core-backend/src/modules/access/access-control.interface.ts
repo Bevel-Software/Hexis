@@ -197,6 +197,13 @@ export interface IAccessControl {
     node: { id: string; kind: string; spaceId: string | null; path: string | null; name: string },
   ): Promise<boolean>;
 
+  /**
+   * Whether the rules of a space let `userEmail` read anything in it: its
+   * top, or a folder or file that has rules of its own. Asked before the
+   * files of many spaces are looked at.
+   */
+  readsWithin(userEmail: string, spaceId: string): Promise<boolean>;
+
   eligibleOwners(workspaceId: string, relativePath: string): Promise<HolderList>;
 
   /** The holders of `write`: who can approve a change to the path. Owners are included. */

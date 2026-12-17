@@ -437,6 +437,17 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       expect(checkConnection).not.toHaveBeenCalled();
     });
 
+    it('starts open to the person who makes it, with a new repository and with one that is known already', async () => {
+      const { service } = build();
+      const creator = { createdBy: null, creatorEmail: ' Mia@Example.com ' };
+      const guides = await service.create({ app: 'knowledge', name: 'Guides', mirror: { ...mirror, folder: 'guides' }, ...creator });
+      const skills = await service.create({ app: 'skills', name: 'Team Skills', mirror: { url: mirror.url, folder: 'skills' }, ...creator });
+      const calls = grantOwner.mock.calls as unknown as Array<[string, { email: string }]>;
+      expect(calls.map(([spaceId, { email }]) => [spaceId, email])).toEqual([[guides.id, 'mia@example.com'], [skills.id, 'mia@example.com']]);
+      expect(ownerGranted).toHaveBeenCalledWith(guides.id);
+      expect(ownerGranted).toHaveBeenCalledWith(skills.id);
+    });
+
     it('lets two spaces be two folders of one repository, on its one branch', async () => {
       const { service, repositories } = build();
       await service.create({ app: 'knowledge', name: 'Guides', mirror: { ...mirror, folder: 'guides' } });

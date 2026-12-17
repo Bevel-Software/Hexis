@@ -85,7 +85,7 @@ export function myPluginDescription(): string {
     '`<skillsDir>/<skill-name>/SKILL.md` with the file tools, opening with the Agent Skills frontmatter ' +
     '(`name`, `description`, and `metadata.version` such as `"1.0.0"`), and a tool as a `.tool` file. ' +
     'No drafts: a change applies at once. No MCP servers: those need a plugin. ' +
-    'Readable only by its owner, not even admins. Idempotent.'
+    'Readable only by its owner, not even admins, until the owner shares it. Idempotent.'
   );
 }
 
@@ -99,7 +99,7 @@ export function myKnowledgeFolderDescription(): string {
   return (
     "The caller's personal space for knowledge, created on first use: where anything the person calls private goes, " +
     'without asking them where. Write there with the file tools. No drafts: a change applies at once, and the ' +
-    'earlier text is kept as a version. Text files only. Readable only by its owner, not even admins. ' +
+    'earlier text is kept as a version. Text files only. Readable only by its owner, not even admins, until the owner shares it. ' +
     "Returns `path` (the space's name: the first part of every path into it) and `created`. " +
     'Skills and tools go in `my_plugin`, not here. Idempotent.'
   );

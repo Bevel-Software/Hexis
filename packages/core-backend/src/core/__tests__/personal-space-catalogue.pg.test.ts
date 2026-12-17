@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
-import { databaseSpaceWorkspaceId, workspaceIdForBranch } from '../../shared/workspace-id.js';
+import { databaseSpaceRef, workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { KB, MAKER_EMAIL, startPersonalPlatform, type Answer, type Person, type PersonalPlatform } from './personal-platform.js';
 
 /**
@@ -35,7 +35,7 @@ describe.skipIf(!PG_ADMIN_URL)('a personal Skills & Tools space in the catalogue
     expect(made.status, JSON.stringify(made.body)).toBe(200);
     mine = made.body as unknown as Space;
     spaceId = (await p.core.spaces.service.personalOf(ada.id, 'skills'))!.id;
-    ws = databaseSpaceWorkspaceId(spaceId);
+    ws = databaseSpaceRef(spaceId);
   }, PG_TEST_TIMEOUT);
   afterAll(async () => {
     await p?.stop();
@@ -91,11 +91,11 @@ describe.skipIf(!PG_ADMIN_URL)('a personal Skills & Tools space in the catalogue
     }, PG_TEST_TIMEOUT);
 
     it('fails the question for an id that names no live space, and for a space removed', async () => {
-      await expect(p.core.accessControl.canRead(databaseSpaceWorkspaceId('00000000-0000-0000-0000-000000000000'), ada.email, 'x')).rejects.toThrow();
+      await expect(p.core.accessControl.canRead(databaseSpaceRef('00000000-0000-0000-0000-000000000000'), ada.email, 'x')).rejects.toThrow();
       const gone = await p.person('gone@example.com', 'Gone Soon');
       ok(await gone.toolAt('/plugins/personal-space', {}));
       const goneId = (await p.core.spaces.service.personalOf(gone.id, 'skills'))!.id;
-      const goneWs = databaseSpaceWorkspaceId(goneId);
+      const goneWs = databaseSpaceRef(goneId);
       expect(await p.core.accessControl.canRead(goneWs, gone.email, 'x.tool')).toBe(true);
       expect((await gone.call('DELETE', `/spaces/${goneId}`)).status).toBe(204);
       await expect(p.core.accessControl.canRead(goneWs, gone.email, 'x.tool')).rejects.toThrow();

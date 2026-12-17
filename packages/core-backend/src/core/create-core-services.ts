@@ -9,7 +9,7 @@ import type { SignalTopic } from '../contracts/state/index.js';
 // eslint-disable-next-line no-restricted-imports
 import { configureBranchModel, configureKbLayout, ownDraftPrefixFor } from '@bevel-software/platform-shared';
 import { workerSizingFromEnv, type TenantConfig } from '../core-config.js';
-import { sql } from 'drizzle-orm';
+import { inArray, sql } from 'drizzle-orm';
 import { DEFAULT_DB_SCHEMA, assertSearchPath } from '../modules/database/connection.js';
 import { DEFAULT_SECRETS_SCOPE } from '../modules/secrets-vault/secrets-variable-loader.js';
 import { KbContext } from '../shared/kb-context.js';
@@ -59,9 +59,11 @@ import {
   type INodeStore,
   type INodeVersionStore,
 } from '../modules/nodes/index.js';
-import { SpaceFiles } from '../modules/space-files/index.js';
+import { SpaceFileHistory, SpaceFiles } from '../modules/space-files/index.js';
+import { users } from '../modules/database/index.js';
+import type { DraftAuthor } from '../modules/workspace/draft-writer.js';
 import { ChangeRunner, DbChangeQueue, mergeTexts } from '../modules/change-queue/index.js';
-import { DbAccessRequestStore, DbAccessRules, DbPrincipalStore, FOLDER_KIND, SPACE_KIND, type IAccessRules } from '../modules/access-index/index.js';
+import { DbAccessRequestStore, DbAccessRules, DbPrincipalStore, FOLDER_KIND, type IAccessRules } from '../modules/access-index/index.js';
 import { importAccessRules } from '../modules/access/access-import.js';
 import { principalNodeKinds } from '../modules/access/principal-node-kinds.js';
 import { FOLDER_NODE_KIND, IdRepair, NodeProjection, NodesFollow, headOf, projectedSpaces, type TakenId } from '../modules/node-projection/index.js';
@@ -2252,6 +2254,7 @@ async function buildCoreServices(
     spaces: () => spaceDirectory.spaces(),
     files: spaces.files,
     userIdOf: async (email) => (await authService.getUserByEmail(email))?.id ?? null,
+    access: accessControl,
   });
   skillService.setPersonal(personalSkills);
   // They reach the person's own installs too: their marketplace tree carries them.
@@ -2317,6 +2320,13 @@ async function buildCoreServices(
     if (!space) return null;
     return { spaceId: space.id, path: space.folder === '' ? repoPath : repoPath === space.folder ? '' : repoPath.slice(space.folder.length + 1) };
   };
+  /** Who makes a change to the nodes, as its commit names them and as the node keeps them: an id no account has (a stand-in's) is kept as nobody. */
+  const changeBy = (author: DraftAuthor) => ({
+    author: { name: author.name, email: author.email },
+    ...(author.madeBy ? { madeBy: author.madeBy } : {}),
+  });
+  const accountOf = (author: DraftAuthor): string | null =>
+    author.id && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(author.id) ? author.id : null;
   // Such a write is committed by the queue's runner: a lock released over it asks for no commit of its own.
   versionControlService.changesFollowTheQueue((workspaceId, wsPath) => placeOnDefaultBranch(workspaceId, wsPath) !== null);
   workspaceService.useDefaultBranchContent({
@@ -2354,30 +2364,11 @@ async function buildCoreServices(
       const key = spaceDirectory.byId(place.spaceId)?.repositoryKey ?? null;
       return node.blobId === null || key === null ? null : storeObjectsOf(kb.defaultBranchOfRepository(key)).blob(node.blobId);
     },
-    makeFolder: async (place, author) => {
-      await spaces.files.makeFolder(place.spaceId, place.path, null, {
-        author: { name: author.name, email: author.email },
-        ...(author.madeBy ? { madeBy: author.madeBy } : {}),
-      });
-    },
-    move: async (from, to, author) => {
-      await spaces.files.move(from.spaceId, from.path, to.path, null, {
-        author: { name: author.name, email: author.email },
-        ...(author.madeBy ? { madeBy: author.madeBy } : {}),
-      });
-    },
-    together: (place, author, message, make) =>
-      spaces.files.change(
-        place.spaceId,
-        { author: { name: author.name, email: author.email }, ...(author.madeBy ? { madeBy: author.madeBy } : {}) },
-        message,
-        make,
-      ),
+    makeFolder: (place, author) => spaces.files.makeFolder(place.spaceId, place.path, accountOf(author), changeBy(author)),
+    move: (from, to, author) => spaces.files.move(from.spaceId, from.path, to.path, accountOf(author), changeBy(author)),
+    together: (place, author, message, make) => spaces.files.change(place.spaceId, changeBy(author), message, make),
     writeBytes: async (place, bytes, author) => {
-      await spaces.files.writeBytes(place.spaceId, place.path, bytes, null, {
-        author: { name: author.name, email: author.email },
-        ...(author.madeBy ? { madeBy: author.madeBy } : {}),
-      });
+      await spaces.files.writeBytes(place.spaceId, place.path, bytes, accountOf(author), changeBy(author));
     },
     read: async (place) => {
       const node = place.path === '' ? null : await spaces.files.at(place.spaceId, place.path);
@@ -2395,8 +2386,8 @@ async function buildCoreServices(
           place.spaceId,
           place.path,
           content,
-          null,
-          { author: { name: author.name, email: author.email }, ...(author.madeBy ? { madeBy: author.madeBy } : {}) },
+          accountOf(author),
+          changeBy(author),
           { ...(expect.failIfExists ? { absent: true } : {}), ...(expect.expectedContent !== undefined ? { content: expect.expectedContent } : {}) },
         );
       } catch (err) {
@@ -2408,12 +2399,21 @@ async function buildCoreServices(
       return 'written';
     },
     remove: async (place, author) => {
-      await spaces.files.remove(place.spaceId, place.path, {
-        author: { name: author.name, email: author.email },
-        ...(author.madeBy ? { madeBy: author.madeBy } : {}),
-      });
+      await spaces.files.remove(place.spaceId, place.path, changeBy(author));
     },
   });
+  // The history of a file of a space kept in the database is its versions.
+  versionControlService.setDatabaseHistory(
+    new SpaceFileHistory({
+      files: spaces.files,
+      versions: nodeVersions,
+      people: async (ids) => {
+        const found = ids.length === 0 ? [] : await db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(inArray(users.id, [...ids]));
+        return new Map(found.map(({ id, name, email }) => [id, { name, email }]));
+      },
+      git: gitRunner,
+    }),
+  );
   moveOldPersonalFolderInto = async (space, person) => {
     const moved = await pluginProvisionService.moveOldPersonalFolder(
       { id: person.userId, email: person.email, name: person.fullName },
@@ -3042,10 +3042,7 @@ async function buildCoreServices(
             const from = placeOnDefaultBranch(workspaceId, fromWsPath);
             const to = placeOnDefaultBranch(workspaceId, toWsPath);
             if (!from || !to || from.spaceId !== to.spaceId || from.path === '' || to.path === '') return false;
-            await spaces.files.move(from.spaceId, from.path, to.path, null, {
-              author: { name: author.name, email: author.email },
-              ...(author.madeBy ? { madeBy: author.madeBy } : {}),
-            });
+            await spaces.files.move(from.spaceId, from.path, to.path, accountOf(author), changeBy(author));
             return true;
           },
         },

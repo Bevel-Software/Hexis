@@ -13,13 +13,10 @@ import type { AccessRequestRow } from '../../access';
 import {
   cataloguePlaceOf,
   ensurePersonalSpace,
-  personalCataloguePlaceOf,
-  personalSpaceAddress,
-  readPersonalFile,
-  removePersonalEntry,
-  savePersonalFile,
+  isReachable,
   siblingBranch,
   anyDefaultBranch,
+  type SpaceSummary,
 } from '../../spaces';
 
 /**
@@ -302,38 +299,42 @@ export type CreateSkillInput = {
       /**
        * The skill is the caller's own: it lands in their personal Skills &
        * Tools space (D121), which is made when they have none. Always a
-       * direct write: the space is theirs alone.
+       * direct write: the space is theirs.
        */
       personal: true;
     }
 );
 
 export interface CreatedSkill {
-  /** Repo-root-relative path of the new `SKILL.md`; for a personal skill, its path inside the personal space. */
+  /** Repo-root-relative path of the new `SKILL.md`. */
   repoRelativePath: string;
-  /** Workspace-relative path — what the file route wants. Empty for a personal skill, which is in no workspace. */
+  /** Workspace-relative path — what the file route wants. */
   workspacePath: string;
-  /** Where it landed: the default branch, or the author's suggestion branch. Empty for a personal skill, which is on no branch. */
+  /** Where it landed: the default branch, or the author's suggestion branch. */
   branch: string;
   /** True when it went in directly; false when it arrived as a change request. */
   direct: boolean;
-  /** For a personal skill: the address of its page. Every other skill is opened by its workspace path and branch. */
-  address?: string;
+  /** For a personal skill: the space it is in, which may have been made just now and be in no list yet. */
+  space?: SpaceSummary;
 }
 
 /** The person's own skill, written into their personal Skills & Tools space. */
 async function createPersonalSkill(name: string): Promise<CreatedSkill> {
   const space = await ensurePersonalSpace('skills');
-  const path = `${name}/SKILL.md`;
-  // The panel's collision check runs against a list that can be stale, and a
-  // save replaces what is there: asked first, so a skill of that name is not emptied.
-  const taken = await readPersonalFile(space.id, path).then(
-    () => true,
-    () => false,
-  );
-  if (taken) throw new Error(`You already have a skill named ${name}.`);
-  await savePersonalFile(space.id, path, newSkillMarkdown(name));
-  return { repoRelativePath: path, workspacePath: '', branch: '', direct: true, address: personalSpaceAddress('skills', path) };
+  if (!isReachable(space)) throw new Error('Your personal space could not be opened. Try again.');
+  return { ...(await writeNewSkill(space.defaultBranch, `${name}/SKILL.md`, name)), space };
+}
+
+/** Write the new skill straight onto a default branch. */
+async function writeNewSkill(branch: string, repoRelativePath: string, name: string): Promise<CreatedSkill> {
+  const { workspace } = await getOrCreateWorkspace(branch);
+  const workspacePath = `${workspace.kbDirName}/${repoRelativePath}`;
+  // Exclusive create: the panel's collision check runs against a skill list
+  // that can be stale, so the backend must be the one to refuse a name that
+  // was claimed since — a plain write here would silently empty the existing
+  // SKILL.md. The 409 surfaces through the panel's normal error toast.
+  await writeFile(workspace.id, workspacePath, newSkillMarkdown(name), { ifAbsent: true });
+  return { repoRelativePath, workspacePath, branch, direct: true };
 }
 
 /**
@@ -356,13 +357,12 @@ export async function createEmptySkill(input: CreateSkillInput): Promise<Created
   const place = cataloguePlaceOf(parentPath);
   if (!place) throw new Error(`${parentPath} is in no space.`);
   const repoRelativePath = `${place.path}/${input.name}/SKILL.md`;
-  const content = newSkillMarkdown(input.name);
 
   if (!input.canWrite) {
     const { branch, kbDirName } = await proposeChange({
       skillName: input.name,
       repoRelativePath,
-      content,
+      content: newSkillMarkdown(input.name),
       userEmail: input.userEmail,
       userName: input.userName,
       homeBranch: place.branch,
@@ -375,14 +375,7 @@ export async function createEmptySkill(input: CreateSkillInput): Promise<Created
     };
   }
 
-  const { workspace } = await getOrCreateWorkspace(place.branch);
-  const workspacePath = `${workspace.kbDirName}/${repoRelativePath}`;
-  // Exclusive create: the panel's collision check runs against a skill list
-  // that can be stale, so the backend must be the one to refuse a name that
-  // was claimed since — a plain write here would silently empty the existing
-  // SKILL.md. The 409 surfaces through the panel's normal error toast.
-  await writeFile(workspace.id, workspacePath, content, { ifAbsent: true });
-  return { repoRelativePath, workspacePath, branch: place.branch, direct: true };
+  return writeNewSkill(place.branch, repoRelativePath, input.name);
 }
 
 /**
@@ -394,9 +387,6 @@ export async function createEmptySkill(input: CreateSkillInput): Promise<Created
  * by the same rule that governs editing it.
  */
 export async function removeLibraryItem(cataloguePath: string): Promise<void> {
-  // An item of the person's own space is removed there: it is on no branch.
-  const own = personalCataloguePlaceOf(cataloguePath);
-  if (own) return removePersonalEntry(own.spaceId, own.inside);
   const place = cataloguePlaceOf(cataloguePath);
   if (!place) throw new Error(`${cataloguePath} is in no space.`);
   const { workspace } = await getOrCreateWorkspace(place.branch);

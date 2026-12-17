@@ -29,7 +29,7 @@ const { state, createFile, openWorkspacePath, recheck, targetAskedFor } = vi.hoi
 vi.mock('../../../spaces', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../spaces')>()),
   useSpaceLocation: () => (state.urlBranch === null ? null : { branch: state.urlBranch, space: state.urlSpace }),
-  useSpaces: () => ({ spaces: state.spaces, personal: [], mayManage: false, loading: false, known: true, refresh: async () => {}, put: () => {} }),
+  useSpaces: () => ({ spaces: state.spaces, mayManage: false, loading: false, known: true, refresh: async () => {}, put: () => {} }),
 }));
 vi.mock('../../routing/kb-routes', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../routing/kb-routes')>()),

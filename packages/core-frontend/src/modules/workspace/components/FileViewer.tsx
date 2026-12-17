@@ -16,7 +16,7 @@ import { useGit } from '../../git';
 import { LayoutContext } from '../../layout';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { fileIsKnowledge, useAddressedFile, useCanonicalFileUrl, useFileNav } from '../routing/kb-routes';
-import { SPACE_APP_ROOT, addressInSpace, defaultBranchNear, isDefaultBranchOfItsRepository, isReachable, spacesOfApp, useSpaceLocation, useSpaces } from '../../spaces';
+import { SPACE_APP_ROOT, addressInSpace, defaultBranchNear, hasDrafts, isDefaultBranchOfItsRepository, isReachable, spacesOfApp, useSpaceLocation, useSpaces } from '../../spaces';
 import { NewSpaceDialog } from '../../spaces/components/NewSpaceDialog';
 import { PullNeededBanner } from '../../git/components/PullNeededBanner';
 import { GitSyncFailedBanner } from '../../git/components/GitSyncFailedBanner';
@@ -1441,7 +1441,7 @@ export function FileViewer() {
     >
       Done
     </Button>
-  ) : accessRestricted ? (
+  ) : accessRestricted ? hasDrafts(workspaceBranch) && (
     <Button
       variant="outline"
       size="tiny"
@@ -1538,6 +1538,7 @@ export function FileViewer() {
             path={openFilePath}
             kbDirName={kbDirName}
             canWrite={access.canWrite}
+            canPropose={hasDrafts(workspaceBranch)}
             editMode={editMode}
             entering={isEnteringEdit}
             proposeMode={proposeMode}

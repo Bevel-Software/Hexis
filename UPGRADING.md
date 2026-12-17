@@ -82,7 +82,8 @@ to fall back on. It is now a repository like any other.
   no longer lands in the oldest repository. It must name its `space`.
 - **Personal folders:** `POST /api/plugins/personal` and
   `POST /api/knowledge/personal` are removed. A person's own pages, skills
-  and tools are in their personal spaces.
+  and tools are in their personal spaces. Only they can open one, until they
+  share it. Erasing the account removes it, shared or not.
 - **Old versions:** earlier versions and deleted files of spaces kept in the
   database are removed after 365 days. Set `VERSION_RETENTION_DAYS` to
   change that; `0` keeps them for ever.

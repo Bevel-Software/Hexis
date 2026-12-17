@@ -76,7 +76,9 @@ import { redactSecret } from '../../shared/redact-secret.js';
 import { writesEveryChangedPath, type PullRequestService } from './git/pull-request.service.js';
 import type { IChangeRequestReviewService } from './change-request-review/change-request-review.interface.js';
 import type { WorkspaceService } from '../workspace/index.js';
-import { branchRefFor, workspaceIdForBranch, branchForWorkspaceId, gitBranchOf, repositoryKeyOfBranch, siblingBranchRef } from '../../shared/workspace-id.js';
+import { gitBlobIdOf } from '../../shared/git-blob-id.js';
+import type { SpaceFileHistory } from '../space-files/index.js';
+import { branchRefFor, databaseSpaceIdOf, workspaceIdForBranch, branchForWorkspaceId, gitBranchOf, repositoryKeyOfBranch, siblingBranchRef } from '../../shared/workspace-id.js';
 import type { IAccessControl } from '../access/index.js';
 import type { FileLockService } from './file-lock.service.js';
 import { canonicalFileIdentity } from '../../shared/canonical-file-identity.js';
@@ -106,6 +108,7 @@ import {
   RemoteBranchGoneError,
   VersionControlDomainError,
   VersionControlValidationError,
+  VersionNotOnBranchError,
 } from '../../shared/domain-errors.js';
 import { ApprovalCarryPendingError } from './approval-carry-pending-error.js';
 import { EVERYONE_CANONICAL, PushAccessRefusedError, listingUnchangedBy, pushAccessRefusalSentence, toKbRelative, unwritableRefusal, type IChangeReadGate } from '../access-model/index.js';
@@ -1582,8 +1585,27 @@ export class VersionControlService implements IVersionControlService {
     return change.sha;
   }
 
-  listChangesForFile(workspaceId: string, path: string, limit?: number): Promise<Change[]> {
-    return this.git.logForFile(workspaceId, path, limit);
+  private noSuchVersion(): never {
+    throw new VersionNotOnBranchError();
+  }
+
+  /** Late-bound by the composition root: the history of the files of the spaces kept in the database, which git has none of. */
+  private databaseHistory: Pick<SpaceFileHistory, 'changes' | 'sides' | 'patch'> | null = null;
+  setDatabaseHistory(history: Pick<SpaceFileHistory, 'changes' | 'sides' | 'patch'>): void {
+    this.databaseHistory = history;
+  }
+
+  /** Where a file's history is asked when its space is kept in the database; null when git has it. */
+  private inDatabase(workspaceId: string, path: string) {
+    const spaceId = databaseSpaceIdOf(branchForWorkspaceId(workspaceId));
+    if (spaceId === null || !this.databaseHistory) return null;
+    const prefix = `${this.kbDirName}/`;
+    return { history: this.databaseHistory, spaceId, inside: path.startsWith(prefix) ? path.slice(prefix.length) : path };
+  }
+
+  async listChangesForFile(workspaceId: string, path: string, limit?: number): Promise<Change[]> {
+    const at = this.inDatabase(workspaceId, path);
+    return at ? at.history.changes(at.spaceId, at.inside, limit ?? 20) : this.git.logForFile(workspaceId, path, limit);
   }
 
   async compareFile(
@@ -1628,7 +1650,9 @@ export class VersionControlService implements IVersionControlService {
     return this.git.mergeBaseForPr(workspaceId, baseBranch, headBranch);
   }
 
-  showFileAtChange(workspaceId: string, path: string, sha: string): Promise<string> {
+  async showFileAtChange(workspaceId: string, path: string, sha: string): Promise<string> {
+    const at = this.inDatabase(workspaceId, path);
+    if (at) return (await at.history.patch(at.spaceId, at.inside, sha)) ?? this.noSuchVersion();
     return this.git.diffFileAtCommit(workspaceId, path, sha);
   }
 
@@ -1637,11 +1661,13 @@ export class VersionControlService implements IVersionControlService {
    * the rendered-markdown history view; `showFileAtChange` keeps serving the
    * raw-patch view for non-markdown files.
    */
-  fileAtChange(
+  async fileAtChange(
     workspaceId: string,
     path: string,
     sha: string,
   ): Promise<{ baseline: string | null; current: string | null }> {
+    const at = this.inDatabase(workspaceId, path);
+    if (at) return (await at.history.sides(at.spaceId, at.inside, sha)) ?? this.noSuchVersion();
     return this.git.fileContentsAtCommit(workspaceId, path, sha);
   }
 
@@ -1652,12 +1678,18 @@ export class VersionControlService implements IVersionControlService {
    * serve them: it decodes to UTF-8, which ruins every format that is not
    * text.
    */
-  fileBytesAtChange(
+  async fileBytesAtChange(
     workspaceId: string,
     path: string,
     sha: string,
     side: 'after' | 'before',
   ): Promise<{ bytes: Buffer; blobId: string } | null> {
+    const at = this.inDatabase(workspaceId, path);
+    if (at) {
+      const sides = (await at.history.sides(at.spaceId, at.inside, sha)) ?? this.noSuchVersion();
+      const text = side === 'before' ? sides.baseline : sides.current;
+      return text === null ? null : { bytes: Buffer.from(text, 'utf-8'), blobId: gitBlobIdOf(text) };
+    }
     return this.git.fileBytesAtCommit(workspaceId, path, sha, side);
   }
 

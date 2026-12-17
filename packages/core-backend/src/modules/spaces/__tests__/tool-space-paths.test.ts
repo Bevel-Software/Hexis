@@ -19,12 +19,14 @@ const space = (over: Partial<SpaceView>): SpaceView => ({
   ...over,
 });
 
+const MINE_ID = '0b6c2a6e-6d3f-4c9a-9a4e-3f1f2f0c7d11';
+
 const SPACES: SpaceView[] = [
   space({}),
   space({ name: 'Handbook', repositoryKey: 'handbook', folder: '' }),
   space({ name: 'Guides', repositoryKey: 'docs', folder: 'guides' }),
   space({ name: 'Reference', repositoryKey: 'docs', folder: 'reference/v2' }),
-  space({ name: 'Mine', kind: 'personal', repositoryKey: null, folder: '' }),
+  space({ id: MINE_ID, name: 'Mine', kind: 'personal', repositoryKey: null, folder: '' }),
 ];
 
 const defaults: DefaultBranches = {
@@ -120,8 +122,12 @@ describe('toWorkspaceArgs', () => {
     expect(() => run({ branch: '~docs~alice/fix', path: `${KB}/Handbook/a.md` })).toThrowError(/belongs to another space/);
   });
 
-  it('refuses a space that has no repository, for now', () => {
-    expect(() => run({ branch: 'main', path: `${KB}/Mine/notes.md` })).toThrowError(/cannot be reached through this tool yet/);
+  it('runs a call in a space that has no repository on the one branch it has, whatever branch is named', () => {
+    for (const branch of ['main', 'alice/fix']) {
+      const call = run({ branch, path: `${KB}/Mine/notes.md` });
+      expect(call.args).toEqual({ branch: `~~${MINE_ID}`, path: `${KB}/notes.md` });
+      expect(call.outward(`${KB}/notes.md`)).toBe(`${KB}/Mine/notes.md`);
+    }
   });
 
   it('passes on what is not a path: a skipped value, an empty one, and a call that names no branch', () => {

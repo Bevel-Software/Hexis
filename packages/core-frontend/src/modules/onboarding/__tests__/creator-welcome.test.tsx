@@ -1,6 +1,6 @@
-import { SpacesContext, type SpacesState } from '../../spaces';
-import { firstSpaces } from '../../../__tests__/space-addresses';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { SpacesContext, configureSpaceAddresses, currentSpaceAddresses, type ReachableSpace, type SpacesState } from '../../spaces';
+import { firstSpaces, spaceFixture } from '../../../__tests__/space-addresses';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -100,7 +100,7 @@ function providers(
       })}
     >
       <AdminContext.Provider value={admin(options.admin)}>
-        <SpacesContext.Provider value={{ spaces: firstSpaces(), personal: [], mayManage: true, loading: false, known: true, refresh: async () => {}, put: () => {}, ...options.spaces }}>
+        <SpacesContext.Provider value={{ spaces: firstSpaces(), mayManage: true, loading: false, known: true, refresh: async () => {}, put: () => {}, ...options.spaces }}>
         <WorkspaceContext.Provider value={makeWorkspaceFixture()}>
           <LibraryContext.Provider value={library(options.library)}>
             <LibraryToastProvider>{children}</LibraryToastProvider>
@@ -160,13 +160,21 @@ const ROADMAP_SKILL: LibraryContextValue['items'][number] = {
   path: 'Skills/roadmap',
 };
 
+const OWN_SPACE = spaceFixture({
+  id: 'ps-juan', app: 'skills', name: 'Juan', kind: 'personal', source: 'database',
+  repositoryKey: null, defaultBranch: '~~5f0c1a52-3f0e-4c1b-9b7e-0a1b2c3d4e5f', folder: '',
+});
 const PERSONAL_SKILL = {
   repoRelativePath: 'weekly-report/SKILL.md',
-  workspacePath: '',
-  branch: '',
+  workspacePath: 'knowledge-base/weekly-report/SKILL.md',
+  branch: OWN_SPACE.defaultBranch,
   direct: true,
-  address: '/personal/skills/weekly-report/SKILL.md',
+  space: OWN_SPACE,
 };
+/** As the provider does with a space it is handed: an address can name it from then on. */
+const putOwn: SpacesState['put'] = (space) => configureSpaceAddresses({ spaces: [...firstSpaces(), space as ReachableSpace] });
+const addressesBefore = currentSpaceAddresses().spaces;
+afterEach(() => configureSpaceAddresses({ spaces: addressesBefore }));
 
 const isCreatorWelcome = () => screen.queryByText(/Build the shared library/) !== null;
 const isGallery = () => screen.queryByRole('heading', { name: 'Everything', level: 1 }) !== null;
@@ -319,7 +327,7 @@ describe('creator welcome actions', () => {
   it('creates a personal skill and opens its skill page', async () => {
     const data = library();
     const user = userEvent.setup();
-    renderWelcome({ library: data });
+    renderWelcome({ library: data, spaces: { put: putOwn } });
 
     await user.click(screen.getByRole('button', { name: 'Create a skill' }));
     expect(screen.getByRole('dialog', { name: 'New skill' })).toBeInTheDocument();
@@ -342,7 +350,7 @@ describe('creator welcome actions', () => {
     // chain and racing its microtasks is what made this test flake in CI.
     await waitFor(() =>
       expect(screen.getByLabelText('pathname')).toHaveTextContent(
-        '/personal/skills/weekly-report/SKILL.md',
+        '/skills-and-tools/Juan/weekly-report/SKILL.md',
       ),
     );
     expect(data.reload).toHaveBeenCalledOnce();
@@ -361,7 +369,7 @@ describe('creator welcome actions', () => {
         }),
     );
     const user = userEvent.setup();
-    renderWelcome();
+    renderWelcome({ spaces: { put: putOwn } });
 
     await user.click(screen.getByRole('button', { name: 'Create a skill' }));
     await user.type(screen.getByRole('textbox', { name: 'Skill name' }), 'weekly-report');
@@ -374,7 +382,7 @@ describe('creator welcome actions', () => {
     release();
     await waitFor(() =>
       expect(screen.getByLabelText('pathname')).toHaveTextContent(
-        '/personal/skills/weekly-report/SKILL.md',
+        '/skills-and-tools/Juan/weekly-report/SKILL.md',
       ),
     );
   });

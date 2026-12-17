@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../../__tests__/pg-scratch.js';
+import { ownersRead } from '../../../__tests__/owners-read.js';
 import { users, type Database } from '../../database/index.js';
 import { DbNodeStore, DbNodeVersionStore } from '../../nodes/index.js';
 import { SpaceFiles } from '../../space-files/index.js';
@@ -27,7 +28,7 @@ describe.skipIf(!PG_ADMIN_URL)('PersonalSkills', () => {
     const nodes = new DbNodeStore(db);
     files = new SpaceFiles({ nodes, versions: new DbNodeVersionStore(db), transact: (fn) => db.transaction((tx) => fn(tx)) });
     spaceStore = new DbSpaceStore(db, nodes);
-    reader = new PersonalSkills({ spaces: () => views, files, userIdOf: async (email) => ids.get(email) ?? null });
+    reader = new PersonalSkills({ spaces: () => views, files, userIdOf: async (email) => ids.get(email) ?? null, access: ownersRead(views, ids) });
   }, PG_TEST_TIMEOUT);
   afterAll(async () => {
     await close?.();

@@ -455,7 +455,7 @@ function ViewerHarness({
                   </button>
                   {spacesState ? (
                     <SpacesContext.Provider
-                      value={{ spaces: [], personal: [], mayManage: false, loading: false, known: true, refresh: async () => {}, put: () => {}, ...spacesState }}
+                      value={{ spaces: [], mayManage: false, loading: false, known: true, refresh: async () => {}, put: () => {}, ...spacesState }}
                     >
                       <FileViewer />
                     </SpacesContext.Provider>

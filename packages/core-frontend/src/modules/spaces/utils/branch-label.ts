@@ -1,4 +1,4 @@
-import { gitBranchOf, repositoryKeyOfBranch, siblingBranchRef } from '@bevel-software/platform-shared';
+import { databaseSpaceIdOf, gitBranchOf, repositoryKeyOfBranch, siblingBranchRef } from '@bevel-software/platform-shared';
 
 /**
  * The frontend passes a branch reference (`~<repository>~<name>`) whole
@@ -18,6 +18,11 @@ export function branchLabel(ref: string): string {
 /** Which repository a branch is in. Two branches with the same answer share drafts and change requests. */
 export function repositoryOfBranch(ref: string): string {
   return repositoryKeyOfBranch(ref);
+}
+
+/** Whether there are drafts and change requests beside this branch. A space kept in the database has neither: they are git's. */
+export function hasDrafts(ref: string | null | undefined): boolean {
+  return !ref || databaseSpaceIdOf(ref) === null;
 }
 
 /** Whether two branches are in the same repository. */

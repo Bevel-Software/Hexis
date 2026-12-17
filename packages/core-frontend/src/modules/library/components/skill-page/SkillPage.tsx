@@ -34,7 +34,7 @@ import {
   refusalLine,
   useApplyChangeRequest,
 } from '../../../change-requests';
-import { anyDefaultBranch, branchLabel, cataloguePlaceOf } from '../../../spaces';
+import { anyDefaultBranch, branchLabel, cataloguePlaceOf, hasDrafts } from '../../../spaces';
 import { useCrFileDiffs, useFileOnBranch, changeAuthorName, formatWhen, conflictResolutionPrompt } from '../../../change-requests';
 import { useLibrary } from '../../state/library-data';
 import { useLibraryToast } from '../../state/toast.context';
@@ -996,7 +996,7 @@ export function SkillPage({
                     Edit
                   </Button>
                 )
-              : fileAccess.canWrite === false && rawOnMain !== null && (
+              : fileAccess.canWrite === false && rawOnMain !== null && hasDrafts(homeBranch) && (
                   <Button
                     variant="outline"
                     size="tiny"

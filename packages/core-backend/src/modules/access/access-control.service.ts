@@ -304,6 +304,18 @@ export class AccessControlService implements IAccessControl {
     return result;
   }
 
+  async readsWithin(userEmail: string, spaceId: string): Promise<boolean> {
+    const rules = await this.rules();
+    const space = this.deps.spaces().find((candidate) => candidate.id === spaceId);
+    if (!space) return false;
+    const held = rules.bySpace.get(space.id) ?? rules.base;
+    const model = space.kind === 'personal' ? this.withoutFloor(held) : held;
+    for (const path of new Set(['', ...model.accessFilesByDir.keys(), ...model.ownByPath.keys()])) {
+      if (hasPermissionResolved(model, 'read', userEmail, path, model.ownByPath.get(path) ?? null)) return true;
+    }
+    return false;
+  }
+
   async canReadNode(userEmail: string, node: Pick<RuleNode, 'id' | 'kind' | 'spaceId' | 'path' | 'name'>): Promise<boolean> {
     if (node.kind === KIND_NODE_KIND) return this.canOnKind(userEmail, node.name, 'read');
     const rules = await this.rules();

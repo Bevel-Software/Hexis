@@ -30,8 +30,7 @@ export interface EmbedToolsDeps {
   /**
    * Where the page at a space path is kept: the default branch of the
    * repository its space is in, and its path from that repository's root.
-   * Throws for a path in no space, and for a page of a personal space, which
-   * no chat may be shown.
+   * Throws for a path in no space.
    */
   placeOf: (spacePath: string) => { branch: string; path: string };
   /** Whether a chat host's sandbox can load from this deployment's public address at all (https). */
@@ -172,8 +171,8 @@ export function registerEmbedTools(
       // may not read, or one that is not there, is refused here in the words
       // `read_file` refuses it — and no token is minted, because the mint is
       // below this line.
-      // `placeOf` has refused a path in no space and a personal page: what
-      // is left is a page of a repository's default branch.
+      // `placeOf` has refused a path in no space: what is left is a page of a
+      // space's default branch.
       const result = await deps.readForTool(branch, wsPath, ctx);
       const content =
         result.kind === 'text' ? result.text : result.kind === 'image' ? result.note : result.message;

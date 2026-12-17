@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Button } from '../../../shared/components';
 import { useAppRegistry } from '../../../core/registry';
+import { hasDrafts } from '../../spaces';
 import {
   CanDownloadContext,
   FILE_PAGE_QUERY,
@@ -650,7 +651,7 @@ export function EmbedView() {
             <Button variant="outline" size="tiny" onClick={() => void onEdit()} disabled={busy}>
               {busy ? 'Loading…' : 'Edit'}
             </Button>
-          ) : (
+          ) : hasDrafts(view.branch) && (
             <Button
               variant="outline"
               size="tiny"
