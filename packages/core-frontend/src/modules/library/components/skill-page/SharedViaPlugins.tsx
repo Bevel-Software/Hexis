@@ -83,6 +83,10 @@ export function SharedViaPlugins({
         )}
         {memberships.map((m) => {
           const broken = m.linked && !m.granted;
+          // Repair and unlink act on the declared root. A root above the skill
+          // covers its other skills too, so the button names that folder.
+          const root = m.root ?? skillPath;
+          const rootFolder = root === skillPath ? null : root.split('/').pop();
           return (
             <div
               key={m.name}
@@ -115,10 +119,10 @@ export function SharedViaPlugins({
                     size="tiny"
                     disabled={busy !== null}
                     onClick={() =>
-                      void run('repair', () => repairSkillLink(m.name, skillPath), `${m.name} can read ${skillName} again.`)
+                      void run('repair', () => repairSkillLink(m.name, root), `${m.name} can read ${rootFolder ?? skillName} again.`)
                     }
                   >
-                    Repair
+                    {rootFolder ? `Repair ${rootFolder}` : 'Repair'}
                   </Button>
                 )}
                 {m.linked && managed.has(m.name) && (
@@ -127,10 +131,10 @@ export function SharedViaPlugins({
                     size="tiny"
                     disabled={busy !== null}
                     onClick={() =>
-                      void run('unlink', () => unlinkSkill(m.name, skillPath), `${skillName} is no longer in ${m.name}.`)
+                      void run('unlink', () => unlinkSkill(m.name, root), `${rootFolder ?? skillName} is no longer in ${m.name}.`)
                     }
                   >
-                    Unlink
+                    {rootFolder ? `Unlink ${rootFolder}` : 'Unlink'}
                   </Button>
                 )}
               </div>
