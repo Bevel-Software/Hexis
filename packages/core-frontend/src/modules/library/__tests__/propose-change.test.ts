@@ -16,7 +16,7 @@ vi.mock('../../pr/services/pr-open.api', () => ({ openChangeRequest: vi.fn() }))
 vi.mock('../../pr/services/pr-edit.api', () => ({ updateChangeRequest: vi.fn() }));
 vi.mock('../services/plugins.api', () => ({ ensurePersonalPlugin: vi.fn() }));
 
-import { proposeChange } from '../services/library.api';
+import { createEmptySkill, proposeChange } from '../services/library.api';
 import { createBranch } from '../../git/services/git.api';
 import { getOrCreateWorkspace, writeFile } from '../../workspace/services/workspace.api';
 import { openChangeRequest } from '../../pr/services/pr-open.api';
@@ -71,5 +71,47 @@ describe('proposeChange', () => {
       expect.objectContaining({ description: 'Why: the old step is wrong.' }),
     );
     expect(updateChangeRequest).not.toHaveBeenCalled();
+  });
+
+  it("a later round's rewrite stays a plain overwrite of the author's own copy", async () => {
+    await proposeChange({ ...base, existingCr });
+
+    expect(vi.mocked(writeFile).mock.calls[0]).toHaveLength(3);
+  });
+
+  // The panel's collision check runs against a skill list that can be stale,
+  // so the create itself must refuse a name claimed since: an exclusive
+  // create answers 409 instead of opening a request that replaces the skill.
+  describe('createEmptySkill on the proposal path', () => {
+    const create = {
+      name: 'deploy',
+      parentPath: 'Skills',
+      canWrite: false,
+      userEmail: 'alice@example.com',
+      userName: 'Alice',
+    };
+
+    it('asks the branch write for an exclusive create', async () => {
+      await createEmptySkill(create);
+
+      expect(writeFile).toHaveBeenCalledWith(
+        'ws-branch',
+        'kb/Skills/deploy/SKILL.md',
+        expect.any(String),
+        { ifAbsent: true },
+      );
+      expect(openChangeRequest).toHaveBeenCalledTimes(1);
+    });
+
+    it('a name claimed since the list answers 409 and opens no change request', async () => {
+      const conflict: Error & { status?: number } = new Error(
+        '"Skills/deploy/SKILL.md" already exists.',
+      );
+      conflict.status = 409;
+      vi.mocked(writeFile).mockRejectedValue(conflict);
+
+      await expect(createEmptySkill(create)).rejects.toMatchObject({ status: 409 });
+      expect(openChangeRequest).not.toHaveBeenCalled();
+    });
   });
 });

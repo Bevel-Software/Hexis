@@ -268,6 +268,42 @@ describe('PUT /workspace/:id/file — allowed-tools warnings', () => {
   });
 });
 
+// The exclusive create a new skill's proposal uses: an existing file on the
+// branch is refused with a 409, never replaced.
+describe('PUT /workspace/:id/file ifAbsent', () => {
+  let h: Harness | null = null;
+  afterEach(async () => {
+    if (h) await close(h.server);
+    h = null;
+  });
+
+  it('asks the service for an exclusive create, under the path lock', async () => {
+    h = await makeHarness();
+
+    const res = await put(h, { content: 'New.', ifAbsent: true });
+
+    expect(res.status).toBe(200);
+    expect(h.writeFileMock).toHaveBeenCalledWith(WS, FILE, 'New.', {
+      failIfExists: true,
+      expectedContent: undefined,
+      author: expect.objectContaining({ email: USER.email }),
+    });
+    expect(h.lockedPaths).toEqual([FILE]);
+  });
+
+  it("sends the write's 409 for an existing file back to the caller", async () => {
+    h = await makeHarness();
+    const exists: Error & { status?: number } = new Error(`"${FILE}" already exists.`);
+    exists.status = 409;
+    h.writeFileMock.mockRejectedValue(exists);
+
+    const res = await put(h, { content: 'New.', ifAbsent: true });
+
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toContain('already exists');
+  });
+});
+
 describe('PUT /workspace/:id/file — ifMatch', () => {
   let h: Harness | null = null;
   afterEach(async () => {

@@ -193,6 +193,10 @@ export interface ProposeChangeInput {
   userName: string;
   /** The caller's open change request for this skill, if any. */
   existingCr?: PullRequestSummary | null;
+  /** Exclusive create: the branch write refuses with a 409 when the file is
+   *  already there, instead of replacing it. A new skill's create sets this;
+   *  a later round's rewrite of the author's own copy does not. */
+  ifAbsent?: boolean;
 }
 
 /**
@@ -227,6 +231,10 @@ export async function proposeChange(
     workspace.id,
     `${workspace.kbDirName}/${input.repoRelativePath}`,
     input.content,
+    // The refusal must happen at the write, before the request opens. An
+    // edit round passes no option: rewriting the author's own copy is the
+    // point, so its call stays a plain write.
+    ...(input.ifAbsent ? [{ ifAbsent: true } as const] : []),
   );
 
   if (input.existingCr) {
@@ -336,6 +344,10 @@ export async function createEmptySkill(input: CreateSkillInput): Promise<Created
       content,
       userEmail: input.userEmail,
       userName: input.userName,
+      // The panel's collision check runs against a stale list, so the create
+      // itself refuses a name claimed since: the same exclusive create the
+      // direct write below makes. No change request opens for it.
+      ifAbsent: true,
     });
     return {
       repoRelativePath,
