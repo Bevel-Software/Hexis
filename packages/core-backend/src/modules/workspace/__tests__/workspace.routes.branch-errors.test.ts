@@ -29,10 +29,16 @@ const emptyTree: FileTreeEntry = { name: 'knowledge-base', relativePath: '', typ
  */
 async function makeHarness(
   getOrCreateForBranch: (branch: string) => Promise<unknown>,
-): Promise<{ server: Server; baseUrl: string; listFiles: ReturnType<typeof vi.fn> }> {
+): Promise<{
+  server: Server;
+  baseUrl: string;
+  listFiles: ReturnType<typeof vi.fn>;
+  checkOut: ReturnType<typeof vi.fn>;
+}> {
   const listFiles = vi.fn(async () => emptyTree);
+  const checkOut = vi.fn(getOrCreateForBranch);
   const workspaceService = {
-    getOrCreateForBranch: vi.fn(getOrCreateForBranch),
+    getOrCreateForBranch: checkOut,
     // Opening a branch to read it answers as `getOrCreateForBranch` does for one it must check out.
     openForReading: vi.fn(getOrCreateForBranch),
     listFiles,
@@ -65,7 +71,7 @@ async function makeHarness(
     const s = app.listen(0, () => resolve(s));
   });
   const { port } = server.address() as AddressInfo;
-  return { server, baseUrl: `http://127.0.0.1:${port}`, listFiles };
+  return { server, baseUrl: `http://127.0.0.1:${port}`, listFiles, checkOut };
 }
 
 describe('GET /api/workspace — a branch that cannot be opened', () => {
@@ -137,6 +143,8 @@ describe('GET /api/workspace — a branch that cannot be opened', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ workspace: { id: 'alice%2Fdraft', kbDirName: 'knowledge-base' } });
     expect(h.listFiles).not.toHaveBeenCalled();
+    // Opened for reading: no checkout is made for a caller that only reads.
+    expect(h.checkOut).not.toHaveBeenCalled();
   });
 
   it('refuses a branch it has never heard of the same way when no tree is asked for', async () => {

@@ -158,7 +158,6 @@ beforeEach(() => {
   workspaceMock.openBranch.mockReset();
   workspaceMock.openBranch.mockImplementation(async (branch: string) => ({
     workspace: { id: wsId(branch), kbDirName: KB },
-    fileTree: { name: KB, type: 'directory', children: [] },
   }));
   accessMock.fetchFileAccess.mockReset();
   accessMock.fetchFileAccess.mockResolvedValue({ canRead: true, canDownload: true });

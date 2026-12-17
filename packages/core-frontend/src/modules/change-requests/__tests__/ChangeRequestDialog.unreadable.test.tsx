@@ -132,7 +132,6 @@ beforeEach(() => {
   wsMock.openBranch.mockReset();
   wsMock.openBranch.mockResolvedValue({
     workspace: { id: 'ws-1', kbDirName: 'knowledge-base' },
-    fileTree: null,
   });
   detailMock.fetchPrDetail.mockResolvedValue(detail);
 });
