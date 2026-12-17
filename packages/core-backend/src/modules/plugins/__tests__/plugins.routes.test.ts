@@ -862,6 +862,79 @@ describe('/api/plugins routes', () => {
     expect(h.joinRequests.reconcile).not.toHaveBeenCalled();
   });
 
+  describe('bulk join-requests (GET /api/plugins/join-requests)', () => {
+    const MANAGER_OF_BOTH = { [ALI]: ['Plugins/GTM/access.md', 'Plugins/Finance/access.md'] };
+    const rowFor = (key: string) => ({
+      number: key === 'GTM' ? 7 : 8,
+      branch: `join/${key}`,
+      requesterName: 'Olga',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      proposals: [],
+    });
+
+    it('answers, per managed plugin, exactly what the per-plugin route answers', async () => {
+      const h = await makeHarness({ writable: MANAGER_OF_BOTH, authoredCrs: [cr({})] });
+      (h.joinRequests.list as ReturnType<typeof vi.fn>).mockImplementation(async (key: string) =>
+        key === 'GTM' ? [rowFor(key)] : [],
+      );
+      server = h.server;
+      const bulk = await fetch(`${h.baseUrl}/api/plugins/join-requests`);
+      expect(bulk.status).toBe(200);
+      const { byPlugin } = (await bulk.json()) as { byPlugin: Record<string, unknown[]> };
+      expect(Object.keys(byPlugin).sort()).toEqual(['finance', 'gtm']);
+      // One change-request lookup for the whole answer.
+      expect(h.versionControl.listChangeRequests).toHaveBeenCalledTimes(1);
+      for (const name of ['gtm', 'finance']) {
+        const one = await fetch(`${h.baseUrl}/api/plugins/${name}/join-requests`);
+        expect(byPlugin[name]).toEqual(((await one.json()) as { requests: unknown[] }).requests);
+      }
+      expect(byPlugin.gtm).toHaveLength(1);
+    });
+
+    it('a caller who manages no plugin gets an empty answer, and nothing is looked up', async () => {
+      const h = await makeHarness({ readable: MEMBER_OF_BOTH });
+      server = h.server;
+      const res = await fetch(`${h.baseUrl}/api/plugins/join-requests`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ byPlugin: {} });
+      expect(h.joinRequests.list).not.toHaveBeenCalled();
+      expect(h.versionControl.listChangeRequests).not.toHaveBeenCalled();
+    });
+
+    it('a plugin whose listing fails is left out, and the others still answer', async () => {
+      // As a malformed access.md on a join branch would: the service throws
+      // for that one plugin. The client asks the per-plugin route for it.
+      const h = await makeHarness({ writable: MANAGER_OF_BOTH });
+      (h.joinRequests.list as ReturnType<typeof vi.fn>).mockImplementation(async (key: string) => {
+        if (key === 'GTM') throw new Error('malformed access.md');
+        return [rowFor(key)];
+      });
+      server = h.server;
+      const res = await fetch(`${h.baseUrl}/api/plugins/join-requests`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ byPlugin: { finance: [rowFor('Finance')] } });
+    });
+
+    it("a failed change-request lookup gives the per-plugin route's error", async () => {
+      const h = await makeHarness({ writable: MANAGER_OF_BOTH });
+      (h.versionControl.listChangeRequests as ReturnType<typeof vi.fn>).mockRejectedValue(
+        new Error('workspace missing'),
+      );
+      server = h.server;
+      const bulk = await fetch(`${h.baseUrl}/api/plugins/join-requests`);
+      const one = await fetch(`${h.baseUrl}/api/plugins/gtm/join-requests`);
+      expect(bulk.status).toBe(500);
+      expect(one.status).toBe(500);
+      expect(await bulk.json()).toEqual(await one.json());
+    });
+
+    it('401s with no caller', async () => {
+      const h = await makeHarness({ email: null });
+      server = h.server;
+      expect((await fetch(`${h.baseUrl}/api/plugins/join-requests`)).status).toBe(401);
+    });
+  });
+
   it('reconcile: 404 for a manager when the change request does not exist', async () => {
     const h = await makeHarness({ writable: { [ALI]: ['Plugins/GTM/access.md'] } });
     server = h.server;

@@ -21,7 +21,7 @@ import { connectionOf } from '../agent-scope/index.js';
 import '../tool-auth/index.js'; // Express Request.toolAuth augmentation
 import { PluginLinkError, type PluginLinksService } from './plugin-links.service.js';
 import { PluginRenameError, type PluginRenameService } from './plugin-rename.service.js';
-import type { JoinRequestsService } from './join-requests.service.js';
+import type { JoinRequest, JoinRequestsService } from './join-requests.service.js';
 import { folderTarget } from '../access/index.js';
 import type { PluginJoinRequestJobs } from './join-request-jobs.service.js';
 import type { JoinRequestRecord } from './join-request-records.store.js';
@@ -695,6 +695,65 @@ export function createPluginsRoutes(
     }
     return { plugin, folder: plugin.folders[0], user };
   }
+
+  /**
+   * The join requests of EVERY plugin the caller manages, in one answer. The
+   * Library landing page shows a banner per managed plugin, and one listing
+   * per plugin made a manager's page load send dozens of requests that each
+   * repeated the catalog, the manager check and the change-request lookup.
+   *
+   * Same rules as the per-plugin listing below: one manager check over all
+   * plugins, one change-request lookup, then the same service call per
+   * plugin. `byPlugin` names every managed plugin, an empty list included;
+   * a plugin the caller does not manage is absent. A plugin whose listing
+   * fails is absent too, logged, and does not fail the others. The client
+   * asks the per-plugin route for a plugin it does not find here.
+   */
+  router.get('/plugins/join-requests', async (req, res) => {
+    try {
+      const email = req.userEmail;
+      if (!email) {
+        res.status(401).json({ error: 'Unauthenticated' });
+        return;
+      }
+      const catalog = await pluginIndex.catalog();
+      const writable = await accessControl.canWriteBatch(
+        kb.defaultWorkspaceId(),
+        email,
+        [...new Set(catalog.flatMap((g) => g.folders.map(accessMdOf)))],
+      );
+      const managed = catalog.filter((g) => g.folders.some((f) => writable.get(accessMdOf(f)) === true));
+      const byPlugin: Record<string, JoinRequest[]> = {};
+      if (managed.length === 0) {
+        res.json({ byPlugin });
+        return;
+      }
+      const user = await resolveUser(req);
+      if (!user) {
+        res.status(401).json({ error: 'Unauthenticated' });
+        return;
+      }
+      const crs = await versionControl.listChangeRequests();
+      // One after the other, as the per-plugin listings were: a listing can
+      // settle a request, and those settlements commit.
+      for (const plugin of managed) {
+        try {
+          byPlugin[plugin.name] = await joinRequests.list(
+            joinKeyOf(plugin),
+            folderTarget(plugin.folders[0]),
+            crs,
+            user,
+          );
+        } catch (err) {
+          log.warn('failed to list the join requests of one plugin:', { plugin: plugin.name, err });
+        }
+      }
+      res.json({ byPlugin });
+    } catch (err) {
+      log.error('failed to list join requests:', { err });
+      res.status(500).json({ error: 'Failed to list join requests' });
+    }
+  });
 
   router.get('/plugins/:name/join-requests', async (req, res) => {
     try {

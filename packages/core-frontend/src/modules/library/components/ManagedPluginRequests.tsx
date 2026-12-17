@@ -3,6 +3,7 @@ import { useLibrary } from '../state/library-data';
 import { useWorkspace } from '../../workspace';
 import { ManageAccessDialog } from '../../access/components/ManageAccessDialog';
 import { PluginJoinRequests } from './PluginJoinRequests';
+import { createManagedJoinRequestsApi } from '../hooks/useJoinRequests';
 
 /**
  * Every pending join request the CALLER can answer, one banner per plugin they
@@ -15,8 +16,10 @@ import { PluginJoinRequests } from './PluginJoinRequests';
  * could move without being rebuilt. The plugin's own page carries the identical
  * banner for the person who is already there.
  *
- * It fetches per plugin and renders nothing for a plugin with nothing pending, so
- * mounting it on a page is not a promise that anything will appear.
+ * It renders nothing for a plugin with nothing pending, so mounting it on a page
+ * is not a promise that anything will appear. All its banners share one
+ * listing of every managed plugin's requests; an access edit refetches that
+ * one listing.
  */
 export function ManagedPluginRequests() {
   const { pluginSummaries, reload, reloadPlugins } = useLibrary();
@@ -34,6 +37,11 @@ export function ManagedPluginRequests() {
         .sort((a, b) => a.name.localeCompare(b.name)),
     [pluginSummaries],
   );
+  /**
+   * The source all banners share. Replaced together with each revision bump,
+   * so the banners' refetch after an access edit is one new listing too.
+   */
+  const [joinApi, setJoinApi] = useState(() => createManagedJoinRequestsApi());
 
   return (
     <>
@@ -44,6 +52,7 @@ export function ManagedPluginRequests() {
           folders={g.folders}
           onManage={setManageFolder}
           reloadSignal={accessRevision}
+          api={joinApi}
         />
       ))}
 
@@ -61,6 +70,7 @@ export function ManagedPluginRequests() {
             setManageFolder(null);
             reloadPlugins();
             reload();
+            setJoinApi(createManagedJoinRequestsApi());
             setAccessRevision((r) => r + 1);
           }}
         />

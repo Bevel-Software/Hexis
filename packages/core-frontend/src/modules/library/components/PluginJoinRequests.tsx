@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect } from 'react';
-import { useJoinRequests } from '../hooks/useJoinRequests';
+import { useJoinRequests, type JoinRequestsApi } from '../hooks/useJoinRequests';
 import { AccessRequestsBanner } from '../../access/components/AccessRequestsBanner';
 
 /**
@@ -32,6 +32,12 @@ export interface PluginJoinRequestsProps {
    * arrow's aim assumes nothing between the band and the title row.
    */
   onVisible?(visible: boolean): void;
+  /**
+   * Where the rows come from. The default lists this one plugin; the landing
+   * page passes one source shared by all its banners, so a page of them
+   * sends one listing instead of one per plugin.
+   */
+  api?: JoinRequestsApi;
   className?: string;
 }
 
@@ -41,9 +47,10 @@ export function PluginJoinRequests({
   onManage,
   reloadSignal = 0,
   onVisible,
+  api,
   className,
 }: PluginJoinRequestsProps) {
-  const requests = useJoinRequests(plugin, folders[0] ?? null);
+  const requests = useJoinRequests(plugin, folders[0] ?? null, api);
   const { reload } = requests;
 
   useEffect(() => {

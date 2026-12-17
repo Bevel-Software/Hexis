@@ -374,6 +374,19 @@ export async function listJoinRequests(name: string): Promise<JoinRequest[]> {
 }
 
 /**
+ * The open join requests of EVERY plugin the caller manages, by plugin name,
+ * in one request. A managed plugin with nothing pending maps to `[]`; a plugin
+ * that is absent is either not managed or failed to list on the server, and
+ * {@link listJoinRequests} is the way to ask about it alone.
+ */
+export async function listManagedJoinRequests(): Promise<Record<string, JoinRequest[]>> {
+  const data = await handleApiResponse<{ byPlugin: Record<string, JoinRequest[]> }>(
+    await authFetch('/api/plugins/join-requests'),
+  );
+  return data.byPlugin;
+}
+
+/**
  * Ask the server to settle a request whose proposals have all landed. Called
  * after a grant so the banner updates now rather than on the next listing —
  * which reconciles anyway, so a failure here only delays it.

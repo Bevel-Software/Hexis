@@ -5,6 +5,7 @@ import {
 } from '../../access';
 import {
   listJoinRequests,
+  listManagedJoinRequests,
   reconcileJoinRequest,
   type JoinProposal,
   type JoinRequest,
@@ -44,6 +45,33 @@ const PLUGIN_JOIN_API: JoinRequestsApi = {
   list: (name) => listJoinRequests(name),
   reconcile: (name, number) => reconcileJoinRequest(name, number),
 };
+
+/**
+ * A plugin join-request source shared by many banners: the FIRST listing of
+ * each plugin comes out of one bulk request, made on the first call; every
+ * later listing of that plugin (the refetch after an accept or a decline)
+ * asks the per-plugin route, as before. A plugin the bulk answer does not
+ * name falls back to the per-plugin route as well.
+ *
+ * Make a new one to refetch everything with one request.
+ */
+export function createManagedJoinRequestsApi(
+  // Lazy, as PLUGIN_JOIN_API above: resolved only when a banner first lists.
+  loadAll: () => Promise<Record<string, JoinRequest[]>> = () => listManagedJoinRequests(),
+): JoinRequestsApi {
+  let all: Promise<Record<string, JoinRequest[]>> | null = null;
+  const served = new Set<string>();
+  return {
+    list: async (name) => {
+      if (served.has(name)) return listJoinRequests(name);
+      served.add(name);
+      all ??= loadAll();
+      const byPlugin = await all;
+      return Object.hasOwn(byPlugin, name) ? byPlugin[name] : listJoinRequests(name);
+    },
+    reconcile: (name, number) => reconcileJoinRequest(name, number),
+  };
+}
 
 export function useJoinRequests(
   plugin: string,
