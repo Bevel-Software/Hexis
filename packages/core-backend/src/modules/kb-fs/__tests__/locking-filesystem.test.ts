@@ -5,6 +5,14 @@ import os from 'node:os';
 import type { AuthUser, IVersionControlService } from '@bevel-software/platform-shared';
 import { LocalFilesystem } from '@mastra/core/workspace';
 import { LockingFilesystem, PathHeldError } from '../locking-filesystem.js';
+import { GitService } from '../../version-control/git/git.service.js';
+import { testKbContext } from '../../../__tests__/kb-context.js';
+import {
+  gitOut,
+  runGit,
+  stubVersionControlHooks,
+  stubWorkspaceService,
+} from '../../version-control/git/__tests__/git-test-helpers.js';
 import { PushNeedsAgentResolutionError, VersionControlValidationError } from '../../../shared/domain-errors.js';
 import { makeAgentRolesYamlWriteValidator } from '../../access-model/index.js';
 
@@ -290,6 +298,74 @@ describe('LockingFilesystem.writeFiles — batch with deletes', () => {
     expect(versionControl.releaseLockNoCommit).toHaveBeenCalledWith('ws-feat', 'feat', 'knowledge-base/Tools/new.tool', USER);
     expect(versionControl.releaseLockNoCommit).toHaveBeenCalledWith('ws-feat', 'feat', 'knowledge-base/Tools/old.tool', USER);
     expect(versionControl.releaseLock).not.toHaveBeenCalled();
+  });
+
+  it('a failing commit removes the files the batch created, unstages them, and resets committed files to HEAD', async () => {
+    // A real repo and the real discard: the mocked commit stages the batch
+    // (like the real one) and then fails, so the new files are staged but not
+    // in HEAD when the discard runs.
+    const repo = path.join(root, KB);
+    await fs.mkdir(path.join(repo, 'Docs'), { recursive: true });
+    await runGit(repo, ['init', '-q', '-b', 'feat']);
+    await runGit(repo, ['config', 'core.autocrlf', 'false']);
+    await fs.writeFile(path.join(repo, 'Docs/tracked.md'), 'committed');
+    await fs.writeFile(path.join(repo, 'Docs/sibling.md'), 'sibling');
+    await runGit(repo, ['add', '-A']);
+    await runGit(repo, ['commit', '-q', '-m', 'seed']);
+    // Never committed, on disk before the batch (accepted: keeps the batch bytes).
+    await fs.writeFile(path.join(repo, 'Docs/existing.md'), 'before');
+
+    const git = new GitService(
+      stubWorkspaceService({ 'ws-feat': root }),
+      stubVersionControlHooks(),
+      testKbContext({ kbDirName: KB }),
+    );
+    const versionControl = makeVersionControl();
+    (versionControl.commitChanges as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      await runGit(repo, ['add', '-A']);
+      throw new Error('commit exploded');
+    });
+    (versionControl.releaseLockNoCommit as ReturnType<typeof vi.fn>).mockImplementation(
+      async (_ws: string, _branch: string, p: string) => git.discardPath('ws-feat', p),
+    );
+    const fsLayer = new LockingFilesystem(
+      { basePath: root, contained: true },
+      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB },
+    );
+
+    await expect(
+      fsLayer.writeFiles(
+        [
+          { path: 'knowledge-base/Docs/new.md', content: 'new' },
+          { path: 'knowledge-base/New/deep.md', content: 'new' },
+          { path: 'knowledge-base/Docs/existing.md', content: 'after' },
+          { path: 'knowledge-base/Docs/tracked.md', content: 'after' },
+        ],
+        'batch',
+      ),
+    ).rejects.toThrow('commit exploded');
+
+    await expect(fs.access(path.join(repo, 'Docs/new.md'))).rejects.toThrow();
+    await expect(fs.access(path.join(repo, 'New/deep.md'))).rejects.toThrow();
+    // The index has no leftover entries for the removed new files.
+    const indexed = (await gitOut(repo, ['ls-files'])).split('\n');
+    expect(indexed).not.toContain('Docs/new.md');
+    expect(indexed).not.toContain('New/deep.md');
+    expect(indexed).not.toContain('Docs/existing.md');
+    // A file in HEAD is reset to HEAD in the index and on disk.
+    expect(await fs.readFile(path.join(repo, 'Docs/tracked.md'), 'utf-8')).toBe('committed');
+    expect(await gitOut(repo, ['diff', 'HEAD', '--name-only'])).toBe('');
+    expect(await fs.readFile(path.join(repo, 'Docs/existing.md'), 'utf-8')).toBe('after');
+    expect(await fs.readFile(path.join(repo, 'Docs/sibling.md'), 'utf-8')).toBe('sibling');
+
+    // The next normal commit does not record the removed new files (no deletions).
+    await fs.writeFile(path.join(repo, 'Docs/other.md'), 'other');
+    await runGit(repo, ['add', '-A']);
+    await runGit(repo, ['commit', '-q', '-m', 'next']);
+    const recorded = await gitOut(repo, ['show', '--name-status', '--format=', 'HEAD']);
+    expect(recorded).not.toMatch(/^D/m);
+    expect(recorded).not.toContain('Docs/new.md');
+    expect(recorded).not.toContain('New/deep.md');
   });
 
   it('a POST-commit push failure releases WITH commit-on-release (arms the worker retry), never the discard path', async () => {
