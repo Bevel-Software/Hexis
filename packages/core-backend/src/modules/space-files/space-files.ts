@@ -304,11 +304,14 @@ export class SpaceFiles {
     assertNodePath(path);
     const kept = this.keptIn(spaceId, as);
     if (kept === null) {
-      refuse('File storage must be set up to add documents to a personal space.', 'space-needs-file-storage');
+      refuse(
+        `"${path}" cannot be saved in this space: it is not text, and this space has no git repository. An S3 bucket must be configured for this deployment to keep such files here.`,
+        'space-needs-file-storage',
+      );
     }
     if (bytes.byteLength > SPACE_BINARY_MAX_BYTES) {
       refuse(
-        `"${path}" is larger than ${SPACE_BINARY_MAX_BYTES / (1024 * 1024)} MB. File storage must be set up to keep a file that large.`,
+        `"${path}" is larger than ${SPACE_BINARY_MAX_BYTES / (1024 * 1024)} MB. An S3 bucket must be configured for this deployment to keep a file that large.`,
         'space-file-too-large',
         413,
       );

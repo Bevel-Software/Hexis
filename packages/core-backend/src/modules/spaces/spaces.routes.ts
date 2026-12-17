@@ -278,9 +278,10 @@ export function createSpacesRoutes(deps: SpacesRoutesDeps): express.Router {
     if (!email) return null;
     const space = await deps.spaces.get(String(req.params.id));
     if (space?.kind !== 'personal') return (await managerOf(req, res)) ? { email, personal: false } : null;
-    // Only its owner is shown a personal space.
-    if (await deps.maySee(email, space)) return { email, personal: true };
-    res.status(404).json({ error: 'There is no such space.', kind: 'space-not-found' });
+    if ((await answered(email, space)).owned) return { email, personal: true };
+    // Someone it is shared with knows it is there; to anyone else it is not said to be.
+    if (await deps.maySee(email, space)) res.status(403).json({ error: 'Only its owner can change or remove a personal space.', kind: 'space-not-owned' });
+    else res.status(404).json({ error: 'There is no such space.', kind: 'space-not-found' });
     return null;
   }
 

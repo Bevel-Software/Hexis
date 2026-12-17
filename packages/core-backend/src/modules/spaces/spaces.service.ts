@@ -9,7 +9,7 @@ import type {
   RepositorySyncErrorKind,
 } from '../repositories/index.js';
 import { gitUsernameForUrl } from '../repositories/index.js';
-import { PRIMARY_REPOSITORY_KEY, branchRefFor, isRepositoryKey } from '../../shared/workspace-id.js';
+import { PRIMARY_REPOSITORY_KEY, branchRefFor, databaseSpaceRef, isRepositoryKey } from '../../shared/workspace-id.js';
 import { logger } from '../../shared/logging.js';
 import { SpaceRefusedError, spaceNameProblem } from './space-names.js';
 import {
@@ -62,9 +62,10 @@ export interface SpaceSummary {
   /**
    * The branch people read the space on, as the application names it: the
    * default branch of its repository, as a branch reference. The file routes
-   * take it as their branch. Null for `database`.
+   * take it as their branch. For `database`, the space's own one branch
+   * (`databaseSpaceRef`): it has no other, so no drafts.
    */
-  readonly defaultBranch: string | null;
+  readonly defaultBranch: string;
   /** The folder of the repository that is the space; `''` is the whole repository. */
   readonly folder: string;
   /** For a mirror: its address, branch and settings. Never the token: only whether one is stored. */
@@ -630,7 +631,7 @@ function summaryOf(record: SpaceRecord, repository: RepositoryRecord | null): Sp
     kind: record.kind,
     source,
     repositoryKey: repository?.key ?? null,
-    defaultBranch: repository ? branchRefFor(repository.key, repository.defaultBranch) : null,
+    defaultBranch: repository ? branchRefFor(repository.key, repository.defaultBranch) : databaseSpaceRef(record.id),
     folder: record.folder,
     mirror:
       repository && repository.source === 'external'

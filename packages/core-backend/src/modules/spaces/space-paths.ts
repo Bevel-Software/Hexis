@@ -1,4 +1,4 @@
-import { branchRefFor, partsOfBranchRef } from '../../shared/workspace-id.js';
+import { branchRefFor, databaseSpaceRef, homeKeyOf, partsOfBranchRef } from '../../shared/workspace-id.js';
 import { SpaceRefusedError } from './space-names.js';
 import type { SpaceApp, SpaceKind } from './spaces.contract.js';
 
@@ -50,7 +50,7 @@ export interface SpaceAddress {
   readonly space: SpaceView | null;
   /** The repository the file lives in; null for a space kept in the database only. */
   readonly repositoryKey: string | null;
-  /** The branch of that repository, as a branch reference. For a database-only space: the branch as it was given. */
+  /** The branch of that repository, as a branch reference. For a database-only space: its one branch (`databaseSpaceRef`). */
   readonly branch: string;
   /** The path from the repository's root (from the space's root, for a database-only space); `''` is the root itself. */
   readonly path: string;
@@ -133,7 +133,8 @@ export function resolveSpacePath(
   }
 
   const { space, viaFormerName } = found;
-  if (space.repositoryKey === null) return { space, repositoryKey: null, branch, path: rest, viaFormerName };
+  // It has one branch, so that is the one meant, whatever the call named.
+  if (space.repositoryKey === null) return { space, repositoryKey: null, branch: databaseSpaceRef(space.id), path: rest, viaFormerName };
   return {
     space,
     repositoryKey: space.repositoryKey,
@@ -143,11 +144,11 @@ export function resolveSpacePath(
   };
 }
 
-/** The space of the repository `repositoryKey` that holds the repository path `path`, if one does. */
+/** The space of the repository `repositoryKey` (or of itself, when kept in the database: `homeKeyOf`) that holds the path `path`, if one does. */
 export function spaceHolding(spaces: readonly SpaceView[], repositoryKey: string, path: string): SpaceView | null {
   let best: SpaceView | null = null;
   for (const space of spaces) {
-    if (space.repositoryKey !== repositoryKey) continue;
+    if (homeKeyOf(space) !== repositoryKey) continue;
     const inside = space.folder === '' || path === space.folder || path.startsWith(`${space.folder}/`);
     if (inside && (best === null || space.folder.length > best.folder.length)) best = space;
   }

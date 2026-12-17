@@ -553,12 +553,7 @@ export async function createCoreServer(
     readForTool: workspaceTools.readForTool,
     placeOf: (repoRelative) => {
       // Refuses a path in no space, in the words `read_file` refuses it.
-      const { space, repositoryKey } = core.spaces.directory.resolve(core.kb.defaultBranchName, repoRelative);
-      // A page shown in a chat is a page of a branch, with an address anyone
-      // the chat is shared with could open: a personal space has neither.
-      if (space !== null && repositoryKey === null) {
-        throw new ToolError('A page of a personal space is not shown in a chat. Read it with read_file.', 400);
-      }
+      core.spaces.directory.resolve(core.kb.defaultBranchName, repoRelative);
       const { branch, path } = core.spaces.released.of(repoRelative);
       return { branch, path };
     },
@@ -837,20 +832,11 @@ export async function createCoreServer(
     nameOf: async (userId) => (await core.authService.getUserById(userId))?.name ?? '',
     sync: (spaceId) => core.spaces.sync.syncSpace(spaceId),
     // An owner of the space's folder, by the rules of the repository that holds it.
-    // A personal space is its owner's, and is listed for nobody else.
-    owns: async (email, space) =>
-      space.kind === 'personal' ||
-      (space.defaultBranch !== null && core.accessControl.canOwner(workspaceIdForBranch(space.defaultBranch), email, space.folder)),
+    owns: (email, space) => core.accessControl.canOwner(workspaceIdForBranch(space.defaultBranch), email, space.folder),
     // By name, over the nodes of every space's default branch. A file is
-    // answered only when the person may read it: a shared space's by the
-    // rules of the repository that holds it, a personal space's by being its owner.
-    findFiles: async ({ email, userId }, text, app) => {
-      // Only the spaces this person may be answered from, before the limit: another
-      // person's personal space or the other app must not take its places.
-      const searched = core.spaces.directory
-        .spaces(app)
-        .filter((space) => space.repositoryKey !== null || (space.kind === 'personal' && space.ownerUserId === userId))
-        .map((space) => space.id);
+    // answered only when the rules of its space let the person read it.
+    findFiles: async ({ email }, text, app) => {
+      const searched = core.spaces.directory.spaces(app).map((space) => space.id);
       // Read on, a page at a time, past the files this person may not read:
       // those must not take the places of ones they may, or what is missing
       // from an answer would tell how many there are. Twenty-five pages is the
@@ -864,13 +850,12 @@ export async function createCoreServer(
           const space = node.spaceId === null ? null : core.spaces.directory.byId(node.spaceId);
           if (!space || node.path === null || isFolderPlaceholder(node.name) || node.name === 'access.md') return [];
           if (app !== undefined && space.app !== app) return [];
-          if (space.repositoryKey === null && (space.kind !== 'personal' || space.ownerUserId !== userId)) return [];
           return [{ space, path: node.path, name: node.name, listed: `${space.name}/${node.path}` }];
         });
-        const shared = found.filter((file) => file.space.repositoryKey !== null).map((file) => file.listed);
-        const readable = await core.spaces.released.judge(shared, (wsId, paths) => core.accessControl.canReadBatch(wsId, email, paths));
+        const listed = found.map((file) => file.listed);
+        const readable = await core.spaces.released.judge(listed, (wsId, paths) => core.accessControl.canReadBatch(wsId, email, paths));
         for (const file of found) {
-          if (file.space.repositoryKey !== null && readable.get(file.listed) !== true) continue;
+          if (readable.get(file.listed) !== true) continue;
           answer.push({ spaceId: file.space.id, space: file.space.name, app: file.space.app, path: file.path, name: file.name });
         }
         if (nodes.length < PAGE) break;

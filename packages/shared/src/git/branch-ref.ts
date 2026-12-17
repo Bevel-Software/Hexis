@@ -23,6 +23,29 @@ export interface BranchRefParts {
   branch: string;
 }
 
+/**
+ * A space kept in the database has no repository. It is its own home: its key
+ * is `~<space id>`, which no repository's key can be, and it has one branch,
+ * its default, written `~~<space id>`. So whatever is keyed by a branch or a
+ * workspace holds such a space as it holds any other.
+ */
+const DATABASE_SPACE_REF_RE = /^~~([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
+
+/** The one branch of a space kept in the database. Also its workspace id: nothing in it needs encoding. */
+export function databaseSpaceRef(spaceId: string): string {
+  return `~~${spaceId}`;
+}
+
+/** The id of the space whose branch or workspace `ref` is, when that space is kept in the database; else null. */
+export function databaseSpaceIdOf(ref: string): string | null {
+  return DATABASE_SPACE_REF_RE.exec(ref)?.[1] ?? null;
+}
+
+/** The key of where a space's files are: its repository's, or the space's own when it is kept in the database. */
+export function homeKeyOf(space: { readonly id: string; readonly repositoryKey: string | null }): string {
+  return space.repositoryKey ?? `~${space.id}`;
+}
+
 /** The reference of the git branch `branch` in the repository `repositoryKey`: `~<key>~<name>`. */
 export function branchRefFor(repositoryKey: string, branch: string): string {
   return `~${repositoryKey}~${branch}`;
@@ -36,6 +59,9 @@ export function branchRefFor(repositoryKey: string, branch: string): string {
  */
 export function partsOfBranchRef(ref: string): BranchRefParts {
   if (ref.startsWith('~')) {
+    const spaceId = databaseSpaceIdOf(ref);
+    // Its one branch is called what a new repository's is: a name to show, never one for git.
+    if (spaceId !== null) return { repositoryKey: `~${spaceId}`, branch: 'main' };
     const end = ref.indexOf('~', 1);
     if (end > 0) {
       const repositoryKey = ref.slice(1, end);

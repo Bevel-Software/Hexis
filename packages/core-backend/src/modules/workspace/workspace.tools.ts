@@ -14,7 +14,7 @@ import {
 import type { IRoutineWritePolicy } from './routine-write-policy.js';
 import type { ToolHandlerFactory } from '../tool-helpers/index.js';
 import { requireInternalSource, requireExternalSource } from '../tool-auth/index.js';
-import { workspaceIdForBranch } from '../../shared/workspace-id.js';
+import { databaseSpaceRef, homeKeyOf, workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { ANSWERED_PATH_KEYS, SENTENCE_KEYS, toWorkspaceArgs, withOutwardPaths, type ISpaceDirectory } from '../spaces/index.js';
 import { parseNodeAddress, type AddressableKinds } from '../nodes/index.js';
 import { createNodeAddressTools } from './node-address-tools.js';
@@ -1445,18 +1445,16 @@ export function registerWorkspaceTools(
   /**
    * A listing of the root: the spaces, as folders, and nothing else. Every
    * file is in a space, so what a repository holds beside its spaces'
-   * folders is not listed. The spaces kept in a repository that the caller
-   * may read, as any folder; the caller's own spaces kept in the database
-   * and `Nodes/` are added by what follows this. On any branch: a space is
-   * listed whichever branch the call names.
+   * folders is not listed. The spaces the caller may read, as any folder;
+   * `Nodes/` is added by what follows this. On any branch: a space is listed
+   * whichever branch the call names.
    */
   const spacesAtRoot = async <T,>(result: T, named: Record<string, unknown>, ctx: ToolContext): Promise<T> => {
     const listing = result as { entries?: Array<{ name: string }> } | null;
     if (!spaces || !listing || !Array.isArray(listing.entries) || named.path !== kbDirName) return result;
     const entries: Array<{ name: string; type: 'directory'; canWrite: boolean }> = [];
     for (const space of spaces.spaces()) {
-      if (space.repositoryKey === null) continue;
-      const branch = kb.defaultBranchOfRepository(space.repositoryKey);
+      const branch = space.repositoryKey === null ? databaseSpaceRef(space.id) : kb.defaultBranchOfRepository(space.repositoryKey);
       if (!branch) continue;
       const workspaceId = workspaceIdForBranch(branch);
       // A space that cannot be judged (its repository is not on this disk yet) is left out, not guessed at.
@@ -2370,8 +2368,7 @@ export function registerWorkspaceTools(
                   throw placed ? placed.refusal(err) : err;
                 });
             if (spec.name === 'list_files') {
-              const others = await spacesAtRoot(result, named, ctx);
-              const listed = databaseSpaces ? await databaseSpaces.withOwnSpaces(others, named, ctx) : others;
+              const listed = await spacesAtRoot(result, named, ctx);
               return answered(nodeAddresses ? await nodeAddresses.withNodesRoot(listed, named, ctx) : listed);
             }
             return answered(result);
@@ -4756,14 +4753,11 @@ export function registerWorkspaceTools(
           continue;
         }
         const address = spaces.resolve(branch, toKbRelative(asked, kbDirName) ?? '');
-        if (address.space === null || address.repositoryKey === null) {
-          refusedSpelling.push({
-            path: p,
-            reason: address.space === null ? 'name a file or a folder of a space' : 'a personal space is kept in the database: read its files with read_file',
-          });
+        if (address.space === null) {
+          refusedSpelling.push({ path: p, reason: 'name a file or a folder of a space' });
           continue;
         }
-        const key = address.repositoryKey;
+        const key = homeKeyOf(address.space);
         const group = groups.get(address.branch) ?? {
           branch: address.branch,
           requested: [],

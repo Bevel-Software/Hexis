@@ -17,6 +17,7 @@ import {
   PRIMARY_REPOSITORY_KEY,
   branchForWorkspaceId,
   gitBranchOf,
+  homeKeyOf,
   isBranchRef,
   repositoryKeyOfBranch,
   repositoryKeyOfWorkspaceId,
@@ -2220,16 +2221,9 @@ async function buildCoreServices(
     // A space is listed for whoever may read its folder, and for whoever
     // manages spaces.
     maySee: async (email, space) => {
-      // A space kept in the database only is listed for whoever may read its
-      // top, and for nobody else: a personal space has no Admin floor, so
-      // that is its owner (D118).
-      if (space.defaultBranch === null) {
-        return accessControl
-          .canReadNode(email, { id: space.id, kind: SPACE_KIND, spaceId: null, path: null, name: space.name })
-          .catch(() => false);
-      }
       if (await accessControl.canRead(workspaceIdForBranch(space.defaultBranch), email, space.folder).catch(() => false)) return true;
-      return managesSpaces(email);
+      // A personal space is listed for whoever its owner lets in, and is not said to exist to anyone else (D118).
+      return space.kind !== 'personal' && managesSpaces(email);
     },
     // After the startup phase, which is what gives the first repository its
     // default branch: the first spaces, then the directory. The nodes are
@@ -2333,7 +2327,7 @@ async function buildCoreServices(
       const key = repositoryKeyOfBranch(branch);
       return spaceDirectory
         .spaces()
-        .filter((space) => space.repositoryKey === key)
+        .filter((space) => homeKeyOf(space) === key)
         .map((space) => ({
           folder: space.folder,
           kind: async (inside) => {

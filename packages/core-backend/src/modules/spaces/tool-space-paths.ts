@@ -67,7 +67,7 @@ export function withBranchesInSpace(
     if (typeof given !== 'string' || given === '' || COMMIT_SHA.test(given)) continue;
     const address = directory.resolve(given, space);
     if (address.space === null || address.repositoryKey === null) {
-      throw new SpaceRefusedError(`"${space}" is not a space whose files are kept in a repository.`, 400, 'space-not-reachable');
+      throw new SpaceRefusedError(`"${space}" has no git repository, so it has no drafts and no change requests. A change to it applies at once.`, 400, 'space-not-reachable');
     }
     out[key] = address.branch;
   }
@@ -145,10 +145,6 @@ export function toWorkspaceArgs(
     const spacePath = stripPrefix(value, kbDirName);
     if (spacePath === null) return value;
     const address = directory.resolve(given, spacePath);
-    // A space kept in the database only has no workspace: its files are not reached through these tools yet.
-    if (address.repositoryKey === null) {
-      throw new SpaceRefusedError(`The space "${address.space?.name ?? ''}" cannot be reached through this tool yet.`, 400, 'space-not-reachable');
-    }
     if (branch !== null && address.branch !== branch) {
       throw new SpaceRefusedError(
         'These paths are in spaces of two different repositories. One call works in the spaces of one repository.',

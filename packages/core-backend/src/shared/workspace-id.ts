@@ -42,7 +42,10 @@ export const PRIMARY_REPOSITORY_KEY = 'primary';
 // The grammar of a reference is the app's too, so it lives in the shared package.
 export {
   branchRefFor,
+  databaseSpaceIdOf,
+  databaseSpaceRef,
   gitBranchOf,
+  homeKeyOf,
   isBranchRef,
   isRepositoryKey,
   partsOfBranchRef,
@@ -81,22 +84,6 @@ export function branchForWorkspaceId(workspaceId: string): string {
 /** The key of the repository the workspace `workspaceId` is a branch of. */
 export function repositoryKeyOfWorkspaceId(workspaceId: string): string {
   return repositoryKeyOfBranch(branchForWorkspaceId(workspaceId));
-}
-
-/**
- * The workspace id of a space kept in the database only (a personal space).
- * Such a space has no repository and no branch, so no working copy stands
- * behind the id: it exists so that whatever is keyed by a workspace (an
- * access question, above all) can name the space. `~~<space id>` is no
- * branch reference: between its two `~` there is no repository key.
- */
-export function databaseSpaceWorkspaceId(spaceId: string): string {
-  return `~~${spaceId}`;
-}
-
-/** The id of the space a {@link databaseSpaceWorkspaceId} names; null for any other workspace id. */
-export function databaseSpaceIdOf(workspaceId: string): string | null {
-  return workspaceId.startsWith('~~') && workspaceId.length > 2 ? workspaceId.slice(2) : null;
 }
 
 /**
