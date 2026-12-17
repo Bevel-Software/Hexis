@@ -456,6 +456,7 @@
     ],
     "arguments": [
       "body.action (required): grant | revoke | deny",
+      "body.confirm",
       "body.path (required)",
       "body.principal (required)",
       "body.sessionId",

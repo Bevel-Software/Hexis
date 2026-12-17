@@ -77,6 +77,11 @@ export class DefaultBranchTree implements ITreeWalker, IFsProbe {
     return { space: best, inside: best.folder === '' ? repoPath : repoPath === best.folder ? '' : repoPath.slice(best.folder.length + 1) };
   }
 
+  /** Whether `abs` is the top of a space: the repository folder itself, for a space that is a whole repository or kept in the database. */
+  isTopOfSpace(abs: string): boolean {
+    return this.spaceAt(abs)?.inside === '';
+  }
+
   /** Whether `abs` is a folder of the repository above a space: there, whatever the working copy holds. */
   private leadsToSpace(abs: string): boolean {
     const repoPath = this.inRepository(abs);

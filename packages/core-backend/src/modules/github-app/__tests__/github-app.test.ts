@@ -739,7 +739,7 @@ describe('installing the app, and whose installation it is', () => {
 describe('the repositories an installation reaches', () => {
   it('lists them by name, with the installation token', async () => {
     const d = deployment({ env: { ...APP_ENV, GITHUB_APP_INSTALLATION_ID: '77' }, world: { repositories: ['acme/zeta', 'acme/kb'] } });
-    expect(await d.connection.repositories()).toMatchObject({
+    expect(await d.connection.repositories()).toEqual({
       repositories: [
         { fullName: 'acme/kb', private: true, defaultBranch: 'main' },
         { fullName: 'acme/zeta', private: true, defaultBranch: 'main' },

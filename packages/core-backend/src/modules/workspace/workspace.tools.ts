@@ -1615,7 +1615,9 @@ export function registerWorkspaceTools(
 
   /** The caller's verdicts on a KB path. A path outside the repository carries no rules. */
   const accessAt = async (branch: string, ctx: ToolContext, path: string): Promise<AccessVerbs> => {
-    const rel = toKbRelative(path, kbDirName);
+    // The repository folder itself has rules when it is the top of a space: a whole repository, or a personal space.
+    const topOfSpace = path === kbDirName && (ctx.spacePaths?.outward(path) ?? path) !== path;
+    const rel = topOfSpace ? '' : toKbRelative(path, kbDirName);
     if (rel === null) return { read: true, write: true, download: true, owner: false };
     const wid = workspaceIdForBranch(branch);
     const email = ctx.user.email;
@@ -2828,6 +2830,7 @@ export function registerWorkspaceTools(
         'Grant, revoke or deny one verb for one principal on a file, a folder, every node of a kind (`Nodes/<Kind>`), or one node of a kind that allows it. ' +
         'It applies at once on every branch, is not part of a draft or a change request, and is recorded. ' +
         'You may change it when you may write the item, or are an Admin who may read it. ' +
+        'A change that would take away your own right to change it is refused (`own-access`) unless you pass `confirm: true`: ask the person first. ' +
         'Answers as `get_access` does, with `changed`.',
       inputs: {
         type: 'object',
@@ -2848,6 +2851,7 @@ export function registerWorkspaceTools(
             'Who, as `role/<Name>`, `group/<Name>`, `Name <email>`, `plugin/<id>/<read|write|owner>`, `everyone` or `Agents`. ' +
               'A bare name is the role. A person may be named before they have signed in.',
           ),
+          confirm: { type: 'boolean', description: 'Go through with a change after which you can no longer change this access.' },
           sessionId: SESSION_ID_INPUT,
         },
         required: ['path', 'action', 'verb', 'principal'],
@@ -2856,7 +2860,7 @@ export function registerWorkspaceTools(
       outputs: accessOutputs,
       handler: (a, ctx: ToolContext) =>
         accessTools.setAccess(
-          { path: a.path as string, branch: a.branch as string, action: a.action as AccessAction, verb: a.verb as 'read' | 'write' | 'download' | 'owner', principal: a.principal as string },
+          { path: a.path as string, branch: a.branch as string, action: a.action as AccessAction, verb: a.verb as 'read' | 'write' | 'download' | 'owner', principal: a.principal as string, confirm: a.confirm === true },
           ctx.user,
         ),
     });

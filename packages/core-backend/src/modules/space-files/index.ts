@@ -6,6 +6,7 @@
 export {
   SPACE_FILE_MAX_BYTES,
   SpaceFiles,
+  refuseWithoutFileStorage,
   type ChangeBy,
   type SpaceFileWrite,
   type SpaceFilesDeps,

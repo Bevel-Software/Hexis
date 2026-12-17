@@ -87,6 +87,14 @@ function adminRootWriteRefusal(): AccessMutationError {
   return new AccessMutationError(ADMIN_ROOT_WRITE_MESSAGE, 403, { kind: 'admin-root-write' });
 }
 
+function ownAccessRefusal(): AccessMutationError {
+  return new AccessMutationError(
+    'Nothing was changed: this would take away your own right to change this access, so you could not undo it. Ask the person, and pass `confirm: true` if they want it.',
+    409,
+    { kind: 'own-access' },
+  );
+}
+
 /**
  * Who may change the rules of a path, answer a request for access to it, or
  * be told who holds what on it: whoever may write it, and an Admin who may
@@ -233,7 +241,8 @@ export class AccessMutationService {
 
   /**
    * Revoke `principal` from the target: every rule that names them there, or
-   * only those of `verb` when given. Grants and restrictions both go.
+   * only those of `verb` when given. Grants and restrictions both go. With
+   * `keeps`, a change after which it answers false is put back and refused.
    */
   async revoke(
     workspaceId: string,
@@ -242,6 +251,7 @@ export class AccessMutationService {
     principal: Principal,
     by: RuleChangeBy,
     verb?: Verb,
+    keeps?: () => Promise<boolean>,
   ): Promise<AccessMutationResult> {
     const { target, pathInSpace } = this.targetOf(workspaceId, repoRelTarget);
     const who = await this.principalOf(principal);
@@ -252,6 +262,10 @@ export class AccessMutationService {
       if (writeGoes && removesAdminRootWrite(kind, pathInSpace, principal, verb)) throw adminRootWriteRefusal();
       return now.filter((word) => !goes(word));
     });
+    if (done.changed && keeps && !(await keeps())) {
+      await this.edit(by, target, who, 'grant', verb, () => done.before);
+      throw ownAccessRefusal();
+    }
     return { changed: done.changed, nodeId: done.nodeId };
   }
 
@@ -265,7 +279,7 @@ export class AccessMutationService {
    * verdict is asked again: when the principal still holds the access (an
    * `owner` grant beats a `deny write`), the rules are put back and the
    * change is refused, so a restriction never reports a success it did not
-   * have.
+   * have. `keeps` as for {@link revoke}.
    */
   async denyHere(
     workspaceId: string,
@@ -274,6 +288,7 @@ export class AccessMutationService {
     principal: Principal,
     by: RuleChangeBy,
     verb?: Verb,
+    keeps?: () => Promise<boolean>,
   ): Promise<AccessMutationResult> {
     const { target, pathInSpace } = this.targetOf(workspaceId, repoRelTarget);
     const who = await this.principalOf(principal);
@@ -297,6 +312,10 @@ export class AccessMutationService {
         409,
         { kind: 'deny-ineffective' },
       );
+    }
+    if (keeps && !(await keeps())) {
+      await this.edit(by, target, who, 'revoke', verb, () => done.before);
+      throw ownAccessRefusal();
     }
     return { changed: true, nodeId: done.nodeId };
   }

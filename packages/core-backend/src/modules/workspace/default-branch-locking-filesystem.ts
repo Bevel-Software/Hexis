@@ -71,6 +71,14 @@ export class DefaultBranchLockingFilesystem extends LockingFilesystem {
     return this.nodes.inSpace(ws) ? { ws, abs } : null;
   }
 
+  /** As `inSpace`, for what only looks: the top of a space too, which nobody writes to. */
+  private shown(inputPath: string): { ws: string; abs: string; top: boolean } | null {
+    const at = this.inSpace(inputPath);
+    if (at !== null) return { ...at, top: false };
+    const abs = this.resolveAbsolutePath(inputPath);
+    return abs !== undefined && this.tree.isTopOfSpace(abs) ? { ws: path.relative(this.basePath, abs).split(path.sep).join('/'), abs, top: true } : null;
+  }
+
   private get author(): DraftAuthor {
     return draftAuthorOf(this.lock.user);
   }
@@ -90,9 +98,9 @@ export class DefaultBranchLockingFilesystem extends LockingFilesystem {
   }
 
   protected override async listFlat(inputPath: string, options?: ListOptions): Promise<FileEntry[]> {
-    const at = this.inSpace(inputPath);
+    const at = this.shown(inputPath);
     if (at === null) return super.listFlat(inputPath, options);
-    const kind = await this.nodes.kind(at.ws);
+    const kind = at.top ? 'dir' : await this.nodes.kind(at.ws);
     if (kind === null) throw new DirectoryNotFoundError(inputPath);
     if (kind !== 'dir') throw new NotDirectoryError(inputPath);
     const extensions = options?.extension === undefined ? null : [options.extension].flat();
@@ -121,10 +129,10 @@ export class DefaultBranchLockingFilesystem extends LockingFilesystem {
   }
 
   override async stat(inputPath: string): Promise<FileStat> {
-    const at = this.inSpace(inputPath);
+    const at = this.shown(inputPath);
     if (at === null) return super.stat(inputPath);
     await this.assertNotGitInternals(inputPath);
-    const kind = await this.nodes.kind(at.ws);
+    const kind = at.top ? 'dir' : await this.nodes.kind(at.ws);
     if (kind === null) throw new FileNotFoundError(inputPath);
     // A node keeps no dates a file tool reports; now is when it was read.
     const now = new Date();

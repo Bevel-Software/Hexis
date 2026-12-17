@@ -219,7 +219,7 @@ export function createAccessTools(deps: AccessToolsDeps) {
 
   /** `set_access`: one verb for one principal, as the Share dialog changes it. Answers the access afterwards. */
   async function setAccess(
-    args: { path: string; branch: string; action: AccessAction; verb: Verb; principal: string },
+    args: { path: string; branch: string; action: AccessAction; verb: Verb; principal: string; confirm?: boolean },
     user: AuthUser,
   ): Promise<AccessAnswer & { changed: boolean }> {
     const { action, verb } = args;
@@ -261,11 +261,13 @@ export function createAccessTools(deps: AccessToolsDeps) {
     const target = await targetKindOf(workspaceId, rel);
     if (action === 'grant') await assertGrantable(accessControl, workspaceId, user.email, named, verb);
     const principal = storedPrincipal(named);
+    // A group the caller is in can be all that gives them access, and whoever may not change the rules cannot take the change back.
+    const keeps = args.confirm ? undefined : () => mayChangeRules(accessControl, workspaceId, user.email, rel);
     let changed: boolean;
     if (action === 'grant') changed = (await mutation.grant(workspaceId, target, rel, verb, principal, by)).changed;
-    else if (action === 'deny') changed = (await mutation.denyHere(workspaceId, target, rel, principal, by, verb)).changed;
+    else if (action === 'deny') changed = (await mutation.denyHere(workspaceId, target, rel, principal, by, verb, keeps)).changed;
     else {
-      changed = (await mutation.revoke(workspaceId, target, rel, principal, by, verb)).changed;
+      changed = (await mutation.revoke(workspaceId, target, rel, principal, by, verb, keeps)).changed;
       if (!changed) {
         // Nothing here named them: a grant that stays comes from a folder above.
         const sources = await accessControl.grantSources(workspaceId, target, rel, principal.kind === 'user' ? { kind: 'user', email: principal.email } : { kind: 'role', role: principal.role });
@@ -279,6 +281,8 @@ export function createAccessTools(deps: AccessToolsDeps) {
         }
       }
     }
+    // Confirmed, and they may not read it any more: the change is made, and who holds what is no longer theirs to see.
+    if (!(await accessControl.canRead(workspaceId, user.email, rel))) return { path: args.path, target, ...verbLists(), denied: [], mayChange: false, changed };
     return { ...(await getAccess(args, user)), changed };
   }
 

@@ -183,6 +183,24 @@ describe('get_access and set_access', () => {
     expect(other.body).toMatchObject({ target: 'folder', mayChange: false });
   });
 
+  it('a change that would take away the caller\'s own right to change it is put back and refused, until confirmed', async () => {
+    t = await toolWorld();
+    const deal = `${KB}/Sales/Deal.md`;
+    // Olive is in the group, so denying the group shuts her out with it.
+    const refused = await set(OLIVE, deal, 'deny', 'read', 'group/Field Team');
+    expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+    expect(refused.body.kind).toBe('own-access');
+    expect((await get(OLIVE, deal)).body).toMatchObject({ mayChange: true, denied: [] });
+    // Her own grant, the same.
+    expect((await set(OLIVE, `${KB}/Sales`, 'revoke', 'owner', `Olive <${OLIVE}>`)).body.kind).toBe('own-access');
+    expect((await get(OLIVE, `${KB}/Sales`)).body.mayChange).toBe(true);
+
+    const confirmed = await t.call(OLIVE, 'set_access', { path: deal, action: 'deny', verb: 'read', principal: 'group/Field Team', confirm: true });
+    expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
+    expect(confirmed.body).toMatchObject({ changed: true, mayChange: false, read: [] });
+    expect((await get(OLIVE, deal)).status).toBe(403);
+  });
+
   it('grants and revokes on a folder, and denies on a file, each applying at once', async () => {
     t = await toolWorld();
     const granted = await set(OLIVE, `${KB}/Sales`, 'grant', 'write', BOB);

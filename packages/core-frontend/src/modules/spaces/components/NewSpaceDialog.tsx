@@ -52,7 +52,7 @@ export interface NewSpaceDialogProps {
  */
 export function NewSpaceDialog({ app, onClose, onCreated }: NewSpaceDialogProps) {
   const { refresh, put } = useSpaces();
-  const isAdmin = useContext(AdminContext)?.isAdmin ?? false;
+  const admin = useContext(AdminContext);
   const [step, setStep] = useState<Step>('kind');
   const [mirror, setMirror] = useState(false);
   // Null until the server has said which repositories the connected organisation has.
@@ -268,16 +268,18 @@ export function NewSpaceDialog({ app, onClose, onCreated }: NewSpaceDialogProps)
           ))}
         </div>
         {/* To the Deployment page, not to GitHub: what is changed there is listed here only once that page has read it again. */}
-        <p className="mb-2 text-detail text-ink-muted">
-          Is one missing?{' '}
-          {isAdmin ? (
-            <Link to="/deployment#github" className="text-accent hover:underline" onClick={onClose}>
-              Change which repositories are connected
-            </Link>
-          ) : (
-            'An admin can connect more repositories on the Deployment page.'
-          )}
-        </p>
+        {!admin?.isAdminLoading && (
+          <p className="mb-2 text-detail text-ink-muted">
+            Is one missing?{' '}
+            {admin?.isAdmin ? (
+              <Link to="/deployment#github" className="text-accent hover:underline" onClick={onClose}>
+                Change which repositories are connected
+              </Link>
+            ) : (
+              'An admin can connect more repositories on the Deployment page.'
+            )}
+          </p>
+        )}
         <button type="button" className={LINK} onClick={() => setPasting(true)}>
           The repository is somewhere else: paste its URL and a token
         </button>

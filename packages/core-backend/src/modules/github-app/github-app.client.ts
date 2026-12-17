@@ -194,8 +194,9 @@ export class GitHubAppClient {
    * short. Not whether it may push to one: the permissions GitHub lists with
    * a repository are a person's, and say nothing reliable about an app.
    */
-  repositories(installationToken: string): Promise<{ repositories: InstallationRepository[]; more: boolean }> {
-    return this.listRepositories(`${API}/installation/repositories`, installationToken);
+  async repositories(installationToken: string): Promise<{ repositories: InstallationRepository[]; more: boolean }> {
+    const { repositories, more } = await this.listRepositories(`${API}/installation/repositories`, installationToken);
+    return { repositories: repositories.map(({ writable: _persons, ...repository }) => repository), more };
   }
 
   /**

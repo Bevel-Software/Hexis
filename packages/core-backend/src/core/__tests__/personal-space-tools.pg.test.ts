@@ -133,6 +133,49 @@ describe.skipIf(!PG_ADMIN_URL)('the file tools over a personal space', () => {
     expect((await nodeAt('c/to.md'))!.content).toContain('copied');
   }, PG_TEST_TIMEOUT);
 
+  it('file_stat of the space counts its files and says it is the owner\'s', async () => {
+    ok(await write('s/one.md', 'one\n'));
+    const stat = ok(await fay.tool('file_stat', { branch: 'main', path: top }));
+    expect(stat).toMatchObject({ name: spaceName, type: 'directory', access: { read: true, write: true, download: true, owner: true } });
+    expect(stat.descendants).toBeGreaterThan(0);
+  }, PG_TEST_TIMEOUT);
+
+  it('a move is no save: the history keeps its ids and its authors', async () => {
+    ok(await write('v/a.md', 'one\n'));
+    ok(await write('v/a.md', 'two\n'));
+    const history = async (path: string) =>
+      (ok(await fay.tool('list_file_changes', { branch: 'main', path: `${top}/${path}` })).changes as Array<{ sha: string; subject: string }>).map((c) => [c.sha, c.subject.split(' ')[0]]);
+    const before = await history('v/a.md');
+    expect(before.map(([, word]) => word)).toEqual(['Update', 'Add']);
+    ok(await fay.tool('move_file', { branch: 'main', src: `${top}/v/a.md`, dest: `${top}/v/b.md` }));
+    expect(await history('v/b.md')).toEqual(before);
+    ok(await write('v/b.md', 'three\n'));
+    expect((await history('v/b.md')).slice(1)).toEqual(before);
+  }, PG_TEST_TIMEOUT);
+
+  it('copy_file between spaces: text goes, with a preview first; what is not text says what is needed', async () => {
+    const own = `${KB}/${String(ok(await p.admin.toolAt('/knowledge/personal-space', {})).path)}`;
+    const shared = `${KB}/KnowledgeBase`;
+    ok(await p.admin.tool('write_file', { branch: 'main', path: `${shared}/for-all.md`, content: 'shared text\n' }));
+    const copy = (name: string, dryRun: boolean) => p.admin.tool('copy_file', { branch: 'main', src: `${shared}/${name}`, dest: `${own}/${name}`, dryRun });
+    expect(ok(await copy('for-all.md', true))).toMatchObject({ dryRun: true, allowed: true, copied: false, descendants: 1 });
+    expect((await p.admin.tool('read_file', { branch: 'main', path: `${own}/for-all.md` })).status).toBe(404);
+    ok(await copy('for-all.md', false));
+    expect(String(ok(await p.admin.tool('read_file', { branch: 'main', path: `${own}/for-all.md` })).content)).toContain('shared text');
+
+    const uploaded = await p.admin.raw(
+      'POST',
+      `/workspace/${encodeURIComponent('~primary~main')}/upload?path=${encodeURIComponent(`${shared}/logo.png`)}`,
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]),
+    );
+    expect(uploaded.status, uploaded.bytes.toString('utf-8')).toBeLessThan(300);
+    for (const dryRun of [true, false]) {
+      const refused = await copy('logo.png', dryRun);
+      expect(refused.status).toBe(400);
+      expect(JSON.stringify(refused.body)).toContain('S3 bucket must be configured');
+    }
+  }, PG_TEST_TIMEOUT);
+
   it('move_file keeps the links of the pages that lead to the file', async () => {
     ok(await write('l/target.md', 'here\n'));
     ok(await write('l/page.md', `[root](/${encodeURI(top)}/l/target.md) and [beside](target.md)\n`));

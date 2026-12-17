@@ -18,11 +18,11 @@
  * image, anything not text, a text above 4 MiB) is read by the tool's own
  * handler from git: {@link IN_GIT}.
  */
-import { branchForWorkspaceId, databaseSpaceRef } from '../../shared/workspace-id.js';
+import { branchForWorkspaceId, databaseSpaceRef, homeKeyOf } from '../../shared/workspace-id.js';
 import { ACCESS_FILE_REFUSAL, PathHeldError, isAccessFile } from '../kb-fs/index.js';
 import { FOLDER_NODE_KIND } from '../node-projection/index.js';
 import { NODE_ADDRESS_ROOT, type NodeRecord } from '../nodes/index.js';
-import type { SpaceFiles } from '../space-files/index.js';
+import { refuseWithoutFileStorage, type SpaceFiles } from '../space-files/index.js';
 import type { ISpaceDirectory, SpaceView } from '../spaces/index.js';
 import { ToolError, type ToolContext } from '../tool-helpers/index.js';
 import { sliceContent } from './content-slice.js';
@@ -610,10 +610,13 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
   /**
    * `copy_file`: the text of a file, or of every file of a folder, written
    * at a place where nothing is. Whatever a node does not keep the text of,
-   * and every dry run, is the tool's own handler's.
+   * and a dry run inside one repository or one personal space, is the tool's
+   * own handler's.
    */
   const copy = async (args: Record<string, unknown>, from: Placed, to: Placed, ctx: ToolContext): Promise<unknown> => {
-    if (args.dryRun === true) return IN_GIT;
+    // The handler works in one workspace: a preview of a copy between two is answered here.
+    const dryRun = args.dryRun === true;
+    if (dryRun && homeKeyOf(from.space) === homeKeyOf(to.space)) return IN_GIT;
     await assertMayRead(from, ctx);
     const folder = await isFolderAt(from, 'Nothing to copy');
     const sources = folder ? await files.filesBelow(from.space.id, from.path) : [await fileAt(from)];
@@ -622,13 +625,16 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
         throw new ToolError(`You don't have permission to read "${pathOf(from.space, node.path!)}".`, 403);
       }
     }
-    if (sources.some((node) => node.content === null)) return IN_GIT;
+    const notText = sources.find((node) => node.content === null);
+    if (notText && !inDatabase(to)) return IN_GIT;
     if (to.path === '') throw new ToolError(`"${to.value}" is a space: name the place inside it.`, 400, { code: 'is_directory', path: to.value });
     if (!folder) assertNotAccessFile(to);
     await assertMayWrite(to, ctx);
+    if (notText) refuseWithoutFileStorage(to.value);
     if ((await files.at(to.space.id, to.path)) !== null) {
       throw new ToolError(`"${to.value}" already exists. A copy never overwrites: choose another destination.`, 409, { code: 'exists', path: to.value });
     }
+    if (dryRun) return { src: from.value, dest: to.value, kind: folder ? 'folder' : 'file', descendants: sources.length, allowed: true, dryRun: true, copied: false };
     await deps.beforeRead(ctx, args.branch as string, from.value);
     await guardWrite(ctx, args.branch as string, to);
     const writes = sources
