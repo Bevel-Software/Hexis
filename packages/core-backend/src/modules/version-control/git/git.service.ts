@@ -104,6 +104,12 @@ const BOT_EMAIL = 'bevel-workflow@bevel.software';
 /** How many files' patches one `git diff` of a change request answers. */
 const PATCH_BATCH_FILES = 50;
 
+/** How many change requests one git process is asked about: their commits are arguments, and Windows takes 32,767 characters of them. */
+const PAIRS_PER_READ = 200;
+
+/** What `GitService.changedEntriesByCommits` remembers the diff of two commits under. */
+const commitPairKey = (baseSha: string, headSha: string): string => `${baseSha}\0${headSha}`;
+
 /**
  * Git parses `--author="Name <email>"` by scanning for the last `<` and `>` and
  * taking everything before the `<` as the name. Stray angle brackets, newlines, or
@@ -4236,11 +4242,17 @@ export class GitService implements IGitService {
     // Fetch outside the mutex (network round-trip) so origin latency can't hold
     // the workspace lock; the lock guards only the local diff work below.
     const cwd = await this.refsCwd(workspaceId);
-    if (!opts.at) await this.fetchPrRefs(cwd, baseBranch, headBranch);
+    // three-dot = changes on head since merge-base
+    if (opts.at) {
+      // Two commits, which nothing changes: read without a turn at the
+      // workspace. A merge holds it through its push, and a request opened to
+      // be read would wait behind every merge, once for each of its reads.
+      return this.prFilesForRange(cwd, `${opts.at.baseSha}...${opts.at.headSha}`, patchCap);
+    }
+    await this.fetchPrRefs(cwd, baseBranch, headBranch);
     return this.mutex.run(workspaceId, async () => {
-      const baseRef = opts.at ? opts.at.baseSha : await this.resolvePublishedBranchRef(cwd, baseBranch);
-      const headRef = opts.at ? opts.at.headSha : await this.resolvePublishedBranchRef(cwd, headBranch);
-      // three-dot = changes on head since merge-base
+      const baseRef = await this.resolvePublishedBranchRef(cwd, baseBranch);
+      const headRef = await this.resolvePublishedBranchRef(cwd, headBranch);
       return this.prFilesForRange(cwd, `${baseRef}...${headRef}`, patchCap);
     });
   }
@@ -4446,8 +4458,8 @@ export class GitService implements IGitService {
     workspaceId: string,
     applied: AppliedChangeRef,
   ): Promise<{ baseSha: string; headSha: string }> {
-    const cwd = await this.refsCwd(workspaceId);
-    return this.mutex.run(workspaceId, async () => this.appliedEnds(cwd, applied));
+    // Commits alone, as in the two reads below: no turn at the workspace (see `changedFilesForPr`).
+    return this.appliedEnds(await this.refsCwd(workspaceId), applied);
   }
 
   /**
@@ -4470,10 +4482,8 @@ export class GitService implements IGitService {
     opts: { patchCap?: number } = {},
   ): Promise<PullRequestFile[]> {
     const cwd = await this.refsCwd(workspaceId);
-    return this.mutex.run(workspaceId, async () => {
-      const { baseSha } = await this.appliedEnds(cwd, applied);
-      return this.prFilesForRange(cwd, `${baseSha}..${applied.mergeSha}`, opts.patchCap ?? 400);
-    });
+    const { baseSha } = await this.appliedEnds(cwd, applied);
+    return this.prFilesForRange(cwd, `${baseSha}..${applied.mergeSha}`, opts.patchCap ?? 400);
   }
 
   /**
@@ -4487,14 +4497,9 @@ export class GitService implements IGitService {
     applied: AppliedChangeRef,
   ): Promise<{ paths: string[]; pairs: ChangedPathPair[] }> {
     const cwd = await this.repoDir(workspaceId);
-    return this.mutex.run(workspaceId, async () => {
-      const { baseSha } = await this.appliedEnds(cwd, applied);
-      const entries = await this.prChangedEntriesForRange(
-        cwd,
-        `${baseSha}..${applied.mergeSha}`,
-      );
-      return { paths: flattenChangedPaths(entries, {}), pairs: changedPathPairs(entries) };
-    });
+    const { baseSha } = await this.appliedEnds(cwd, applied);
+    const entries = await this.prChangedEntriesForRange(cwd, `${baseSha}..${applied.mergeSha}`);
+    return { paths: flattenChangedPaths(entries, {}), pairs: changedPathPairs(entries) };
   }
 
   /**
@@ -4551,11 +4556,11 @@ export class GitService implements IGitService {
     // against. The commits stay readable whatever happens to the ref names.
     const pinned =
       opts.fetch === false ? await this.publishedPrCommits(cwd, baseBranch, headBranch) : null;
-    if (!pinned) {
-      await this.fetchPrRefs(cwd, baseBranch, headBranch);
-    }
+    // Two commits need no turn at the workspace (see `changedFilesForPr`).
+    if (pinned) return flattenChangedPaths(await this.prChangedEntriesBetweenCommits(cwd, pinned.base, pinned.head), opts);
+    await this.fetchPrRefs(cwd, baseBranch, headBranch);
     return this.mutex.run(workspaceId, async () => {
-      const at = pinned ?? (await this.publishedPrEnds(cwd, baseBranch, headBranch));
+      const at = await this.publishedPrEnds(cwd, baseBranch, headBranch);
       return flattenChangedPaths(await this.prChangedEntriesBetweenCommits(cwd, at.base, at.head), opts);
     });
   }
@@ -4580,9 +4585,7 @@ export class GitService implements IGitService {
       }
     }
     const cwd = await this.repoDir(workspaceId);
-    return this.mutex.run(workspaceId, async () =>
-      flattenChangedPaths(await this.prChangedEntriesBetweenCommits(cwd, baseSha, headSha), { forAccessCheck: true }),
-    );
+    return flattenChangedPaths(await this.prChangedEntriesBetweenCommits(cwd, baseSha, headSha), { forAccessCheck: true });
   }
 
   /**
@@ -4652,39 +4655,90 @@ export class GitService implements IGitService {
     // same reasons spelled out there.
     const pinned =
       opts.fetch === false ? await this.publishedPrCommits(cwd, baseBranch, headBranch) : null;
-    if (!pinned) {
-      await this.fetchPrRefs(cwd, baseBranch, headBranch);
-    }
+    const answer = (entries: NameStatusEntry[]) => ({ paths: flattenChangedPaths(entries, {}), pairs: changedPathPairs(entries) });
+    if (pinned) return answer(await this.prChangedEntriesBetweenCommits(cwd, pinned.base, pinned.head));
+    await this.fetchPrRefs(cwd, baseBranch, headBranch);
     return this.mutex.run(workspaceId, async () => {
-      const at = pinned ?? (await this.publishedPrEnds(cwd, baseBranch, headBranch));
-      const entries = await this.prChangedEntriesBetweenCommits(cwd, at.base, at.head);
-      return { paths: flattenChangedPaths(entries, {}), pairs: changedPathPairs(entries) };
+      const at = await this.publishedPrEnds(cwd, baseBranch, headBranch);
+      return answer(await this.prChangedEntriesBetweenCommits(cwd, at.base, at.head));
     });
   }
 
   /**
+   * See {@link IGitService.readChangedPathsTogether}. When the target moves,
+   * every open request is a new pair of commits: one `git diff` each, one
+   * after another under the workspace's reservation, kept merges waiting for
+   * seconds. Here one process finds the fork points and one reads the diffs.
+   * Commits alone are read, so no reservation is taken.
+   */
+  async readChangedPathsTogether(
+    workspaceId: string,
+    requests: ReadonlyArray<{ baseBranch: string; headBranch: string }>,
+  ): Promise<void> {
+    const cwd = await this.refsCwd(workspaceId);
+    const unread = new Map<string, { base: string; head: string }>();
+    for (const { baseBranch, headBranch } of requests) {
+      assertValidBranchName(baseBranch);
+      assertValidBranchName(headBranch);
+      const at = await this.publishedPrCommits(cwd, baseBranch, headBranch);
+      if (!at) continue;
+      const key = commitPairKey(at.base, at.head);
+      if (!this.changedEntriesByCommits.has(key)) unread.set(key, at);
+    }
+    const pairs = [...unread.values()];
+    for (let i = 0; i < pairs.length; i += PAIRS_PER_READ) {
+      const group = pairs.slice(i, i + PAIRS_PER_READ);
+      // For each `base...head`: the head, the base, and a `^` line per fork point.
+      const { stdout: forks } = await this.git(cwd, ['rev-parse', ...group.map(({ base, head }) => `${base}...${head}`)]);
+      const lines = forks.split('\n').filter(Boolean);
+      const forked: Array<{ base: string; head: string; fork: string }> = [];
+      let at = 0;
+      for (const { base, head } of group) {
+        if (lines[at] !== head || lines[at + 1] !== base) throw new Error('git rev-parse did not answer the pairs it was asked');
+        at += 2;
+        // The first is the one `git diff base...head` reads from. None: no shared history, and no diff.
+        if (lines[at]?.startsWith('^')) forked.push({ base, head, fork: lines[at]!.slice(1) });
+        while (lines[at]?.startsWith('^')) at += 1;
+      }
+      if (forked.length === 0) continue;
+      // `<head> <fork>` is the head compared with the fork as if that were its parent; `--always` names a head with no change too.
+      const { stdout } = await this.git(cwd, ['diff-tree', '--stdin', '--always', '-r', '-M', '-z', '--name-status'], {
+        input: forked.map(({ head, fork }) => `${head} ${fork}\n`).join(''),
+      });
+      const read = parseDiffTreesZ(stdout);
+      if (read.length !== forked.length || read.some(({ commit }, n) => commit !== forked[n]!.head)) {
+        throw new Error('git diff-tree did not answer the commits it was asked');
+      }
+      read.forEach(({ entries }, n) => this.rememberChangedEntries(commitPairKey(forked[n]!.base, forked[n]!.head), entries));
+    }
+  }
+
+  private rememberChangedEntries(key: string, entries: NameStatusEntry[]): void {
+    if (this.changedEntriesByCommits.size >= GitService.CHANGED_ENTRIES_MAX) {
+      const oldest = this.changedEntriesByCommits.keys().next().value;
+      if (oldest !== undefined) this.changedEntriesByCommits.delete(oldest);
+    }
+    this.changedEntriesByCommits.set(key, entries);
+  }
+
+  /**
    * {@link prChangedEntriesAt} for a pair of COMMITS, read once per pair
-   * (see `changedEntriesByCommits`). The caller holds the reservation, as for
-   * `prChangedEntriesAt`; a memo hit holds it for nothing, which is cheaper
-   * than a second code path around the lock.
+   * (see `changedEntriesByCommits`), whether or not the caller holds the
+   * workspace: what lies between two commits does not change.
    */
   private async prChangedEntriesBetweenCommits(
     cwd: string,
     baseSha: string,
     headSha: string,
   ): Promise<NameStatusEntry[]> {
-    const key = `${baseSha}\0${headSha}`;
+    const key = commitPairKey(baseSha, headSha);
     const known = this.changedEntriesByCommits.get(key);
     if (known) return known;
     let pending = this.changedEntriesInFlight.get(key);
     if (!pending) {
       pending = this.prChangedEntriesAt(cwd, baseSha, headSha)
         .then((entries) => {
-          if (this.changedEntriesByCommits.size >= GitService.CHANGED_ENTRIES_MAX) {
-            const oldest = this.changedEntriesByCommits.keys().next().value;
-            if (oldest !== undefined) this.changedEntriesByCommits.delete(oldest);
-          }
-          this.changedEntriesByCommits.set(key, entries);
+          this.rememberChangedEntries(key, entries);
           return entries;
         })
         .finally(() => {
@@ -4753,21 +4807,20 @@ export class GitService implements IGitService {
         throw new VersionControlValidationError(`invalid commit sha: ${sha}`);
       }
     }
+    // No turn at the workspace, as `changedFilesForPr` with `at` takes none.
     const cwd = await this.refsCwd(workspaceId);
-    return this.mutex.run(workspaceId, async () => {
-      let mergeBaseSha: string | null = null;
-      try {
-        const { stdout } = await this.git(cwd, ['merge-base', at.baseSha, at.headSha]);
-        mergeBaseSha = stdout.trim() || null;
-      } catch (err) {
-        // Exit 1 is git's "no common ancestor"; anything else is infra.
-        if ((err as { exitCode?: number }).exitCode !== 1) throw err;
-      }
-      const { stdout: count } = await this.git(cwd, [
-        'rev-list', '--count', `${at.headSha}..${at.baseSha}`,
-      ]);
-      return { mergeBaseSha, behind: Number.parseInt(count.trim(), 10) > 0 };
-    });
+    let mergeBaseSha: string | null = null;
+    try {
+      const { stdout } = await this.git(cwd, ['merge-base', at.baseSha, at.headSha]);
+      mergeBaseSha = stdout.trim() || null;
+    } catch (err) {
+      // Exit 1 is git's "no common ancestor"; anything else is infra.
+      if ((err as { exitCode?: number }).exitCode !== 1) throw err;
+    }
+    const { stdout: count } = await this.git(cwd, [
+      'rev-list', '--count', `${at.headSha}..${at.baseSha}`,
+    ]);
+    return { mergeBaseSha, behind: Number.parseInt(count.trim(), 10) > 0 };
   }
 
   /**
@@ -4812,15 +4865,14 @@ export class GitService implements IGitService {
     return this.namesChanged(workspaceId, `${sha}^1`, sha);
   }
 
+  /** Between two commits given by id, so without a turn at the workspace (see `changedFilesForPr`). */
   private async namesChanged(workspaceId: string, from: string, to: string): Promise<string[]> {
     const cwd = await this.refsCwd(workspaceId);
-    return this.mutex.run(workspaceId, async () => {
-      const { stdout } = await this.git(cwd, ['diff', '--no-renames', '-z', '--name-only', from, to]);
-      // `-z` terminates each name with NUL, so the trailing field is empty —
-      // and a tracked name may legally carry leading or trailing spaces, so
-      // nothing is trimmed here.
-      return [...new Set(stdout.split('\0').filter((name) => name !== ''))];
-    });
+    const { stdout } = await this.git(cwd, ['diff', '--no-renames', '-z', '--name-only', from, to]);
+    // `-z` terminates each name with NUL, so the trailing field is empty —
+    // and a tracked name may legally carry leading or trailing spaces, so
+    // nothing is trimmed here.
+    return [...new Set(stdout.split('\0').filter((name) => name !== ''))];
   }
 
   /**
@@ -4842,23 +4894,22 @@ export class GitService implements IGitService {
       throw new VersionControlValidationError(`invalid commit sha: ${sha}`);
     }
     const repoRelativePath = this.stripRepoPrefix(relativePath);
-    return this.mutex.run(workspaceId, async () => {
-      const cwd = await this.repoDir(workspaceId);
-      const baseRef = await this.resolvePublishedBranchRef(cwd, baseBranch);
-      try {
-        await this.git(cwd, ['merge-base', '--is-ancestor', sha, baseRef]);
-      } catch (err) {
-        if ((err as { exitCode?: number }).exitCode === 1) {
-          throw new VersionControlDomainError(
-            `That commit is not part of "${baseBranch}" — it is not this request's fork point.`,
-            404,
-          );
-        }
-        throw err;
+    // Published history and one commit of it: no turn at the workspace (see `changedFilesForPr`).
+    const cwd = await this.repoDir(workspaceId);
+    const { sha: baseSha } = await this.resolvePublishedBranch(cwd, baseBranch);
+    try {
+      await this.git(cwd, ['merge-base', '--is-ancestor', sha, baseSha]);
+    } catch (err) {
+      if ((err as { exitCode?: number }).exitCode === 1) {
+        throw new VersionControlDomainError(
+          `That commit is not part of "${baseBranch}" — it is not this request's fork point.`,
+          404,
+        );
       }
-      await this.assertNotTreeAtRef(cwd, sha, repoRelativePath, relativePath);
-      return this.readFileAtRef(workspaceId, sha, repoRelativePath);
-    });
+      throw err;
+    }
+    await this.assertNotTreeAtRef(cwd, sha, repoRelativePath, relativePath);
+    return this.readFileAtRef(workspaceId, sha, repoRelativePath);
   }
 
   /**
@@ -6028,6 +6079,29 @@ export function parseNameStatusZ(out: string): NameStatusEntry[] {
     }
   }
   return entries;
+}
+
+/**
+ * Parse `git diff-tree --stdin --always -z --name-status`: for each commit
+ * asked, in order, its id and then its entries as {@link parseNameStatusZ}
+ * reads them. A commit id stands where an entry's status would, and no
+ * status looks like one, so a path never is taken for it.
+ */
+function parseDiffTreesZ(out: string): Array<{ commit: string; entries: NameStatusEntry[] }> {
+  const tokens = out.split('\0');
+  const read: Array<{ commit: string; entries: NameStatusEntry[] }> = [];
+  for (let i = 0; i < tokens.length && tokens[i] !== ''; ) {
+    const token = tokens[i]!;
+    if (/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(token)) {
+      read.push({ commit: token, entries: [] });
+      i += 1;
+      continue;
+    }
+    const length = /^[RC]/.test(token) ? 3 : 2;
+    read.at(-1)?.entries.push(...parseNameStatusZ(tokens.slice(i, i + length).join('\0')));
+    i += length;
+  }
+  return read;
 }
 
 /**
