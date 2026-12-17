@@ -506,6 +506,19 @@ export interface IGitService {
   ): Promise<{ paths: string[]; pairs: ChangedPathPair[] }>;
 
   /**
+   * Read the changes of many open change requests of one repository with two
+   * git processes, so that `changedPathsAndPairsForPr` with `fetch: false`
+   * then answers each without asking git. For a list, after its one fetch.
+   * A request whose branches or fork point are not known here is left for that
+   * call to read. Rejects when git could not answer for all the others; every
+   * request can still be read on its own.
+   */
+  readChangedPathsTogether(
+    workspaceId: string,
+    requests: ReadonlyArray<{ baseBranch: string; headBranch: string }>,
+  ): Promise<void>;
+
+  /**
    * The changed-file list an APPLIED change request landed, read from its merge
    * commit against that commit's first parent.
    *

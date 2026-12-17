@@ -2646,18 +2646,12 @@ export class VersionControlService implements IVersionControlService {
         | { detail: null; pushRefused: null; detailError: Error }
       )
     > => {
-    // Uniqueness rule — A→B blocks A→B. `listOpenPrs` is cached for 30s so we
-    // force-fresh to catch a CR that opened just now.
-    const openCrs = await this.prs.listOpenPrs({ fresh: true });
-    const duplicate = openCrs.find(
-      (cr) => cr.branch === input.sourceBranch && cr.base === input.targetBranch,
-    );
-    if (duplicate) {
-      throw new DuplicateChangeRequestError(
-        input.sourceBranch,
-        input.targetBranch,
-        duplicate.number,
-      );
+    // Uniqueness rule — A→B blocks A→B. Asked of the table, which has a
+    // request that opened just now; the list would be read with every
+    // request's changes.
+    const duplicate = await this.openRequestFromInto(input.sourceBranch, input.targetBranch);
+    if (duplicate !== null) {
+      throw new DuplicateChangeRequestError(input.sourceBranch, input.targetBranch, duplicate);
     }
     // A→B blocks B→A too. A request from the target into the source is open:
     // opening this one would merge that request's unreviewed changes into its
@@ -2666,11 +2660,9 @@ export class VersionControlService implements IVersionControlService {
     // answer, whether or not the draft has a checkout: nothing is merged into
     // the source and no request is stored. The source's own saves held in the
     // database were made its commits above, as for any refused open.
-    const reverse = openCrs.find(
-      (cr) => cr.branch === input.targetBranch && cr.base === input.sourceBranch,
-    );
-    if (reverse) {
-      throw new OpenChangeRequestBlocksMergeError(input.targetBranch, input.sourceBranch, reverse.number);
+    const reverse = await this.openRequestFromInto(input.targetBranch, input.sourceBranch);
+    if (reverse !== null) {
+      throw new OpenChangeRequestBlocksMergeError(input.targetBranch, input.sourceBranch, reverse);
     }
 
     // A draft with no checkout is ASKED whether the target would merge into
@@ -3033,7 +3025,7 @@ export class VersionControlService implements IVersionControlService {
     // with no lock. A request that is closed while its own update runs is not
     // held open by this, as it was not before: the reverse one could then be
     // opened before the merge below.
-    const reverse = await this.openRequestBlockingMerge(detail.base, detail.branch);
+    const reverse = await this.openRequestFromInto(detail.base, detail.branch);
     if (reverse !== null) throw new OpenChangeRequestBlocksMergeError(detail.base, detail.branch, reverse);
     // Taken BEFORE the head moves (the pull below can move it too): only a
     // refusal recorded earlier describes the revision this replaces (see
@@ -4964,8 +4956,8 @@ export class VersionControlService implements IVersionControlService {
     else await this.bundleDraft(branch);
   }
 
-  /** The one question `mergeBranch` refuses on: is a request from `source` into `target` open? */
-  private async openRequestBlockingMerge(sourceBranch: string, targetBranch: string): Promise<number | null> {
+  /** The number of the open request from `source` into `target`, or null: what opening another and `mergeBranch` refuse on. */
+  private async openRequestFromInto(sourceBranch: string, targetBranch: string): Promise<number | null> {
     const [open] = await this.db
       .select({ number: changeRequests.number })
       .from(changeRequests)
@@ -4989,7 +4981,7 @@ export class VersionControlService implements IVersionControlService {
     // Asked once BEFORE waiting, so a merge the open request forbids is refused
     // at once rather than after the source's commits have landed. Not the
     // answer that counts — that one is asked again under the locks below.
-    const openBefore = await this.openRequestBlockingMerge(sourceBranch, targetBranch);
+    const openBefore = await this.openRequestFromInto(sourceBranch, targetBranch);
     if (openBefore !== null) throw new OpenChangeRequestBlocksMergeError(sourceBranch, targetBranch, openBefore);
 
     // Writes are committed after they are answered. The merge below merges
@@ -5017,7 +5009,7 @@ export class VersionControlService implements IVersionControlService {
       // A change request lands through its own gate. Only the request's OWN direction is
       // blocked: the target merged into the source is how a draft under review
       // stays current, and that must keep working while the request is open.
-      const open = await this.openRequestBlockingMerge(sourceBranch, targetBranch);
+      const open = await this.openRequestFromInto(sourceBranch, targetBranch);
       if (open !== null) throw new OpenChangeRequestBlocksMergeError(sourceBranch, targetBranch, open);
 
       // Into a draft with no checkout the merge is made in the repository, on
@@ -5418,7 +5410,7 @@ export class VersionControlService implements IVersionControlService {
     // source, is how a draft under review stays current, and is never
     // blocked.)
     if (from !== branch) {
-      const openBefore = await this.openRequestBlockingMerge(from, branch);
+      const openBefore = await this.openRequestFromInto(from, branch);
       if (openBefore !== null) throw new OpenChangeRequestBlocksMergeError(from, branch, openBefore);
     }
     // The merge takes what the REMOTE holds of `from`, and the push publishes
@@ -5433,7 +5425,7 @@ export class VersionControlService implements IVersionControlService {
     // key, and the branch's own shared state (from = branch) takes the one.
     return this.runOnBranchPair(from, branch, async () => {
       if (from !== branch) {
-        const open = await this.openRequestBlockingMerge(from, branch);
+        const open = await this.openRequestFromInto(from, branch);
         if (open !== null) throw new OpenChangeRequestBlocksMergeError(from, branch, open);
       }
       if (!(await this.git.remoteBranchExists(workspaceId, from))) {

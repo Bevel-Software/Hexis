@@ -259,6 +259,7 @@ describe('PullRequestService.listPrsByState', () => {
     const atCommit = vi.fn(async () => answer(changedPaths));
     const git = {
       changedPathsAndPairsForPr: forPr,
+      readChangedPathsTogether: async () => undefined,
       changedPathsAndPairsOfAppliedChange: atCommit,
     } as unknown as GitService;
     const svc = new PullRequestService(db, workspace, makeAccessControl({}), git);

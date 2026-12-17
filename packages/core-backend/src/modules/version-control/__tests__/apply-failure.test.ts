@@ -997,6 +997,7 @@ describe('PullRequestService — a recorded or cleared refusal reaches cached li
           paths: ['Plugins/x/SKILL.md'],
           pairs: [{ path: 'Plugins/x/SKILL.md' }],
         }),
+        readChangedPathsTogether: async () => undefined,
       } as unknown as GitService,
     );
 

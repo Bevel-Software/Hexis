@@ -53,7 +53,7 @@ describe('PullRequestService summaries — folder placeholder', () => {
         .filter((p) => !isFolderPlaceholder(p) && p !== 'roles.yaml')
         .map((path) => ({ path })),
     }));
-    const git = { changedPathsAndPairsForPr: changedPathsForPr } as unknown as GitService;
+    const git = { changedPathsAndPairsForPr: changedPathsForPr, readChangedPathsTogether: async () => undefined } as unknown as GitService;
     const workspace = {
       findAnyWorkspaceId: async () => 'ws-main',
       ensureRemotesFetched: async () => undefined,
