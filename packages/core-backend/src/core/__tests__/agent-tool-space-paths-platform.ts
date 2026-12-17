@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { expect } from 'vitest';
 import { sql } from 'drizzle-orm';
 import { createCoreServices, createCoreServer, stopCore, defaultStarterPacksDir, type TenantConfig } from '../../index.js';
+import { eventually } from '../../__tests__/eventually.js';
 import { scratchDatabaseUrl } from '../../__tests__/pg-scratch.js';
 import { seedExistingDeployment } from '../../__tests__/existing-deployment.js';
 
@@ -21,22 +22,6 @@ import { seedExistingDeployment } from '../../__tests__/existing-deployment.js';
  */
 const run = promisify(execFile);
 export const KB = 'knowledge-base';
-
-/** `check` until it answers something, for up to `ms`. */
-export async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 60_000): Promise<T> {
-  const until = Date.now() + ms;
-  let last: unknown;
-  for (;;) {
-    try {
-      const got = await check();
-      if (got) return got;
-    } catch (err) {
-      last = err;
-    }
-    if (Date.now() > until) throw new Error(`${what} did not happen within ${ms} ms${last ? `: ${String(last)}` : ''}`);
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-}
 
 export interface Answer {
   status: number;

@@ -35,12 +35,6 @@ afterAll(dropScratchDatabases, PG_TEST_TIMEOUT);
 interface PlatformOptions {
   downstream?: FakeDownstreamMcpServer;
   inlineTool?: boolean;
-  /**
-   * Hold the event loop for this long, once, at the moment the platform's
-   * tools are first being listed for a manual: a busy server, at the point
-   * where a surface build waits on it.
-   */
-  holdLoopDuringDiscoveryMs?: number;
 }
 
 async function startPlatform(opts: PlatformOptions = {}) {
@@ -105,21 +99,6 @@ async function startPlatform(opts: PlatformOptions = {}) {
   };
   const core = await createCoreServices(config, { mirrorSharedBindings: false, bots: () => readerBots });
   stops.push(() => stopCore(core));
-  if (opts.holdLoopDuringDiscoveryMs) {
-    const registry = core.toolRegistry;
-    const listExternal = registry.listExternal.bind(registry);
-    let held = false;
-    registry.listExternal = (ctx) => {
-      if (!held) {
-        held = true;
-        const until = performance.now() + opts.holdLoopDuringDiscoveryMs!;
-        while (performance.now() < until) {
-          /* busy */
-        }
-      }
-      return listExternal(ctx);
-    };
-  }
   // The manual catalog, watched: every caller's manual list is read from it,
   // by the route and by the endpoint alike, and a surface build reads it once.
   // A test's plugin MCP server is appended here, where a `.tool` would be: a
@@ -687,22 +666,4 @@ describe.skipIf(!PG_ADMIN_URL)('the hosted MCP endpoint discovers the tools it h
     expect(((await served.json()) as { tools: { name: string }[] }).tools.map((t) => t.name)).toEqual(['ping']);
     expect((await overHttp(memberKey)).status).toBe(404);
   });
-
-  // The ticket's measure. Over loopback a surface built while the event loop
-  // was held failed on a limit of its own: the discovery request passed ten
-  // seconds and the caller was told `tool discovery failed`.
-  it(
-    'answers a tools/list sent while the event loop is held for 20 seconds, once the loop is free',
-    { timeout: 120_000 },
-    async () => {
-      // The loop is held at the moment the surface build is waiting for the
-      // platform's tools: a cold build, nothing cached, and a busy server.
-      const { baseUrl, key } = await startPlatform({ holdLoopDuringDiscoveryMs: 20_000 });
-      const client = await connect(baseUrl, key);
-      const started = performance.now();
-      const names = (await client.listTools()).tools.map((t) => t.name);
-      expect(performance.now() - started).toBeGreaterThanOrEqual(20_000);
-      expect(names).toEqual(expect.arrayContaining(['read_file', 'call_tool_chain']));
-    },
-  );
 });

@@ -14,6 +14,7 @@ import {
   defaultStarterPacksDir,
   type TenantConfig,
 } from '../../../index.js';
+import { eventually } from '../../../__tests__/eventually.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../../__tests__/pg-scratch.js';
 import { seedExistingDeployment } from '../../../__tests__/existing-deployment.js';
 
@@ -43,22 +44,6 @@ const KB = 'knowledge-base';
 const WELCOME_PAGE = '---\nid: welcome\n---\n# Welcome\n';
 const HANDBOOK_PAGE = '---\nid: handbook\n---\n# Handbook\n';
 const GUIDE_PAGE = '---\nid: guide\n---\n# Guide\n';
-
-/** `check` until it answers something, for up to `ms`. */
-async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 60_000): Promise<T> {
-  const until = Date.now() + ms;
-  let last: unknown;
-  for (;;) {
-    try {
-      const got = await check();
-      if (got) return got;
-    } catch (err) {
-      last = err;
-    }
-    if (Date.now() > until) throw new Error(`${what} did not happen within ${ms} ms${last ? `: ${String(last)}` : ''}`);
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-}
 
 /** The commit `ref` names in the bare repository `dir`, or null when it has no such ref. */
 async function tipOf(dir: string, ref: string): Promise<string | null> {

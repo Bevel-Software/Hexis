@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eventually } from '../../__tests__/eventually.js';
 import { PG_ADMIN_URL, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
-import { eventually } from './agent-tool-space-paths-platform.js';
 import { KB, startPersonalPlatform, type Answer, type PersonalPlatform } from './personal-platform.js';
 
 /**

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eventually } from '../../__tests__/eventually.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../__tests__/pg-scratch.js';
 import { AgentDescription } from '../../modules/agent-instructions/index.js';
 import { DeploymentSettingsService } from '../../modules/settings/deployment-settings.service.js';
@@ -12,16 +13,6 @@ import { ADMIN_EMAIL, startPersonalPlatform, type Person, type PersonalPlatform 
 const run = promisify(execFile);
 const ROUTE = '/setup/agent-description';
 const FORMER = 'Acme from the former file.\n<!-- kept out of what agents are told -->\nAsk sales first.\n';
-
-async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 30_000): Promise<T> {
-  const until = Date.now() + ms;
-  for (;;) {
-    const got = await check();
-    if (got) return got;
-    if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
-    await new Promise((r) => setTimeout(r, 100));
-  }
-}
 
 // Was pinned; passes since the copy no
 // longer runs as the services are built. What it was: the one copy of the former

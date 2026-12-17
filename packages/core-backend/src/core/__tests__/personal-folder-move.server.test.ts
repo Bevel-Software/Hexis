@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { eventually } from '../../__tests__/eventually.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
 import { setLogger } from '../../shared/logging.js';
 import { workspaceIdForBranch } from '../../shared/workspace-id.js';
@@ -58,22 +59,6 @@ function record(): () => void {
   const sink = setLogger({} as ILogger);
   setLogger(recording(sink));
   return () => void setLogger(sink);
-}
-
-/** `check` until it answers something truthy, for up to `ms`. */
-async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 60_000): Promise<T> {
-  const until = Date.now() + ms;
-  let last: unknown;
-  for (;;) {
-    try {
-      const got = await check();
-      if (got) return got;
-    } catch (err) {
-      last = err;
-    }
-    if (Date.now() > until) throw new Error(`${what} did not happen within ${ms} ms${last ? `: ${String(last)}` : ''}`);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
 }
 
 const ok = (res: Answer): Record<string, unknown> => {
@@ -134,7 +119,8 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
       const same = now === last;
       last = now;
       return same;
-    }, 60_000);
+      // Asked less often than elsewhere: two equal answers in a row are what says it has stopped.
+    }, 60_000, 200);
   };
 
   /** The commits made on the default branch since `from` that touch `folder`. */

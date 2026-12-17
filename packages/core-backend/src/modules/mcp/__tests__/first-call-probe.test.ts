@@ -29,7 +29,7 @@ import {
  *
  * The stand-in behind `/api/mcp` is a real SDK `Server` on the real stateless
  * route, so the probe is measured against a real Streamable-HTTP handshake.
- * What it is NOT measured against here is the UTCP proxy — `mcp.e2e.test.ts`
+ * What it is NOT measured against here is the UTCP proxy — `mcp.server.test.ts`
  * runs the same probe against the full platform for that.
  */
 

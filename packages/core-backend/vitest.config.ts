@@ -44,6 +44,9 @@ delete process.env.PROTECTED_BRANCHES;
 const LIVE_API_KEY_VARS = ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY'] as const;
 const liveTestsEnabled = LIVE_API_KEY_VARS.some((v) => !!process.env[v]);
 
+/** The test files whose name ends in `<kind>test.ts`. */
+const files = (kind: string): string => `src/**/__tests__/**/*.${kind}test.ts`;
+
 export default defineConfig({
   resolve: {
     alias: {
@@ -52,10 +55,25 @@ export default defineConfig({
   },
   test: {
     setupFiles: ['./src/test-setup.ts'],
-    include: ['src/**/__tests__/**/*.test.ts'],
-    exclude: [
-      '**/node_modules/**',
-      ...(liveTestsEnabled ? [] : ['**/*.live.test.ts']),
+    // Three groups, told apart by the file's name, so that a red run says at
+    // once what kind of thing broke. `test-groups.test.ts` holds a file to its
+    // group. All of them run on every pull request; `pnpm test` is the first.
+    projects: [
+      {
+        // One rule or one part, with no database, no git and no server: `*.test.ts`.
+        extends: true,
+        test: { name: 'unit', include: [files('')], exclude: ['**/node_modules/**', files('{git,pg,server,live}.')] },
+      },
+      {
+        // One part against the real thing: git (`*.git.test.ts`), Postgres (`*.pg.test.ts`), an API (`*.live.test.ts`).
+        extends: true,
+        test: { name: 'integration', include: [files('{git,pg}.'), ...(liveTestsEnabled ? [files('live.')] : [])] },
+      },
+      {
+        // A whole Hexis: HTTP, the agent tools, real git and Postgres. What only shows when the parts meet: `*.server.test.ts`.
+        extends: true,
+        test: { name: 'server', include: [files('server.')] },
+      },
     ],
     environment: 'node',
     // The git-service suites run real `git clone`/`push`/`fetch` against local

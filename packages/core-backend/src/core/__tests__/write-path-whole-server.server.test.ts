@@ -15,6 +15,7 @@ import {
   defaultStarterPacksDir,
   type TenantConfig,
 } from '../../index.js';
+import { eventually } from '../../__tests__/eventually.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
 import { DbNodeStore } from '../../modules/nodes/index.js';
 import { seedExistingDeployment } from '../../__tests__/existing-deployment.js';
@@ -26,7 +27,7 @@ import { seedExistingDeployment } from '../../__tests__/existing-deployment.js';
  * runner commit it to git, one commit per change, in order, as the caller.
  * At the end the nodes and git hold the same files. HTTP, the agent tools,
  * real git and a scratch Postgres. The harness is that of
- * `spaces-whole-server.pg.test.ts`.
+ * `spaces-whole-server.server.test.ts`.
  */
 const stops: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -41,22 +42,6 @@ const MIRRORED = 'Update access.md from the access settings';
 /** How many of the changes read are not the mirror's. Counted here and not in SQL: a message is encrypted. */
 const notMirrored = (read: { rows: unknown[] }): number =>
   (read.rows as Array<{ message: string | null }>).filter(({ message }) => message !== null && message !== MIRRORED).length;
-
-/** `check` until it answers something, for up to `ms`. */
-async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 60_000): Promise<T> {
-  const until = Date.now() + ms;
-  let last: unknown;
-  for (;;) {
-    try {
-      const got = await check();
-      if (got) return got;
-    } catch (err) {
-      last = err;
-    }
-    if (Date.now() > until) throw new Error(`${what} did not happen within ${ms} ms${last ? `: ${String(last)}` : ''}`);
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-}
 
 async function startPlatform(seeded: Record<string, string> = {}) {
   const root = await mkdtemp(join(tmpdir(), 'spaces-whole-'));

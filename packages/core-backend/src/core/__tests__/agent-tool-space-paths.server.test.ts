@@ -1,7 +1,8 @@
 import AdmZip from 'adm-zip';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eventually } from '../../__tests__/eventually.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
-import { KB, eventually, startSpacePathsPlatform, type Answer, type SpacePathsPlatform } from './agent-tool-space-paths-platform.js';
+import { KB, startSpacePathsPlatform, type Answer, type SpacePathsPlatform } from './agent-tool-space-paths-platform.js';
 
 /**
  * Space paths at the agent tools, through the whole server (commits

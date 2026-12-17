@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eventually } from '../../__tests__/eventually.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
-import { KB, eventually, startSpacePathsPlatform, type SpacePathsPlatform } from './agent-tool-space-paths-platform.js';
+import { KB, startSpacePathsPlatform, type SpacePathsPlatform } from './agent-tool-space-paths-platform.js';
 
 /**
  * D31 through the whole server: `move_file` on a draft and on the default

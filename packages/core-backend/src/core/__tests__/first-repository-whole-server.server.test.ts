@@ -17,6 +17,7 @@ import {
   defaultStarterPacksDir,
   type TenantConfig,
 } from '../../index.js';
+import { eventually } from '../../__tests__/eventually.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../__tests__/pg-scratch.js';
 import { seedExistingDeployment } from '../../__tests__/existing-deployment.js';
 import { capturingLogger, type CapturedLine } from '../../__tests__/capturing-logger.js';
@@ -49,21 +50,6 @@ const KB = 'knowledge-base';
 const TOKEN = 'test-token-first-repository-1';
 const USERNAME = 'deploy-bot';
 const FORMER = ['gitMode', 'kbRepoUrl', 'gitToken', 'gitUsername', 'defaultBranch'];
-
-async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 60_000): Promise<T> {
-  const until = Date.now() + ms;
-  let last: unknown;
-  for (;;) {
-    try {
-      const got = await check();
-      if (got) return got;
-    } catch (err) {
-      last = err;
-    }
-    if (Date.now() > until) throw new Error(`${what} did not happen within ${ms} ms${last ? `: ${String(last)}` : ''}`);
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-}
 
 const closeServer = (server: Server) =>
   new Promise<void>((resolve, reject) => {

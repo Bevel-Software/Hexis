@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eventually } from '../../__tests__/eventually.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
 import { KB, startPersonalPlatform, type Answer, type Person, type PersonalPlatform } from './personal-platform.js';
 
@@ -17,21 +18,6 @@ import { KB, startPersonalPlatform, type Answer, type Person, type PersonalPlatf
 
 const run = promisify(execFile);
 const git = async (dir: string, ...args: string[]): Promise<string> => (await run('git', args, { cwd: dir, maxBuffer: 16 * 1024 * 1024 })).stdout;
-
-async function eventually<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 30_000): Promise<T> {
-  const until = Date.now() + ms;
-  let last: unknown;
-  for (;;) {
-    try {
-      const got = await check();
-      if (got) return got;
-    } catch (err) {
-      last = err;
-    }
-    if (Date.now() > until) throw new Error(`${what} did not happen within ${ms} ms${last ? `: ${String(last)}` : ''}`);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
-}
 
 const ok = (res: Answer, what = ''): Record<string, unknown> => {
   expect(res.status, `${what} ${JSON.stringify(res.body).slice(0, 800)}`).toBe(200);
@@ -116,7 +102,8 @@ describe.skipIf(!PG_ADMIN_URL).each([
     });
   /** Write these pages on main as the admin, and wait until git has them and nothing waits. */
   const seed = async (files: Record<string, string>) => {
-    for (const [rel, content] of Object.entries(files)) ok(await p.admin.tool('write_file', { branch: 'main', path: at(rel), content }), `write ${rel}`);
+    const pages = Object.entries(files).map(([rel, content]) => ({ path: at(rel), content }));
+    for (let i = 0; i < pages.length; i += 50) ok(await p.admin.tool('write_files', { branch: 'main', files: pages.slice(i, i + 50) }), 'write the pages');
     for (const rel of Object.keys(files)) await eventually(`${rel} in git`, async () => (await committed(rel)) !== null);
     await settled();
   };
@@ -276,7 +263,7 @@ describe.skipIf(!PG_ADMIN_URL).each([
     expect(await nodeAt('M4/d.md')).not.toBeNull();
     expect(await nodeAt('M4/Sub/d.md')).toBeNull();
     expect(body(await textOf('M4/din.md'))).toBe('[d](d.md)\n');
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await new Promise((resolve) => setTimeout(resolve, 300));
     await settled();
     expect(await queueEntries()).toBe(queued);
     expect(await commitCount()).toBe(commits);

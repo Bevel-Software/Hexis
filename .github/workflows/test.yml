@@ -11,11 +11,13 @@ on:
   workflow_call:
 
 jobs:
-  # The server's suites are four fifths of all test time, so they run on six
-  # machines at once, a sixth of the files each. A file is never split: one
-  # that takes minutes is the floor of the whole run, and is worth dividing.
-  server:
-    name: server tests (${{ matrix.shard }}/6)
+  # The backend's tests, by group (`packages/core-backend/vitest.config.ts`), so
+  # that the name of a red check says what kind of thing broke. Every group runs
+  # on every pull request. The tests that run a whole server are most of the
+  # time, so they are spread over machines. A file is never split: one that
+  # takes minutes is the floor of the whole run, and is worth dividing.
+  backend:
+    name: backend ${{ matrix.name }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -23,7 +25,16 @@ jobs:
       # Every failing test of a run is worth seeing, not the first machine's.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        include:
+          - { name: unit tests, project: unit, shard: 1/1 }
+          - { name: integration tests (1/2), project: integration, shard: 1/2 }
+          - { name: integration tests (2/2), project: integration, shard: 2/2, app: true }
+          # Five, because vitest deals the files out without knowing how long each takes: with three, one machine had half the work.
+          - { name: full server tests (1/5), project: server, shard: 1/5 }
+          - { name: full server tests (2/5), project: server, shard: 2/5 }
+          - { name: full server tests (3/5), project: server, shard: 3/5 }
+          - { name: full server tests (4/5), project: server, shard: 4/5 }
+          - { name: full server tests (5/5), project: server, shard: 5/5 }
     # A real Postgres for the tests that are about what the database ends up
     # holding (`*.pg.test.ts`): they skip without `TEST_DATABASE_URL`, so this
     # is what makes them run at all. The same major the compose file ships,
@@ -63,12 +74,13 @@ jobs:
 
       - run: pnpm build
 
-      - run: pnpm --filter @bevel-software/platform-core-backend exec vitest run --shard=${{ matrix.shard }}/6
+      - run: pnpm --filter @bevel-software/platform-core-backend exec vitest run --project ${{ matrix.project }} --shard=${{ matrix.shard }}
         env:
-          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+          # Not for the unit tests: they need no database, and one that does belongs in another group.
+          TEST_DATABASE_URL: ${{ matrix.project != 'unit' && 'postgres://postgres:postgres@localhost:5432/postgres' || '' }}
 
-      # The server application's own suites need the database too. They are few: one of the machines runs them.
-      - if: matrix.shard == 6
+      # The server application's own suites need the database too. They are few, and go with the second half of the integration tests.
+      - if: matrix.app
         run: pnpm --filter @bevel-software/server --reporter-hide-prefix run test
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
@@ -128,8 +140,8 @@ jobs:
       # but a workflow command only counts at the start of a line — so a failing
       # test left nothing but "Process completed with exit code 1", and the job
       # log that names it needs admin rights. Hiding the prefix turns every
-      # failure into a public annotation on the check. The server's suites and
-      # the local MCP server's have jobs of their own (`server`, `hexis-mcp`).
+      # failure into a public annotation on the check. The backend's suites and
+      # the local MCP server's have jobs of their own (`backend`, `hexis-mcp`).
       - run: >-
           pnpm -r --reporter-hide-prefix
           --filter '!@bevel-software/server'
